@@ -85,7 +85,7 @@ function eval(illust, index, mime) {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text("Script"),
+        title: Text(I18n.of(context).script_title),
         actions: [
           IconButton(
               onPressed: () async {
@@ -120,7 +120,7 @@ function eval(illust, index, mime) {
               title: Text(I18n.of(context).script_page_hint),
             ),
             ListTile(
-              title: Text("Example output file name:"),
+              title: Text(I18n.of(context).script_result),
               subtitle: Text(_fileName ?? "undefined"),
             ),
             Container(
@@ -134,14 +134,14 @@ function eval(illust, index, mime) {
                     controller: _textEditingController,
                     decoration: InputDecoration(
                       border: OutlineInputBorder(),
-                      hintText: 'Input Code here',
-                      labelText: 'Code',
+                      hintText: I18n.of(context).input,
+                      labelText: I18n.of(context).script_title,
                     )),
               ),
             ),
             ListTile(
               leading: Icon(Icons.read_more),
-              title: Text("Read script from scheme"),
+              title: Text(I18n.of(context).script_paste),
               onTap: () {
                 Clipboard.getData("text/plain").then((value) {
                   if (value == null || value.text == null) return;
@@ -157,7 +157,7 @@ function eval(illust, index, mime) {
             ),
             ListTile(
               leading: Icon(Icons.play_arrow),
-              title: Text("Run and test"),
+              title: Text(I18n.of(context).script_test),
               onTap: () async {
                 final text = _textEditingController.text.trim();
                 if (text.isEmpty) return;
@@ -165,7 +165,7 @@ function eval(illust, index, mime) {
               },
             ),
             ListTile(
-              title: Text("Example illust json:"),
+              title: Text(I18n.of(context).script_example),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0),

@@ -59,6 +59,14 @@ extension IllustsExtension on Illusts {
     return singlePageOriginal?.isNotEmpty == true ? singlePageOriginal : null;
   }
 
+  String get feedPreviewUrl => switch (userSetting.feedPreviewQuality) {
+        1 => imageUrls.large,
+        2 => originalImageUrlAt(0) ?? imageUrls.large,
+        _ => imageUrls.medium,
+      };
+
+  String get cardPreviewUrl => height > width * 3 ? imageUrls.squareMedium : feedPreviewUrl;
+
   String get illustDetailUrl => switch (userSetting.pictureQuality) {
         0 => imageUrls.medium,
         1 => imageUrls.large,

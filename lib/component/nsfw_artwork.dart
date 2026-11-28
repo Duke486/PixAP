@@ -52,7 +52,7 @@ class NsfwArtwork extends StatelessWidget {
       restricted: artwork.isNsfw,
       buildPreview: (mask) => HeroMode(
         enabled: mask == null,
-        child: NullHero(tag: heroTag, child: preview(mask)),
+        child: NullHero(tag: heroTag, radius: const BorderRadius.vertical(top: Radius.circular(22)), child: preview(mask)),
       ),
     );
   }

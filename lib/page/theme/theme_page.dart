@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
@@ -39,7 +40,7 @@ class _ThemePageState extends State<ThemePage> with TickerProviderStateMixin {
     return Observer(
       builder: (context) {
         return Scaffold(
-          appBar: AppBar(
+          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
             title: Text(I18n.of(context).theme),
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(48),

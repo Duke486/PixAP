@@ -3,7 +3,8 @@ import 'package:pixez/er/leader.dart';
 import 'package:pixez/component/ipad_surface.dart';
 
 class CommonBackArea extends StatefulWidget {
-  const CommonBackArea({super.key});
+  const CommonBackArea({super.key, this.glass = true});
+  final bool glass;
 
   @override
   State<CommonBackArea> createState() => _CommonBackAreaState();
@@ -28,6 +29,6 @@ class _CommonBackAreaState extends State<CommonBackArea> {
         Leader.popUtilHome(context);
       },
     );
-    return isIPhone ? Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: IPadSurface(circular: true, child: button)) : button;
+    return isIPhone ? Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: widget.glass ? IPadSurface(circular: true, child: button) : button) : button;
   }
 }

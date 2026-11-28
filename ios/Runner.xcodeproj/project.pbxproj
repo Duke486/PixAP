@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D48605260000000000000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D48605260000000000000001 /* Localizable.xcstrings */; };
 		F02E83A79C214BA0B6139002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F02E83A79C214BA0B6139001 /* AppIcon.icon */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
@@ -58,6 +59,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D48605260000000000000001 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		F02E83A79C214BA0B6139001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; name = AppIcon.icon; path = ../AppIcon.icon; sourceTree = SOURCE_ROOT; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -204,6 +206,7 @@
 				CF24B04C28CB42C600AE445E /* AppWidgetDBManager.swift */,
 				CFFFA8282C3B75EC00800F00 /* TinkerBundle.swift */,
 				CFFFA82A2C3B75EC00800F00 /* Tinker.swift */,
+				D48605260000000000000001 /* Localizable.xcstrings */,
 				CFFFA82C2C3B75ED00800F00 /* Assets.xcassets */,
 				CFFFA82E2C3B75ED00800F00 /* Info.plist */,
 			);
@@ -321,6 +324,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D48605260000000000000002 /* Localizable.xcstrings in Resources */,
 				CFFFA82D2C3B75ED00800F00 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

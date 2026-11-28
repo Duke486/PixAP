@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -84,7 +86,7 @@ class _BookTagPageState extends State<BookTagPage>
         // Tags are added from the tag long-press menu on the detail page;
         // without a hint the empty page looks broken.
         return Scaffold(
-          appBar: AppBar(elevation: 0.0),
+          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), elevation: 0.0),
           body: Center(
             child: Padding(
               padding: const EdgeInsets.all(24.0),
@@ -103,7 +105,7 @@ class _BookTagPageState extends State<BookTagPage>
         );
       }
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
           elevation: 0.0,
           title: IPadPageTabs(tabs: TabBar(
             onTap: (i) {
@@ -201,25 +203,9 @@ class _BookTagPageState extends State<BookTagPage>
   }
 
   Future _deleteConfirm(String i) async {
-    await showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            title: Text(I18n.of(context).delete + "$i?"),
-            actions: [
-              TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                  },
-                  child: Text(I18n.of(context).cancel)),
-              TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    bookTagStore.unBookTag(i);
-                  },
-                  child: Text(I18n.of(context).ok)),
-            ],
-          );
-        });
+    final strings = I18n.of(context);
+    if (await confirmAction(context, title: strings.delete, message: i, action: strings.delete, destructive: true)) {
+      bookTagStore.unBookTag(i);
+    }
   }
 }

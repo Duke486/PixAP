@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -33,14 +34,12 @@ class AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(I18n.of(context).about)),
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).about)),
       body: AboutContent(
         newVersion: newVersion ?? false,
         onCheckUpdates:
             kDebugMode
-            ? () => Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => UpdatePage()))
+            ? () => MorePageSurface.push(context, UpdatePage())
             : null,
       ),
     );

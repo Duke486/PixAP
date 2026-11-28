@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -13,7 +16,6 @@
  * this program. If not, see <http://www.gnu.org/licenses/>.
  *
  */
-
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:easy_refresh/easy_refresh.dart';
@@ -38,7 +40,8 @@ class ArtworkCommentButton extends StatelessWidget {
   const ArtworkCommentButton({
     super.key,
     required this.id,
-    this.count = '', this.onPressed,
+    this.count = '',
+    this.onPressed,
   });
 
   final int id;
@@ -63,31 +66,118 @@ class ArtworkCommentButton extends StatelessWidget {
 }
 
 Future<void> showArtworkComments(BuildContext context, int id) {
-  if (isIPhone) return openCommentPage(context, CommentPage(id: id, inPanel: true));
-  return showDialog<void>(context: context, builder: (dialogContext) {
-    final size = MediaQuery.sizeOf(dialogContext);
-    return Dialog(clipBehavior: Clip.antiAlias,
-      child: SizedBox(width: size.width * .48, height: size.height * .8,
-        child: CommentPage(id: id, inPanel: true)));
-  });
+  if (usesAppleControls(context)) {
+    return openCommentPage(context, CommentPage(id: id, inPanel: true));
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      final size = MediaQuery.sizeOf(dialogContext);
+      return Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: size.width * .48,
+          height: size.height * .8,
+          child: CommentPage(id: id, inPanel: true),
+        ),
+      );
+    },
+  );
 }
 
 Future<void> openCommentPage(BuildContext context, CommentPage page) async {
-  if (!isIPhone) {
+  if (!usesAppleControls(context)) {
     await Leader.push(context, page);
     return;
   }
-  await showModalBottomSheet<void>(
+  await showGeneralDialog<void>(
     context: context,
     useRootNavigator: true,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    constraints: BoxConstraints.tightFor(width: MediaQuery.sizeOf(context).width),
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-    clipBehavior: Clip.antiAlias,
-    builder: (context) => FractionallySizedBox(heightFactor: .86, widthFactor: 1, child: page),
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black26,
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (ctx, _, __) => _CommentPanel(child: page),
   );
+}
+
+class _CommentPanel extends StatefulWidget {
+  const _CommentPanel({required this.child});
+  final Widget child;
+  @override
+  State<_CommentPanel> createState() => _CommentPanelState();
+}
+
+class _CommentPanelState extends State<_CommentPanel> {
+  double travel = 0;
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: SafeArea(
+          bottom: !isIPhone,
+          child: LayoutBuilder(
+            builder: (ctx, box) {
+              return Align(
+                alignment: isIPhone ? Alignment.bottomCenter : Alignment.center,
+                child: Transform.translate(
+                  offset: Offset(0, travel),
+                  child: SizedBox(
+                    width: math.min(box.maxWidth - (isIPhone ? 12 : 32), 660),
+                    height: box.maxHeight * (isIPhone ? .90 : .82),
+                    child: GlassPanel(
+                      child: Column(
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onVerticalDragUpdate: (d) => setState(
+                              () => travel = math.max(0, travel + d.delta.dy),
+                            ),
+                            onVerticalDragCancel: () =>
+                                setState(() => travel = 0),
+                            onVerticalDragEnd: (d) {
+                              if (travel > 32 ||
+                                  (d.primaryVelocity ?? 0) > 450) {
+                                Navigator.pop(context);
+                              } else {
+                                setState(() => travel = 0);
+                              }
+                            },
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 32,
+                              child: Center(
+                                child: Container(
+                                  width: 38,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(3),
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant
+                                        .withValues(alpha: .55),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Expanded(child: widget.child),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 enum CommentArtWorkType { ILLUST, NOVEL }
@@ -101,14 +191,16 @@ class CommentPage extends StatefulWidget {
   final String? name;
   final CommentArtWorkType type;
 
-  const CommentPage(
-      {Key? key,
-      required this.id, this.inPanel = false, this.onClose,
-      this.isReplay = false,
-      this.pId,
-      this.name,
-      this.type = CommentArtWorkType.ILLUST})
-      : super(key: key);
+  const CommentPage({
+    Key? key,
+    required this.id,
+    this.inPanel = false,
+    this.onClose,
+    this.isReplay = false,
+    this.pId,
+    this.name,
+    this.type = CommentArtWorkType.ILLUST,
+  }) : super(key: key);
 
   @override
   _CommentPageState createState() => _CommentPageState();
@@ -120,29 +212,33 @@ class _CommentPageState extends State<CommentPage> {
   String? parentCommentName;
   late EasyRefreshController easyRefreshController;
   late CommentStore _store;
-  String _commentText = "";
+  bool _sending = false;
+  final _editFocus = FocusNode();
 
   List<String> banList = [
     "bb8.news",
     "77k.live",
     "7mm.live",
     "p26w.com",
-    "33h.live"
+    "33h.live",
   ];
-
-  late FocusNode _focusNode;
 
   @override
   void initState() {
-    _focusNode = FocusNode();
     parentCommentId = widget.isReplay ? widget.pId : null;
     parentCommentName = widget.isReplay ? widget.name : null;
     _editController = TextEditingController();
     easyRefreshController = EasyRefreshController(
-        controlFinishLoad: true, controlFinishRefresh: true);
-    _store = CommentStore(easyRefreshController, widget.id, widget.pId,
-        widget.isReplay, widget.type)
-      ..fetch();
+      controlFinishLoad: true,
+      controlFinishRefresh: true,
+    );
+    _store = CommentStore(
+      easyRefreshController,
+      widget.id,
+      widget.pId,
+      widget.isReplay,
+      widget.type,
+    )..fetch();
     super.initState();
   }
 
@@ -150,7 +246,7 @@ class _CommentPageState extends State<CommentPage> {
   void dispose() {
     _editController.dispose();
     easyRefreshController.dispose();
-    _focusNode.dispose();
+    _editFocus.dispose();
     super.dispose();
   }
 
@@ -175,7 +271,10 @@ class _CommentPageState extends State<CommentPage> {
                     return;
                   }
                   String newText = text.replaceRange(
-                      textSelection.start, textSelection.end, key);
+                    textSelection.start,
+                    textSelection.end,
+                    key,
+                  );
                   final emojiLength = key.length;
                   _editController.text = newText;
                   _editController.selection = textSelection.copyWith(
@@ -189,7 +288,7 @@ class _CommentPageState extends State<CommentPage> {
                   height: 32,
                 ),
               ),
-            )
+            ),
         ],
       ),
     );
@@ -211,16 +310,7 @@ class _CommentPageState extends State<CommentPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      child: _buildBody(context),
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (value) {
-        if (_focusNode.hasFocus) _focusNode.unfocus();
-      },
-      onPointerMove: (value) {
-        if (_focusNode.hasFocus) _focusNode.unfocus();
-      },
-    );
+    return _buildBody(context);
   }
 
   Container _buildBody(BuildContext context) {
@@ -228,8 +318,11 @@ class _CommentPageState extends State<CommentPage> {
       child: Scaffold(
         backgroundColor: widget.inPanel ? Colors.transparent : null,
         appBar: AppBar(
+          forceMaterialTransparency: widget.inPanel,
           backgroundColor: widget.inPanel ? Colors.transparent : null,
-          leading: widget.inPanel ? CloseButton(onPressed: widget.onClose) : null,
+          leading: widget.inPanel
+              ? CloseButton(onPressed: widget.onClose)
+              : null,
           title: Text('${I18n.of(context).view_comment}'),
         ),
         body: SafeArea(
@@ -246,7 +339,12 @@ class _CommentPageState extends State<CommentPage> {
                       if (_store.errorMessage != null) {
                         return Container(
                           child: Center(
-                            child: Text(_store.errorMessage!),
+                            child: TextButton(
+                              onPressed: _store.fetch,
+                              child: Text(
+                                I18n.of(context).loading_failed_retry_message,
+                              ),
+                            ),
                           ),
                         );
                       }
@@ -255,10 +353,12 @@ class _CommentPageState extends State<CommentPage> {
                           child: Center(
                             child: Padding(
                               padding: const EdgeInsets.all(8.0),
-                              child: Text('[ ]',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium),
+                              child: Text(
+                                I18n.of(context).no_comments,
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.headlineMedium,
+                              ),
                             ),
                           ),
                         );
@@ -270,147 +370,34 @@ class _CommentPageState extends State<CommentPage> {
                           ? ListView.separated(
                               itemCount: comments.length,
                               padding: EdgeInsets.only(top: 10),
-                              itemBuilder: (context, index) {
-                                if (banList
-                                    .where((element) => comments[index]
-                                        .comment!
-                                        .contains(element))
-                                    .isNotEmpty)
-                                  return Visibility(
-                                    visible: false,
-                                    child: Container(),
-                                  );
-                                var comment = comments[index];
-                                return Container(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.max,
-                                    mainAxisAlignment: MainAxisAlignment.start,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Padding(
-                                        padding: const EdgeInsets.all(8.0),
-                                        child: PainterAvatar(
-                                          url: comments[index]
-                                              .user!
-                                              .profileImageUrls
-                                              .medium,
-                                          id: comments[index].user!.id!,
-                                          size: Size(36, 36),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.max,
-                                          children: <Widget>[
-                                            Row(
-                                              mainAxisSize: MainAxisSize.max,
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: <Widget>[
-                                                Text(
-                                                  comment.user!.name,
-                                                  maxLines: 1,
-                                                  style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .secondary,
-                                                      overflow: TextOverflow
-                                                          .ellipsis),
-                                                ),
-                                                _buildTrailingRow(
-                                                    comment, context)
-                                              ],
-                                            ),
-                                            if (comment.parentComment?.user !=
-                                                null)
-                                              Text(
-                                                  'To ${comment.parentComment!.user!.name}'),
-                                            if (comment.stamp == null)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 4.0),
-                                                child: _buildCommentContent(
-                                                    context, comment),
-                                              ),
-                                            if (comment.stamp != null)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 4.0),
-                                                child: PixivImage(
-                                                  comment.stamp!.stamp_url!,
-                                                  height: 100,
-                                                  width: 100,
-                                                ),
-                                              ),
-                                            if (comment.hasReplies == true)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                    right: 4.0),
-                                                child: ActionChip(
-                                                  label: Text(I18n.of(context)
-                                                      .view_replies),
-                                                  onPressed: () async {
-                                                    openCommentPage(
-                                                        context,
-                                                        CommentPage(
-                                                          inPanel: isIPhone,
-                                                          id: widget.id,
-                                                          isReplay: true,
-                                                          pId: comment.id!,
-                                                          type: widget.type,
-                                                          name: comment
-                                                              .user!.name,
-                                                        ));
-                                                  },
-                                                ),
-                                              ),
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  top: 8.0),
-                                              child: Text(
-                                                comment.date
-                                                    .toString()
-                                                    .toShortTime(),
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodySmall?.copyWith(color: Theme.of(context).colorScheme.secondary),
-                                              ),
-                                            )
-                                          ],
-                                        ),
-                                      )
-                                    ],
-                                  ),
-                                );
-                              },
+                              itemBuilder: (context, index) =>
+                                  _commentRow(comments[index], const {}),
                               separatorBuilder:
                                   (BuildContext context, int index) {
-                                if (banList
-                                    .where((element) => comments[index]
-                                        .comment!
-                                        .contains(element))
-                                    .isNotEmpty)
-                                  return Visibility(
-                                    visible: false,
-                                    child: Container(),
-                                  );
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8.0),
-                                  child: Divider(thickness: 0.5),
-                                );
-                              },
+                                    if (banList
+                                        .where(
+                                          (element) => comments[index].comment!
+                                              .contains(element),
+                                        )
+                                        .isNotEmpty)
+                                      return Visibility(
+                                        visible: false,
+                                        child: Container(),
+                                      );
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8.0,
+                                      ),
+                                      child: Divider(thickness: 0.5),
+                                    );
+                                  },
                             )
                           : Container(
                               child: Center(
                                 child: CircularProgressIndicator(
-                                  color:
-                                      Theme.of(context).colorScheme.secondary,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.secondary,
                                 ),
                               ),
                             );
@@ -422,97 +409,62 @@ class _CommentPageState extends State<CommentPage> {
                 alignment: Alignment.bottomCenter,
                 child: Column(
                   children: [
-                    Container(
-                      color: Theme.of(context).colorScheme.surfaceContainer, // TODO: edge to edge
-                      child: Row(
-                        children: <Widget>[
-                          IconButton(
-                            icon: Icon(Icons.book),
-                            onPressed: () {
-                              if (widget.isReplay) return;
-                              setState(() {
-                                parentCommentName = null;
-                                parentCommentId = null;
-                              });
-                            },
-                          ),
-                          IconButton(
-                            icon: Icon(Icons.emoji_emotions_outlined),
-                            onPressed: () {
-                              setState(() {
-                                _emojiPanelShow = !_emojiPanelShow;
-                                if (_emojiPanelShow) {
-                                  FocusScope.of(context).unfocus();
-                                }
-                              });
-                            },
-                          ),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                  bottom: 2.0, right: 8.0),
-                              child: Theme(
-                                data: Theme.of(context).copyWith(
-                                  colorScheme: Theme.of(context)
-                                      .colorScheme
-                                      .copyWith(
-                                          primary: Theme.of(context)
-                                              .colorScheme
-                                              .secondary),
-                                ),
-                                child: TextField(
-                                  controller: _editController,
-                                  maxLength: 140,
-                                  onChanged: (value) {
-                                    setState(() {
-                                      _commentText = value;
-                                    });
-                                  },
-                                  decoration: InputDecoration(
-                                      labelText:
-                                          "${I18n.of(context).reply_to} ${parentCommentName == null ? "illust" : parentCommentName}",
-                                      suffixIcon: IconButton(
-                                          icon: Icon(
-                                            Icons.send,
-                                          ),
-                                          onPressed: () async {
-                                            final client = apiClient;
-                                            String txt =
-                                                _editController.text.trim();
-                                            final fun1 = BotToast.showLoading();
-                                            try {
-                                              if (txt.isNotEmpty) {
-                                                if (banList
-                                                    .where((element) =>
-                                                        txt.contains(element))
-                                                    .isEmpty) if (widget
-                                                        .type ==
-                                                    CommentArtWorkType.ILLUST)
-                                                  await client
-                                                      .postIllustComment(
-                                                          widget.id, txt,
-                                                          parent_comment_id:
-                                                              parentCommentId);
-                                                else if (widget.type ==
-                                                    CommentArtWorkType.NOVEL)
-                                                  await client.postNovelComment(
-                                                      widget.id, txt,
-                                                      parent_comment_id:
-                                                          parentCommentId);
-                                              }
-                                              _editController.clear();
-                                              HapticUtil.medium();
-                                              _store.fetch();
-                                            } catch (e) {
-                                              print(e);
-                                            }
-                                            fun1();
-                                          })),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+                      child: GlassPanel(
+                        child: Row(
+                          children: <Widget>[
+                            if (parentCommentId != null && !widget.isReplay)
+                              IconButton(
+                                tooltip: I18n.of(context).cancel,
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(() {
+                                  parentCommentId = null;
+                                  parentCommentName = null;
+                                }),
+                              ),
+                            IconButton(
+                              icon: const Icon(Icons.emoji_emotions_outlined),
+                              onPressed: () {
+                                setState(
+                                  () => _emojiPanelShow = !_emojiPanelShow,
+                                );
+                                if (_emojiPanelShow) _editFocus.unfocus();
+                              },
+                            ),
+                            Expanded(
+                              child: TextField(
+                                controller: _editController,
+                                focusNode: _editFocus,
+                                maxLength: 140,
+                                minLines: 1,
+                                maxLines: 3,
+                                onTap: () =>
+                                    setState(() => _emojiPanelShow = false),
+                                decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  filled: false,
+                                  counterText: '',
+                                  hintText: parentCommentName == null
+                                      ? I18n.of(context).reply
+                                      : '${I18n.of(context).reply_to} $parentCommentName',
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _editController,
+                              builder: (context, value, _) => IconButton(
+                                tooltip: I18n.of(context).send_comment,
+                                color: const Color(0xff007aff),
+                                iconSize: 32,
+                                icon: const Icon(Icons.arrow_circle_up),
+                                onPressed: _sending || value.text.trim().isEmpty
+                                    ? null
+                                    : _send,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     if (MediaQuery.of(context).viewInsets.bottom == 0 &&
@@ -520,7 +472,7 @@ class _CommentPageState extends State<CommentPage> {
                       _buildEmojiPanel(context),
                   ],
                 ),
-              )
+              ),
             ],
           ),
         ),
@@ -528,16 +480,197 @@ class _CommentPageState extends State<CommentPage> {
     );
   }
 
+  Future<void> _send() async {
+    final text = _editController.text.trim();
+    if (_sending || text.isEmpty || banList.any(text.contains)) return;
+    final parent = parentCommentId;
+    setState(() => _sending = true);
+    try {
+      if (widget.type == CommentArtWorkType.ILLUST) {
+        await apiClient.postIllustComment(
+          widget.id,
+          text,
+          parent_comment_id: parent,
+        );
+      } else {
+        await apiClient.postNovelComment(
+          widget.id,
+          text,
+          parent_comment_id: parent,
+        );
+      }
+      if (!mounted) return;
+      if (_editController.text.trim() == text) _editController.clear();
+      HapticUtil.medium();
+      _store.fetch();
+      if (parent != null && _expanded.contains(parent)) _loadReplies(parent);
+    } catch (_) {
+      if (mounted) BotToast.showText(text: I18n.of(context).failed);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  final _expanded = <int>{};
+  final _loading = <int>{};
+  final _threads = <int, List<Comment>>{};
+  final _next = <int, String?>{};
+  final _errors = <int>{};
+  Future<void> _loadReplies(int parent, {bool more = false}) async {
+    if (!_loading.add(parent)) return;
+    setState(() => _errors.remove(parent));
+    try {
+      final response = more
+          ? await apiClient.getNext(_next[parent]!)
+          : widget.type == CommentArtWorkType.ILLUST
+          ? await apiClient.getIllustCommentsReplies(parent)
+          : await apiClient.getNovelCommentsReplies(parent);
+      final result = CommentResponse.fromJson(response.data);
+      if (!mounted) return;
+      setState(() {
+        _threads[parent] = [if (more) ...?_threads[parent], ...result.comments];
+        _next[parent] = result.nextUrl;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _errors.add(parent));
+    } finally {
+      if (mounted) setState(() => _loading.remove(parent));
+    }
+  }
+
+  Widget _replyThread(Comment comment, Set<int> ancestors) {
+    final id = comment.id!;
+    final expanded = _expanded.contains(id);
+    final strings = I18n.of(context);
+    final replies = _threads[id];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: const Color(0xff007aff)),
+          icon: Icon(
+            expanded ? Icons.expand_less : Icons.expand_more,
+            size: 16,
+          ),
+          label: Text(expanded ? strings.hide : strings.view_replies),
+          onPressed: () {
+            setState(() {
+              if (expanded) {
+                _expanded.remove(id);
+              } else {
+                _expanded.add(id);
+              }
+            });
+            if (!expanded && replies == null) _loadReplies(id);
+          },
+        ),
+        if (expanded) ...[
+          for (final reply in replies ?? <Comment>[])
+            if (!commentHateByUser(reply))
+              _commentRow(reply, {...ancestors, id}),
+          if (_loading.contains(id))
+            const LinearProgressIndicator(minHeight: 1)
+          else if (_errors.contains(id) || _next[id]?.isNotEmpty == true)
+            TextButton(
+              onPressed: () =>
+                  _loadReplies(id, more: _next[id]?.isNotEmpty == true),
+              child: Text(_errors.contains(id) ? strings.retry : strings.more),
+            )
+          else if (replies?.isEmpty == true)
+            Text(strings.no_result),
+        ],
+      ],
+    );
+  }
+
+  Widget _commentRow(Comment comment, Set<int> ancestors) {
+    if (comment.user?.id == null ||
+        banList.any((word) => (comment.comment ?? '').contains(word)))
+      return const SizedBox.shrink();
+    return Container(
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: ancestors.length > 1
+                ? const SizedBox.shrink()
+                : PainterAvatar(
+                    url: comment.user!.profileImageUrls.medium,
+                    id: comment.user!.id!,
+                    size: ancestors.isEmpty
+                        ? const Size(36, 36)
+                        : const Size(24, 24),
+                  ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.max,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.max,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        comment.user!.name,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.secondary,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    _buildTrailingRow(comment, context),
+                  ],
+                ),
+                if (comment.parentComment?.user != null)
+                  Text('To ${comment.parentComment!.user!.name}'),
+                if (comment.stamp == null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4.0),
+                    child: _buildCommentContent(context, comment),
+                  ),
+                if (comment.stamp != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4.0),
+                    child: PixivImage(
+                      comment.stamp!.stamp_url!,
+                      height: 100,
+                      width: 100,
+                    ),
+                  ),
+                if (comment.hasReplies == true &&
+                    comment.id != null &&
+                    !ancestors.contains(comment.id))
+                  _replyThread(comment, ancestors),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8.0),
+                  child: Text(
+                    comment.date.toString().toShortTime(),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.secondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   SelectionArea _buildCommentContent(BuildContext context, Comment comment) {
     return SelectionArea(
-      focusNode: _focusNode,
       contextMenuBuilder: (context, selectableRegionState) {
-        return _buildSelectionMenu(
-            selectableRegionState, context);
+        return _buildSelectionMenu(selectableRegionState, context);
       },
-      child: CommentEmojiText(
-        text: comment.comment ?? "",
-      ),
+      child: CommentEmojiText(text: comment.comment ?? ""),
     );
   }
 
@@ -545,67 +678,68 @@ class _CommentPageState extends State<CommentPage> {
     return Row(
       children: [
         InkWell(
-            onTap: () {
-              if (widget.isReplay) return;
-              parentCommentId = comment.id;
-              setState(() {
-                parentCommentName = comment.user!.name;
-              });
-            },
-            child: Text(
-              widget.isReplay ? "" : I18n.of(context).reply,
-              style: TextStyle(color: Theme.of(context).colorScheme.secondary, fontSize: 12),
-            )),
-        if (!widget.isReplay)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12.0),
-            child: InkWell(
-                onTap: () {
-                  showModalBottomSheet(
-                      context: context,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(16),
-                        ),
-                      ),
-                      builder: (context) {
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListTile(
-                              title: Text(I18n.of(context).ban),
-                              onTap: () async {
-                                Navigator.of(context).pop();
-                                await muteStore.insertComment(comment);
-                              },
-                            ),
-                            ListTile(
-                              title: Text(I18n.of(context).report),
-                              onTap: () {
-                                Navigator.of(context).pop();
-                                Reporter.show(
-                                    context,
-                                    () async =>
-                                        await muteStore.insertComment(comment));
-                              },
-                            ),
-                            Container(
-                              height: MediaQuery.of(context).padding.bottom,
-                            )
-                          ],
-                        );
-                      });
-                },
-                child: Icon(Icons.more_horiz, color: Theme.of(context).colorScheme.secondary)),
-          )
+          onTap: () {
+            if (widget.isReplay) return;
+            parentCommentId = comment.id;
+            _editFocus.requestFocus();
+            setState(() {
+              parentCommentName = comment.user!.name;
+            });
+          },
+          child: Text(
+            widget.isReplay ? "" : I18n.of(context).reply,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.secondary,
+              fontSize: 12,
+            ),
+          ),
+        ),
+        SizedBox.square(
+          dimension: 44,
+          child: usesAppleControls(context)
+              ? GlassFormControl('menu', {
+                  'symbol': 'ellipsis',
+                  'label': I18n.of(context).more,
+                  'labels': [I18n.of(context).ban, I18n.of(context).report],
+                  'symbols': ['nosign', 'flag'],
+                  'fixedOrder': true,
+                  'dark': Theme.of(context).brightness == Brightness.dark,
+                }, (index) => _commentAction(comment, index as int))
+              : PopupMenuButton<int>(
+                  onSelected: (value) => _commentAction(comment, value),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 0, child: Text(I18n.of(context).ban)),
+                    PopupMenuItem(
+                      value: 1,
+                      child: Text(I18n.of(context).report),
+                    ),
+                  ],
+                ),
+        ),
       ],
     );
   }
 
+  void _commentAction(Comment comment, int index) {
+    if (index == 0) {
+      muteStore.insertComment(comment);
+      return;
+    }
+    final author = comment.user?.id;
+    final url = author != null
+        ? Uri.https('www.pixiv.net', '/users/$author')
+        : widget.type == CommentArtWorkType.NOVEL
+        ? Uri.https('www.pixiv.net', '/novel/show.php', {
+            'id': widget.id.toString(),
+          })
+        : Uri.https('www.pixiv.net', '/artworks/${widget.id}');
+    Reporter.show(context, url);
+  }
 
   AdaptiveTextSelectionToolbar _buildSelectionMenu(
-      SelectableRegionState editableTextState,
-      BuildContext context) {
+    SelectableRegionState editableTextState,
+    BuildContext context,
+  ) {
     final List<ContextMenuButtonItem> buttonItems =
         editableTextState.contextMenuButtonItems;
     return AdaptiveTextSelectionToolbar.buttonItems(
@@ -613,5 +747,4 @@ class _CommentPageState extends State<CommentPage> {
       buttonItems: buttonItems,
     );
   }
-
 }

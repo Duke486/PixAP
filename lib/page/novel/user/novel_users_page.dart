@@ -369,7 +369,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
                         },
                       ),
                       TextButton(
-                        child: Text("CANCEL"),
+                        child: Text(I18n.of(context).cancel),
                         onPressed: () {
                           Navigator.of(context).pop();
                         },
@@ -400,13 +400,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
             }
           case 3:
             {
-              Reporter.show(
-                context,
-                () async => await muteStore.insertBanUserId(
-                  widget.id.toString(),
-                  userStore.userDetail!.user.name,
-                ),
-              );
+              Reporter.show(context, Uri.https('www.pixiv.net', '/users/${widget.id}'));
               break;
             }
           case 4:

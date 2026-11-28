@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 
 
 import 'package:material_ui/material_ui.dart';
@@ -30,7 +31,7 @@ class _NovelNewListState extends State<NovelNewList> {
           child: IconButton(
               icon: Icon(Icons.list),
               onPressed: () {
-                showModalBottomSheet(
+                showGlassSheet(
                     context: context,
                     shape: RoundedRectangleBorder(
                         borderRadius:

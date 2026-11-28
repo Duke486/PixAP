@@ -58,7 +58,7 @@ class _RecomUserPageState extends State<RecomUserPage> {
     return Observer(builder: (context) {
       return Scaffold(
         appBar: AppBar(
-          title: Text(I18n.of(context).recommend_for_you),
+          title: Text(I18n.of(context).recommended_artists),
         ),
         body: EasyRefresh(
           controller: _refreshController,

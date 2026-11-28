@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +37,7 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
         });
       }
     } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).failed)));
     } finally {
       BotToast.closeAllLoading();
     }
@@ -44,7 +46,7 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         title: Text(I18n.of(context).ai_work_display_settings),
       ),
       body: ListView(

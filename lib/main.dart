@@ -213,7 +213,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                   ),
                   title: Constants.displayName,
                   builder: (context, child) {
-                    if (Platform.isIOS && (isIPhone || MediaQuery.sizeOf(context).shortestSide >= 600)) {
+                    if (Platform.isIOS) {
                       final theme = Theme.of(context);
                       final dark = theme.brightness == Brightness.dark;
                       final scheme = ColorScheme.fromSeed(
@@ -223,7 +223,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                         primaryContainer: theme.colorScheme.primaryContainer, onPrimaryContainer: theme.colorScheme.onPrimaryContainer,
                         surface: dark ? Colors.black : Colors.white, surfaceTint: Colors.transparent);
                       child = Theme(data: theme.copyWith(colorScheme: scheme,
-                        appBarTheme: isIPhone ? theme.appBarTheme.copyWith(
+                        appBarTheme: usesCompactAppleLayout(context) ? theme.appBarTheme.copyWith(
                           centerTitle: true, elevation: 0, scrolledUnderElevation: 0,
                           actionsPadding: const EdgeInsetsDirectional.only(end: 8),
                           backgroundColor: scheme.surface, foregroundColor: scheme.onSurface,
@@ -232,7 +232,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                         canvasColor: scheme.surface, cardColor: scheme.surface,
                         chipTheme: theme.chipTheme.copyWith(backgroundColor: scheme.surfaceContainerLow),
                         dialogTheme: theme.dialogTheme.copyWith(backgroundColor: scheme.surface),
-                      ), child: isIPhone ? (child ?? const SizedBox.shrink()) : IPadRailLayer(child: child ?? const SizedBox.shrink()));
+                      ), child: usesCompactAppleLayout(context) ? (child ?? const SizedBox.shrink()) : IPadRailLayer(child: child ?? const SizedBox.shrink()));
                     }
                     if (Platform.isIOS) child = _buildMaskBuilder(context, child);
                     I18n.context = context;

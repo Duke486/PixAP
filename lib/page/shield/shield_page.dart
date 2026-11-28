@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -20,7 +22,6 @@ import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
-import 'package:pixez/er/leader.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/ban_illust_id.dart';
@@ -55,7 +56,7 @@ class _ShieldPageState extends State<ShieldPage> {
             (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
           );
         return Scaffold(
-          appBar: AppBar(title: Text(I18n.of(context).shielding_settings)),
+          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).shielding_settings)),
           body: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -76,11 +77,12 @@ class _ShieldPageState extends State<ShieldPage> {
                             var showAIResponse = ShowAIResponse.fromJson(
                               response.data,
                             );
-                            Leader.push(
+                            MorePageSurface.push(
                               context,
                               UserShowAISetting(showAI: showAIResponse.showAI),
                             );
                           } catch (e) {
+                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).loading_failed_retry_message)));
                           } finally {
                             BotToast.closeAllLoading();
                           }
@@ -192,35 +194,9 @@ class _ShieldPageState extends State<ShieldPage> {
   }
 
   Future deleteTag(BuildContext context, BanTagPersist f) async {
-    final result = await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).delete),
-          content: Text(I18n.of(context).delete_tag),
-          actions: <Widget>[
-            TextButton(
-              child: Text(I18n.of(context).cancel),
-              onPressed: () {
-                Navigator.pop(context);
-              },
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context, "OK");
-              },
-              child: Text(I18n.of(context).ok),
-            ),
-          ],
-        );
-      },
-    );
-    switch (result) {
-      case "OK":
-        {
-          muteStore.deleteBanTag(f.id!);
-        }
-        break;
+    final strings = I18n.of(context);
+    if (await confirmAction(context, title: strings.delete, message: f.name, action: strings.delete, destructive: true)) {
+      muteStore.deleteBanTag(f.id!);
     }
   }
 
@@ -273,68 +249,16 @@ class _ShieldPageState extends State<ShieldPage> {
   }
 
   Future _deleteIllust(BuildContext context, BanIllustIdPersist f) async {
-    final result = await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).delete),
-          content: Text(I18n.of(context).delete_tag),
-          actions: <Widget>[
-            TextButton(
-              child: Text(I18n.of(context).cancel),
-              onPressed: () {
-                Navigator.pop(context);
-              },
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context, "OK");
-              },
-              child: Text(I18n.of(context).ok),
-            ),
-          ],
-        );
-      },
-    );
-    switch (result) {
-      case "OK":
-        {
-          muteStore.deleteBanIllusts(f.id!);
-        }
-        break;
+    final strings = I18n.of(context);
+    if (await confirmAction(context, title: strings.delete, message: f.name, action: strings.delete, destructive: true)) {
+      muteStore.deleteBanIllusts(f.id!);
     }
   }
 
   Future _deleteUserIdTag(BuildContext context, BanUserIdPersist f) async {
-    final result = await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).delete),
-          content: Text(I18n.of(context).delete_tag),
-          actions: <Widget>[
-            TextButton(
-              child: Text(I18n.of(context).cancel),
-              onPressed: () {
-                Navigator.pop(context);
-              },
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context, "OK");
-              },
-              child: Text(I18n.of(context).ok),
-            ),
-          ],
-        );
-      },
-    );
-    switch (result) {
-      case "OK":
-        {
-          muteStore.deleteBanUserId(f.id!);
-        }
-        break;
+    final strings = I18n.of(context);
+    if (await confirmAction(context, title: strings.delete, message: f.name ?? f.userId, action: strings.delete, destructive: true)) {
+      muteStore.deleteBanUserId(f.id!);
     }
   }
 }

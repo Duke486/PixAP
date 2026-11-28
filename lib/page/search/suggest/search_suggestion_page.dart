@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/main.dart' show muteStore;
 import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 /*
@@ -222,7 +223,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                       HapticUtil.heavy();
                       final tag = tags[index];
                       final strings = I18n.of(context);
-                      final action = await showModalBottomSheet<String>(context: context, showDragHandle: true,
+                      final action = await showGlassSheet<String>(context: context, showDragHandle: true,
                         builder: (sheet) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
                           ListTile(leading: const Icon(Icons.copy), title: Text(strings.copy),
                             onTap: () => Navigator.pop(sheet, 'copy')),

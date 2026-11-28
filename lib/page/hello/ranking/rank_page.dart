@@ -14,12 +14,13 @@
  *
  */
 
+import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
+import 'package:pixez/page/hello/ranking/rank_date_picker.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/i18n.dart';
@@ -148,7 +149,10 @@ class _RankPageState extends State<RankPage>
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       textStyle: reselectStyle,
                     ),
-                    onPressed: rankStore.reset,
+                    onPressed: () {
+                      setState(() => boolList = {for (final (i, mode) in modeList.indexed) i: modes.contains(mode)});
+                      rankStore.setInChoice(true);
+                    },
                     child: Text(strings.rank_reselect),
                   ),
                 ),
@@ -196,7 +200,7 @@ class _RankPageState extends State<RankPage>
                   painter.height.ceilToDouble() + 8,
                 );
                 painter.dispose();
-                if (!isIPhone && rowWidth > 0 && rowWidth + spacing + labelWidth > width) {
+                if (!usesCompactAppleLayout(context) && rowWidth > 0 && rowWidth + spacing + labelWidth > width) {
                   rows.add([]);
                   rowWidth = 0;
                 }
@@ -339,7 +343,7 @@ class _RankPageState extends State<RankPage>
                                   children: [
                                     Expanded(
                                       child: Center(
-                                        child: isIPhone
+                                        child: usesCompactAppleLayout(context)
                                             ? _PhoneRankStrip(
                                                 contentWidth: 6 + widths.fold<double>(0, (sum, w) => sum + w),
                                                 child: nativePicker,
@@ -372,6 +376,37 @@ class _RankPageState extends State<RankPage>
       rankStore.inChoice = false;
     }
 
+    if (usesAppleControls(context)) {
+      final colors = Theme.of(context).colorScheme;
+      Widget choices(Iterable<(int,String)> entries) => Wrap(spacing: 8, runSpacing: 10, children: [for (final (i,label) in entries)
+              Semantics(selected: boolList[i] == true, child: CupertinoButton(
+                key: ValueKey(modeList[i]), borderRadius: BorderRadius.circular(24),
+                color: boolList[i] == true ? colors.primary : colors.surfaceContainerHigh,
+                minimumSize: const Size(44,44), padding: const EdgeInsets.symmetric(horizontal: 14),
+                onPressed: () => setState(() => boolList[i] = boolList[i] != true),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(boolList[i] == true ? CupertinoIcons.checkmark : CupertinoIcons.plus, size: 15,
+                    color: boolList[i] == true ? colors.onPrimary : colors.onSurfaceVariant),
+                  const SizedBox(width: 6), Text(label,style: TextStyle(fontSize:16,
+                    color: boolList[i] == true ? colors.onPrimary : colors.onSurface)),
+                ])))]);
+      return Scaffold(backgroundColor: Colors.transparent, appBar: AppBar(forceMaterialTransparency: true,
+        automaticallyImplyLeading: false, centerTitle: true, title: Text(strings.choice_you_like),
+        leading: rankStore.modeList.isEmpty ? null : IconButton(tooltip: strings.cancel, icon: const Icon(CupertinoIcons.xmark),
+          onPressed: () => rankStore.setInChoice(false))),
+        body: SafeArea(top: false, child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720), child: ListView(padding: const EdgeInsets.fromLTRB(16,16,16,32), children: [
+            for (final restricted in [false, true]) ...[
+              Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 10), child: Semantics(header: true,
+                child: Text(restricted ? 'R-18' : strings.standard_rankings, style: Theme.of(context).textTheme.titleMedium))),
+              choices(labels.indexed.where((e) => modeList[e.$1].contains('r18') == restricted)),
+              const SizedBox(height: 12),
+            ],
+            const SizedBox(height:24),
+            Center(child: IPadSurface(child: TextButton(onPressed: boolList.containsValue(true) ? save : null,
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal:20),child: Text(strings.save))))),
+          ])))));
+    }
     return Column(
       children: [
         AppBar(elevation: 0, title: Text(strings.choice_you_like)),
@@ -384,32 +419,14 @@ class _RankPageState extends State<RankPage>
                 children: [
                   for (final (i, label) in labels.indexed)
                     FilterChip(
-                      label: Text(label),
-                      selected: boolList[i] ?? false,
-                      onSelected: (selected) =>
-                          setState(() => boolList[i] = selected),
+                      label: Text(label), selected: boolList[i] ?? false,
+                      onSelected: (selected) => setState(() => boolList[i] = selected),
                     ),
                 ],
               ),
               const SizedBox(height: 16),
               Center(
-                child: defaultTargetPlatform == TargetPlatform.iOS
-                    ? IPadSurface(
-                        includeIPhone: true,
-                        darkGlass:
-                            Theme.of(context).brightness == Brightness.dark,
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(
-                              120,
-                              kMinInteractiveDimension,
-                            ),
-                          ),
-                          onPressed: save,
-                          child: Text(strings.save),
-                        ),
-                      )
-                    : FilledButton.tonal(
+                child: FilledButton.tonal(
                         onPressed: save,
                         child: Text(strings.save),
                       ),
@@ -431,7 +448,7 @@ class _RankPageState extends State<RankPage>
     final DateTime? date;
     _pickingDate = true;
     try {
-      date = await _pickDate(context, earliest, today, initial);
+      date = await pickRankDate(context, earliest, today, initial);
     } finally {
       _pickingDate = false;
     }
@@ -440,46 +457,6 @@ class _RankPageState extends State<RankPage>
       final requestDate = toRequestDate(date);
       setState(() => dateTime = requestDate);
     }
-  }
-
-  Future<DateTime?> _pickDate(
-    BuildContext context,
-    DateTime earliest,
-    DateTime latest,
-    DateTime initial,
-  ) async {
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      List<int> parts(DateTime date) => [date.year, date.month, date.day];
-      try {
-        final strings = I18n.of(context);
-        final result = await const MethodChannel('pixez/rankDatePicker')
-            .invokeListMethod<int>('pick', {
-              'initial': parts(initial),
-              'minimum': parts(earliest),
-              'maximum': parts(latest),
-              'title': MaterialLocalizations.of(context).datePickerHelpText,
-              'cancel': strings.cancel,
-              'done': strings.ok,
-              'locale': Localizations.localeOf(context).toLanguageTag(),
-              'dark': Theme.of(context).brightness == Brightness.dark,
-            });
-        return result == null || result.length != 3
-            ? null
-            : DateTime(result[0], result[1], result[2]);
-      } on MissingPluginException {
-        // Use the in-app calendar when the native bridge is unavailable.
-      } on PlatformException {
-        // Use the in-app calendar when iOS cannot present the picker.
-      }
-    }
-    if (!context.mounted) return null;
-    return showDatePicker(
-      context: context,
-      initialDate: initial,
-      locale: userSetting.locale,
-      firstDate: earliest,
-      lastDate: latest,
-    );
   }
 
   @override

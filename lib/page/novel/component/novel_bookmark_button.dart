@@ -14,6 +14,7 @@
  *
  */
 
+import 'package:pixez/i18n.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/novel_recom_response.dart';
@@ -53,6 +54,8 @@ class _NovelBookmarkButtonState extends State<NovelBookmarkButton> {
         }
       },
       child: IconButton(
+        isSelected: widget.novel.isBookmarked,
+        tooltip: widget.novel.isBookmarked ? I18n.of(context).remove_bookmark : I18n.of(context).bookmark,
         icon: widget.novel.isBookmarked
             ? Icon(Icons.bookmark,
                 color: Theme.of(context).textTheme.bodySmall!.color)

@@ -170,7 +170,7 @@ import WidgetKit
             result(FlutterError(code: "picker_unavailable", message: nil, details: nil))
             return
         }
-        let picker = SauceNaoSourcePopover(photos: photos, files: files, result: result)
+        let picker = SauceNaoSourcePopover(photos: photos, files: files, hint: args["hint"] as? String ?? "", result: result)
         picker.modalPresentationStyle = .popover
         let popover = picker.popoverPresentationController
         popover?.sourceView = sourceView
@@ -438,36 +438,50 @@ import WidgetKit
 private final class SauceNaoSourcePopover: UIViewController, UIPopoverPresentationControllerDelegate {
     private let photos: String
     private let files: String
+    private let hint: String
     private var result: FlutterResult?
 
-    init(photos: String, files: String, result: @escaping FlutterResult) {
+    init(photos: String, files: String, hint: String, result: @escaping FlutterResult) {
         self.photos = photos
         self.files = files
+        self.hint = hint
         self.result = result
         super.init(nibName: nil, bundle: nil)
-        preferredContentSize = CGSize(width: 156, height: 91)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let hintLabel = UILabel()
+        hintLabel.text = hint
+        hintLabel.numberOfLines = 0
+        hintLabel.font = .preferredFont(forTextStyle: .footnote)
+        hintLabel.textColor = .secondaryLabel
+        hintLabel.adjustsFontForContentSizeCategory = true
         let divider = UIView()
         divider.backgroundColor = .separator
         divider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
         let stack = UIStackView(arrangedSubviews: [
+            hintLabel,
             button(photos, icon: "photo.on.rectangle", source: "photos"),
             divider,
             button(files, icon: "folder", source: "files"),
         ])
         stack.axis = .vertical
+        stack.setCustomSpacing(4, after: hintLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+        let width = min(290, max(140, (presentingViewController?.view.bounds.width ?? 320) - 36))
+        let size = stack.systemLayoutSizeFitting(
+            CGSize(width: width - 24, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        preferredContentSize = CGSize(width: width, height: ceil(size.height) + 20)
     }
 
     private func button(_ title: String, icon: String, source: String) -> UIButton {
@@ -481,7 +495,7 @@ private final class SauceNaoSourcePopover: UIViewController, UIPopoverPresentati
             self.dismiss(animated: true) { self.complete(source) }
         })
         button.contentHorizontalAlignment = .leading
-        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         return button
     }
 
@@ -509,7 +523,8 @@ private final class GlassRailFactory: NSObject, FlutterPlatformViewFactory {
     func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
     func create(withFrame frame: CGRect, viewIdentifier id: Int64, arguments: Any?) -> FlutterPlatformView {
         let args = arguments as? [String: Any] ?? [:]
-        if #unavailable(iOS 26), args["phoneTabs"] as? Bool == true {
+        if args["phoneTabs"] as? Bool == true {
+            if #available(iOS 26, *) { return SystemPhoneTabs(frame, id, args, messenger) }
             return PhoneTabsView(frame, id, args, messenger)
         }
         return GlassRailView(frame, id, args, messenger)
@@ -535,7 +550,6 @@ private final class GlassRailView: NSObject, FlutterPlatformView {
             let horizontal = args["horizontal"] as? Bool ?? false
             let labels = args["labels"] as? [String] ?? []
             return ArtworkNavigation(labels: horizontal ? labels : Array(labels.prefix(5)), selectionState: selection, horizontal: horizontal,
-                                     phoneTabs: args["phoneTabs"] as? Bool ?? false,
                                      prominent: args["prominent"] as? Bool ?? false,
                                      segmentWidths: (args["widths"] as? [NSNumber])?.map { CGFloat($0.doubleValue) },
                                      tint: navigationTint(args).map { Color(uiColor: $0) }) {
@@ -544,9 +558,6 @@ private final class GlassRailView: NSObject, FlutterPlatformView {
         }
         host = UIHostingController(rootView: content(args))
         super.init()
-        if #available(iOS 26, *), args["phoneTabs"] as? Bool == true {
-            host.safeAreaRegions = []
-        }
         host.view.frame = frame
         host.view.backgroundColor = .clear
         channel.setMethodCallHandler { [weak self] call, result in
@@ -569,7 +580,6 @@ private final class GlassRailView: NSObject, FlutterPlatformView {
                 let updated = content(args)
                 let current = host.rootView
                 if current.labels != updated.labels || current.horizontal != updated.horizontal ||
-                    current.phoneTabs != updated.phoneTabs ||
                     current.prominent != updated.prominent || current.segmentWidths != updated.segmentWidths ||
                     current.tint != updated.tint {
                     host.rootView = updated
@@ -843,19 +853,31 @@ private final class FormControlView: NSObject, FlutterPlatformView {
                 config.imagePlacement = .trailing
                 config.imagePadding = 3
                 config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 10)
-                config.contentInsets = .init(top: 2, leading: 6, bottom: 2, trailing: 6)
+                config.contentInsets = .init(top: 2, leading: 6, bottom: 2, trailing: 0)
             }
             button.configuration = config
+            button.contentHorizontalAlignment = symbol == nil ? .trailing : .center
             button.titleLabel?.numberOfLines = 1
             button.showsMenuAsPrimaryAction = true
             if #available(iOS 16, *) {
                 button.preferredMenuElementOrder = args["fixedOrder"] as? Bool == true ? .fixed : .automatic
             }
-            button.menu = UIMenu(children: labels.enumerated().map { index, label in
-                UIAction(title: label, state: index == selected ? .on : .off) { [weak self] _ in
+            let symbols = args["symbols"] as? [String] ?? []
+            let destructiveFrom = args["destructiveFrom"] as? Int ?? labels.count
+            let actions = labels.enumerated().map { index, label in
+                UIAction(title: label, image: symbols.indices.contains(index) ? UIImage(systemName: symbols[index]) : nil,
+                         attributes: index >= destructiveFrom ? .destructive : [], state: index == selected ? .on : .off) { [weak self] _ in
                     self?.channel.invokeMethod("change", arguments: index)
                 }
-            })
+            }
+            if destructiveFrom < actions.count {
+                button.menu = UIMenu(children: [
+                    UIMenu(options: .displayInline, children: Array(actions.prefix(destructiveFrom))),
+                    UIMenu(options: .displayInline, children: Array(actions.dropFirst(destructiveFrom)))
+                ])
+            } else {
+                button.menu = UIMenu(children: actions)
+            }
         }
     }
     @objc private func activate() { channel.invokeMethod("change", arguments: nil) }
@@ -865,6 +887,109 @@ private final class FormControlView: NSObject, FlutterPlatformView {
     }
     @objc private func ended() {
         if let slider = control as? UISlider { channel.invokeMethod("end", arguments: Double(slider.value)) }
+    }
+}
+
+// Flutter owns the pages. UIKit owns the bar, including the separate search tab.
+@available(iOS 26, *)
+private final class SystemPhoneTabs: NSObject, FlutterPlatformView, UITabBarControllerDelegate {
+    private let controller = UITabBarController()
+    private let container: TabControllerContainer
+    private let channel: FlutterMethodChannel
+    private let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
+    private var destinations: [UITab] = []
+
+    init(_ frame: CGRect, _ id: Int64, _ args: [String: Any], _ messenger: FlutterBinaryMessenger) {
+        container = TabControllerContainer(frame: frame, controller: controller)
+        channel = FlutterMethodChannel(name: "pixez/glassRail/\(id)", binaryMessenger: messenger)
+        super.init()
+        controller.mode = .tabBar
+        controller.tabBarMinimizeBehavior = .never
+        controller.delegate = self
+        controller.view.backgroundColor = .clear
+        update(args)
+        channel.setMethodCallHandler { [weak self] call, result in
+            if call.method == "update", let args = call.arguments as? [String: Any] {
+                self?.update(args)
+            } else if call.method == "page", let page = call.arguments as? NSNumber {
+                self?.select(Int(page.doubleValue.rounded()))
+            } else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            result(nil)
+        }
+    }
+
+    private func update(_ args: [String: Any]) {
+        guard let labels = args["labels"] as? [String], labels.count == symbols.count else { return }
+        controller.view.tintColor = navigationTint(args)
+        if destinations.isEmpty {
+            let page: (UITab) -> UIViewController = { _ in
+                let child = UIViewController()
+                child.view.backgroundColor = .clear
+                return child
+            }
+            destinations = labels.enumerated().map { index, title in
+                if index == 3 {
+                    let search = UISearchTab(viewControllerProvider: page)
+                    // Flutter handles text entry when the search destination opens.
+                    search.automaticallyActivatesSearch = true
+                    search.title = title
+                    return search
+                }
+                return UITab(title: title, image: UIImage(systemName: symbols[index]),
+                             identifier: symbols[index], viewControllerProvider: page)
+            }
+            controller.tabs = [0, 1, 2, 4, 3].map { destinations[$0] }
+            if #available(iOS 27, *) { controller.prominentTabIdentifier = destinations[3].identifier }
+        } else {
+            for (tab, title) in zip(destinations, labels) where tab.title != title { tab.title = title }
+        }
+        if let index = args["index"] as? Int { select(index) }
+    }
+
+    private func select(_ index: Int) {
+        guard destinations.indices.contains(index), controller.selectedTab !== destinations[index] else { return }
+        controller.selectedTab = destinations[index]
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        if let index = destinations.firstIndex(where: { $0 === tab }) {
+            channel.invokeMethod("select", arguments: index)
+        }
+        return true
+    }
+
+    deinit { channel.setMethodCallHandler(nil) }
+    func view() -> UIView { container }
+}
+
+private final class TabControllerContainer: UIView {
+    private let controller: UIViewController
+    init(frame: CGRect, controller: UIViewController) {
+        self.controller = controller
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        var responder: UIResponder? = window == nil ? nil : superview
+        while responder != nil && !(responder is UIViewController) { responder = responder?.next }
+        let parent = responder as? UIViewController
+        guard controller.parent !== parent else { return }
+        if controller.parent != nil {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        if let parent {
+            parent.addChild(controller)
+            controller.view.frame = bounds
+            controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(controller.view)
+            controller.didMove(toParent: parent)
+        }
     }
 }
 

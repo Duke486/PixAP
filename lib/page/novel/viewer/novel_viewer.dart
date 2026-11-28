@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -137,10 +138,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
               child: Padding(
                 padding: const EdgeInsets.all(8.0),
                 child: Center(
-                  child: Text(
-                    ':(',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
+                  child: Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
                 ),
               ),
             ),
@@ -263,7 +261,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
           onPressed: () {
             openCommentPage(
               context,
-              CommentPage(inPanel: isIPhone, id: _novelStore.id, type: CommentArtWorkType.NOVEL),
+              CommentPage(inPanel: usesCompactAppleLayout(context), id: _novelStore.id, type: CommentArtWorkType.NOVEL),
             );
           },
           child: Text(
@@ -370,7 +368,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
             onPressed: () {
               openCommentPage(
                 context,
-                CommentPage(inPanel: isIPhone, id: _novelStore.id, type: CommentArtWorkType.NOVEL),
+                CommentPage(inPanel: usesCompactAppleLayout(context), id: _novelStore.id, type: CommentArtWorkType.NOVEL),
               );
             },
             child: Text(
@@ -395,7 +393,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
   }
 
   Future<void> _showSettings(BuildContext context) async {
-    await showModalBottomSheet(
+    await showGlassSheet(
       context: context,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -411,7 +409,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
                     mainAxisSize: MainAxisSize.max,
                     children: [
                       Container(
-                        child: Icon(Icons.text_fields),
+                        child: Text(I18n.of(context).reader_font_size),
                         margin: EdgeInsets.only(left: 16),
                       ),
                       Container(
@@ -420,16 +418,16 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
                       ),
                       Expanded(
                         child: glassSlider(Slider(
-                          value: _textStyle!.fontSize! / 32,
+                          min: 12, max: 32, value: _textStyle!.fontSize!,
                           onChanged: (v) {
                             setB(() {
                               _textStyle = _textStyle!.copyWith(
-                                fontSize: v * 32,
+                                fontSize: v.roundToDouble(),
                               );
                             });
-                            userSetting.setNovelFontsizeWithoutSave(v * 32);
+                            userSetting.setNovelFontsizeWithoutSave(v.roundToDouble());
                           },
-                        )),
+                        ), label: I18n.of(context).reader_font_size),
                       ),
                     ],
                   ),
@@ -447,7 +445,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
     switch (await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return SimpleDialog(
+        return GlassChoiceDialog(
           title: Text(f.name),
           children: <Widget>[
             SimpleDialogOption(
@@ -550,7 +548,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
   }
 
   Future _showMessage(BuildContext context) {
-    return showModalBottomSheet(
+    return showGlassSheet(
       context: context,
       isScrollControlled: true,
       shape: RoundedRectangleBorder(
@@ -635,7 +633,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
   }
 
   Widget buildListTile(PrevNovel? series) {
-    if (series == null) return ListTile(title: Text("no more"));
+    if (series == null) return ListTile(title: Text(I18n.of(context).no_more));
     return ListTile(
       title: Text(
         series.title ?? series.contentOrder,

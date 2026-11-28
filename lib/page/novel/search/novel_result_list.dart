@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -183,7 +184,7 @@ class _NovelResultListState extends State<NovelResultList> {
           );
         }).toList();
       },
-    ), 'calendar', active: _dateTimeRange != null);
+    ), 'calendar', label: I18n.of(context).date_duration, active: _dateTimeRange != null);
   }
 
   DateTimeRange? _dateTimeRange;
@@ -226,14 +227,16 @@ class _NovelResultListState extends State<NovelResultList> {
   }
 
   void _buildShowBottomSheet(BuildContext context) {
-    showModalBottomSheet(
+    var draftTarget = searchTarget;
+    var draftSort = selectSort;
+    showGlassSheet(isScrollControlled: true, showDragHandle: true,
         context: context,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(8.0))),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
         builder: (context) {
           return StatefulBuilder(builder: (_, setS) {
             return SafeArea(
-              child: Container(
+              child: SingleChildScrollView(child: Container(
                   width: MediaQuery.of(context).size.width,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -243,15 +246,19 @@ class _NovelResultListState extends State<NovelResultList> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
                           TextButton(
-                              onPressed: () {},
-                              child: Text(I18n.of(context).filter,
+                              onPressed: () => Navigator.pop(context),
+                              child: Text(I18n.of(context).cancel,
                                   style: TextStyle(
                                       color: Theme.of(context)
                                           .colorScheme
                                           .secondary))),
+                          TextButton(onPressed: () => setS(() {
+                            draftTarget = search_target.first; draftSort = 'date_desc';
+                          }), child: Text(I18n.of(context).default_title)),
                           TextButton(
                               onPressed: () {
                                 setState(() {
+                                  searchTarget = draftTarget; selectSort = draftSort;
                                   _changeQueryParams();
                                 });
                                 Navigator.of(context).pop();
@@ -268,7 +275,7 @@ class _NovelResultListState extends State<NovelResultList> {
                         child: SizedBox(
                           width: double.infinity,
                           child: CupertinoSlidingSegmentedControl(
-                            groupValue: search_target.indexOf(searchTarget),
+                            groupValue: search_target.indexOf(draftTarget),
                             children: <int, Widget>{
                               0: Text(
                                 I18n.of(context).partial_match_for_tag,
@@ -289,7 +296,7 @@ class _NovelResultListState extends State<NovelResultList> {
                             },
                             onValueChanged: (int? index) {
                               setS(() {
-                                searchTarget = search_target[index!];
+                                draftTarget = search_target[index!];
                               });
                             },
                           ),
@@ -300,7 +307,7 @@ class _NovelResultListState extends State<NovelResultList> {
                         child: SizedBox(
                           width: double.infinity,
                           child: CupertinoSlidingSegmentedControl(
-                            groupValue: sort.indexOf(selectSort),
+                            groupValue: sort.indexOf(draftSort),
                             children: <int, Widget>{
                               0: Text(
                                 I18n.of(context).date_desc,
@@ -324,7 +331,7 @@ class _NovelResultListState extends State<NovelResultList> {
                                 }
                               }
                               setS(() {
-                                selectSort = sort[index!];
+                                draftSort = sort[index!];
                               });
                             },
                           ),
@@ -335,7 +342,7 @@ class _NovelResultListState extends State<NovelResultList> {
                       )
                     ],
                   )),
-            );
+            ));
           });
         });
   }
@@ -364,7 +371,7 @@ class _NovelResultListState extends State<NovelResultList> {
           } else {
             return PopupMenuItem(
               value: value,
-              child: Text("Default"),
+              child: Text(I18n.of(context).default_title),
               onTap: () {
                 setState(() {
                   _starValue = value;
@@ -375,6 +382,6 @@ class _NovelResultListState extends State<NovelResultList> {
           }
         }).toList();
       },
-    ), 'line.3.horizontal.decrease');
+    ), 'line.3.horizontal.decrease', label: I18n.of(context).sort_order);
   }
 }

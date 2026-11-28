@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/page/search/estimated_popularity.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
@@ -318,7 +319,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
           );
         }).toList();
       },
-    ), 'calendar', active: _dateTimeRange != null);
+    ), 'calendar', label: I18n.of(context).date_duration, active: _dateTimeRange != null);
   }
 
   DateTimeRange? _dateTimeRange;
@@ -412,11 +413,11 @@ class _ResultIllustListState extends State<ResultIllustList> {
           }
         });
     // showDialog(context: context, builder: (context) => resultIllustSortWidget);
-    showModalBottomSheet(
+    showGlassSheet(
         context: context,
         isScrollControlled: true,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(8.0))),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
         builder: (context) {
           return resultIllustSortWidget;
         });
@@ -466,7 +467,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
           }
         }).toList();
       },
-    ), 'list.number');
+    ), 'list.number', label: I18n.of(context).bookmark_count);
   }
 
   Widget _buildStar() {
@@ -493,7 +494,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
           } else {
             return PopupMenuItem(
               value: value,
-              child: Text("Default"),
+              child: Text(I18n.of(context).default_title),
               onTap: () {
                 setState(() {
                   _starValue = value;
@@ -504,7 +505,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
           }
         }).toList();
       },
-    ), 'line.3.horizontal.decrease');
+    ), 'line.3.horizontal.decrease', label: I18n.of(context).sort_order);
   }
 }
 
@@ -603,13 +604,18 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
                     TextButton(
-                        onPressed: () {},
-                        child: Text(I18n.of(context).filter,
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(I18n.of(context).cancel,
                             style: TextStyle(
                                 color:
                                     Theme.of(context).colorScheme.secondary))),
+                    TextButton(onPressed: () => setState(() {
+                      searchTarget = search_target.first; selectSort = 'date_desc';
+                      searchAIType = 0; ugoiraFilter = UgoiraFilter.all;
+                    }), child: Text(I18n.of(context).default_title)),
                     TextButton(
                         onPressed: () {
+                          Prefer.setBool(rememberKey, recordRememberCurrentSelection);
                           widget.onSateChange(
                               searchTarget: searchTarget,
                               selectSort: selectSort,
@@ -693,7 +699,7 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
                 glassSwitchTile(SwitchListTile(
                   value: recordRememberCurrentSelection,
                   onChanged: (v) async {
-                    await Prefer.setBool(rememberKey, v);
+
                     setState(() {
                       recordRememberCurrentSelection = v;
                     });

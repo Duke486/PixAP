@@ -43,13 +43,19 @@ void main() {
           ),
         ),
       );
+      final picture = find.byKey(const ValueKey('picture'));
+      final info = find.byKey(const ValueKey('info'));
+      expect(tester.getBottomLeft(picture).dy, tester.getTopLeft(info).dy);
       scroll.jumpTo(120);
       await tester.pump();
       expect(tester.getTopLeft(find.byKey(const ValueKey('info'))).dy, 280);
       expect(
         tester.getTopLeft(find.byKey(const ValueKey('picture'))).dy,
-        closeTo(-87.6, .1),
+        closeTo(-120, .1),
       );
+      scroll.jumpTo(220);
+      await tester.pump();
+      expect(tester.getTopLeft(picture).dy, closeTo(-203.8, .1));
       await tester.tapAt(const Offset(140, 90));
       expect(tapped, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());

@@ -1,3 +1,4 @@
+import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -274,7 +275,7 @@ class _IllustSeriesPageState extends ConsumerState<IllustSeriesPage> {
           Padding(
             padding: const EdgeInsets.all(8.0),
             child:
-                Text(':(', style: Theme.of(context).textTheme.headlineMedium),
+                Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
           ),
           Text(
             errorMessage,
@@ -308,12 +309,10 @@ class _State extends ConsumerState<IllustSeriesItem> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () {
-        Leader.push(
-            context,
-            IllustLightingPage(
+        Navigator.of(context).push(ArtworkHeroRoute<void>(builder: (_) => IllustLightingPage(
                 id: illust.id,
                 store: IllustStore(illust.id, illust),
-                heroString: "illust_series_${illust.id}"));
+                heroString: "illust_series_${illust.id}")));
       },
       child: Column(
         children: [
@@ -322,7 +321,7 @@ class _State extends ConsumerState<IllustSeriesItem> {
             child: Stack(
               children: [
                 NullHero(
-                  tag: "illust_series_${illust.id}",
+                  tag: "illust_series_${illust.id}", radius: BorderRadius.circular(12),
                   child: PixivImage(
                     illust.imageUrls.large,
                     fit: BoxFit.fitWidth,

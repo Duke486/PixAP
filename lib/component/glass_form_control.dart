@@ -40,7 +40,9 @@ class _GlassFormControlState extends State<GlassFormControl> {
   }
 
   @override
-  Widget build(BuildContext context) => UiKitView(
+  Widget build(BuildContext context) {
+    if (ModalRoute.isCurrentOf(context) == false) return const SizedBox.shrink();
+    return ClipRect(child: UiKitView(
     viewType: 'pixez/formControl',
     creationParams: args,
     creationParamsCodec: const StandardMessageCodec(),
@@ -53,6 +55,7 @@ class _GlassFormControlState extends State<GlassFormControl> {
         : const {},
     onPlatformViewCreated: (id) {
       if (!mounted) return;
+      channel?.setMethodCallHandler(null);
       channel = MethodChannel('pixez/formControl/$id');
       channel!.setMethodCallHandler((call) async {
         if (call.method == 'change') widget.onChange(call.arguments);
@@ -60,7 +63,8 @@ class _GlassFormControlState extends State<GlassFormControl> {
       });
       channel!.invokeMethod<void>('update', args);
     },
-  );
+  ));
+  }
 }
 
 Widget glassSwitch(Switch control, {String? label}) {
@@ -91,7 +95,7 @@ Widget glassSwitchTile(SwitchListTile tile) {
   );
 }
 
-Widget glassSlider(Slider control) {
+Widget glassSlider(Slider control, {String? label}) {
   if (!usesNativeFormControls) return control;
   return SizedBox(
     height: 48,
@@ -99,7 +103,7 @@ Widget glassSlider(Slider control) {
       'slider',
       {
         'value': control.value,
-        'min': control.min,
+        'min': control.min, 'label': label,
         'max': control.max,
         'enabled': control.onChanged != null,
       },
@@ -115,12 +119,13 @@ class GlassChoice extends StatelessWidget {
     required this.labels,
     required this.index,
     required this.onSelect,
-    this.symbol,
+    this.symbol, this.accessibilityLabel,
     this.active = false, this.glass = false, this.fixedOrder = false,
   });
   final List<String> labels;
   final int index;
   final String? symbol;
+  final String? accessibilityLabel;
   final bool active;
   final bool glass;
   final bool fixedOrder;
@@ -168,7 +173,7 @@ class GlassChoice extends StatelessWidget {
               'dark': Theme.of(context).brightness == Brightness.dark,
               'label': symbol == null
                   ? text
-                  : MaterialLocalizations.of(context).showMenuTooltip,
+                  : accessibilityLabel ?? MaterialLocalizations.of(context).showMenuTooltip,
             }, (v) => onSelect(v as int)),
           ),
         ],
@@ -181,7 +186,7 @@ Widget glassPopup<T>(
   BuildContext context,
   PopupMenuButton<T> menu,
   String symbol, {
-  bool active = false, bool glass = false,
+  bool active = false, bool glass = false, String? label,
 }) {
   if (!usesNativeFormControls) return menu;
   final items = menu.itemBuilder(context).cast<PopupMenuItem<T>>();
@@ -190,7 +195,7 @@ Widget glassPopup<T>(
     index: items.indexWhere(
       (item) => menu.initialValue != null && item.value == menu.initialValue,
     ),
-    symbol: symbol,
+    symbol: symbol, accessibilityLabel: label,
     active: active, glass: glass,
     onSelect: (index) {
       final item = items[index];
@@ -200,7 +205,7 @@ Widget glassPopup<T>(
   );
 }
 
-/// Separates settings on the common page surface without stacking card backgrounds.
+/// An inset group shared by the settings pages.
 class SettingsSection extends StatelessWidget {
   const SettingsSection({super.key, required this.child, this.margin});
   final Widget child;
@@ -210,11 +215,13 @@ class SettingsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!usesNativeFormControls) return Card(margin: margin, child: child);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        child,
-        const Divider(height: 1, thickness: .5, indent: 16, endIndent: 16),
-      ]),
+      padding: margin ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Material(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
     );
   }
 }

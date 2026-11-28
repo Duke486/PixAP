@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:pixez/i18n.dart';
@@ -15,18 +16,21 @@ class BoardPage extends StatefulWidget {
 class _BoardPageState extends State<BoardPage> {
   late List<BoardInfo> _boardList = widget.boardList;
 
+  bool _loading = true;
+  bool _failed = false;
+
   @override
   void initState() {
     super.initState();
     fetchBoard();
   }
 
-  fetchBoard() async {
+  Future<void> fetchBoard({bool refresh = false}) async {
     try {
-      if (_boardList.isNotEmpty) {
+      if (!refresh && _boardList.isNotEmpty) {
         return;
       }
-      if (BoardInfo.boardDataLoaded) {
+      if (!refresh && BoardInfo.boardDataLoaded) {
         setState(() {
           _boardList = BoardInfo.boardList;
         });
@@ -40,22 +44,33 @@ class _BoardPageState extends State<BoardPage> {
           _boardList = list;
         });
       }
-    } catch (e) {}
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         title: Text(I18n.of(context).bulletin_board),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          await fetchBoard();
+          setState(() { _failed = false; _loading = true; });
+          await fetchBoard(refresh: true);
         },
         backgroundColor: Theme.of(context).cardColor,
-        child: ListView(
+        child: ListView(physics: const AlwaysScrollableScrollPhysics(),
           children: [
+            if (_boardList.isEmpty)
+              Padding(padding: const EdgeInsets.all(24), child: Center(child: _loading
+                ? const CircularProgressIndicator.adaptive()
+                : _failed ? TextButton(onPressed: () { setState(() { _failed = false; _loading = true; }); fetchBoard(refresh: true); },
+                    child: Text(I18n.of(context).loading_failed_retry_message))
+                  : Text(I18n.of(context).empty_notice))),
             for (final board in _boardList)
               Container(
                 margin: EdgeInsets.all(16),

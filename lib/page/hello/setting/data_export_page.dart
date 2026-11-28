@@ -1,5 +1,7 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
-import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoColors, CupertinoIcons;
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,9 +17,10 @@ class DataExportPage extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final errorColor = Theme.of(context).colorScheme.error;
+    final errorColor = CupertinoColors.systemRed.resolveFrom(context);
     return Scaffold(
-      appBar: AppBar(title: Text(I18n.of(context).app_data)),
+
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).app_data)),
       body: SingleChildScrollView(
         child: Column(
           children: [
@@ -30,7 +33,7 @@ class DataExportPage extends HookConsumerWidget {
               margin: EdgeInsets.symmetric(horizontal: 8.0),
               child: ListTile(
                 leading: Icon(
-                  Icons.cleaning_services_outlined,
+                  CupertinoIcons.trash,
                   color: errorColor,
                 ),
                 title: Text(
@@ -167,38 +170,16 @@ class DataExportPage extends HookConsumerWidget {
   }
 
   Future _showClearCacheDialog(BuildContext context) async {
-    final result = await showDialog(
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).clear_all_cache),
-          actions: <Widget>[
-            TextButton(
-              child: Text(I18n.of(context).cancel),
-              onPressed: () {
-                Navigator.of(context).pop("CANCEL");
-              },
-            ),
-            TextButton(
-              child: Text(I18n.of(context).ok),
-              onPressed: () {
-                Navigator.of(context).pop("OK");
-              },
-            ),
-          ],
-        );
-      },
-      context: context,
-    );
-    switch (result) {
-      case "OK":
-        {
-          try {
-            Directory tempDir = await getTemporaryDirectory();
-            tempDir.deleteSync(recursive: true);
-            cleanGlanceData();
-          } catch (e) {}
-        }
-        break;
+    final accepted = await confirmAction(context, title: I18n.of(context).clear_all_cache, action: I18n.of(context).clear, destructive: true);
+    if (!accepted) return;
+    try {
+      final temp = await getTemporaryDirectory();
+      await temp.delete(recursive: true);
+      await cleanGlanceData();
+    } catch (_) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(I18n.of(context).failed)),
+      );
     }
   }
 

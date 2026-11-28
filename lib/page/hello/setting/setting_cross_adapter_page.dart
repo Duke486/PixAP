@@ -1,3 +1,5 @@
+import 'package:pixez/i18n.dart';
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'dart:math';
 
@@ -49,8 +51,8 @@ class _SettingCrossAdpaterPageState extends State<SettingCrossAdpaterPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Cross Adapter'),
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+        title: Text(I18n.of(context).grid_column_width),
       ),
       body: Builder(builder: (_) {
         final screenWidth = MediaQuery.of(context).size.width;
@@ -68,13 +70,13 @@ class _SettingCrossAdpaterPageState extends State<SettingCrossAdpaterPage> {
                     });
                   },
                   onChangeEnd: (value) async {},
-                )),
+                ), label: I18n.of(context).grid_column_width),
               ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16.0),
                   child: Text(
-                      "current:${_sliderValue} screen width:$screenWidth count:${screenWidth ~/ _sliderValue}"),
+                      '${_sliderValue.round()} pt · ${I18n.of(context).crosscount} ${max(1, screenWidth ~/ _sliderValue)}'),
                 ),
               ),
               SliverWaterfallFlow(
@@ -104,7 +106,7 @@ class _SettingCrossAdpaterPageState extends State<SettingCrossAdpaterPage> {
             : userSetting.hCrossAdapterWidth)
         .toDouble();
     var nowAdaptWidth = max(currentValue, 50.0);
-    nowAdaptWidth = min(nowAdaptWidth, 4096);
+    nowAdaptWidth = min(nowAdaptWidth, 2160);
     return nowAdaptWidth;
   }
 

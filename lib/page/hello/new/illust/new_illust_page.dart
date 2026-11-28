@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -109,7 +110,7 @@ class _NewIllustPageState extends State<NewIllustPage> {
         child: IconButton(
           icon: Icon(Icons.list),
           onPressed: () {
-            showModalBottomSheet(
+            showGlassSheet(
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
               ),

@@ -29,7 +29,8 @@ class BoardInfo {
 
   static Future<List<BoardInfo>> load() async {
     final request = await Dio().get(
-        'https://raw.githubusercontent.com/Notsfsssf/pixez-flutter/refs/heads/master/.github/board/ios.json');
+        'https://raw.githubusercontent.com/Notsfsssf/pixez-flutter/refs/heads/master/.github/board/ios.json',
+        options: Options(responseType: ResponseType.plain));
     final list = (jsonDecode(request.data) as List)
         .map((e) => BoardInfo.fromJson(e))
         .toList();

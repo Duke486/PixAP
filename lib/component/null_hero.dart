@@ -18,8 +18,9 @@ import 'package:flutter/widgets.dart';
 class NullHero extends StatelessWidget {
   final String? tag;
   final Widget child;
+  final BorderRadius radius;
 
-  const NullHero({Key? key, this.tag, required this.child}) : super(key: key);
+  const NullHero({Key? key, this.tag, this.radius = BorderRadius.zero, required this.child}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +30,15 @@ class NullHero extends StatelessWidget {
             tag: tag!,
             createRectTween: (begin, end) => RectTween(begin: begin, end: end),
             transitionOnUserGestures: true,
+            flightShuttleBuilder: (_, animation, direction, from, to) {
+              final source = from.findAncestorWidgetOfExactType<NullHero>()!;
+              final target = to.findAncestorWidgetOfExactType<NullHero>()!;
+              final push = direction == HeroFlightDirection.push;
+              return AnimatedBuilder(animation: animation, child: (to.widget as Hero).child,
+                builder: (_, image) => ClipRRect(borderRadius: BorderRadius.lerp(
+                  push ? source.radius : target.radius, push ? target.radius : source.radius, animation.value)!,
+                  child: image));
+            },
             child: child,
           );
   }

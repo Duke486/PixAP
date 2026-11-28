@@ -13,6 +13,8 @@
  *  this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+import 'package:pixez/component/ipad_surface.dart';
+import 'package:pixez/component/glass_form_control.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/constants.dart';
 import 'package:pixez/i18n.dart';
@@ -80,15 +82,19 @@ class _NovelRailState extends State<NovelRail> {
           _preTime != null &&
               DateTime.now().difference(_preTime!) <= Duration(seconds: 2),
       child: Scaffold(
-        floatingActionButton: FloatingActionButton(
-          onPressed: () {
-            Navigator.of(context).pushReplacement(MaterialPageRoute(
-                builder: (context) => HelloPage()));
-          },
-          child: Icon(Icons.picture_in_picture),
-        ),
-        bottomNavigationBar: _buildNavigationBar(context),
-        body: PageView.builder(
+        floatingActionButton: usesAppleControls(context)
+            ? SizedBox.square(dimension: 48, child: GlassFormControl('action', {
+                'label': I18n.of(context).illust_page, 'symbol': 'photo', 'iconOnly': true,
+              }, (_) => _openArtworks()))
+            : FloatingActionButton(onPressed: _openArtworks, child: const Icon(Icons.picture_in_picture)),
+        extendBody: usesCompactAppleLayout(context),
+        bottomNavigationBar: usesAppleControls(context) && !usesIPadLayout(context)
+            ? SizedBox(height: 62 + MediaQuery.viewPaddingOf(context).bottom, child: _appleNavigation(context, compact: true))
+            : usesIPadLayout(context) ? null : _buildNavigationBar(context),
+        body: Row(children: [
+          if (usesIPadLayout(context)) SafeArea(right: false, child: Padding(padding: const EdgeInsets.all(8),
+            child: SizedBox(width: 64, height: 294, child: _appleNavigation(context, compact: false)))),
+          Expanded(child: PageView.builder(
             itemCount: _pageList.length,
             controller: _pageController,
             onPageChanged: (index) {
@@ -97,10 +103,32 @@ class _NovelRailState extends State<NovelRail> {
               });
             },
             itemBuilder: (context, index) {
-              return _pageList[index];
-            }),
+              return usesCompactAppleLayout(context) ? SafeArea(top: false, child: _pageList[index]) : _pageList[index];
+            })),
+        ]),
       ),
     );
+  }
+
+  void _openArtworks() => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HelloPage()));
+
+  Widget _appleNavigation(BuildContext context, {required bool compact}) {
+    final strings = I18n.of(context);
+    return NativeGlassControl(phoneTabs: compact, pages: _pageController, index: selectedIndex,
+      tint: Theme.of(context).colorScheme.primary,
+      labels: [strings.home, strings.rank, strings.news, strings.search, strings.more], onSelect: _select);
+  }
+
+  void _select(int index) {
+        HapticUtil.selectionClick();
+        if (this.selectedIndex == index) {
+          topStore.setTop("${index + 1}00");
+        }
+        setState(() {
+          this.selectedIndex = index;
+        });
+        if (_pageController.hasClients) _pageController.jumpToPage(index);
+
   }
 
   NavigationBar _buildNavigationBar(BuildContext context) {
@@ -121,16 +149,7 @@ class _NovelRailState extends State<NovelRail> {
             icon: Icon(Icons.settings), label: I18n.of(context).setting)
       ],
       selectedIndex: selectedIndex,
-      onDestinationSelected: (index) {
-        HapticUtil.selectionClick();
-        if (this.selectedIndex == index) {
-          topStore.setTop("${index + 1}00");
-        }
-        setState(() {
-          this.selectedIndex = index;
-        });
-        if (_pageController.hasClients) _pageController.jumpToPage(index);
-      },
+      onDestinationSelected: _select,
     );
   }
 }

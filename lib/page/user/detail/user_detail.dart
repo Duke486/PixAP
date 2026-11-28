@@ -14,8 +14,11 @@
  *
  */
 
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
+import 'package:pixez/main.dart';
+import 'package:pixez/page/account/edit/account_edit_page.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -199,6 +202,12 @@ class _UserDetailPageState extends State<UserDetailPage> {
     return CustomScrollView(
       key: PageStorageKey<String>("user_detail"),
       slivers: [
+        if (detail != null && detail.user.id.toString() == accountStore.now?.userId)
+          SliverToBoxAdapter(child: ListTile(
+            leading: const Icon(Icons.manage_accounts_outlined),
+            title: Text(I18n.of(context).account_message),
+            onTap: () => MorePageSurface.push(context, AccountEditPage()),
+          )),
         if (_isNewNested)
           SliverOverlapInjector(
             handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),

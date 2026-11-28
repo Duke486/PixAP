@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
@@ -41,6 +40,7 @@ class SauceNaoModal extends StatefulWidget {
             'y': rect.top,
             'width': rect.width,
             'height': rect.height,
+            'hint': strings.source_upload_hint,
             'photos': strings.saucenao_photos,
             'files': strings.saucenao_files,
           });
@@ -485,7 +485,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               ListTile(
                 title: Text("SauceNAO"),
                 trailing: IconButton(
-                  icon: Icon(Icons.close),
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip, icon: Icon(Icons.close),
                   onPressed: () {
                     _cancelRequest();
                     Navigator.of(context).pop();
@@ -516,7 +516,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
 
   Widget _buildIdle(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -527,6 +527,8 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               color: Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(height: 16),
+            Text(I18n.of(context).source_upload_hint, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _pickAndSearch,
               icon: Icon(Icons.add_photo_alternate),
@@ -592,7 +594,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
 
   Widget _buildError(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -636,7 +638,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
   Widget _buildResults(BuildContext context) {
     if (_results.isEmpty) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,

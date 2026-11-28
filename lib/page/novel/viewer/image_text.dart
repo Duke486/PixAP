@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -47,7 +48,7 @@ class UploadedImageSpan extends WidgetSpan {
                 final action = await showDialog<String>(
                   context: context,
                   builder: (context) {
-                    return SimpleDialog(
+                    return GlassChoiceDialog(
                       children: <Widget>[
                         SimpleDialogOption(
                           onPressed: () {
@@ -350,14 +351,14 @@ class NovelSpansGenerator {
               context: context,
               builder: (context) {
                 return AlertDialog(
-                  title: Text("External link"),
+                  title: Text(I18n.of(context).external_link),
                   content: SelectionArea(child: Text(data.text)),
                   actions: [
                     TextButton(
                       onPressed: () {
                         Navigator.of(context).pop("open");
                       },
-                      child: Text("Open"),
+                      child: Text(I18n.of(context).open_link),
                     ),
                     TextButton(
                       onPressed: () {

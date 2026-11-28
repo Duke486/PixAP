@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -269,7 +270,7 @@ class IllustDetailBody extends StatelessWidget {
     switch (await showDialog(
         context: context,
         builder: (BuildContext context) {
-          return SimpleDialog(
+          return GlassChoiceDialog(
             title: Text(f.name),
             children: <Widget>[
               SimpleDialogOption(

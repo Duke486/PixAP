@@ -30,6 +30,7 @@ class IllustAboutStore = _IllustAboutStoreBase with _$IllustAboutStore;
 abstract class _IllustAboutStoreBase with Store {
   final int id;
   bool fetching = false;
+  bool exhausted = false;
   EasyRefreshController? refreshController;
 
   _IllustAboutStoreBase(this.id, this.refreshController);
@@ -43,6 +44,10 @@ abstract class _IllustAboutStoreBase with Store {
 
   @action
   Future<bool> next() async {
+    if (exhausted) {
+      refreshController?.finishLoad(IndicatorResult.noMore);
+      return true;
+    }
     if (fetching) {
       return false;
     }
@@ -54,11 +59,12 @@ abstract class _IllustAboutStoreBase with Store {
       Recommend recommend = Recommend.fromJson(response.data);
       _nextUrl = recommend.nextUrl;
       final resultIllusts = recommend.illusts;
+      exhausted = _nextUrl?.isNotEmpty != true || resultIllusts.isEmpty;
       if (resultIllusts.isEmpty) {
         refreshController?.finishLoad(IndicatorResult.noMore);
         return true;
       }
-      illusts.addAll(resultIllusts.takeWhile((value) => !value.hateByUser()));
+      illusts.addAll(resultIllusts.where((value) => !value.hateByUser()));
       if (_nextUrl == null || _nextUrl!.isEmpty || recommend.illusts.isEmpty) {
         refreshController?.finishLoad(IndicatorResult.noMore);
       } else {

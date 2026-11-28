@@ -14,6 +14,7 @@
  *
  */
 
+import 'package:pixez/i18n.dart';
 import 'dart:math';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -51,6 +52,7 @@ class PixivImage extends StatefulWidget {
   final String url;
   final Widget? placeWidget;
   final bool fade;
+  final bool fadeProcessedImage;
   final BoxFit? fit;
   final bool? enableMemoryCache;
   final double? height;
@@ -63,6 +65,7 @@ class PixivImage extends StatefulWidget {
     this.url, {
     this.placeWidget,
     this.fade = true,
+    this.fadeProcessedImage = false,
     this.fit,
     this.enableMemoryCache,
     this.height,
@@ -140,44 +143,18 @@ class PixivImageInterceptor extends Interceptor {
 }
 
 class _PixivImageState extends State<PixivImage> {
-  late String url;
-  bool already = false;
-  bool? enableMemoryCache;
-  double? width;
-  double? height;
-  BoxFit? fit;
-  bool fade = true;
-  Widget? placeWidget;
-
-  @override
-  void initState() {
-    url = widget.url;
-    enableMemoryCache = widget.enableMemoryCache ?? true;
-    width = widget.width;
-    height = widget.height;
-    fit = widget.fit;
-    fade = widget.fade;
-    placeWidget = widget.placeWidget;
-    super.initState();
-  }
-
-  @override
-  void didUpdateWidget(covariant PixivImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      setState(() {
-        url = widget.url;
-        width = widget.width;
-        height = widget.height;
-      });
-    }
-  }
+  int _attempt = 0;
 
   @override
   Widget build(BuildContext context) {
+    final url = widget.url;
+    final width = widget.width;
+    final height = widget.height;
+    final fit = widget.fit;
     final size = min(min(width ?? 60, height ?? 60), 60.0);
     final wrapImage = widget.loadedImageBuilder;
     return CachedNetworkImage(
+      key: ValueKey(_attempt),
       imageBuilder: wrapImage == null ? null : (context, provider) => wrapImage(
         Image(image: provider, width: width, height: height, fit: fit ?? BoxFit.fitWidth),
       ),
@@ -201,15 +178,16 @@ class _PixivImageState extends State<PixivImage> {
         child: Center(
           child: TextButton(
             onPressed: () {
-              setState(() {});
+              setState(() => _attempt++);
             },
-            child: Text(":("),
+            child: Text(I18n.of(context).retry),
           ),
         ),
       ),
-      fadeOutDuration: wrapImage != null
-          ? Duration.zero
-          : widget.fade ? const Duration(milliseconds: 1000) : null,
+      fadeInDuration: widget.fade && (wrapImage == null || widget.fadeProcessedImage)
+          ? const Duration(milliseconds: 500) : Duration.zero,
+      fadeOutDuration: widget.fade && wrapImage == null
+          ? const Duration(milliseconds: 1000) : Duration.zero,
       // memCacheWidth: width?.toInt(),
       // memCacheHeight: height?.toInt(),
       imageUrl: url,

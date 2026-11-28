@@ -148,7 +148,7 @@ class _NewPageState extends State<NewPage>
                       const ProgressiveToolbarBlur(),
                       SafeArea(
                         minimum: EdgeInsets.symmetric(
-                          horizontal: isIPhone ? 8 : 0,
+                          horizontal: usesCompactAppleLayout(context) ? 8 : 0,
                         ),
                         bottom: false,
                         child: LayoutBuilder(
@@ -175,10 +175,10 @@ class _NewPageState extends State<NewPage>
                               return Row(
                                 textDirection: TextDirection.ltr,
                                 children: [
-                                  if (!isIPhone) const Spacer(),
+                                  if (!usesCompactAppleLayout(context)) const Spacer(),
                                   GlassSegmentPicker(
                                     compact: true,
-                                    maxWidth: isIPhone
+                                    maxWidth: usesCompactAppleLayout(context)
                                         ? bounds.maxWidth - filterWidth - 12
                                         : bounds.maxWidth * .54,
                                     labels: labels,
@@ -195,7 +195,7 @@ class _NewPageState extends State<NewPage>
                                                   const EdgeInsets.symmetric(
                                                     horizontal: 6,
                                                   ),
-                                              child: isIPhone
+                                              child: usesCompactAppleLayout(context)
                                                   ? SizedBox(
                                                       width: filterWidth,
                                                       child: filter,

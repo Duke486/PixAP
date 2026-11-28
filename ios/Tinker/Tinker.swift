@@ -12,7 +12,7 @@ import WidgetKit
 
 struct Provider: TimelineProvider {
     var placeHolderEntry: SimpleEntry {
-        return SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: "No content available", userName: ":(", time: 0, type: "empty")
+        return SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: nil, userName: nil, time: 0, type: "empty")
     }
 
     func placeholder(in context: Context) -> SimpleEntry {
@@ -127,12 +127,12 @@ struct TinkerEntryView: View {
                     Spacer()
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("\(entry.title ?? "")")
+                            Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
                                 .font(.title3)
                                 .foregroundColor(.white)
                                 .lineLimit(1)
                                 .shadow(radius: 5, x: 0, y: 5)
-                            Text("@\(entry.userName ?? "")")
+                            Text(entry.userName.map { "@" + $0 } ?? "")
                                 .font(.caption2)
                                 .foregroundColor(.white)
                                 .lineLimit(1)
@@ -156,6 +156,7 @@ struct SuperCharge: AppIntent {
     static var description = IntentDescription("Refresh recommend illust")
 
     func perform() async throws -> some IntentResult {
+        WidgetCenter.shared.reloadTimelines(ofKind: "Tinker")
         return .result()
     }
 }
@@ -168,16 +169,17 @@ struct Tinker: Widget {
             if #available(iOS 17.0, *) {
                 ZStack {
                     Color.clear
+                    if entry.uiImage != nil { LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom) }
                     VStack {
                         Spacer()
                         HStack {
                             VStack(alignment: .leading) {
-                                Text("\(entry.title ?? "")")
+                                Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
                                     .font(.title3)
                                     .foregroundColor(.white)
                                     .lineLimit(1)
                                     .shadow(radius: 5, x: 0, y: 5)
-                                Text("@\(entry.userName ?? "")")
+                                Text(entry.userName.map { "@" + $0 } ?? "")
                                     .font(.caption2)
                                     .foregroundColor(.white)
                                     .lineLimit(1)
@@ -196,6 +198,7 @@ struct Tinker: Widget {
                                     .frame(width: 16)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Refresh artwork")
                             .padding(.horizontal, 4)
                         }
                         Spacer()
@@ -204,6 +207,7 @@ struct Tinker: Widget {
                 .widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
                 .containerBackground(for: .widget) {
                     ZStack {
+                        Color(white: 0.18)
                         if let image = entry.uiImage {
                             Image(uiImage: image)
                                 .resizable()
@@ -217,8 +221,8 @@ struct Tinker: Widget {
                     .background()
             }
         }
-        .configurationDisplayName("My Widget")
-        .description("This is an example widget.")
+        .configurationDisplayName("PixAP Artworks")
+        .description("Display artwork from your PixAP library.")
     }
 }
 
