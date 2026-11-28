@@ -41,7 +41,7 @@ class _NovelResultPageState extends State<NovelResultPage> {
             },
             tabs: [
             Tab(
-              child: Text('Novel'),
+              child: Text(I18n.of(context).novel),
             ),
             Tab(
               child: Text(I18n.of(context).painter),

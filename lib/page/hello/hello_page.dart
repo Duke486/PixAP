@@ -207,7 +207,7 @@ class _HelloPageState extends State<HelloPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final glassBar = Platform.isIOS && MediaQuery.of(context).size.shortestSide >= 600;
-        final wide = !isIPhone && !glassBar && constraints.maxWidth > constraints.maxHeight;
+        final wide = !Platform.isIOS && !glassBar && constraints.maxWidth > constraints.maxHeight;
         final pages = _buildPageView(context);
         return Scaffold(
           body: Stack(
@@ -232,7 +232,7 @@ class _HelloPageState extends State<HelloPage> {
                         fullScreenStore.fullscreen ? bottomNavigatorHeight! : 0,
                         0,
                       ),
-                      child: isIPhone ? _phoneNavigation(context) : _buildNavigationBar(context),
+                      child: Platform.isIOS ? _phoneNavigation(context) : _buildNavigationBar(context),
                     );
                   },
                 ),
@@ -386,25 +386,16 @@ class _HelloPageState extends State<HelloPage> {
   Widget _phoneNavigation(BuildContext context) {
     final strings = I18n.of(context);
     final labels = [strings.home, strings.rank, strings.quick_view, strings.search, strings.more];
-    final insets = MediaQuery.viewPaddingOf(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        insets.left + 8,
-        0,
-        insets.right + 8,
-        (insets.bottom - 8).clamp(6.0, double.infinity).toDouble(),
-      ),
-      child: SizedBox(
-        width: double.infinity,
-        height: 62,
-        child: NativeGlassControl(
-          phoneTabs: true,
-          pages: _pageController,
-          index: index,
-          tint: Theme.of(context).colorScheme.primary,
-          labels: labels,
-          onSelect: _selectRailDestination,
-        ),
+    return SizedBox(
+      width: double.infinity,
+      height: 62 + MediaQuery.viewPaddingOf(context).bottom,
+      child: NativeGlassControl(
+        phoneTabs: true,
+        pages: _pageController,
+        index: index,
+        tint: Theme.of(context).colorScheme.primary,
+        labels: labels,
+        onSelect: _selectRailDestination,
       ),
     );
   }
@@ -476,7 +467,7 @@ class _HelloPageState extends State<HelloPage> {
             child: page,
           );
         }
-        if (index != 0) return Padding(padding: const EdgeInsets.symmetric(horizontal: 82), child: page);
+        if (index != 0) return Padding(padding: const EdgeInsets.only(left: 82), child: page);
         final top = MediaQuery.paddingOf(context).top;
         return Stack(fit: StackFit.expand, children: [
           if (isIPhone) page else Padding(padding: const EdgeInsets.only(left: 82), child: page),

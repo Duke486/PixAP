@@ -1,3 +1,8 @@
+import 'package:pixez/component/pixez_default_header.dart';
+import 'package:pixez/page/picture/artwork_edge_extension.dart';
+import 'package:pixez/component/glass_sheet.dart';
+import 'package:pixez/page/picture/artwork_action_menu.dart';
+import 'package:pixez/er/illust_cacher.dart';
 import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/ipad_surface.dart';
@@ -33,7 +38,6 @@ import 'package:pixez/er/lprinter.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
-import 'package:pixez/models/ban_illust_id.dart';
 import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/page/picture/illust_about_store.dart';
@@ -47,7 +51,6 @@ import 'package:pixez/page/user/user_store.dart';
 import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/zoom/photo_zoom_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
-import 'package:share_plus/share_plus.dart';
 
 class IllustRowPage extends StatefulWidget {
   final int id;
@@ -149,24 +152,12 @@ class _IllustRowPageState extends State<IllustRowPage>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              CommonBackArea(),
+              const CommonBackArea(glass: false),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Builder(
-                    builder: (buttonContext) {
-                      return IconButton(
-                        icon: Icon(Icons.more_vert),
-                        onPressed: () {
-                          HapticUtil.selectionClick();
-                          buildShowModalBottomSheet(
-                            buttonContext,
-                            _illustStore.illusts!,
-                          );
-                        },
-                      );
-                    },
-                  ),
+                  if (_illustStore.illusts case final artwork?)
+                    ArtworkActionMenu(artwork: artwork, selectPages: () => _showMutiChoiceDialog(artwork, context)),
                 ],
               ),
             ],
@@ -316,7 +307,7 @@ class _IllustRowPageState extends State<IllustRowPage>
 
   ScrollController scrollController = ScrollController();
 
-  bool _commentsOpen = false;
+
 
   Widget _buildContent(BuildContext context, Illusts? data, double width) {
     if (_illustStore.errorMessage != null) return _buildErrorContent(context);
@@ -332,7 +323,7 @@ class _IllustRowPageState extends State<IllustRowPage>
     final radio = (data.height.toDouble() / data.width);
     final screenHeight = MediaQuery.of(context).size.height;
     final height = (radio * expectWidth);
-    final centerType = height <= screenHeight;
+    final centerType = !isIPhone && height <= screenHeight;
     if (userStore == null) userStore = UserStore(data.user.id, null, data.user);
     final dividerWidth = 28.0;
     return GestureDetector(
@@ -351,7 +342,14 @@ class _IllustRowPageState extends State<IllustRowPage>
                       width: expectWidth,
                       child: CustomScrollView(
                         slivers: [
-                          ..._buildPhotoList(data, centerType, height),
+                          if (isIPhone && data.width > data.height)
+                            SliverToBoxAdapter(child: ArtworkEdgeExtension(data, 0, top: true, height: View.of(context).viewPadding.top / View.of(context).devicePixelRatio)),
+                          for (final sliver in _buildPhotoList(data, centerType, height))
+                            if (isIPhone && data.width > data.height)
+                              SliverPadding(padding: EdgeInsets.only(left: MediaQuery.viewPaddingOf(context).left), sliver: sliver)
+                            else sliver,
+                          if (isIPhone)
+                            SliverToBoxAdapter(child: ArtworkEdgeExtension(data, data.metaPages.isEmpty ? 0 : data.metaPages.length - 1, top: false, height: ArtworkEdgeExtension.bottomExtent)),
                           SliverToBoxAdapter(
                             child: Container(
                               height: MediaQuery.of(context).padding.bottom,
@@ -363,10 +361,8 @@ class _IllustRowPageState extends State<IllustRowPage>
                     Expanded(
                       child: Container(
                         color: Theme.of(context).cardColor,
-                        child: _commentsOpen ? SafeArea(child: CommentPage(
-                          key: ValueKey(data.id), id: data.id, inPanel: true,
-                          onClose: () { FocusManager.instance.primaryFocus?.unfocus(); setState(() => _commentsOpen = false); },
-                        )) : EasyRefresh(
+                        child: EasyRefresh(
+                          footer: PixezDefault.relatedFooter,
                           controller: _refreshController,
                           onLoad: () {
                             _aboutStore.next();
@@ -382,7 +378,6 @@ class _IllustRowPageState extends State<IllustRowPage>
                               ),
                               SliverToBoxAdapter(
                                 child: IllustDetailContent(
-                                  onComments: () => setState(() => _commentsOpen = true),
                                   illusts: data,
                                   userStore: userStore,
                                   illustStore: _illustStore,
@@ -447,7 +442,8 @@ class _IllustRowPageState extends State<IllustRowPage>
           },
           child: NsfwArtwork.preview(_aboutStore.illusts[index], buildPreview: (mask) => PixivImage(
             _aboutStore.illusts[index].imageUrls.squareMedium,
-            enableMemoryCache: false,
+            enableMemoryCache: false, fadeProcessedImage: true,
+            placeWidget: const SizedBox.expand(),
             loadedImageBuilder: mask,
           )),
         );
@@ -510,7 +506,8 @@ class _IllustRowPageState extends State<IllustRowPage>
           if (data.type == "manga") {
             url = data.managaDetailUrl;
           }
-          Widget placeWidget = Container(height: height);
+          final previewUrl = widget.heroString == null ? data.imageUrls.medium : data.cardPreviewUrl;
+                  final placeWidget = SizedBox(height: height);
           return InkWell(
             onLongPress: () {
               _pressSave(data, 0);
@@ -531,9 +528,10 @@ class _IllustRowPageState extends State<IllustRowPage>
                 url,
                 fade: false,
                 width: MediaQuery.of(context).size.width,
-                placeWidget: (url != data.imageUrls.medium)
+                placeWidget: (url != previewUrl)
                     ? PixivImage(
-                        data.imageUrls.medium,
+                        previewUrl,
+                                height: height, fit: BoxFit.contain,
                         width: MediaQuery.of(context).size.width,
                         placeWidget: placeWidget,
                         fade: false,
@@ -555,10 +553,7 @@ class _IllustRowPageState extends State<IllustRowPage>
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.all(8.0),
-            child: Text(
-              ':(',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
+            child: Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
           ),
           Text('${_illustStore.errorMessage}', maxLines: 5),
           ElevatedButton(
@@ -573,22 +568,21 @@ class _IllustRowPageState extends State<IllustRowPage>
   }
 
   Widget _buildIllustsItem(int index, Illusts illust, double height) {
+    if (index == 0) {
+      final manga = illust.type == 'manga';
+      final url = manga ? illust.managaDetailImageUrl(0) : illust.illustDetailImageUrl(0);
+      final preview = widget.heroString == null
+          ? illust.metaPages.first.imageUrls!.medium : illust.cardPreviewUrl;
+      final placeholder = SizedBox(height: height);
+      return NullHero(tag: widget.heroString, child: PixivImage(url, fade: false,
+        cacheHeaderData: PixEzCacheHeaderData(key: '${illust.id}_0',
+          quality: IllustQualityExtension.fromValue(manga ? userSetting.mangaQuality : userSetting.pictureQuality)),
+        placeWidget: preview == url ? placeholder : PixivImage(preview,
+          height: height, fit: BoxFit.contain, fade: false, placeWidget: placeholder),
+      ));
+    }
     if (illust.type == "manga") {
       String url = illust.managaDetailImageUrl(index);
-      if (index == 0)
-        return NullHero(
-          child: PixivImage(
-            url,
-            placeWidget: PixivImage(
-              illust.metaPages[index].imageUrls!.medium,
-              width: MediaQuery.of(context).size.width,
-              fade: false,
-            ),
-            width: MediaQuery.of(context).size.width,
-            fade: false,
-          ),
-          tag: widget.heroString,
-        );
       return PixivImage(
         url,
         fade: false,
@@ -604,27 +598,7 @@ class _IllustRowPageState extends State<IllustRowPage>
         ),
       );
     }
-    return index == 0
-        ? (userSetting.pictureQuality >= 1
-              ? NullHero(
-                  child: PixivImage(
-                    illust.illustDetailImageUrl(index),
-                    placeWidget: PixivImage(
-                      illust.metaPages[index].imageUrls!.medium,
-                      fade: false,
-                    ),
-                    fade: false,
-                  ),
-                  tag: widget.heroString,
-                )
-              : NullHero(
-                  child: PixivImage(
-                    illust.metaPages[index].imageUrls!.medium,
-                    fade: false,
-                  ),
-                  tag: widget.heroString,
-                ))
-        : PixivImage(
+    return PixivImage(
             illust.illustDetailImageUrl(index),
             fade: false,
             placeWidget: Container(
@@ -643,7 +617,7 @@ class _IllustRowPageState extends State<IllustRowPage>
     switch (await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return SimpleDialog(
+        return GlassChoiceDialog(
           title: Text(f.name),
           children: <Widget>[
             SimpleDialogOption(
@@ -842,7 +816,7 @@ class _IllustRowPageState extends State<IllustRowPage>
       await _autoBookmarkAfterSave(illust);
       return;
     }
-    showModalBottomSheet(
+    showGlassSheet(
       context: context,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -895,7 +869,7 @@ class _IllustRowPageState extends State<IllustRowPage>
     for (int i = 0; i < illust.metaPages.length; i++) {
       indexs.add(false);
     }
-    final result = await showModalBottomSheet(
+    final result = await showGlassSheet(
       context: context,
       isScrollControlled: true,
       shape: RoundedRectangleBorder(
@@ -1009,166 +983,6 @@ class _IllustRowPageState extends State<IllustRowPage>
           saveStore.saveChoiceImage(illust, indexs);
         }
     }
-  }
-
-  Future buildShowModalBottomSheet(BuildContext context, Illusts illusts) {
-    final buttonBox = context.findRenderObject() as RenderBox?;
-    final shareOrigin = buttonBox != null
-        ? buttonBox.localToGlobal(Offset.zero) & buttonBox.size
-        : null;
-    return showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Colors.black.withValues(alpha: 0.35),
-      transitionDuration: const Duration(milliseconds: 180),
-      pageBuilder: (dialogContext, animation, secondaryAnimation) {
-        final width =
-            (MediaQuery.sizeOf(dialogContext).width - 24).clamp(0.0, 320.0);
-        return SafeArea(
-          child: Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4, right: 12, left: 12),
-              child: Material(
-                color: Theme.of(dialogContext).colorScheme.surface,
-                elevation: 8,
-                shadowColor: Colors.black26,
-                borderRadius: BorderRadius.circular(14),
-                clipBehavior: Clip.antiAlias,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: width,
-                    maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.75,
-                  ),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SizedBox(height: 8),
-                        _buildNameAvatar(dialogContext, illusts),
-                        if (illusts.metaPages.isNotEmpty)
-                          ListTile(
-                            title: Text(I18n.of(dialogContext).muti_choice_save),
-                            leading: Icon(Icons.save),
-                            onTap: () async {
-                              Navigator.of(dialogContext).pop();
-                              _showMutiChoiceDialog(illusts, context);
-                            },
-                          ),
-                        ListTile(
-                          title: Text(I18n.of(dialogContext).copymessage),
-                          leading: Icon(Icons.local_library),
-                          onTap: () async {
-                            final str =
-                                userSetting.illustToShareInfoText(illusts);
-                            await Clipboard.setData(ClipboardData(text: str));
-                            BotToast.showText(
-                              text: I18n.of(dialogContext).copied_to_clipboard,
-                            );
-                            Navigator.of(dialogContext).pop();
-                          },
-                        ),
-                        ListTile(
-                          title: Text(I18n.of(dialogContext).share),
-                          leading: Icon(Icons.share),
-                          onTap: () {
-                            Navigator.of(dialogContext).pop();
-                            final link =
-                                "https://www.pixiv.net/artworks/${widget.id}";
-                            SharePlus.instance.share(
-                              ShareParams(
-                                text: link,
-                                sharePositionOrigin: shareOrigin,
-                              ),
-                            );
-                          },
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.link),
-                          title: Text(I18n.of(dialogContext).link),
-                          onTap: () async {
-                            await Clipboard.setData(
-                              ClipboardData(
-                                text:
-                                    "https://www.pixiv.net/artworks/${widget.id}",
-                              ),
-                            );
-                            BotToast.showText(
-                              text: I18n.of(dialogContext).copied_to_clipboard,
-                            );
-                            Navigator.of(dialogContext).pop();
-                          },
-                        ),
-                        ListTile(
-                          title: Text(I18n.of(dialogContext).ban),
-                          leading: Icon(Icons.brightness_auto),
-                          onTap: () {
-                            muteStore.insertBanIllusts(
-                              BanIllustIdPersist(
-                                illustId: widget.id.toString(),
-                                name: illusts.title,
-                              ),
-                            );
-                            Navigator.of(dialogContext).pop();
-                          },
-                        ),
-                        ListTile(
-                          title: Text(I18n.of(dialogContext).report),
-                          leading: Icon(Icons.report),
-                          onTap: () async {
-                            await showDialog(
-                              context: dialogContext,
-                              builder: (context) {
-                                return AlertDialog(
-                                  title: Text(I18n.of(context).report),
-                                  content:
-                                      Text(I18n.of(context).report_message),
-                                  actions: <Widget>[
-                                    TextButton(
-                                      child: Text(I18n.of(context).cancel),
-                                      onPressed: () {
-                                        Navigator.of(context).pop("CANCEL");
-                                      },
-                                    ),
-                                    TextButton(
-                                      child: Text(I18n.of(context).ok),
-                                      onPressed: () {
-                                        Navigator.of(context).pop("OK");
-                                      },
-                                    ),
-                                  ],
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        SizedBox(height: 8),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-      transitionBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
-            alignment: Alignment.topRight,
-            child: child,
-          ),
-        );
-      },
-    );
   }
 
   Future<void> _showBookMarkTag() async {

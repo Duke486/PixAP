@@ -1,3 +1,4 @@
+import 'package:pixez/i18n.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -116,10 +117,10 @@ class _SauncenaoWebviewState extends State<SauncenaoWebview> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(""),
+        title: Text('SauceNAO'),
         actions: <Widget>[
           IconButton(
-            icon: Icon(Icons.open_in_browser),
+            tooltip: I18n.of(context).open_link, icon: Icon(Icons.open_in_browser),
             onPressed: () {
               try {
                 launchUrlString(_url);
@@ -129,7 +130,7 @@ class _SauncenaoWebviewState extends State<SauncenaoWebview> {
             },
           ),
           IconButton(
-            icon: Icon(Icons.refresh),
+            tooltip: I18n.of(context).refresh, icon: Icon(Icons.refresh),
             onPressed: () => _webViewController.reload(),
           ),
         ],

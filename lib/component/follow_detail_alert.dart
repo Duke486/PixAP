@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -22,6 +23,7 @@ class _State extends ConsumerState<FollowDetailAlert> {
   bool _isFollowed = false;
   String _restrict = 'private';
   bool _isLoading = false;
+  bool _failed = false;
   @override
   void initState() {
     super.initState();
@@ -31,7 +33,7 @@ class _State extends ConsumerState<FollowDetailAlert> {
   _init() async {
     try {
       setState(() {
-        _isLoading = true;
+        _isLoading = true; _failed = false;
       });
       final followDetail = await apiClient.getUserFollowDetail(id);
       if (mounted) {
@@ -49,7 +51,7 @@ class _State extends ConsumerState<FollowDetailAlert> {
         setState(() {
           _isLoading = false;
         });
-        Navigator.of(context).pop();
+        setState(() => _failed = true);
       }
     }
   }
@@ -70,15 +72,12 @@ class _State extends ConsumerState<FollowDetailAlert> {
               child: Container(
                 margin: const EdgeInsets.all(16),
                 constraints: BoxConstraints(maxWidth: 300),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  color: Theme.of(context).colorScheme.surface,
-                ),
-                child: _isLoading
+                child: Builder(builder: (context) {
+                  final content = _isLoading
                     ? Container(
                         height: 100,
                         child: const Center(child: CircularProgressIndicator()))
-                    : Column(
+                    : _failed ? TextButton(onPressed: _init, child: Text(I18n.of(context).loading_failed_retry_message)) : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           glassSwitchTile(SwitchListTile(
@@ -117,7 +116,10 @@ class _State extends ConsumerState<FollowDetailAlert> {
                             ],
                           )
                         ],
-                      ),
+                      );
+                  return usesNativeFormControls ? GlassPanel(child: content)
+                      : Material(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16), child: content);
+                }),
               ),
             ),
           ),

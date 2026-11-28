@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -58,7 +59,7 @@ class _UgoiraLoaderState extends State<UgoiraLoader> {
               return InkWell(
                 onLongPress: () async {
                   HapticUtil.heavy();
-                  final result = await showModalBottomSheet(
+                  final result = await showGlassSheet(
                     context: context,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.vertical(

@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -74,7 +75,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
           child: Card(
             child: ListTile(
               leading: Icon(Icons.error),
-              title: Text("Email format error"),
+              title: Text(I18n.of(context).invalid_email),
             ),
           ),
         ),
@@ -152,7 +153,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
         accountStore.now != null && accountStore.now!.isMailAuthorized == 1;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         title: Text(I18n.of(context).account_message),
         actions: <Widget>[GlassActionButton(compact: true, label: I18n.of(context).save, onPressed: _save)],
       ),

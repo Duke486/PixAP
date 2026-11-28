@@ -1,4 +1,3 @@
-import 'package:pixez/component/painer_card.dart';
 import 'package:pixez/component/cover_blur.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -38,7 +37,7 @@ import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/user_preview.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/hello/recom/home_feed_refresh.dart';
-import 'package:pixez/page/hello/recom/recom_user_page.dart';
+import 'package:pixez/page/hello/recom/recom_user_road.dart';
 import 'package:pixez/page/hello/recom/recom_user_store.dart';
 import 'package:pixez/page/hello/recom/spotlight_store.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
@@ -221,18 +220,6 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
           SliverToBoxAdapter(
             child: _buildSecondRow(context, I18n.of(context).recommend_for_you),
           ),
-          if (_recomUserStore.users.isNotEmpty)
-            SliverToBoxAdapter(child: SizedBox(height: 184,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                scrollDirection: Axis.horizontal,
-                itemCount: _recomUserStore.users.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 6),
-                itemBuilder: (_, index) {
-                  final author = _recomUserStore.users[index];
-                  return SizedBox(width: 250, child: PainterCard(key: ValueKey(author.user.id), user: author));
-                },
-              ))),
           SliverPadding(padding: EdgeInsets.only(right: usesAppleControls(context) ? 12 : 0),
             sliver: _buildWaterfall(context, MediaQuery.of(context).orientation))
         ],
@@ -289,8 +276,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
                       ),
                       Padding(
                         padding: const EdgeInsets.all(8.0),
-                        child: Text(':(',
-                            style: Theme.of(context).textTheme.headlineMedium),
+                        child: Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
                       ),
                       TextButton(
                           onPressed: () {
@@ -473,9 +459,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
           ),
           padding: EdgeInsets.only(left: 20.0),
         ),
-        TextButton.icon(iconAlignment: IconAlignment.end, icon: const Icon(Icons.chevron_right, size: 17),
-          label: Text(I18n.of(context).more), onPressed: () => Navigator.push(context,
-            MaterialPageRoute(builder: (_) => RecomUserPage(recomUserStore: _recomUserStore))))
+        Expanded(child: RecomUserRoad(recomUserStore: _recomUserStore))
       ],
     );
   }

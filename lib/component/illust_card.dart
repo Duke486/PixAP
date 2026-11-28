@@ -1,3 +1,6 @@
+import 'package:pixez/page/picture/artwork_edge_back.dart';
+import 'package:pixez/component/glass_sheet.dart';
+import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/ban_illust_id.dart' show BanIllustIdPersist;
 import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 import 'package:pixez/component/nsfw_artwork.dart';
@@ -138,20 +141,12 @@ class _IllustCardState extends State<IllustCard> {
     return Text('');
   }
 
-  String get _previewUrl => switch (userSetting.feedPreviewQuality) {
-      0 => store.illusts!.imageUrls.medium,
-      1 => store.illusts!.imageUrls.large,
-      2 =>
-        store.illusts!.metaSinglePage?.originalImageUrl ??
-            store.illusts!.metaPages[0].imageUrls!.original,
-      _ => store.illusts!.imageUrls.medium,
-    };
   Widget _buildPic(String tag, bool tooLong, Widget Function(Widget)? mask) {
     final quality = IllustQualityExtension.fromValue(
       userSetting.feedPreviewQuality,
     );
     return PixivImage(
-      tooLong ? store.illusts!.imageUrls.squareMedium : _previewUrl,
+      store.illusts!.cardPreviewUrl,
       fit: BoxFit.fitWidth,
       cacheHeaderData: tooLong ? null : PixEzCacheHeaderData(key: tag, quality: quality),
       loadedImageBuilder: mask,
@@ -274,7 +269,7 @@ class _IllustCardState extends State<IllustCard> {
     final art = store.illusts;
     if (art == null) return;
     final strings = I18n.of(context);
-    final action = await showModalBottomSheet<String>(context: context, showDragHandle: true,
+    final action = await showGlassSheet<String>(context: context, showDragHandle: true,
       builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
         ListTile(leading: const Icon(Icons.download_outlined), title: Text(strings.save),
           onTap: () => Navigator.pop(sheet, 'save')),
@@ -299,8 +294,7 @@ class _IllustCardState extends State<IllustCard> {
   Future<void> _buildInkTap(BuildContext context, String heroTag) async {
     HapticUtil.selectionClick();
     await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        allowSnapshotting: false,
+      ArtworkHeroRoute<void>(
         builder: (_) {
           if (iStores != null) {
             return PictureListPage(
@@ -325,7 +319,7 @@ class _IllustCardState extends State<IllustCard> {
       child: Stack(
         children: <Widget>[
           if (usesAppleControls(context)) Positioned.fill(child: CardReflection(style: artworkReflection,
-            images: [PixivProvider.url(store.illusts!.height > store.illusts!.width * 3 ? store.illusts!.imageUrls.squareMedium : _previewUrl)])),
+            images: [PixivProvider.url(store.illusts!.cardPreviewUrl)])),
           Padding(
             padding: EdgeInsets.only(
               left: usesAppleControls(context) ? 12.0 : 8.0,
@@ -396,7 +390,7 @@ class _IllustCardState extends State<IllustCard> {
               },
               onLongPress: () async {
                 HapticUtil.heavy();
-                final result = await showModalBottomSheet(
+                final result = await showGlassSheet(
                   context: context,
                   clipBehavior: Clip.hardEdge,
                   shape: RoundedRectangleBorder(

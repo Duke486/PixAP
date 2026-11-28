@@ -1,3 +1,4 @@
+import 'package:pixez/i18n.dart';
 import 'dart:io';
 
 import 'package:url_launcher/url_launcher_string.dart';
@@ -92,10 +93,10 @@ javascript:(function() {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(""),
+        title: Text(I18n.of(context).login),
         actions: <Widget>[
           IconButton(
-            icon: Icon(Icons.open_in_browser),
+            tooltip: I18n.of(context).open_link, icon: Icon(Icons.open_in_browser),
             onPressed: () {
               try {
                 launchUrlString(widget.url);
@@ -105,7 +106,7 @@ javascript:(function() {
             },
           ),
           IconButton(
-            icon: Icon(Icons.refresh),
+            tooltip: I18n.of(context).refresh, icon: Icon(Icons.refresh),
             onPressed: () => _webViewController.reload(),
           ),
         ],

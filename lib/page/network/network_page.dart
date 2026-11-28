@@ -1,5 +1,7 @@
+import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/cupertino.dart' show CupertinoColors, CupertinoListSection;
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/i18n.dart';
@@ -46,21 +48,12 @@ class _NetworkPageState extends State<NetworkPage> {
         return ListView(
           padding: widget.embedded ? const EdgeInsets.all(12) : null,
           children: [
-            if (!widget.embedded)
-              AppBar(
-                backgroundColor: Colors.transparent,
-                iconTheme: IconThemeData(
-                  color: Theme.of(context).textTheme.bodyLarge!.color,
-                ),
-                automaticallyImplyLeading: _automaticallyImplyLeading,
-                elevation: 0.0,
-              ),
-            Padding(
+            if (widget.embedded || !MorePageSurface.active(context)) Padding(
               padding: const EdgeInsets.all(8.0),
               child: Text(
                 I18n.of(context).network,
-                style: Theme.of(context).textTheme.headlineSmall,
-                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+                textAlign: TextAlign.start,
               ),
             ),
             Padding(
@@ -68,7 +61,7 @@ class _NetworkPageState extends State<NetworkPage> {
               child: Text(
                 I18n.of(context).network_tip,
                 style: TextStyle(fontSize: 12.0, color: Colors.grey),
-                textAlign: TextAlign.center,
+                textAlign: TextAlign.start,
               ),
             ),
             const Padding(padding: EdgeInsets.symmetric(vertical: 5.0)),
@@ -161,7 +154,7 @@ class _NetworkPageState extends State<NetworkPage> {
                                       .contains(" ")) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text("illegal"),
+                                        content: Text(I18n.of(context).invalid_host),
                                         backgroundColor: Colors.red,
                                       ),
                                     );
@@ -174,7 +167,7 @@ class _NetworkPageState extends State<NetworkPage> {
                                     context,
                                   ).requestFocus(FocusNode());
                                 },
-                                icon: Icon(Icons.check, color: Colors.black),
+                                icon: Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
                               ),
                               labelText: I18n.of(context).custom_host,
                             ),
@@ -190,7 +183,11 @@ class _NetworkPageState extends State<NetworkPage> {
         );
       },
     );
-    return widget.embedded ? content : Scaffold(body: content);
+    return widget.embedded ? content : Scaffold(
+
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), automaticallyImplyLeading: _automaticallyImplyLeading, title: MorePageSurface.active(context) ? Text(I18n.of(context).network) : null),
+      body: content,
+    );
   }
 
   Widget _buildNetworkModeSetting(BuildContext context) {
@@ -225,24 +222,18 @@ class _NetworkPageState extends State<NetworkPage> {
     required NetworkMode groupValue,
     required Future Function(NetworkMode value) onChanged,
   }) {
-    return Column(
+    return CupertinoListSection.insetGrouped(
+      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      backgroundColor: Colors.transparent,
+      header: Text(title),
       children: [
-        ListTile(title: Text(title)),
-        RadioGroup<NetworkMode>(
-          groupValue: groupValue,
-          onChanged: (value) async {
-            if (value == null || value == groupValue) return;
-            await onChanged(value);
-          },
-          child: Column(
-            children: NetworkMode.selectableValues.map((mode) {
-              return RadioListTile<NetworkMode>(
-                value: mode,
-                title: Text(_networkModeTitle(context, mode)),
-              );
-            }).toList(),
-          ),
-        ),
+        for (final mode in NetworkMode.selectableValues)
+          Material(type: MaterialType.transparency, child: ListTile(
+            selected: mode == groupValue,
+            trailing: mode == groupValue ? const Icon(Icons.check) : null,
+            title: Text(_networkModeTitle(context, mode)),
+            onTap: () { if (mode != groupValue) onChanged(mode); },
+          )),
       ],
     );
   }

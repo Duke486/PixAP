@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:pixez/component/more_page_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -16,6 +18,7 @@
 
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoColors, CupertinoListSection;
 import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +26,6 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/new_version_chip.dart';
 import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/constants.dart';
-import 'package:pixez/er/leader.dart';
 import 'package:pixez/er/updater.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
@@ -31,7 +33,7 @@ import 'package:pixez/models/account.dart';
 import 'package:pixez/models/board_info.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
 import 'package:pixez/page/about/about_page.dart';
-import 'package:pixez/page/account/edit/account_edit_page.dart';
+import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/account/select/account_select_page.dart';
 import 'package:pixez/page/board/board_page.dart';
 import 'package:pixez/page/book/tag/book_tag_page.dart';
@@ -76,12 +78,14 @@ class SettingPageState extends State<SettingPage> {
     if (mounted) setState(() {});
   }
 
-  final _detail = GlobalKey<NavigatorState>();
+  final _compactPane = GlobalKey<ScaffoldState>();
+  var _detail = GlobalKey<NavigatorState>();
+  Widget _selected = SettingQualityPage();
 
   bool _authenticatingHistory = false;
 
   void showPreferences() {
-    _detail.currentState?.popUntil((route) => route.isFirst);
+    if (_detail.currentState != null) _select(SettingQualityPage());
   }
 
   Future<void> _openHistory(BuildContext context) async {
@@ -103,28 +107,52 @@ class SettingPageState extends State<SettingPage> {
       if (!authenticated) return;
     }
     if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    Navigator.of(_destination(context)).push(MaterialPageRoute(
-      builder: (_) => Constants.type == 0 ? const HistoryPage() : NovelHistory(),
-    ));
+    await _open(context, Constants.type == 0 ? const HistoryPage() : NovelHistory());
   }
 
-  BuildContext _destination(BuildContext fallback) => _detail.currentState?.overlay?.context ?? fallback;
+  void _select(Widget page) {
+    _compactPane.currentState?.closeDrawer();
+    setState(() {
+      _selected = page;
+      _detail = GlobalKey<NavigatorState>();
+    });
+  }
+
+  Future<void> _open(BuildContext context, Widget page) async {
+    if (_detail.currentState == null) {
+      await MorePageSurface.push(context, page);
+    } else {
+      _select(page);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      if (!usesIPadLayout(context) || box.maxWidth < 760) return _menu(context);
+    return MorePageSurface(useHomeCanvas: widget.transparentMenu, child: LayoutBuilder(builder: (context, box) {
+      if (!usesAppleControls(context) || isIPhone) return _menu(context);
+      final pane = Navigator(
+        key: _detail,
+        onGenerateInitialRoutes: (_, _) => [
+          PageRouteBuilder<void>(transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero,
+            pageBuilder: (_, __, ___) => _selected),
+        ],
+      );
+      if (box.maxWidth < 520) {
+        return Scaffold(key: _compactPane,
+          drawer: Drawer(child: _menu(context)),
+          body: SafeArea(bottom: false, child: Column(children: [
+            Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(
+              icon: const Icon(CupertinoIcons.sidebar_left), label: Text(I18n.of(context).more),
+              onPressed: () => _compactPane.currentState?.openDrawer())),
+            Expanded(child: pane),
+          ])));
+      }
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(width: (box.maxWidth * .30).clamp(250.0, 350.0).toDouble(), child: _menu(context)),
+        SizedBox(width: (box.maxWidth * .30).clamp(196.0, 350.0).toDouble(), child: _menu(context)),
         const VerticalDivider(width: 1),
-        Expanded(child: Navigator(
-          key: _detail,
-          onGenerateInitialRoutes: (_, _) => [
-            MaterialPageRoute<void>(builder: (_) => SettingQualityPage()),
-          ],
-        )),
+        Expanded(child: pane),
       ]);
-    });
+    }));
   }
 
   Widget _menu(BuildContext context) {
@@ -138,6 +166,8 @@ class SettingPageState extends State<SettingPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
+                  child: Text(I18n.of(context).more, style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold))),
                 Observer(builder: (context) {
                   if (accountStore.now != null)
                     return SingleChildScrollView(
@@ -145,14 +175,14 @@ class SettingPageState extends State<SettingPage> {
                         children: <Widget>[
                           Padding(
                             padding: const EdgeInsets.all(8.0),
-                            child: InkWell(
+                            child: IPadSurface(glassFillOpacity: .16, child: Material(
+                              type: MaterialType.transparency,
+                              borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias,
+                              child: InkWell(
                               onTap: () {
-                                Navigator.of(context, rootNavigator: true)
-                                    .push(MaterialPageRoute(builder: (_) {
-                                  return AccountSelectPage();
-                                }));
+                                _open(context, UsersPage(id: int.parse(accountStore.now!.userId)));
                               },
-                              child: Row(
+                              child: Padding(padding: const EdgeInsets.all(12), child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   PainterAvatar(
@@ -196,42 +226,28 @@ class SettingPageState extends State<SettingPage> {
                                               SizedBox(
                                                 width: 6,
                                               ),
-                                              GestureDetector(
-                                                onTap: () {
-                                                  setState(() {
-                                                    hideEmail = !hideEmail;
-                                                  });
-                                                },
-                                                child: Text(
-                                                    hideEmail
-                                                        ? I18n.of(context)
-                                                            .reveal
-                                                        : I18n.of(context).hide,
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .bodySmall!
-                                                        .copyWith(
-                                                            color: Theme.of(
-                                                                    context)
-                                                                .colorScheme
-                                                                .primary)),
-                                              )
+                                              IconButton(
+                                                tooltip: hideEmail ? I18n.of(context).reveal : I18n.of(context).hide,
+                                                icon: Icon(hideEmail ? CupertinoIcons.eye : CupertinoIcons.eye_slash, size: 19),
+                                                onPressed: () => setState(() => hideEmail = !hideEmail),
+                                              ),
                                             ],
                                           )
                                       ],
                                     ),
-                                  ))
+                                  )),
+                                  const Icon(CupertinoIcons.chevron_right, size: 16),
                                 ],
-                              ),
-                            ),
+                              ))),
+                            )),
                           ),
                           ListTile(
-                            leading: Icon(Icons.account_box),
-                            title: Text(I18n.of(context).account_message),
-                            onTap: () {
-                              Navigator.of(_destination(context)).push(MaterialPageRoute(
-                                  builder: (BuildContext context) =>
-                                      AccountEditPage()));
+                            leading: const Icon(CupertinoIcons.arrow_right_arrow_left),
+                            title: Text(I18n.of(context).account_change),
+                            trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
+                            onTap: () async {
+                              await AccountSelectPage.show(context);
+                              if (mounted) setState(() => hideEmail = true);
                             },
                           )
                         ],
@@ -239,77 +255,71 @@ class SettingPageState extends State<SettingPage> {
                     );
                   return Container();
                 }),
-                Divider(),
-                _sections(context, [
-Column(
-                  children: <Widget>[
+                _group(context, I18n.of(context).my, [
                     ListTile(
-                      leading: Icon(Icons.history),
+                      leading: Icon(CupertinoIcons.clock),
                       title: Text(I18n.of(context).history_record),
                       onTap: () => _openHistory(context),
                     ),
                     ListTile(
-                      leading: Icon(Icons.settings),
+                      leading: Icon(CupertinoIcons.bookmark),
+                      title: Text(I18n.of(context).favorited_tag),
+                      onTap: () =>
+                          _open(context, BookTagPage()),
+                    ),
+                    ListTile(
+                      leading: Icon(CupertinoIcons.tray_arrow_down),
+                      title: Text(I18n.of(context).task_progress),
+                      onTap: () => _open(context, JobPage()),
+                    ),
+                ]),
+                _group(context, I18n.of(context).setting, [
+                    ListTile(
+                      leading: Icon(CupertinoIcons.slider_horizontal_3),
                       title: Text(I18n.of(context).quality_setting),
                       onTap: () {
                         if (_detail.currentState != null) {
                           showPreferences();
                         } else {
-                          Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => SettingQualityPage(),
-                          ));
+                          MorePageSurface.push(context, SettingQualityPage());
                         }
                       },
                     ),
                     ListTile(
-                      leading: const Icon(Icons.palette_outlined),
+                      leading: const Icon(CupertinoIcons.paintbrush),
                       title: Text(I18n.of(context).theme),
-                      onTap: () => Navigator.of(_destination(context)).push(
-                        MaterialPageRoute(builder: (_) => ThemePage()),
-                      ),
+                      onTap: () => _open(context, ThemePage()),
                     ),
                     ListTile(
-                      leading: Icon(Icons.bookmark),
-                      title: Text(I18n.of(context).favorited_tag),
-                      onTap: () =>
-                          Leader.pushWithScaffold(_destination(context), BookTagPage()),
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.block),
+                      leading: Icon(CupertinoIcons.nosign),
                       title: Text(I18n.of(context).shielding_settings),
-                      onTap: () => Leader.push(_destination(context), ShieldPage()),
+                      onTap: () => _open(context, ShieldPage()),
                     ),
                     ListTile(
-                      leading: Icon(Icons.save_alt),
-                      title: Text(I18n.of(context).task_progress),
-                      onTap: () => Leader.push(_destination(context), JobPage()),
-                    ),
-                    ListTile(
-                      onTap: () => Leader.push(_destination(context), DataExportPage()),
+                      onTap: () => _open(context, DataExportPage()),
                       title: Text(I18n.of(context).app_data),
-                      leading: Icon(Icons.folder_open_rounded),
+                      leading: Icon(CupertinoIcons.folder),
                     ),
-                  ],
-                ),
-                Column(
-                  children: <Widget>[
+                ]),
+                _group(context, I18n.of(context).manga + ' / ' + I18n.of(context).novel, [
                     ListTile(
-                      leading: Icon(Icons.library_books),
+                      leading: Icon(CupertinoIcons.book),
                       title: Text(I18n.of(context).manga),
-                      onTap: () => Leader.push(_destination(context), RecomMangaPage()),
+                      onTap: () => _open(context, RecomMangaPage()),
                     ),
                     ListTile(
-                      leading: Icon(Icons.book),
+                      leading: Icon(CupertinoIcons.bookmark),
                       title: Text(I18n.of(context).novel),
                       onTap: () => Navigator.of(context, rootNavigator: true)
                           .pushReplacement(MaterialPageRoute(
                               builder: (context) => NovelRail())),
                     ),
+                ]),
+                _group(context, I18n.of(context).more, [
                     ListTile(
-                      leading: Icon(Icons.message),
+                      leading: Icon(CupertinoIcons.info_circle),
                       title: Text(I18n.of(context).about),
-                      onTap: () => Leader.push(
-                        _destination(context),
+                      onTap: () => _open(context,
                         AboutPage(newVersion: _effectiveHasNewVersion),
                       ),
                       trailing: Observer(
@@ -325,8 +335,7 @@ Column(
                       ListTile(
                         leading: Icon(Icons.article),
                         title: Text(I18n.of(context).bulletin_board),
-                        onTap: () => Leader.push(
-                            _destination(context),
+                        onTap: () => _open(context,
                             BoardPage(
                               boardList: _boardList,
                             )),
@@ -334,7 +343,8 @@ Column(
                     Observer(builder: (context) {
                       if (accountStore.now != null)
                         return ListTile(
-                          leading: Icon(Icons.arrow_back),
+                          textColor: CupertinoColors.systemRed, iconColor: CupertinoColors.systemRed,
+                          leading: const Icon(CupertinoIcons.square_arrow_left),
                           title: Text(I18n.of(context).logout),
                           onTap: () => _showLogoutDialog(context),
                         );
@@ -342,12 +352,11 @@ Column(
                         return ListTile(
                           leading: Icon(Icons.arrow_back),
                           title: Text(I18n.of(context).login),
-                          onTap: () => Leader.push(_destination(context), LoginPage()),
+                          onTap: () => _open(context, LoginPage()),
                         );
                     })
                   ],
                 )
-                ])
               ],
             ),
           ),
@@ -356,49 +365,19 @@ Column(
     );
   }
 
-  Widget _sections(BuildContext context, List<Widget> groups) {
-    if (!usesIPadLayout(context)) return Column(children: [groups.first, Divider(), groups.last]);
-    return LayoutBuilder(builder: (context, constraints) {
-      if (constraints.maxWidth < 760) return Column(children: [groups.first, const Divider(height: 24), groups.last]);
-      return Align(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1040),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: groups.first), const SizedBox(width: 16), Expanded(child: groups.last),
-        ]),
-      ));
-    });
-  }
+  Widget _group(BuildContext context, String title, List<Widget> rows) =>
+      CupertinoListSection.insetGrouped(
+        header: Text(title),
+        margin: const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 12),
+        backgroundColor: Colors.transparent,
+        children: [for (final row in rows) Material(type: MaterialType.transparency, child: row)],
+      );
 
   Future _showLogoutDialog(BuildContext context) async {
-    final result = await showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            title: Text(I18n.of(context).logout),
-            actions: <Widget>[
-              TextButton(
-                child: Text(I18n.of(context).cancel),
-                onPressed: () {
-                  Navigator.of(context).pop("CANCEL");
-                },
-              ),
-              TextButton(
-                child: Text(I18n.of(context).ok),
-                onPressed: () {
-                  Navigator.of(context).pop("OK");
-                },
-              ),
-            ],
-          );
-        });
-    switch (result) {
-      case "OK":
-        {
-          accountStore.deleteAll();
-        }
-        break;
-      case "CANCEL":
-        {}
-        break;
+    final strings = I18n.of(context);
+    if (await confirmAction(context, title: strings.logout, action: strings.logout,
+        message: strings.logout_message, destructive: true)) {
+      accountStore.deleteAll();
     }
   }
 

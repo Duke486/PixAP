@@ -153,7 +153,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    Text('X_X'),
+                    Text(I18n.of(context).user_muted),
                     Text('${widget.id}'),
                     MaterialButton(
                       color: Theme.of(context).colorScheme.secondary,
@@ -178,7 +178,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
           if (userStore.errorMessage!.contains("404"))
             return Scaffold(
               appBar: AppBar(),
-              body: Container(child: Center(child: Text('404 not found'))),
+              body: Container(child: Center(child: Text(I18n.of(context).user_missing))),
             );
           return Scaffold(
             appBar: AppBar(),
@@ -586,7 +586,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                         },
                       ),
                       TextButton(
-                        child: Text("CANCEL"),
+                        child: Text(I18n.of(context).cancel),
                         onPressed: () {
                           Navigator.of(context).pop();
                         },
@@ -617,13 +617,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
             }
           case 3:
             {
-              Reporter.show(
-                context,
-                () async => await muteStore.insertBanUserId(
-                  widget.id.toString(),
-                  userStore.userDetail!.user.name,
-                ),
-              );
+              Reporter.show(context, Uri.https('www.pixiv.net', '/users/${widget.id}'));
               break;
             }
           case 4:

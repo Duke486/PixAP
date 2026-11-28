@@ -16,6 +16,9 @@ class PixezDefault {
     );
   }
 
+  static final Footer relatedFooter = BuilderFooter(triggerOffset: 48, clamping: false,
+    infiniteOffset: 120, builder: (_, __) => const SizedBox.shrink());
+
   static Footer footer(
     BuildContext context, {
     IndicatorPosition position = IndicatorPosition.above,

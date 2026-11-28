@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixez/models/illust.dart';
+import 'package:pixez/er/prefer.dart';
 import 'package:pixez/network/demo_catalog.dart';
 import 'package:pixez/store/user_setting.dart';
 import 'package:pixez/store/welcome_page_type.dart';
@@ -27,6 +28,18 @@ void main() {
     expect(restored.pictureQuality, 1);
     expect(restored.mangaQuality, 0);
     expect(restored.zoomQuality, 0);
+  });
+
+  test('saved novel text sizes stay within the reader controls', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await Prefer.getInstance();
+    addTearDown(() => prefs.remove('novel_font_size'));
+    for (final entry in {0.0: 12.0, 19.0: 19.0, 48.0: 32.0}.entries) {
+      await prefs.setDouble('novel_font_size', entry.key);
+      final settings = UserSetting();
+      await settings.init();
+      expect(settings.novelFontsize, entry.value);
+    }
   });
 
   test('missing original image metadata falls back to the large rendition', () {

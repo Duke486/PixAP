@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:pixez/component/more_page_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -63,28 +65,8 @@ class HistoryPage extends HookConsumerWidget {
                   },
                   onLongPress: () async {
                     HapticUtil.heavy();
-                    final result = await showDialog(
-                        context: context,
-                        builder: (context) {
-                          return AlertDialog(
-                            title: Text("${I18n.of(context).delete}?"),
-                            actions: <Widget>[
-                              TextButton(
-                                child: Text(I18n.of(context).cancel),
-                                onPressed: () {
-                                  Navigator.of(context).pop();
-                                },
-                              ),
-                              TextButton(
-                                child: Text(I18n.of(context).ok),
-                                onPressed: () {
-                                  Navigator.of(context).pop("OK");
-                                },
-                              ),
-                            ],
-                          );
-                        });
-                    if (result == "OK") {
+                    final accepted = await confirmAction(context, title: I18n.of(context).delete, action: I18n.of(context).delete, destructive: true, message: '${I18n.of(context).illust_id} ${reIllust[index].illustId}');
+if (accepted) {
                       ref
                           .read(historyProvider.notifier)
                           .delete(reIllust[index].illustId);
@@ -112,7 +94,7 @@ class HistoryPage extends HookConsumerWidget {
       return null;
     }, []);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         title: TextField(
             controller: _textEditingController,
             onChanged: (word) {
@@ -147,28 +129,8 @@ class HistoryPage extends HookConsumerWidget {
   }
 
   Future<void> _cleanAll(BuildContext context, WidgetRef ref) async {
-    final result = await showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            title: Text("${I18n.of(context).delete} ${I18n.of(context).all}?"),
-            actions: <Widget>[
-              TextButton(
-                child: Text(I18n.of(context).cancel),
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-              ),
-              TextButton(
-                child: Text(I18n.of(context).ok),
-                onPressed: () {
-                  Navigator.of(context).pop("OK");
-                },
-              ),
-            ],
-          );
-        });
-    if (result == "OK") {
+    final accepted = await confirmAction(context, title: I18n.of(context).clean_history, action: I18n.of(context).delete, destructive: true, message: I18n.of(context).illust_history);
+if (accepted) {
       ref.read(historyProvider.notifier).deleteAll();
     }
   }

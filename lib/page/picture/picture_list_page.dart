@@ -1,3 +1,4 @@
+import 'package:pixez/i18n.dart';
 import 'artwork_edge_back.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -110,7 +111,8 @@ class _PictureListPageState extends State<PictureListPage> {
                 ),
               );
             },
-            itemCount: _iStores.length + 1,
+            onPageChanged: (index) => nowPosition = index,
+            itemCount: _iStores.length + (_lightingStore == null ? 0 : 1),
           ),
         ),
       );
@@ -127,10 +129,10 @@ class _PictureListPageState extends State<PictureListPage> {
         result++;
       else
         result--;
+      result = result.clamp(0, _iStores.length - (_lightingStore == null ? 1 : 0));
       _pageController.animateToPage(result,
           duration: Duration(milliseconds: 200), curve: Curves.easeInOut);
-      if (result >= _iStores.length) result = _iStores.length - 1;
-      if (result < 0) result = 0;
+
       setState(() {
         nowPosition = result;
       });
@@ -170,7 +172,9 @@ class _PictureListNextPageState extends State<PictureListNextPage> {
           loadResult = result;
         });
       }
-    } catch (e) {}
+    } catch (_) {
+      if (mounted) setState(() => loadResult = false);
+    }
   }
 
   @override
@@ -178,7 +182,7 @@ class _PictureListNextPageState extends State<PictureListNextPage> {
     if (_lightingStore.nextUrl == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: Center(child: Text("No More")),
+        body: Center(child: Text(I18n.of(context).no_more_data)),
       );
     }
     if (loadResult == false) {
@@ -187,12 +191,12 @@ class _PictureListNextPageState extends State<PictureListNextPage> {
         body: Container(
             child: Center(
           child: Column(children: [
-            Text("Load Failed"),
+            Text(I18n.of(context).failed),
             TextButton(
                 onPressed: () {
                   _maybeFetch(false);
                 },
-                child: Text("Retry"))
+                child: Text(I18n.of(context).retry))
           ]),
         )),
       );

@@ -12,7 +12,9 @@ Future<void> initializeAppleDevice() async {
   _isIPhone = await const MethodChannel('pixez/device').invokeMethod<bool>('isPhone') == true;
 }
 
-bool usesAppleControls(BuildContext context) => isIPhone || usesIPadLayout(context);
+bool usesAppleControls(BuildContext context) => defaultTargetPlatform == TargetPlatform.iOS;
+
+bool usesCompactAppleLayout(BuildContext context) => usesAppleControls(context) && !usesIPadLayout(context);
 
 bool usesIPadLayout(BuildContext context) =>
     defaultTargetPlatform == TargetPlatform.iOS && MediaQuery.sizeOf(context).shortestSide >= 600;
@@ -28,7 +30,7 @@ class IPadSurface extends StatelessWidget {
     this.circular = false,
     this.tint,
     this.includeIPhone = false,
-    this.glassFillOpacity = .67,
+    this.glassFillOpacity,
   });
   final Widget child;
   final double? maxWidth;
@@ -37,7 +39,7 @@ class IPadSurface extends StatelessWidget {
   final bool circular;
   final Color? tint;
   final bool includeIPhone;
-  final double glassFillOpacity;
+  final double? glassFillOpacity;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +51,7 @@ class IPadSurface extends StatelessWidget {
     final radius = BorderRadius.circular(glass ? 24 : 19);
     Widget content = DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow.withValues(alpha: glass ? glassFillOpacity : 1),
+        color: colors.surfaceContainerLow.withValues(alpha: glass ? glassFillOpacity ?? .67 : 1),
         shape: circular ? BoxShape.circle : BoxShape.rectangle,
         borderRadius: circular ? null : radius,
         border: Border.all(
@@ -64,7 +66,7 @@ class IPadSurface extends StatelessWidget {
           Positioned.fill(
             child: ExcludeSemantics(
               child: IgnorePointer(
-                child: UiKitView(viewType: 'pixez/glassSurface', creationParams: {'dark': darkGlass, 'circular': circular, if (tint != null) 'tint': tint!.toARGB32()}, creationParamsCodec: const StandardMessageCodec()),
+                child: UiKitView(viewType: 'pixez/glassSurface', creationParams: {'dark': darkGlass, 'circular': circular, if (tint != null || glassFillOpacity != null) 'tint': (tint ?? colors.surface.withValues(alpha: glassFillOpacity!)).toARGB32()}, creationParamsCodec: const StandardMessageCodec()),
               ),
             ),
           ),
@@ -275,19 +277,19 @@ class GlassSegmentPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (compact) {
-      final widths = [
-        for (final label in labels) _compactWidth(context, label),
-      ];
-      final naturalWidth = widths.fold(0.0, (total, width) => total + width);
-      return LayoutBuilder(builder: (context, constraints) {
-        final available = math.min(maxWidth, constraints.maxWidth);
-        final width = constraints.constrainWidth(math.min(naturalWidth + 6, available));
-        final scale = math.max(0, width - 6) / naturalWidth;
-        return SizedBox(width: width, height: 36, child: NativeGlassControl(
+      final widths = [for (final label in labels) _compactWidth(context, label)];
+      final naturalWidth = widths.fold(6.0, (sum, width) => sum + width);
+      return LayoutBuilder(builder: (context, box) {
+        final width = box.constrainWidth(math.min(naturalWidth, math.min(box.maxWidth, maxWidth)));
+        final largeText = MediaQuery.textScalerOf(context).scale(14) > 17;
+        final contentWidth = largeText ? math.max(width, naturalWidth) : width;
+        final scale = (contentWidth - 6) / (naturalWidth - 6);
+        final control = SizedBox(width: contentWidth, height: 44, child: NativeGlassControl(
           horizontal: true, prominent: true, index: index, labels: labels,
-          segmentWidths: widths.map((width) => width * scale).toList(),
-          onSelect: onSelect,
-        ));
+          segmentWidths: [for (final value in widths) value * scale], onSelect: onSelect));
+        return SizedBox(width: width, child: largeText
+            ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: control)
+            : control);
       });
     }
     double segmentWidth = 64;
@@ -300,12 +302,12 @@ class GlassSegmentPicker extends StatelessWidget {
     return Center(widthFactor: 1, heightFactor: 1, child: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth), child: SingleChildScrollView(
         scrollDirection: Axis.horizontal, child: SizedBox(width: segmentWidth * labels.length + 6,
-          height: 36, child: NativeGlassControl(horizontal: true, labels: labels, index: index, onSelect: onSelect)))));
+          height: 44, child: NativeGlassControl(horizontal: true, labels: labels, index: index, onSelect: onSelect)))));
   }
   double _compactWidth(BuildContext context, String label) {
     final painter = TextPainter(
       text: TextSpan(text: label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-      textDirection: Directionality.of(context),
+      textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
     )..layout();
     final width = math.max(38.0, painter.width.ceilToDouble() + 18);
     painter.dispose();

@@ -1,3 +1,4 @@
+import 'package:pixez/component/more_page_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -76,17 +77,17 @@ class _CopyTextPageState extends State<CopyTextPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         title: Text(I18n.of(context).share_info_format),
         actions: <Widget>[
           IconButton(
-              icon: Icon(Icons.refresh),
+              tooltip: I18n.of(context).default_title, icon: Icon(Icons.refresh),
               onPressed: () async {
                 _textEditingController.text = intialFormat;
                 await userSetting.setCopyInfoText(intialFormat);
               }),
           IconButton(
-              icon: Icon(Icons.save),
+              tooltip: I18n.of(context).save, icon: Icon(Icons.save),
               onPressed: () async {
                 final text = _textEditingController.text;
                 await userSetting.setCopyInfoText(text);

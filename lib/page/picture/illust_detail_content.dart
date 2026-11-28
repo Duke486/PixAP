@@ -1,3 +1,4 @@
+import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/ipad_surface.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -75,12 +76,16 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) => Observer(builder: (_) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (isIPhone) const SizedBox(height: 12),
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child:
+      IPadSurface(includeIPhone: true, glassFillOpacity: .16, child:
+        Material(type: MaterialType.transparency, child: LayoutBuilder(builder: (context, constraints) => Observer(builder: (_) {
       if (usesIPadLayout(context) && constraints.maxWidth >= 800) {
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            IPadGalleryCard(child: Padding(padding: const EdgeInsets.all(12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: const EdgeInsets.all(12), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _buildInfoArea(context, _illusts),
                 _buildNameAvatar(context, _illusts),
@@ -91,9 +96,8 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
                 _buildCaptionArea(_illusts),
                 _buildCommentTextArea(context, _illusts),
               ])),
-            ]))),
-            const SizedBox(height: 20),
-            Text(I18n.of(context).about_picture, style: Theme.of(context).textTheme.titleMedium),
+            ])),
+
           ]),
         );
       }
@@ -106,14 +110,14 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
           _buildTagArea(context, _illusts),
           _buildCaptionArea(_illusts),
           _buildCommentTextArea(context, _illusts),
-          Padding(
-            padding:
-                const EdgeInsets.only(left: 16.0, right: 16.0, bottom: 4.0),
-            child: Text(I18n.of(context).about_picture),
-          )
+
         ],
       );
-    }));
+    }))))),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
+        child: Semantics(header: true, child: Text(I18n.of(context).about_picture,
+          style: Theme.of(context).textTheme.titleMedium))),
+    ]);
   }
 
   Widget _buildInfoArea(BuildContext context, Illusts data) {
@@ -413,7 +417,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
     switch (await showDialog(
         context: context,
         builder: (BuildContext context) {
-          return SimpleDialog(
+          return GlassChoiceDialog(
             title: RichText(
               text: TextSpan(children: [
                 TextSpan(

@@ -614,7 +614,7 @@ class SearchPageState extends State<SearchPage>
           context: context,
           builder: (context) {
             return AlertDialog(
-              title: Text('${I18n.of(context).delete}?'),
+              title: Text('${I18n.of(context).delete}「${f.name}」？'),
               actions: [
                 TextButton(
                   onPressed: () {

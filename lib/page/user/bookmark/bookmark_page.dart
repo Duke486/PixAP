@@ -276,10 +276,7 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
           Container(height: 50),
           Padding(
             padding: const EdgeInsets.all(8.0),
-            child: Text(
-              ':(',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
+            child: Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
           ),
           TextButton(
             onPressed: () {

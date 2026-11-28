@@ -32,7 +32,7 @@ void main() {
                 expect(usesIPadLayout(context), size.shortestSide >= 600);
                 expect(
                   usesAppleControls(context),
-                  device || size.shortestSide >= 600,
+                  true,
                 );
                 return const SizedBox();
               },

@@ -1,3 +1,4 @@
+import 'package:pixez/i18n.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/pixiv_image.dart';
@@ -24,7 +25,7 @@ class _RecomUserRoadState extends State<RecomUserRoad> {
 
   @override
   Widget build(BuildContext context) {
-    return Material(type: MaterialType.transparency, child: InkWell(
+    return Semantics(button: true, label: I18n.of(context).recommended_artists, child: Material(type: MaterialType.transparency, child: InkWell(
       overlayColor: usesIPadLayout(context) ? const WidgetStatePropertyAll(Colors.transparent) : null,
       onTap: () {
         Navigator.of(context).push(MaterialPageRoute(builder: (context) {
@@ -61,7 +62,7 @@ class _RecomUserRoadState extends State<RecomUserRoad> {
           ],
         ),
       ),
-    ));
+    )));
   }
 
   Padding _buildUserList(int index) {

@@ -19,7 +19,7 @@ void main() {
   testWidgets('all ranking tabs fit and remain tappable at narrow widths', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(() {
@@ -90,6 +90,7 @@ void main() {
         null,
       ),
     );
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final glass = find.byType(NativeGlassControl);
     const device = MethodChannel('pixez/device');
     for (final width in [320.0, 390.0, 650.0, 1100.0]) {
@@ -173,8 +174,9 @@ void main() {
       tester.getTopLeft(save).dy,
       greaterThan(tester.getBottomLeft(find.byType(Wrap).last).dy),
     );
-    await tester.tap(find.widgetWithText(FilterChip, '🆁18 周榜'));
-    await tester.tap(find.widgetWithText(FilterChip, '🆁18 怪诞'));
+    for (final mode in ['day','day_male','day_female','week_original','week_rookie','week','month','day_ai','day_r18_ai','day_r18']) {
+      await tester.tap(find.byKey(ValueKey(mode)));
+    }
     await tester.tap(save);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));

@@ -578,7 +578,7 @@ abstract class _UserSetting with Store {
     nsfwMask = prefs.getBool(NSFW_MASK_KEY) ?? false;
     saveAfterStar = prefs.getBool(SAVE_AFTER_STAR) ?? false;
     starAfterSave = prefs.getBool(STAR_AFTER_SAVE) ?? false;
-    novelFontsize = prefs.getDouble(NOVEL_FONT_SIZE_KEY) ?? 16.0;
+    novelFontsize = (prefs.getDouble(NOVEL_FONT_SIZE_KEY) ?? 16.0).clamp(12.0, 32.0).toDouble();
     novelTextStyle = novelTextStyle.copyWith(fontSize: novelFontsize);
     saveMode =
         prefs.getInt(SAVE_MODE_KEY) ??

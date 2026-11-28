@@ -58,6 +58,7 @@ void main() {
         'y': rect.top,
         'width': rect.width,
         'height': rect.height,
+        'hint': '所选图片将上传至 SauceNAO 以查找来源。',
         'photos': '相册',
         'files': '文件',
       });

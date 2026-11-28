@@ -1,8 +1,8 @@
+import 'package:pixez/page/hello/ranking/rank_date_picker.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
-import 'package:pixez/main.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/novel/component/novel_lighting_list.dart';
 import 'package:pixez/utils/haptic_util.dart';
@@ -67,13 +67,7 @@ class _NovelRankPageState extends State<NovelRankPage>
               icon: Icon(Icons.date_range),
               onPressed: () async {
                 var nowdate = DateTime.now();
-                var date = await showDatePicker(
-                    context: context,
-                    initialDate: nowDateTime,
-                    locale: userSetting.locale,
-                    firstDate: DateTime(2007, 8),
-                    //pixiv于2007年9月10日由上谷隆宏等人首次推出第一个测试版...
-                    lastDate: nowdate);
+                var date = await pickRankDate(context, DateTime(2007, 8), nowdate, nowDateTime);
                 if (date != null && mounted) {
                   nowDateTime = date;
                   setState(() {

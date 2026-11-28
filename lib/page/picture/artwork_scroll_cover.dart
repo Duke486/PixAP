@@ -10,12 +10,14 @@ class ArtworkScrollCover extends SingleChildRenderObjectWidget {
     super.key,
     required super.child,
     required this.controller,
+    this.reflectionExtent = 0,
   });
   final ScrollController controller;
+  final double reflectionExtent;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _ScrollCover(controller);
+      _ScrollCover(controller, reflectionExtent);
 
   @override
   void updateRenderObject(
@@ -23,11 +25,13 @@ class ArtworkScrollCover extends SingleChildRenderObjectWidget {
     covariant _ScrollCover renderObject,
   ) {
     renderObject.controller = controller;
+    renderObject.reflectionExtent = reflectionExtent;
   }
 }
 
 class _ScrollCover extends RenderProxyBox {
-  _ScrollCover(this._controller);
+  _ScrollCover(this._controller, this.reflectionExtent);
+  double reflectionExtent;
   ScrollController _controller;
   double _dy = 0;
 
@@ -64,25 +68,15 @@ class _ScrollCover extends RenderProxyBox {
     final window = _controller.position.viewportDimension;
     final start =
         viewport.getOffsetToReveal(this, 0).offset +
-        math.max(0.0, size.height - window);
-    final travel = (_controller.offset - start).clamp(
+        size.height -
+        reflectionExtent -
+        window * .4;
+    final travel = (_controller.offset - math.max(0.0, start)).clamp(
       0.0,
       math.min(size.height, window),
     );
     _dy = travel * .27;
-    final alpha =
-        (255 *
-                (1 -
-                    .36 *
-                        travel /
-                        math.max(1.0, math.min(size.height, window))))
-            .round();
-    final shifted = offset + Offset(0, _dy);
-    if (alpha == 255) {
-      super.paint(context, shifted);
-    } else {
-      context.pushOpacity(shifted, alpha, super.paint);
-    }
+    super.paint(context, offset + Offset(0, _dy));
   }
 
   @override

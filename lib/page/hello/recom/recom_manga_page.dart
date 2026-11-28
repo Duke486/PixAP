@@ -1,3 +1,5 @@
+import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/i18n.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -16,22 +18,26 @@ class RecomMangaPage extends StatefulWidget {
 
 class _RecomMangaPageState extends State<RecomMangaPage> {
   EasyRefreshController controller = EasyRefreshController(
-      controlFinishLoad: true, controlFinishRefresh: true);
+    controlFinishLoad: true,
+    controlFinishRefresh: true,
+  );
   late LightingStore _store;
 
   @override
   void initState() {
     _store = LightingStore(
-      ApiSource(
-        futureGet: () => apiClient.getMangaRecommend(),
-      ),
+      ApiSource(futureGet: () => apiClient.getMangaRecommend()),
     );
+    _store.easyRefreshController = controller;
     _store.fetch();
     super.initState();
   }
 
   @override
   void dispose() {
+    _store.easyRefreshController = null;
+    controller.dispose();
+    _store.dispose();
     super.dispose();
   }
 
@@ -39,39 +45,53 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text("Manga"),
+        forceMaterialTransparency: MorePageSurface.active(context),
+        leading: MorePageSurface.backButton(context),
+        title: Text(I18n.of(context).manga),
       ),
       extendBody: true,
       extendBodyBehindAppBar: true,
-      body: Observer(builder: (_) {
-        return EasyRefresh(
-          controller: controller,
-          onLoad: () {
-            _store.fetchNext();
-          },
-          onRefresh: () {
-            _store.fetch();
-          },
-          child: Container(
-            child: _store.iStores.isEmpty
-                ? Container()
-                : ListView.builder(
-                    itemBuilder: (context, index) {
-                      final illust = _store.iStores[index].illusts;
-                      return Card(
-                        child: InkWell(
+      body: Observer(
+        builder: (_) {
+          return EasyRefresh(
+            controller: controller,
+            onLoad: _store.fetchNext,
+            onRefresh: () => _store.fetch(),
+            child: Container(
+              child: _store.iStores.isEmpty
+                  ? Center(
+                      child: _store.refreshing
+                          ? const CircularProgressIndicator.adaptive()
+                          : _store.errorMessage != null
+                          ? TextButton(
+                              onPressed: _store.fetch,
+                              child: Text(
+                                I18n.of(context).loading_failed_retry_message,
+                              ),
+                            )
+                          : Text(I18n.of(context).no_result),
+                    )
+                  : ListView.builder(
+                      itemBuilder: (context, index) {
+                        final illust = _store.iStores[index].illusts;
+                        return Card(
+                          child: InkWell(
                             onTap: () {
                               Leader.push(
-                                  context, IllustLightingPage(id: illust.id));
+                                context,
+                                IllustLightingPage(id: illust.id),
+                              );
                             },
-                            child: PixivImage(illust!.imageUrls.medium)),
-                      );
-                    },
-                    itemCount: _store.iStores.length,
-                  ),
-          ),
-        );
-      }),
+                            child: PixivImage(illust!.imageUrls.medium),
+                          ),
+                        );
+                      },
+                      itemCount: _store.iStores.length,
+                    ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

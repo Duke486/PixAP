@@ -67,7 +67,7 @@ class _UpdatePageState extends State<UpdatePage> {
                     ? Container(
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    : Container(child: Center(child: Text(error.toString())));
+                    : Center(child: TextButton(onPressed: () { setState(() => error = null); initData(); }, child: Text(I18n.of(context).loading_failed_retry_message)));
               },
             )
           : ListView(

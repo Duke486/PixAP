@@ -100,7 +100,7 @@ class _WorksPageState extends State<WorksPage> {
           Padding(
             padding: const EdgeInsets.all(8.0),
             child:
-                Text(':(', style: Theme.of(context).textTheme.headlineMedium),
+                Text(I18n.of(context).failed, style: Theme.of(context).textTheme.titleMedium),
           ),
           TextButton(
               onPressed: () {

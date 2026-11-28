@@ -40,11 +40,6 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
   int _index = 0;
   late final _pages = PageController(initialPage: widget.index);
   bool _toolsVisible = true;
-  bool _zoomed = false;
-  void _onScale(PhotoViewScaleState state) {
-    final zoomed = state != PhotoViewScaleState.initial;
-    if (mounted && _zoomed != zoomed) setState(() => _zoomed = zoomed);
-  }
   PhotoViewScaleState _cycle(PhotoViewScaleState state) =>
       state == PhotoViewScaleState.initial ? PhotoViewScaleState.covering : PhotoViewScaleState.initial;
   void _toggleTools(BuildContext context, TapUpDetails details, PhotoViewControllerValue value) {
@@ -91,7 +86,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ArtworkEdgeBack(child: Builder(
+    return ArtworkEdgeBack(viewer: true, child: Builder(
       builder: (context) {
         if (_illusts.pageCount == 1) {
           final url = _imageUrlAt(0);
@@ -102,7 +97,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
             bottomNavigationBar: _buildBottom(context),
             body: NsfwArtwork(_illusts, child: Container(
               child: PhotoView(
-                scaleStateChangedCallback: _onScale, scaleStateCycle: _cycle,
+                 scaleStateCycle: _cycle,
                 onTapUp: _toggleTools,
                 filterQuality: FilterQuality.high,
                 initialScale: PhotoViewComputedScale.contained,
@@ -130,7 +125,6 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 },
               ),
               child: PhotoViewGallery.builder(
-                scaleStateChangedCallback: _onScale,
                 scrollPhysics: const BouncingScrollPhysics(),
                 pageController: _pages,
                 builder: (BuildContext context, int index) {
@@ -149,7 +143,6 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                   nowUrl = _imageUrlAt(index);
                   setState(() {
                     _index = index;
-                    _zoomed = false;
                     shareShow = false;
                   });
                   var file = await pixivCacheManager!.getFileFromCache(
@@ -189,29 +182,32 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
 
   Widget _toolbar(BuildContext context) {
     if (_fullScreen) {
-      return SafeArea(top: false, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        if (_zoomed || _illusts.pageCount > 1) Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _pageIndicator(context))),
+      return SafeArea(top: false, minimum: const EdgeInsets.fromLTRB(8, 0, 8, 4), child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        if (_illusts.pageCount > 1) _pageIndicator(context),
+        const Spacer(),
         _group(context, [IconButton(
           onPressed: () {
             setState(() => _fullScreen = false);
             SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
           },
-          icon: const Icon(Icons.fullscreen_exit, color: Colors.white),
+          tooltip: I18n.of(context).exit_full_screen,
+                  icon: const Icon(Icons.fullscreen_exit, color: Colors.white),
         )]),
       ]));
     }
     return SafeArea(top: false, minimum: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (_zoomed || _illusts.pageCount > 1) _pageIndicator(context),
-        const SizedBox(height: 4),
-        Center(child: _group(context, [
+      child: Row(children: [
+        if (_illusts.pageCount > 1) _pageIndicator(context),
+        Expanded(child: Align(heightFactor: 1, alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: _group(context, [
                 IconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                   icon: Icon(Icons.arrow_back, color: Colors.white),
                   onPressed: () async {
                     Navigator.of(context).pop();
                   },
                 ),
                 IconButton(
+                  tooltip: I18n.of(context).enter_full_screen,
                   icon: Icon(Icons.fullscreen, color: Colors.white),
                   onPressed: () {
                     setState(() {
@@ -225,7 +221,8 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 ),
                 GestureDetector(
                   child: IconButton(
-                    icon: Icon(Icons.save_alt, color: Colors.white),
+                    tooltip: I18n.of(context).save,
+                  icon: Icon(Icons.save_alt, color: Colors.white),
                     onPressed: () {
                       if (_illusts.metaPages.isNotEmpty)
                         saveStore.saveImage(widget.illusts, index: _index);
@@ -255,7 +252,8 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                   child: Builder(
                     builder: (context) {
                       return IconButton(
-                        icon: Icon(Icons.share, color: Colors.white),
+                        tooltip: I18n.of(context).share,
+                  icon: Icon(Icons.share, color: Colors.white),
                         onPressed: () async {
                           var file = await pixivCacheManager!.getFileFromCache(
                             nowUrl,
@@ -282,7 +280,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                               ),
                             );
                           } else {
-                            BotToast.showText(text: "can not find image cache");
+                            BotToast.showText(text: I18n.of(context).cache_missing);
                           }
                         },
                       );
@@ -290,6 +288,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                   ),
                 ),
                 IconButton(
+                  tooltip: I18n.of(context).source,
                   icon: Icon(
                     !_loadSource ? Icons.hd_outlined : Icons.hd,
                     color: Colors.white,
@@ -303,27 +302,20 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                     initCache();
                   },
                 ),
-              ])),
+              ])))),
       ]));
   }
 
   Widget _pageIndicator(BuildContext context) => _group(context, [
-                if (!_zoomed && widget.illusts.pageCount > 1 && widget.illusts.pageCount <= 8)
-                  for (int page = 0; page < widget.illusts.pageCount; page++)
-                    Semantics(
-                      label: '${page + 1} / ${widget.illusts.pageCount}', button: true, selected: page == _index,
-                      child: InkWell(
-                        onTap: () => _pages.jumpToPage(page),
-                        child: SizedBox(width: 36, height: 44, child: Center(
-                          child: AnimatedContainer(duration: const Duration(milliseconds: 140),
-                            width: page == _index ? 15 : 5, height: 5,
-                            decoration: BoxDecoration(color: page == _index ? Colors.white : Colors.white54,
-                              borderRadius: BorderRadius.circular(5))))))),
-                if (_zoomed) Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: Text(I18n.of(context).double_tap_reset, style: const TextStyle(color: Colors.white))),
-                if (_zoomed || widget.illusts.pageCount == 1 || widget.illusts.pageCount > 8)
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Text("${_index + 1}/${widget.illusts.pageCount}", style: const TextStyle(color: Colors.white))),
-              ]);
+    PopupMenuButton<int>(
+      tooltip: '${_index + 1}/${_illusts.pageCount}',
+      onSelected: _pages.jumpToPage,
+      itemBuilder: (_) => List.generate(_illusts.pageCount, (i) =>
+        CheckedPopupMenuItem(value: i, checked: _index == i, child: Text('${i + 1}'))),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        child: Text('${_index + 1}/${_illusts.pageCount}', style: const TextStyle(color: Colors.white))),
+    ),
+  ]);
   Center _buildLoading(ImageChunkEvent? event) {
     double value = event == null || event.expectedTotalBytes == null
         ? 0

@@ -1,3 +1,5 @@
+import 'package:pixez/component/glass_sheet.dart';
+import 'package:pixez/component/more_page_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -165,7 +167,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
   Widget _buildStatusWidget(int i) {
     switch (i) {
       case 0:
-        return Text("seed",
+        return Text(I18n.of(context).pending_task,
             style:
                 Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: 12));
       case 1:
@@ -185,7 +187,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
         );
       default:
         return Text(
-          "seed",
+          I18n.of(context).pending_task,
           style: Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: 16),
         );
     }
@@ -196,7 +198,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
         elevation: 0,
         title: Text(I18n.of(context).task_progress),
         actions: [
@@ -206,6 +208,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                   _itemSimple = !_itemSimple;
                 });
               },
+              tooltip: I18n.of(context).task_display,
               icon: (_itemSimple ? Icon(Icons.hide_image) : Icon(Icons.image))),
           RotationTransition(
             turns: Tween(begin: 0.0, end: 0.5).animate(rotationController),
@@ -220,7 +223,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                   });
                   _reQueryFilter();
                 },
-                icon: Icon(Icons.sort)),
+                tooltip: I18n.of(context).sort_order, icon: Icon(Icons.sort)),
           ),
           buildIconButton(context),
         ],
@@ -236,9 +239,9 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
 
   IconButton buildIconButton(BuildContext context) {
     return IconButton(
-        icon: Icon(Icons.more_vert),
+        tooltip: I18n.of(context).more, icon: Icon(Icons.more_vert),
         onPressed: () async {
-          await showModalBottomSheet(
+          await showGlassSheet(
               context: context,
               shape: RoundedRectangleBorder(
                   borderRadius:
