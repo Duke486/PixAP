@@ -262,7 +262,6 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
           ? userSetting.crossCount
           : userSetting.hCrossCount;
     }
-    final visible = _lightingStore.iStores.where((s) => s.illusts != null && !s.illusts!.hateByUser()).toList();
     return _lightingStore.iStores.isNotEmpty
         ? SliverWaterfallFlow(
             gridDelegate: SliverWaterfallFlowDelegateWithFixedCrossAxisCount(
@@ -272,10 +271,10 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
                 SliverChildBuilderDelegate((BuildContext context, int index) {
               return IllustCard(
                 lightingStore: _lightingStore,
-                store: visible[index],
-                iStores: visible,
+                store: _lightingStore.iStores[index],
+                iStores: _lightingStore.iStores,
               );
-            }, childCount: visible.length),
+            }, childCount: _lightingStore.iStores.length),
           )
         : (_homeRefresh.error != null
             ? SliverToBoxAdapter(
