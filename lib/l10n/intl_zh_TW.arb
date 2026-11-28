@@ -1,4 +1,7 @@
 {
+  "double_tap_reset": "點兩下還原",
+  "artwork_parallax": "作品詳情捲動視差",
+  "estimated_popularity": "收藏熱度（估算）",
   "login_with_token": "使用Token登入",
   "nsfw_display_mode": "NSFW內容顯示方式",
   "nsfw_replace": "替換圖片",

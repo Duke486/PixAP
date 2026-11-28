@@ -1,3 +1,5 @@
+import 'package:pixez/main.dart' show muteStore;
+import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -162,10 +164,13 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                       title: Text(_filter.text),
                       subtitle: Text(I18n.of(context).illust_id),
                       onTap: () {
+                        final id = int.tryParse(_filter.text.trim());
+                        if (id == null || id <= 0) return;
+                        focusNode.unfocus();
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (context) => IllustLightingPage(
-                              id: int.tryParse(_filter.text)!,
+                              id: id,
                             ),
                           ),
                         );
@@ -176,10 +181,13 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                       title: Text(_filter.text),
                       subtitle: Text(I18n.of(context).painter_id),
                       onTap: () {
+                        final id = int.tryParse(_filter.text.trim());
+                        if (id == null || id <= 0) return;
+                        focusNode.unfocus();
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (context) =>
-                                UsersPage(id: int.tryParse(_filter.text)!),
+                                UsersPage(id: id),
                           ),
                         );
                       },
@@ -200,8 +208,8 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                         );
                       },
                     );
-                  return ListTile();
-                }, childCount: 3),
+                  return const SizedBox.shrink();
+                }, childCount: _filter.text.length < 5 ? 3 : 2),
               ),
               visible: idV,
             ),
@@ -210,12 +218,23 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final tags = suggestedTags;
                   return GestureDetector(
-                    onLongPress: () {
+                    onLongPress: () async {
                       HapticUtil.heavy();
-                      Clipboard.setData(ClipboardData(text: tags[index].name));
-                      BotToast.showText(
-                        text: I18n.of(context).copied_to_clipboard,
-                      );
+                      final tag = tags[index];
+                      final strings = I18n.of(context);
+                      final action = await showModalBottomSheet<String>(context: context, showDragHandle: true,
+                        builder: (sheet) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          ListTile(leading: const Icon(Icons.copy), title: Text(strings.copy),
+                            onTap: () => Navigator.pop(sheet, 'copy')),
+                          ListTile(leading: const Icon(Icons.visibility_off_outlined), title: Text('${strings.ban} · ${tag.name}'),
+                            onTap: () => Navigator.pop(sheet, 'mute')),
+                        ])));
+                      if (action == 'copy') {
+                        await Clipboard.setData(ClipboardData(text: tag.name));
+                        BotToast.showText(text: strings.copied_to_clipboard);
+                      } else if (action == 'mute') {
+                        await muteStore.insertBanTag(BanTagPersist(name: tag.name, translateName: tag.translated_name ?? ''));
+                      }
                     },
                     child: ListTile(
                       onTap: () {

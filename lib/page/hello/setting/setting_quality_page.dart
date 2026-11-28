@@ -324,6 +324,14 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                     userSetting.setSwipeChangeArtwork(value);
                   },
                 )),
+                glassSwitchTile(SwitchListTile(
+                  value: Prefer.getBool('artwork_parallax') ?? true,
+                  title: Text(I18n.of(context).artwork_parallax),
+                  onChanged: (value) async {
+                    await Prefer.setBool('artwork_parallax', value);
+                    if (mounted) setState(() {});
+                  },
+                )),
                 if (Platform.isIOS)
                   glassSwitchTile(SwitchListTile(
                     value: userSetting.artworkRightEdgeBack,

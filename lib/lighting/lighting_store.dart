@@ -61,7 +61,9 @@ class ApiSource extends LightSource {
 class ApiForceSource extends LightSource {
   FutureRefreshGet futureGet;
 
-  ApiForceSource({required this.futureGet, String? glanceKey = null})
+  final Future<Response> Function(String)? nextPage;
+
+  ApiForceSource({required this.futureGet, this.nextPage, String? glanceKey = null})
     : super() {
     this.glanceKey = glanceKey;
   }
@@ -112,7 +114,7 @@ abstract class _LightingStoreBase with Store {
       }
     }
     for (var i in muteStore.banillusts)
-      if (illust.id == i.id) {
+      if (illust.id.toString() == i.illustId) {
         return false;
       }
     return true;
@@ -229,7 +231,9 @@ abstract class _LightingStoreBase with Store {
     errorMessage = null;
     try {
       if (nextUrl != null && nextUrl!.isNotEmpty) {
-        Response result = await apiClient.getNext(nextUrl!);
+        final activeSource = source;
+        final next = activeSource is ApiForceSource ? activeSource.nextPage : null;
+        Response result = await (next ?? apiClient.getNext)(nextUrl!);
         if (generation != _feedGeneration) {
           easyRefreshController?.finishLoad(IndicatorResult.none);
           return false;

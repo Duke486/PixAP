@@ -1,4 +1,7 @@
 {
+  "double_tap_reset": "Double-tap to reset",
+  "artwork_parallax": "Artwork scroll parallax",
+  "estimated_popularity": "Estimated popularity",
   "login_with_token": "Log in with Token",
   "nsfw_display_mode": "NSFW content display",
   "nsfw_replace": "Replace image",

@@ -290,22 +290,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   Widget? _buildMaskBuilder(BuildContext context, Widget? widget) {
     if (!userSetting.nsfwMask) return widget;
-    final needShowMask = _appState == AppLifecycleState.inactive;
-    return Stack(
-      children: [
-        widget ?? const SizedBox.shrink(),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 500),
-          child: needShowMask
-              ? Container(
-                  key: const ValueKey('recent_screen_mask'),
-                  color: Theme.of(context).canvasColor,
-                  child: const Center(child: Icon(Icons.privacy_tip_outlined)),
-                )
-              : const SizedBox.shrink(key: ValueKey('recent_screen_unmask')),
-        ),
-      ],
-    );
+    final covered = _appState != null && _appState != AppLifecycleState.resumed;
+    return Stack(fit: StackFit.expand, children: [
+      widget ?? const SizedBox.shrink(),
+      if (covered) ColoredBox(key: const ValueKey('recent_screen_mask'),
+        color: Theme.of(context).canvasColor,
+        child: const Center(child: Icon(Icons.privacy_tip_outlined))),
+    ]);
   }
 }
 

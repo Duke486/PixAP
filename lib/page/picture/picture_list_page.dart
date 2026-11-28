@@ -95,7 +95,7 @@ class _PictureListPageState extends State<PictureListPage> {
                 );
               }
               final f = _iStores[index];
-              String? tag = nowPosition == index ? widget.heroString : null;
+              final tag = f.id == widget.store.id ? widget.heroString : null;
               return MediaQuery(
                 data: MediaQuery.of(context).copyWith(
                     gestureSettings:

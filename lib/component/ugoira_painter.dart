@@ -20,19 +20,25 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/models/ugoira_metadata_response.dart';
 
 class UgoiraWidget extends StatefulWidget {
   final List<FileSystemEntity> drawPools;
   final int delay;
+  final bool fullScreen;
+  final int initialFrame;
+  final double initialSpeed;
+  final bool initiallyPlaying;
+  final ValueChanged<(int, double, bool)>? onPosition;
   final Size size;
   final UgoiraMetadataResponse ugoiraMetadataResponse;
 
   const UgoiraWidget({
     Key? key,
     required this.drawPools,
-    required this.delay,
+    required this.delay, this.fullScreen = false, this.initialFrame = 0, this.initialSpeed = 1, this.initiallyPlaying = true, this.onPosition,
     required this.size,
     required this.ugoiraMetadataResponse,
   }) : super(key: key);
@@ -64,7 +70,10 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
 
   ui.Image? _shown;
   int _count = 0;
-  int _index = 0;
+  late int _index = widget.initialFrame;
+  late double _speed = widget.initialSpeed;
+  late bool _playing = widget.initiallyPlaying;
+  bool _covered = false;
   int _intoFrameUs = 0;
   int _limit = 0;
   int _sampleBytes = 0;
@@ -147,7 +156,7 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
     _stopTicker();
     _retireCachedImages();
     _captureSources();
-    _index = 0;
+    _index = _index.clamp(0, math.max(0, _count - 1));
     _intoFrameUs = 0;
     _lastElapsed = null;
     _sampleBytes = 0;
@@ -346,7 +355,7 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
   }
 
   void _ensureTicking() {
-    if (_disposed || _count <= 1 || _ticker.isActive) return;
+    if (!_playing || _covered || _disposed || _count <= 1 || _ticker.isActive) return;
     _lastElapsed = null;
     _ticker.start();
   }
@@ -363,7 +372,8 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
     if (last == null) return;
     final delta = elapsed - last;
     if (delta <= Duration.zero || delta > _maxTickGap) return;
-    _advance(delta.inMicroseconds);
+    _advance((delta.inMicroseconds * _speed).round());
+    widget.onPosition?.call((_index, _speed, _playing));
   }
 
   void _advance(int deltaUs) {
@@ -485,20 +495,62 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
     }
   }
 
+  void _seek(int frame) {
+    setState(() {
+      _index = frame;
+      _intoFrameUs = 0;
+      _lastElapsed = null;
+    });
+    _applyWindow();
+    _showCurrentIfReady();
+    _schedulePump();
+    widget.onPosition?.call((_index, _speed, _playing));
+  }
+
+  Future<void> _expand() async {
+    if (widget.fullScreen) { Navigator.pop(context); return; }
+    _covered = true;
+    _stopTicker();
+    var position = (_index, _speed, _playing);
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (context) =>
+      Scaffold(backgroundColor: Colors.black, body: SafeArea(child: LayoutBuilder(builder: (_, box) {
+        final scale = math.min(box.maxWidth / widget.size.width, math.max(1, box.maxHeight - 60) / widget.size.height);
+        return Center(child: UgoiraWidget(drawPools: widget.drawPools, delay: widget.delay,
+          size: widget.size * scale, ugoiraMetadataResponse: widget.ugoiraMetadataResponse,
+          fullScreen: true, initialFrame: position.$1, initialSpeed: position.$2,
+          initiallyPlaying: position.$3, onPosition: (next) => position = next));
+      })))));
+    if (!mounted) return;
+    _covered = false;
+    _speed = position.$2;
+    _playing = position.$3;
+    _seek(position.$1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final shown = _shown;
-    return SizedBox.fromSize(
-      size: widget.size,
-      child: shown == null
-          ? null
-          : RawImage(
-              image: shown,
-              width: widget.size.width,
-              height: widget.size.height,
-              fit: BoxFit.fill,
-              filterQuality: FilterQuality.medium,
-            ),
-    );
+    final controls = Row(children: [
+      IconButton(icon: Icon(_playing ? Icons.pause : Icons.play_arrow), onPressed: () {
+        setState(() => _playing = !_playing);
+        if (_playing) { _ensureTicking(); } else { _stopTicker(); }
+        widget.onPosition?.call((_index, _speed, _playing));
+      }),
+      Expanded(child: Slider(value: _index.toDouble(), max: math.max(1, _count - 1).toDouble(),
+        onChanged: _count <= 1 ? null : (v) => _seek(v.round()))),
+      Text('${_index + 1}/$_count', style: Theme.of(context).textTheme.labelSmall),
+      PopupMenuButton<double>(initialValue: _speed, onSelected: (v) {
+        setState(() => _speed = v);
+        widget.onPosition?.call((_index, _speed, _playing));
+      }, itemBuilder: (_) => [for (final speed in [.5, 1.0, 1.5, 2.0]) PopupMenuItem(value: speed, child: Text('${speed}×'))],
+        child: Padding(padding: const EdgeInsets.all(8), child: Text('${_speed}×'))),
+      IconButton(icon: Icon(widget.fullScreen ? Icons.fullscreen_exit : Icons.fullscreen), onPressed: _expand),
+    ]);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox.fromSize(size: widget.size, child: shown == null ? null : RawImage(
+        image: shown, fit: BoxFit.fill, filterQuality: FilterQuality.medium)),
+      SizedBox(width: widget.size.width.clamp(260.0, 600.0), child: IPadSurface(child: Material(
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: .75), child: controls))),
+    ]);
   }
 }

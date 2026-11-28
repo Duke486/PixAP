@@ -161,13 +161,11 @@ private struct ArtworkPhoneNavigation: View {
         reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82)
     }
 
-    private func logicalPosition(_ visualPosition: CGFloat) -> CGFloat {
-        layoutDirection == .rightToLeft ? CGFloat(labels.count - 1) - visualPosition : visualPosition
-    }
+    private let destinations = [0, 1, 2, 4]
 
-    private func tabPosition(at x: CGFloat, slot: CGFloat) -> CGFloat {
-        let position = logicalPosition((x - itemInset) / slot - 0.5)
-        return min(max(0, position), CGFloat(labels.count - 1))
+    private func slotPosition(at x: CGFloat, slot: CGFloat) -> CGFloat {
+        let visual = min(max(0, (x - itemInset) / slot - 0.5), 3)
+        return layoutDirection == .rightToLeft ? 3 - visual : visual
     }
 
     private func choose(_ index: Int) {
@@ -181,59 +179,66 @@ private struct ArtworkPhoneNavigation: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            if !labels.isEmpty, size.width > itemInset * 2, size.height > 14 {
-                let slot = (size.width - itemInset * 2) / CGFloat(labels.count)
-                GlassEffectContainer(spacing: 0) {
+            if labels.count == 5, size.width > itemInset * 2, size.height > 14 {
+                let diameter = min(size.height, 58)
+                let groupWidth = max(1, size.width - diameter - 8)
+                let slot = max(1, (groupWidth - 2 * itemInset) / 4)
+                HStack(spacing: 8) {
                     HStack(spacing: 0) {
-                        ForEach(labels.indices, id: \.self) { index in
-                            let selected = selectionState.index == index
-                            Button {
-                                choose(index)
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: symbols[index])
-                                        .symbolVariant(selected ? .fill : .none)
-                                        .font(.system(size: 22, weight: selected ? .semibold : .regular))
-                                    Text(labels[index])
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.7)
-                                }
-                                .frame(width: slot, height: size.height)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(selected ? (tint ?? .primary) : .primary)
-                            .accessibilityLabel(labels[index])
-                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        ForEach(destinations, id: \.self) { index in
+                            tab(index, width: slot, height: diameter, showsLabel: true)
                         }
                     }
                     .padding(.horizontal, itemInset)
-                    .background { selectionGlass(in: size, slot: slot) }
+                    .background { selectionGlass(in: CGSize(width: groupWidth, height: diameter), slot: slot) }
                     .contentShape(Capsule())
                     .simultaneousGesture(DragGesture(minimumDistance: 5)
                         .updating($dragPosition) { value, state, _ in
-                            state = tabPosition(at: value.location.x, slot: slot)
+                            state = slotPosition(at: value.location.x, slot: slot)
                         }
                         .onEnded { value in
-                            guard (0...size.width).contains(value.location.x),
-                                  (0...size.height).contains(value.location.y) else { return }
-                            let index = Int(tabPosition(at: value.location.x, slot: slot).rounded())
+                            guard (0...groupWidth).contains(value.location.x), (0...diameter).contains(value.location.y) else { return }
+                            let index = destinations[Int(slotPosition(at: value.location.x, slot: slot).rounded())]
                             if index != selectionState.index { choose(index) }
                         })
                     .glassEffect(.regular.interactive(), in: Capsule())
+                    tab(3, width: diameter, height: diameter, showsLabel: false)
+                        .glassEffect(.regular.tint(selectionState.index == 3 ? tint?.opacity(0.14) : nil).interactive(), in: Circle())
                 }
+                .frame(maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 4)
+    }
+
+    private func tab(_ index: Int, width: CGFloat, height: CGFloat, showsLabel: Bool) -> some View {
+        let selected = selectionState.index == index
+        return Button { choose(index) } label: {
+            VStack(spacing: 2) {
+                Image(systemName: symbols[index])
+                    .symbolVariant(selected ? .fill : .none)
+                    .font(.system(size: showsLabel ? 21 : 24, weight: selected ? .semibold : .regular))
+                if showsLabel {
+                    Text(labels[index]).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? (tint ?? .primary) : .primary)
+        .accessibilityLabel(labels[index])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func selectionGlass(in size: CGSize, slot: CGFloat) -> some View {
-        let position = dragPosition ?? (reduceMotion ? nil : selectionState.page) ?? CGFloat(selectionState.index)
+        let page = (reduceMotion ? nil : selectionState.page) ?? CGFloat(selectionState.index)
+        let position = dragPosition ?? min(3, page)
+        let opacity = dragPosition == nil ? min(1, abs(page - 3)) : 1
         let stretch = reduceMotion ? 0 : abs(sin(.pi * position))
         let width = max(1, slot - 4) * (1 + 0.12 * stretch)
         let height = min(size.height - 14, slot * 0.72)
-        let x = itemInset + (logicalPosition(position) + 0.5) * slot
+        let x = itemInset + ((layoutDirection == .rightToLeft ? 3 - position : position) + 0.5) * slot
         return Capsule()
             .fill(.clear)
             .frame(width: width, height: height)
@@ -241,6 +246,7 @@ private struct ArtworkPhoneNavigation: View {
             .glassEffectID("phoneSelection", in: glass)
             .position(x: min(max(itemInset + width / 2, x), size.width - itemInset - width / 2),
                       y: size.height / 2)
+            .opacity(Double(opacity))
             .animation(spring, value: dragPosition != nil)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

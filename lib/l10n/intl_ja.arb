@@ -1,4 +1,7 @@
 {
+  "double_tap_reset": "ダブルタップで元に戻す",
+  "artwork_parallax": "作品詳細の視差効果",
+  "estimated_popularity": "推定人気順",
   "login_with_token": "Tokenでログイン",
   "nsfw_display_mode": "NSFWコンテンツの表示方法",
   "nsfw_replace": "画像を置き換える",
