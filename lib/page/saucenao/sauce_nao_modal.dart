@@ -139,6 +139,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
   double? _progress;
   bool _picking = false;
   final List<SauceNaoResult> _results = [];
+  final _failedDetails = <int>{};
 
   @override
   void initState() {
@@ -218,6 +219,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
       _progress = null;
       _errorMessage = null;
       _results.clear();
+      _failedDetails.clear();
     });
     try {
       final bytes = _imageBytes ?? await _prepareImage(path);
@@ -667,6 +669,11 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
                   ).tap_to_show_results(_results.length.toString()),
                 ),
               ),
+              if (_failedDetails.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(children: [
+                  const Icon(Icons.broken_image_outlined, size: 16),
+                  Text(' ${_failedDetails.length}'),
+                ])),
               Builder(
                 builder: (anchor) => TextButton.icon(
                   onPressed: () => _pickAndSearch(anchor: anchor),
@@ -684,7 +691,11 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
             itemBuilder: (context, index) {
               final item = _results[index];
               return ListTile(
-                leading: _PixivIllustThumbnail(illustId: item.illustId),
+                leading: _PixivIllustThumbnail(key: ValueKey(item.illustId), illustId: item.illustId,
+                  onFailed: (failed) {
+                    final changed = failed ? _failedDetails.add(item.illustId) : _failedDetails.remove(item.illustId);
+                    if (mounted && changed) setState(() {});
+                  }),
                 title: Text(
                   item.title?.isNotEmpty == true
                       ? item.title!
@@ -706,7 +717,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
                 ),
                 trailing: Icon(Icons.chevron_right),
                 onTap: () {
-                  Navigator.of(context).pop(item);
+                  Leader.push(context, IllustLightingPage(id: item.illustId));
                 },
               );
             },
@@ -720,7 +731,8 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
 class _PixivIllustThumbnail extends StatefulWidget {
   final int illustId;
 
-  const _PixivIllustThumbnail({required this.illustId});
+  final ValueChanged<bool> onFailed;
+  const _PixivIllustThumbnail({super.key, required this.illustId, required this.onFailed});
 
   @override
   State<_PixivIllustThumbnail> createState() => _PixivIllustThumbnailState();
@@ -729,7 +741,7 @@ class _PixivIllustThumbnail extends StatefulWidget {
 class _PixivIllustThumbnailState extends State<_PixivIllustThumbnail> {
   String? _imageUrl;
   bool _loading = true;
-  static bool _authBroken = false;
+
 
   @override
   void initState() {
@@ -748,25 +760,20 @@ class _PixivIllustThumbnailState extends State<_PixivIllustThumbnail> {
   }
 
   Future<void> _fetch() async {
-    if (_authBroken) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
+    final id = widget.illustId;
     try {
       // apiClient 拦截器会自动带 Authorization: Bearer <access_token>
       final response = await apiClient.getIllustDetail(widget.illustId);
       final illust = Illusts.fromJson(response.data['illust']);
-      if (!mounted) return;
+      if (!mounted || widget.illustId != id) return;
+      widget.onFailed(false);
       setState(() {
         _imageUrl = illust.imageUrls.squareMedium;
         _loading = false;
       });
     } catch (e) {
-      final message = e.toString();
-      if (message.contains('OAuth') || message.contains('invalid_request')) {
-        _authBroken = true;
-      }
-      if (!mounted) return;
+      if (!mounted || widget.illustId != id) return;
+      widget.onFailed(true);
       setState(() => _loading = false);
     }
   }
@@ -778,7 +785,7 @@ class _PixivIllustThumbnailState extends State<_PixivIllustThumbnail> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       alignment: Alignment.center,
       child: failed
-          ? Text(':(', style: Theme.of(context).textTheme.headlineMedium)
+          ? IconButton(tooltip: I18n.of(context).retry, icon: const Icon(Icons.refresh), onPressed: () { setState(() => _loading = true); _fetch(); })
           : const SizedBox(
               width: 16,
               height: 16,

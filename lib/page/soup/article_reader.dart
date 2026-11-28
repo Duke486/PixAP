@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 /// The scroll viewport paints first so the pinned toolbar can sample its content.
 class ArticleReader extends StatelessWidget {
   const ArticleReader({super.key, required this.toolbar, required this.cover,
-    required this.itemCount, required this.itemBuilder, this.status, this.coverOverlap = 0});
+    required this.itemCount, required this.itemBuilder, this.status, this.adaptiveColumns = false, this.coverOverlap = 0});
   final Widget toolbar, cover;
   final Widget? status;
   final double coverOverlap;
+  final bool adaptiveColumns;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
 
@@ -20,7 +21,19 @@ class ArticleReader extends StatelessWidget {
       ),
       SliverToBoxAdapter(child: cover),
       if (status != null) SliverToBoxAdapter(child: status!)
-      else SliverList(delegate: SliverChildBuilderDelegate(itemBuilder, childCount: itemCount)),
+      else ...[
+        if (itemCount > 0) SliverToBoxAdapter(child: itemBuilder(context, 0)),
+        SliverLayoutBuilder(builder: (context, constraints) {
+          final columns = adaptiveColumns && constraints.crossAxisExtent >= 640 ? 2 : 1;
+          return SliverList(delegate: SliverChildBuilderDelegate((context, row) {
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (int col = 0; col < columns; col++)
+                Expanded(child: row * columns + col + 1 < itemCount
+                  ? itemBuilder(context, row * columns + col + 1) : const SizedBox.shrink()),
+            ]);
+          }, childCount: ((itemCount - 1) / columns).ceil().clamp(0, itemCount)));
+        }),
+      ],
       SliverToBoxAdapter(child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 12)),
     ]),
     Positioned(top: 0, left: 0, right: 0, child: toolbar),

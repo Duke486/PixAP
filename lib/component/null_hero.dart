@@ -23,10 +23,12 @@ class NullHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return tag == null
+    return tag == null || MediaQuery.disableAnimationsOf(context)
         ? child
         : Hero(
             tag: tag!,
+            createRectTween: (begin, end) => RectTween(begin: begin, end: end),
+            transitionOnUserGestures: true,
             child: child,
           );
   }

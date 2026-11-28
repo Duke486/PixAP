@@ -57,11 +57,13 @@ class _SoupPageState extends State<SoupPage> {
   Widget build(BuildContext context) =>
       IPadReadingPage(landscapeWidth: 800, portraitWidth: 760, child: _content(context));
 
+  bool _usesReader(BuildContext context) => usesAppleControls(context) || Theme.of(context).platform == TargetPlatform.macOS;
+
   Widget _content(BuildContext context) {
     return Scaffold(
       body: Observer(
         builder: (context) {
-          if (usesAppleControls(context)) {
+          if (_usesReader(context)) {
             final item = widget.spotlight;
             final coverOverlap = item != null &&
                     MediaQuery.orientationOf(context) == Orientation.landscape
@@ -71,6 +73,7 @@ class _SoupPageState extends State<SoupPage> {
             return FutureBuilder(future: _load, builder: (context, snapshot) {
               final wait = snapshot.connectionState != ConnectionState.done;
               return ArticleReader(
+                adaptiveColumns: true,
                 coverOverlap: coverOverlap,
                 toolbar: SizedBox(height: MediaQuery.paddingOf(context).top + kToolbarHeight,
                   child: Stack(fit: StackFit.expand, children: [
@@ -160,12 +163,14 @@ class _SoupPageState extends State<SoupPage> {
 
   Widget _article(BuildContext context, int index) {
     if (index == 0) {
-      if (_soupStore.description == null || _soupStore.description!.isEmpty)
-        return Container(height: 1);
+
       return Card(
         child: Padding(
           padding: const EdgeInsets.all(8.0),
-          child: Text(_soupStore.description ?? ''),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${I18n.of(context).works} · ${_soupStore.amWorks.length}', style: Theme.of(context).textTheme.titleMedium),
+            if (_soupStore.description?.isNotEmpty == true) Text(_soupStore.description!),
+          ]),
         ),
       );
     }
@@ -205,7 +210,7 @@ class _SoupPageState extends State<SoupPage> {
               title: Text(amWork.title!),
               subtitle: Text(amWork.user!),
             ),
-            if (usesAppleControls(context))
+            if (_usesReader(context))
               ArticleImage(image: PixivProvider.url(amWork.showImage!, preUrl: amWork.showImage),
                 retryLabel: I18n.of(context).retry)
             else PixivImage(amWork.showImage!),

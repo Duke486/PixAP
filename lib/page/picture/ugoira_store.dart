@@ -138,22 +138,22 @@ abstract class _UgoiraStoreBase with Store {
       // Decode the Zip file
       final archive = ZipDecoder().decodeBytes(bytes);
 
-      // Extract the contents of the Zip archive to disk.
-      for (final file in archive) {
-        final filename = file.name;
-        if (file.isFile) {
-          final data = file.content as List<int>;
-          File('$tempPath/$id/' + filename)
-            ..createSync(recursive: true)
-            ..writeAsBytesSync(data);
-        } else {
-          Directory('$tempPath/$id/' + filename)..create(recursive: true);
+      final frames = ugoiraMetadataResponse!.ugoiraMetadata.frames;
+      if (frames.isEmpty) throw const FormatException('No animation frames');
+      final extracted = <File>[];
+      for (final frame in frames) {
+        final name = frame.file;
+        if (name.isEmpty || name.contains('/') || name.contains('\\') || name == '..' || name == '.') {
+          throw const FormatException('Invalid frame name');
         }
+        final entry = archive.findFile(name);
+        if (entry == null || !entry.isFile) throw FormatException('Missing animation frame: $name');
+        final image = File('$tempPath/$id/$name');
+        image.createSync(recursive: true);
+        image.writeAsBytesSync(entry.content as List<int>);
+        extracted.add(image);
       }
-      Directory zipDirectory = Directory('$tempPath/$id/');
-      var listSync = zipDirectory.listSync();
-      listSync.sort((l, r) => l.path.compareTo(r.path));
-      drawPool = listSync;
+      drawPool = extracted;
       status = UgoiraStatus.play;
     } catch (e) {
       if (fullPathFile.existsSync()) fullPathFile.deleteSync();

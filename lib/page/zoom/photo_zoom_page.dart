@@ -1,3 +1,4 @@
+import 'package:pixez/i18n.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
@@ -39,6 +40,13 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
   int _index = 0;
   late final _pages = PageController(initialPage: widget.index);
   bool _toolsVisible = true;
+  bool _zoomed = false;
+  void _onScale(PhotoViewScaleState state) {
+    final zoomed = state != PhotoViewScaleState.initial;
+    if (mounted && _zoomed != zoomed) setState(() => _zoomed = zoomed);
+  }
+  PhotoViewScaleState _cycle(PhotoViewScaleState state) =>
+      state == PhotoViewScaleState.initial ? PhotoViewScaleState.covering : PhotoViewScaleState.initial;
   void _toggleTools(BuildContext context, TapUpDetails details, PhotoViewControllerValue value) {
     if (usesAppleControls(context)) setState(() => _toolsVisible = !_toolsVisible);
   }
@@ -73,10 +81,9 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
   }
 
   initCache() async {
-    var fileInfo = await pixivCacheManager!.getFileFromCache(
-      nowUrl,
-    );
-    if (mounted)
+    final url = nowUrl;
+    var fileInfo = await pixivCacheManager!.getFileFromCache(url);
+    if (mounted && nowUrl == url)
       setState(() {
         shareShow = fileInfo != null;
       });
@@ -95,6 +102,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
             bottomNavigationBar: _buildBottom(context),
             body: NsfwArtwork(_illusts, child: Container(
               child: PhotoView(
+                scaleStateChangedCallback: _onScale, scaleStateCycle: _cycle,
                 onTapUp: _toggleTools,
                 filterQuality: FilterQuality.high,
                 initialScale: PhotoViewComputedScale.contained,
@@ -122,11 +130,13 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 },
               ),
               child: PhotoViewGallery.builder(
+                scaleStateChangedCallback: _onScale,
                 scrollPhysics: const BouncingScrollPhysics(),
                 pageController: _pages,
                 builder: (BuildContext context, int index) {
                   final url = _imageUrlAt(index);
                   return PhotoViewGalleryPageOptions(
+                    scaleStateCycle: _cycle,
                     onTapUp: _toggleTools,
                     imageProvider: PixivProvider.url(url),
                     initialScale: PhotoViewComputedScale.contained,
@@ -139,12 +149,13 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                   nowUrl = _imageUrlAt(index);
                   setState(() {
                     _index = index;
+                    _zoomed = false;
                     shareShow = false;
                   });
                   var file = await pixivCacheManager!.getFileFromCache(
                     nowUrl,
                   );
-                  if (file != null && mounted)
+                  if (file != null && mounted && index == _index)
                     setState(() {
                       shareShow = true;
                     });
@@ -178,48 +189,22 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
 
   Widget _toolbar(BuildContext context) {
     if (_fullScreen) {
-      return BottomAppBar(
-        color: Colors.transparent,
-        child: Align(alignment: Alignment.centerLeft, child: _group(context, [
-            IconButton(
-              onPressed: () {
-                setState(() {
-                  _fullScreen = false;
-                });
-                SystemChrome.setEnabledSystemUIMode(
-                  SystemUiMode.manual,
-                  overlays: SystemUiOverlay.values,
-                );
-              },
-              icon: Icon(
-                Icons.fullscreen_exit,
-                color: Colors.white,
-              ),
-            ),
-          ])),
-      );
+      return SafeArea(top: false, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+        if (_zoomed || _illusts.pageCount > 1) Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: _pageIndicator(context))),
+        _group(context, [IconButton(
+          onPressed: () {
+            setState(() => _fullScreen = false);
+            SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
+          },
+          icon: const Icon(Icons.fullscreen_exit, color: Colors.white),
+        )]),
+      ]));
     }
-    return BottomAppBar(
-      color: Colors.transparent,
-      child: _fitToolbar(context,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            _group(context, [
-                IconButton(
-                  iconSize: 16,
-                  icon: Icon(Icons.photo_library_outlined, color: Colors.white),
-                  onPressed: () {},
-                ),
-                Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: Text(
-                  "${_index + 1}/${widget.illusts.pageCount}",
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyLarge!.copyWith(color: Colors.white),
-                )),
-              ]),
-            _group(context, [
+    return SafeArea(top: false, minimum: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_zoomed || _illusts.pageCount > 1) _pageIndicator(context),
+        const SizedBox(height: 4),
+        Center(child: _group(context, [
                 IconButton(
                   icon: Icon(Icons.arrow_back, color: Colors.white),
                   onPressed: () async {
@@ -312,24 +297,33 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                   onPressed: () {
                     setState(() {
                       _loadSource = !_loadSource;
+                      nowUrl = _imageUrlAt(_index);
+                      shareShow = false;
                     });
+                    initCache();
                   },
                 ),
-              ]),
-          ],
-        ),
-      ),
-    );
+              ])),
+      ]));
   }
 
-  Widget _fitToolbar(BuildContext context, {required Widget child}) {
-    if (!isIPhone) return child;
-    return LayoutBuilder(builder: (context, box) => SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(constraints: BoxConstraints(minWidth: box.maxWidth), child: child),
-    ));
-  }
-
+  Widget _pageIndicator(BuildContext context) => _group(context, [
+                if (!_zoomed && widget.illusts.pageCount > 1 && widget.illusts.pageCount <= 8)
+                  for (int page = 0; page < widget.illusts.pageCount; page++)
+                    Semantics(
+                      label: '${page + 1} / ${widget.illusts.pageCount}', button: true, selected: page == _index,
+                      child: InkWell(
+                        onTap: () => _pages.jumpToPage(page),
+                        child: SizedBox(width: 36, height: 44, child: Center(
+                          child: AnimatedContainer(duration: const Duration(milliseconds: 140),
+                            width: page == _index ? 15 : 5, height: 5,
+                            decoration: BoxDecoration(color: page == _index ? Colors.white : Colors.white54,
+                              borderRadius: BorderRadius.circular(5))))))),
+                if (_zoomed) Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: Text(I18n.of(context).double_tap_reset, style: const TextStyle(color: Colors.white))),
+                if (_zoomed || widget.illusts.pageCount == 1 || widget.illusts.pageCount > 8)
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Text("${_index + 1}/${widget.illusts.pageCount}", style: const TextStyle(color: Colors.white))),
+              ]);
   Center _buildLoading(ImageChunkEvent? event) {
     double value = event == null || event.expectedTotalBytes == null
         ? 0

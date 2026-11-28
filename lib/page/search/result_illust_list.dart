@@ -1,3 +1,4 @@
+import 'package:pixez/page/search/estimated_popularity.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -63,7 +64,8 @@ class _ResultIllustListState extends State<ResultIllustList> {
     "date_asc",
     "popular_desc",
     "popular_male_desc",
-    "popular_female_desc"
+    "popular_female_desc",
+    "estimated"
   ];
   static List<String> search_target = [
     "partial_match_for_tags",
@@ -117,6 +119,12 @@ class _ResultIllustListState extends State<ResultIllustList> {
         _scrollController.position.jumpTo(0);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(ResultIllustList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.word != widget.word) _changeQueryParams();
   }
 
   checkInit() async {
@@ -226,6 +234,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
               child: !inited
                   ? Container()
                   : LightingList(
+                      key: ObjectKey(futureGet),
                       source: futureGet,
                       scrollController: _scrollController,
                       filter: (illust) {
@@ -329,6 +338,22 @@ class _ResultIllustListState extends State<ResultIllustList> {
   }
 
   _changeQueryParams() {
+    if (selectSort == 'estimated') {
+      final word = widget.word;
+      final target = searchTarget;
+      final dates = _dateTimeRange;
+      final ai = searchAIType;
+      final bookmarkRange = List.of(_bookmarkNumList);
+      final search = EstimatedPopularity(
+        minimum: _starValue,
+        fetchTier: (count) => apiClient.getSearchIllust(count == 0 ? word : '$word ${count}users入り',
+            search_target: target, sort: 'date_desc', start_date: dates?.start, end_date: dates?.end,
+            bookmark_num: bookmarkRange, search_ai_type: ai),
+        fetchNext: apiClient.getNext,
+      );
+      futureGet = ApiForceSource(futureGet: search.refresh, nextPage: search.page);
+      return;
+    }
     if (_starValue == 0)
       futureGet = ApiForceSource(
           futureGet: (bool e) => apiClient.getSearchIllust(widget.word,
@@ -520,7 +545,8 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
     "date_asc",
     "popular_desc",
     "popular_male_desc",
-    "popular_female_desc"
+    "popular_female_desc",
+    "estimated"
   ];
   static List<String> search_target = [
     "partial_match_for_tags",
@@ -554,6 +580,7 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
       0: I18n.of(context).date_desc,
       1: I18n.of(context).date_asc,
       2: I18n.of(context).popular_desc,
+      5: I18n.of(context).estimated_popularity,
       if (accountStore.now != null && accountStore.now!.isPremium == 1) ...{
         3: I18n.of(context).popular_male_desc,
         4: I18n.of(context).popular_female_desc,
@@ -615,8 +642,8 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final (index, data) in selectSortMap.entries.indexed)
-                        _buildSortItem(index, context, data),
+                      for (final data in selectSortMap.entries)
+                        _buildSortItem(data.key, context, data),
                     ],
                   ),
                 ),

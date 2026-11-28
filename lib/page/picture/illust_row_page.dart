@@ -1,3 +1,4 @@
+import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
@@ -296,7 +297,7 @@ class _IllustRowPageState extends State<IllustRowPage>
           return Container(
             child: Stack(
               children: [
-                _buildContent(context, _illustStore.illusts),
+                LayoutBuilder(builder: (context, box) => Observer(builder: (_) => _buildContent(context, _illustStore.illusts, box.maxWidth))),
                 _buildAppbar(),
               ],
             ),
@@ -315,7 +316,9 @@ class _IllustRowPageState extends State<IllustRowPage>
 
   ScrollController scrollController = ScrollController();
 
-  Widget _buildContent(BuildContext context, Illusts? data) {
+  bool _commentsOpen = false;
+
+  Widget _buildContent(BuildContext context, Illusts? data, double width) {
     if (_illustStore.errorMessage != null) return _buildErrorContent(context);
     if (data == null)
       return Container(
@@ -325,14 +328,7 @@ class _IllustRowPageState extends State<IllustRowPage>
           ),
         ),
       );
-    var expectWidth =
-        MediaQuery.of(context).size.width * 0.7 + userSetting.dragStartX;
-    var leftWidth = MediaQuery.of(context).size.width - expectWidth;
-    final atLeastWidth = 320.0;
-    if (leftWidth < atLeastWidth) {
-      leftWidth = atLeastWidth;
-      expectWidth = MediaQuery.of(context).size.width - leftWidth;
-    }
+    final expectWidth = (width * .62 + userSetting.dragStartX).clamp(300.0, width - 300);
     final radio = (data.height.toDouble() / data.width);
     final screenHeight = MediaQuery.of(context).size.height;
     final height = (radio * expectWidth);
@@ -367,12 +363,16 @@ class _IllustRowPageState extends State<IllustRowPage>
                     Expanded(
                       child: Container(
                         color: Theme.of(context).cardColor,
-                        child: EasyRefresh(
+                        child: _commentsOpen ? SafeArea(child: CommentPage(
+                          key: ValueKey(data.id), id: data.id, inPanel: true,
+                          onClose: () { FocusManager.instance.primaryFocus?.unfocus(); setState(() => _commentsOpen = false); },
+                        )) : EasyRefresh(
                           controller: _refreshController,
                           onLoad: () {
                             _aboutStore.next();
                           },
                           child: CustomScrollView(
+                            key: PageStorageKey((data.id, 'details')),
                             controller: _scrollController,
                             slivers: [
                               SliverToBoxAdapter(
@@ -382,6 +382,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                               ),
                               SliverToBoxAdapter(
                                 child: IllustDetailContent(
+                                  onComments: () => setState(() => _commentsOpen = true),
                                   illusts: data,
                                   userStore: userStore,
                                   illustStore: _illustStore,
@@ -404,7 +405,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                     GestureDetector(
                       onTap: () {},
                       onHorizontalDragUpdate: (details) {
-                        userSetting.setDragStartX(details.localPosition.dx);
+                        userSetting.setDragStartX((expectWidth + details.delta.dx - width * .62).clamp(300 - width * .62, width * .38 - 300));
                       },
                       behavior: HitTestBehavior.translucent,
                       child: Container(width: dividerWidth),

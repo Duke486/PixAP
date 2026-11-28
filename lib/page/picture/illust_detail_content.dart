@@ -26,10 +26,11 @@ class IllustDetailContent extends StatefulWidget {
   final UserStore? userStore;
   final IllustStore? illustStore;
   final VoidCallback loadAbout;
+  final VoidCallback? onComments;
   const IllustDetailContent({
     super.key,
     required this.illusts,
-    this.userStore,
+    this.userStore, this.onComments,
     this.illustStore,
     required this.loadAbout,
   });
@@ -368,10 +369,10 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
   }
 
   Widget _buildCommentTextArea(BuildContext context, Illusts data) {
-    if (usesAppleControls(context)) {
+    if (widget.onComments != null || usesAppleControls(context)) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Center(child: ArtworkCommentButton(id: data.id, count: data.commentCountText)),
+        child: Center(child: ArtworkCommentButton(id: data.id, onPressed: widget.onComments, count: data.commentCountText)),
       );
     }
     return Center(

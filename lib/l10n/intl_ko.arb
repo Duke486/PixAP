@@ -1,4 +1,7 @@
 {
+  "double_tap_reset": "두 번 탭하여 원래대로",
+  "artwork_parallax": "작품 상세 스크롤 시차 효과",
+  "estimated_popularity": "예상 인기순",
   "login_with_token": "Token으로 로그인",
   "nsfw_display_mode": "NSFW 콘텐츠 표시 방식",
   "nsfw_replace": "이미지 바꾸기",

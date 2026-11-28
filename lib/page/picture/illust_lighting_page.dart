@@ -1,5 +1,7 @@
+import 'package:pixez/er/prefer.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'artwork_edge_back.dart';
+import 'artwork_scroll_cover.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -83,16 +85,12 @@ class _IllustLightingPageState extends State<IllustLightingPage> {
   Widget _detailLayout(BuildContext context) {
     switch (userSetting.padMode) {
       case 0:
-        MediaQueryData mediaQuery = MediaQuery.of(context);
-        final ori = mediaQuery.size.width > mediaQuery.size.height;
-        if (ori && !isIPhone)
-          return _buildRow();
-        else
-          return _buildVertical();
+        return LayoutBuilder(builder: (_, box) =>
+            !isIPhone && box.maxWidth >= 720 ? _buildRow() : _buildVertical());
       case 1:
         return _buildVertical();
       case 2:
-        return _buildRow();
+        return LayoutBuilder(builder: (_, box) => box.maxWidth >= 640 ? _buildRow() : _buildVertical());
       default:
         return Container();
     }
@@ -443,6 +441,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
         _aboutStore.next();
       },
       child: CustomScrollView(
+        paintOrder: SliverPaintOrder.lastIsTop,
         controller: _scrollController,
         slivers: [
           if ((data.width / data.height) > 5)
@@ -454,14 +453,14 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
             child: SizedBox.shrink(key: _detailKey),
           ),
           SliverToBoxAdapter(
-            child: IllustDetailContent(
+            child: IPadSurface(glassFillOpacity: .80, child: IllustDetailContent(
               illusts: data,
               userStore: userStore,
               illustStore: _illustStore,
               loadAbout: () {
                 _loadAbout();
               },
-            ),
+            )),
           ),
           SliverGrid(
             delegate: SliverChildBuilderDelegate((
@@ -533,6 +532,11 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
     );
   }
 
+  Widget _scrollingArtwork(Widget child) {
+    if (MediaQuery.disableAnimationsOf(context) || !(Prefer.getBool('artwork_parallax') ?? true)) return child;
+    return ArtworkScrollCover(controller: _scrollController, child: child);
+  }
+
   List<Widget> _buildPhotoList(Illusts data) {
     final height =
         ((data.height.toDouble() / data.width) *
@@ -540,10 +544,10 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
     return [
       if (data.type == "ugoira")
         SliverToBoxAdapter(
-          child: NullHero(
+          child: _scrollingArtwork(NullHero(
             tag: widget.heroString,
             child: NsfwArtwork(data, child: UgoiraLoader(id: widget.id, illusts: data)),
-          ),
+          )),
         ),
       if (data.type != "ugoira")
         data.pageCount == 1
@@ -557,7 +561,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                     url = data.managaDetailUrl;
                   }
                   Widget placeWidget = Container(height: height);
-                  return InkWell(
+                  return _scrollingArtwork(InkWell(
                     onLongPress: () {
                       _pressSave(data, 0);
                     },
@@ -595,7 +599,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                             : placeWidget,
                       ),
                     )),
-                  );
+                  ));
                 }, childCount: 1),
               )
             : SliverList(
@@ -603,7 +607,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                   BuildContext context,
                   int index,
                 ) {
-                  return InkWell(
+                  final picture = InkWell(
                     onLongPress: () {
                       _pressSave(data, index);
                     },
@@ -619,6 +623,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                     },
                     child: NsfwArtwork(data, page: index, child: _buildIllustsItem(index, data, height)),
                   );
+                  return index == data.metaPages.length - 1 ? _scrollingArtwork(picture) : picture;
                 }, childCount: data.metaPages.length),
               ),
     ];

@@ -38,11 +38,12 @@ class ArtworkCommentButton extends StatelessWidget {
   const ArtworkCommentButton({
     super.key,
     required this.id,
-    this.count = '',
+    this.count = '', this.onPressed,
   });
 
   final int id;
   final String count;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +55,7 @@ class ArtworkCommentButton extends StatelessWidget {
         backgroundColor: colors.surfaceContainerHigh,
         foregroundColor: colors.onSurface,
       ),
-      onPressed: () => showArtworkComments(context, id),
+      onPressed: onPressed ?? () => showArtworkComments(context, id),
       icon: const Icon(Icons.chat_bubble_outline, size: 17),
       label: Text('${I18n.of(context).view_comment}$count'),
     );
@@ -93,6 +94,7 @@ enum CommentArtWorkType { ILLUST, NOVEL }
 
 class CommentPage extends StatefulWidget {
   final bool inPanel;
+  final VoidCallback? onClose;
   final int id;
   final bool isReplay;
   final int? pId;
@@ -101,7 +103,7 @@ class CommentPage extends StatefulWidget {
 
   const CommentPage(
       {Key? key,
-      required this.id, this.inPanel = false,
+      required this.id, this.inPanel = false, this.onClose,
       this.isReplay = false,
       this.pId,
       this.name,
@@ -227,7 +229,7 @@ class _CommentPageState extends State<CommentPage> {
         backgroundColor: widget.inPanel ? Colors.transparent : null,
         appBar: AppBar(
           backgroundColor: widget.inPanel ? Colors.transparent : null,
-          leading: widget.inPanel ? const CloseButton() : null,
+          leading: widget.inPanel ? CloseButton(onPressed: widget.onClose) : null,
           title: Text('${I18n.of(context).view_comment}'),
         ),
         body: SafeArea(

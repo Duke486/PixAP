@@ -1,3 +1,5 @@
+import 'package:pixez/models/ban_illust_id.dart' show BanIllustIdPersist;
+import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/card_reflection.dart';
 /*
@@ -17,7 +19,6 @@ import 'package:pixez/component/card_reflection.dart';
  */
 
 import 'package:pixez/component/ipad_surface.dart';
-import 'dart:io';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +27,6 @@ import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/component/star_icon.dart';
 import 'package:pixez/er/illust_cacher.dart';
 import 'package:pixez/er/lprinter.dart';
-import 'package:pixez/er/prefer.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/main.dart';
@@ -110,7 +110,7 @@ class _IllustCardState extends State<IllustCard> {
           );
         },
       );
-      if (!result) {
+      if (result != true) {
         return;
       }
     }
@@ -271,30 +271,29 @@ class _IllustCardState extends State<IllustCard> {
   }
 
   _buildLongPressToSaveHint() async {
-    if (Platform.isIOS) {
-      final firstLongPress = await Prefer.getBool("first_long_press") ?? true;
-      if (firstLongPress) {
-        await Prefer.setBool("first_long_press", false);
-        await showDialog(
-          context: context,
-          builder: (context) {
-            return AlertDialog(
-              title: Text('长按保存'),
-              content: Text('长按卡片将会保存插画到相册'),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                  },
-                  child: Text(I18n.of(context).ok),
-                ),
-              ],
-            );
-          },
-        );
-      }
+    final art = store.illusts;
+    if (art == null) return;
+    final strings = I18n.of(context);
+    final action = await showModalBottomSheet<String>(context: context, showDragHandle: true,
+      builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        ListTile(leading: const Icon(Icons.download_outlined), title: Text(strings.save),
+          onTap: () => Navigator.pop(sheet, 'save')),
+        ListTile(leading: const Icon(Icons.hide_image_outlined), title: Text('${strings.ban} · ${art.title}'),
+          onTap: () => Navigator.pop(sheet, 'art')),
+        ListTile(leading: const Icon(Icons.person_off_outlined), title: Text('${strings.ban} · ${art.user.name}'),
+          onTap: () => Navigator.pop(sheet, 'user')),
+        if (art.tags.isNotEmpty) ExpansionTile(leading: const Icon(Icons.tag), title: Text('${strings.ban} · ${strings.tag}'),
+          children: [for (final t in art.tags) ListTile(title: Text(t.name), subtitle: t.translatedName == null ? null : Text(t.translatedName!),
+            onTap: () => Navigator.pop(sheet, 'tag:${t.name}'))]),
+      ])));
+    if (!mounted || action == null) return;
+    if (action == 'save') await _onLongPressSave();
+    if (action == 'art') await muteStore.insertBanIllusts(BanIllustIdPersist(illustId: art.id.toString(), name: art.title));
+    if (action == 'user') await muteStore.insertBanUserId(art.user.id.toString(), art.user.name);
+    if (action.startsWith('tag:')) {
+      final t = art.tags.firstWhere((t) => t.name == action.substring(4));
+      await muteStore.insertBanTag(BanTagPersist(name: t.name, translateName: t.translatedName ?? ''));
     }
-    _onLongPressSave();
   }
 
   Future<void> _buildInkTap(BuildContext context, String heroTag) async {
