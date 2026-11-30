@@ -78,7 +78,6 @@ class SettingPageState extends State<SettingPage> {
     if (mounted) setState(() {});
   }
 
-  final _compactPane = GlobalKey<ScaffoldState>();
   var _detail = GlobalKey<NavigatorState>();
   Widget _selected = SettingQualityPage();
 
@@ -111,7 +110,6 @@ class SettingPageState extends State<SettingPage> {
   }
 
   void _select(Widget page) {
-    _compactPane.currentState?.closeDrawer();
     setState(() {
       _selected = page;
       _detail = GlobalKey<NavigatorState>();
@@ -136,16 +134,7 @@ class SettingPageState extends State<SettingPage> {
           CupertinoPageRoute<void>(builder: (_) => _selected),
         ],
       );
-      if (box.maxWidth < 520) {
-        return Scaffold(key: _compactPane,
-          drawer: Drawer(child: _menu(context)),
-          body: SafeArea(bottom: false, child: Column(children: [
-            Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(
-              icon: const Icon(CupertinoIcons.sidebar_left), label: Text(I18n.of(context).more),
-              onPressed: () => _compactPane.currentState?.openDrawer())),
-            Expanded(child: pane),
-          ])));
-      }
+      if (box.maxWidth < 520) return _menu(context);
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(width: (box.maxWidth * .30).clamp(196.0, 350.0).toDouble(), child: _menu(context)),
         const VerticalDivider(width: 1),

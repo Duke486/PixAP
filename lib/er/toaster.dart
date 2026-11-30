@@ -1,8 +1,11 @@
+import 'dart:io';
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 
 class Toaster {
   static downloadOk(String text) {
+    if (Platform.isIOS) return NativeFeedback.showText(text: text, kind: 'success');
     BotToast.showCustomText(
         onlyOne: true,
         duration: Duration(seconds: 1),

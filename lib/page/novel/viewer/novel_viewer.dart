@@ -1,3 +1,7 @@
+import 'package:pixez/bridge/native_content_page.dart';
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
+import 'dart:io';
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
@@ -94,7 +98,9 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
           context,
         ).textTheme.bodyLarge!.copyWith(fontSize: userSetting.novelFontsize);
         if (_novelStore.errorMessage != null) {
-          return _buildErrorContent(context);
+          final errorPage = _buildErrorContent(context);
+          return Platform.isIOS ? NativeContentPage(route: 'novel', title: I18n.of(context).novel,
+            child: errorPage.body!) : errorPage;
         }
         if (_novelStore.novelTextResponse != null &&
             _novelStore.novel != null) {
@@ -109,11 +115,38 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
               if (_controller!.hasClients) _localOffset = _controller!.offset;
             });
           }
+          if (Platform.isIOS) {
+            final novel = _novelStore.novel!;
+            final strings = I18n.of(context);
+            Future<void> bookmark(bool private) async {
+              try {
+                await toggleNovelBookmark(novel, private: private);
+                if (mounted) setState(() {});
+              } catch (e) { NativeFeedback.showText(text: e.toString(), kind: 'error'); }
+            }
+            return NativeContentPage(route: 'novel', title: _novelStore.novelTextResponse!.text.length.toString(),
+              actions: [
+                NativeToolbarAction(novel.isBookmarked ? 'bookmark.fill' : 'bookmark',
+                  novel.isBookmarked ? strings.remove_bookmark : strings.bookmark, () => bookmark(false),
+                  alternateLabel: novel.isBookmarked ? strings.remove_bookmark : strings.private,
+                  alternate: () => bookmark(true)),
+                NativeToolbarAction(_novelStore.positionBooked ? 'clock.fill' : 'clock', strings.history,
+                  () {
+                    if (_novelStore.positionBooked) { _novelStore.deleteBookPosition(); }
+                    else if (_controller!.hasClients) { _novelStore.bookPosition(_controller!.offset); }
+                  }),
+                NativeToolbarAction('ellipsis', strings.more, () => _showMessage(context)),
+              ], child: _buildBody(context));
+          }
           return Scaffold(
             appBar: _buildAppbar(context),
             extendBodyBehindAppBar: true,
             body: _buildBody(context),
           );
+        }
+        if (Platform.isIOS) {
+          return NativeContentPage(route: 'novel', title: I18n.of(context).novel,
+            child: const Center(child: CupertinoActivityIndicator()));
         }
         return Scaffold(
           appBar: AppBar(elevation: 0.0, backgroundColor: Colors.transparent),
@@ -442,7 +475,10 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
   }
 
   Future _longPressTag(BuildContext context, Tag f) async {
-    switch (await showDialog(
+    final strings = I18n.of(context);
+    final selection = Platform.isIOS
+        ? await NativeFeedback.choose(f.name, [strings.ban, strings.copy])
+        : await showDialog<int>(
       context: context,
       builder: (BuildContext context) {
         return GlassChoiceDialog(
@@ -456,14 +492,16 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
             ),
             SimpleDialogOption(
               onPressed: () {
-                Navigator.pop(context, 2);
+                Navigator.pop(context, 1);
               },
               child: Text(I18n.of(context).copy),
             ),
           ],
         );
       },
-    )) {
+    );
+    if (!context.mounted) return;
+    switch (selection) {
       case 0:
         {
           await muteStore.insertBanTag(
@@ -472,7 +510,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
           Navigator.of(context).pop();
         }
         break;
-      case 2:
+      case 1:
         {
           await Clipboard.setData(ClipboardData(text: f.name));
           ScaffoldMessenger.of(context).showSnackBar(

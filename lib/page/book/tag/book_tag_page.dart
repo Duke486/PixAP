@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/ipad_surface.dart';
@@ -122,6 +125,16 @@ class _BookTagPageState extends State<BookTagPage>
             ],
           )),
           actions: [
+            if (Platform.isIOS)
+              IconButton(icon: const Icon(CupertinoIcons.list_bullet),
+                tooltip: I18n.of(context).bookmark_tag,
+                onPressed: () async {
+                  final tags = List<String>.of(bookTagStore.bookTagList);
+                  final choice = await NativeFeedback.choose(I18n.of(context).bookmark_tag, tags);
+                  if (choice == null || !mounted) return;
+                  final current = bookTagStore.bookTagList.indexOf(tags[choice]);
+                  if (current >= 0) _tabController.animateTo(current);
+                }),
             IconButton(
                 icon: Icon(
                   Icons.undo,
@@ -145,7 +158,7 @@ class _BookTagPageState extends State<BookTagPage>
           },
           child: Icon(Icons.close),
         ),
-        endDrawer: Drawer(
+        endDrawer: Platform.isIOS ? null : Drawer(
           child: ListView(
             children: [
               for (var j in bookTagStore.bookTagList)

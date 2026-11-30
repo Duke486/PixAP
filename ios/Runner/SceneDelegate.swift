@@ -11,6 +11,23 @@ import UIKit
 class SceneDelegate: FlutterSceneDelegate {
     private var privacyCovers: [UIView] = []
 
+    override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                        options connectionOptions: UIScene.ConnectionOptions) {
+        super.scene(scene, willConnectTo: session, options: connectionOptions)
+        if let window, let flutter = window.rootViewController as? FlutterViewController {
+            install(flutter, in: window)
+        }
+    }
+
+    func install(_ flutter: FlutterViewController, in window: UIWindow) {
+        registerSceneLifeCycle(with: flutter.engine)
+        let shell = UIDevice.current.userInterfaceIdiom == .pad
+            ? PadSplitShellController(flutter: flutter) : PhoneTabShellController(flutter: flutter)
+        window.rootViewController = shell
+        shell.mountContent()
+        window.makeKeyAndVisible()
+    }
+
     override func sceneWillResignActive(_ scene: UIScene) {
         super.sceneWillResignActive(scene)
         guard UserDefaults.standard.bool(forKey: "flutter.nsfw_mask"),

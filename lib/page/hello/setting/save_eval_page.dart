@@ -1,6 +1,6 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'dart:convert';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:pixez/i18n.dart';
@@ -100,7 +100,7 @@ function eval(illust, index, mime) {
                 final string =
                     await saveStore.testEvalName(text, _illusts, 1, "png");
                 if (string.isEmpty) {
-                  BotToast.showText(text: "func eval error");
+                  NativeFeedback.showText(text: "func eval error");
                   return;
                 }
                 await userSetting.setNameEval(text);

@@ -1,8 +1,9 @@
+import 'package:pixez/bridge/native_content_page.dart';
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/i18n.dart';
 import 'dart:io';
 
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/utils/webview.dart';
 import 'package:pixez/er/leader.dart';
@@ -91,27 +92,11 @@ javascript:(function() {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(I18n.of(context).login),
-        actions: <Widget>[
-          IconButton(
-            tooltip: I18n.of(context).open_link, icon: Icon(Icons.open_in_browser),
-            onPressed: () {
-              try {
-                launchUrlString(widget.url);
-              } catch (e) {
-                BotToast.showText(text: e.toString());
-              }
-            },
-          ),
-          IconButton(
-            tooltip: I18n.of(context).refresh, icon: Icon(Icons.refresh),
-            onPressed: () => _webViewController.reload(),
-          ),
-        ],
-      ),
-      body: Builder(
+    void openLink() async {
+      try { await launchUrlString(widget.url); }
+      catch (e) { NativeFeedback.showText(text: e.toString(), kind: 'error'); }
+    }
+    final body = Builder(
         builder: (BuildContext context) {
           return Column(
             children: [
@@ -123,7 +108,29 @@ javascript:(function() {
             ],
           );
         },
+      );
+    if (Platform.isIOS) {
+      final strings = I18n.of(context);
+      return NativeContentPage(route: 'webview_page', title: I18n.of(context).login, actions: [
+        NativeToolbarAction('safari', strings.open_link, openLink),
+        NativeToolbarAction('arrow.clockwise', strings.refresh, _webViewController.reload),
+      ], child: body);
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(I18n.of(context).login),
+        actions: <Widget>[
+          IconButton(
+            tooltip: I18n.of(context).open_link, icon: Icon(Icons.open_in_browser),
+            onPressed: openLink,
+          ),
+          IconButton(
+            tooltip: I18n.of(context).refresh, icon: Icon(Icons.refresh),
+            onPressed: () => _webViewController.reload(),
+          ),
+        ],
       ),
+      body: body,
     );
   }
 }

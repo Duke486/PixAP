@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:pixez/page/hello/hello_page.dart';
 /*
@@ -20,7 +21,6 @@ import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -612,7 +612,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                       'painter:${userStore.userDetail?.user.name ?? ''}\npid:${widget.id}',
                 ),
               );
-              BotToast.showText(text: I18n.of(context).copied_to_clipboard);
+              NativeFeedback.showText(text: I18n.of(context).copied_to_clipboard);
               break;
             }
           case 3:
@@ -881,7 +881,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
       );
       final bytes = await result.file.readAsBytes();
       await DocumentPlugin.save(bytes, "${widget.id}_bg.jpg");
-      BotToast.showText(text: I18n.of(context).saved);
+      NativeFeedback.showText(text: I18n.of(context).saved);
     } catch (e) {
       print(e);
     }
@@ -953,9 +953,9 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
           ),
           fileName,
         );
-        BotToast.showText(text: I18n.of(context).complete);
+        NativeFeedback.showText(text: I18n.of(context).complete);
       } else
-        BotToast.showText(text: I18n.of(context).failed);
+        NativeFeedback.showText(text: I18n.of(context).failed);
     } catch (e) {
       print(e);
     }

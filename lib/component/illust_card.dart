@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/models/illust.dart';
@@ -23,7 +24,6 @@ import 'package:pixez/component/card_reflection.dart';
 
 import 'package:pixez/component/ipad_surface.dart';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/pixiv_image.dart';
@@ -381,7 +381,7 @@ class _IllustCardState extends State<IllustCard> {
                 if (success && userSetting.followAfterStar) {
                   bool followSuccess = await store.followAfterStar();
                   if (followSuccess) {
-                    BotToast.showText(
+                    NativeFeedback.showText(
                       text:
                           "${store.illusts!.user.name} ${I18n.of(context).followed}",
                     );

@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/login/pixap_glass_logo.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
@@ -18,7 +19,6 @@ import 'package:pixez/component/glass_form_control.dart';
 
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/constants.dart';
 import 'package:pixez/er/leader.dart';
@@ -200,7 +200,7 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await launchUrlString(url);
     } catch (e) {
-      BotToast.showText(text: e.toString());
+      NativeFeedback.showText(text: e.toString());
     }
   }
 }

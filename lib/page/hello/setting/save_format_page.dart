@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -15,7 +16,6 @@ import 'package:pixez/component/glass_form_control.dart';
  *
  */
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/i18n.dart';
@@ -45,7 +45,7 @@ class _SaveFormatPageState extends State<SaveFormatPage> {
         }
       });
       if (needBack) {
-        BotToast.showText(text: "illegal text");
+        NativeFeedback.showText(text: "illegal text");
         _textEditingController.text = beforeText;
       }
     });
@@ -94,7 +94,7 @@ class _SaveFormatPageState extends State<SaveFormatPage> {
                   }
                 });
                 if (!_textEditingController.text.contains('{part}')) {
-                  BotToast.showText(
+                  NativeFeedback.showText(
                       text: I18n.of(context)
                           .save_format_lose_part_warning('{part}'));
                   return;

@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
@@ -17,7 +18,6 @@ import 'package:pixez/component/glass_form_control.dart';
  *
  */
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -71,7 +71,7 @@ class _ShieldPageState extends State<ShieldPage> {
                         trailing: Icon(Icons.chevron_right),
                         onTap: () async {
                           try {
-                            BotToast.showLoading();
+                            NativeFeedback.showLoading();
                             Response response = await apiClient
                                 .getUserAISettings();
                             var showAIResponse = ShowAIResponse.fromJson(
@@ -84,7 +84,7 @@ class _ShieldPageState extends State<ShieldPage> {
                           } catch (e) {
                             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).loading_failed_retry_message)));
                           } finally {
-                            BotToast.closeAllLoading();
+                            NativeFeedback.closeAllLoading();
                           }
                         },
                       ),
@@ -115,7 +115,7 @@ class _ShieldPageState extends State<ShieldPage> {
                           onLongPress: () {
                             HapticUtil.heavy();
                             Clipboard.setData(ClipboardData(text: f.name));
-                            BotToast.showText(
+                            NativeFeedback.showText(
                               text: I18n.of(context).copied_to_clipboard,
                             );
                           },

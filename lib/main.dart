@@ -1,5 +1,5 @@
 import 'package:pixez/page/hello/setting/demo_mode.dart';
-import 'package:pixez/page/hello/hello_page.dart' show iPadRailObserver, IPadRailLayer;
+import 'package:pixez/bridge/native_shell.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -182,7 +182,7 @@ class _MyAppState extends State<MyApp> {
                   navigatorObservers: [
                     BotToastNavigatorObserver(),
                     routeObserver,
-                    iPadRailObserver,
+                    nativeShell,
                   ],
                   locale: userSetting.locale,
                   home: Builder(
@@ -219,7 +219,7 @@ class _MyAppState extends State<MyApp> {
                         canvasColor: scheme.surface, cardColor: scheme.surface,
                         chipTheme: theme.chipTheme.copyWith(backgroundColor: scheme.surfaceContainerLow),
                         dialogTheme: theme.dialogTheme.copyWith(backgroundColor: scheme.surface),
-                      ), child: usesCompactAppleLayout(context) ? (child ?? const SizedBox.shrink()) : IPadRailLayer(child: child ?? const SizedBox.shrink()));
+                      ), child: child ?? const SizedBox.shrink());
                     }
                     I18n.context = context;
                     return botToastBuilder(context, child);

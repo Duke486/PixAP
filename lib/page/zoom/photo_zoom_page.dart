@@ -1,10 +1,10 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -280,7 +280,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                               ),
                             );
                           } else {
-                            BotToast.showText(text: I18n.of(context).cache_missing);
+                            NativeFeedback.showText(text: I18n.of(context).cache_missing);
                           }
                         },
                       );

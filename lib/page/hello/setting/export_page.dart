@@ -1,7 +1,7 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/document_plugin.dart';
 import 'package:pixez/main.dart';
@@ -39,7 +39,7 @@ class _ExportPageState extends State<ExportPage> {
             for (var element in tagsPersist) {
               await tagHistoryStore.insert(element);
             }
-            BotToast.showText(text: "Ok");
+            NativeFeedback.showText(text: "Ok");
           },
         ),
       ]),

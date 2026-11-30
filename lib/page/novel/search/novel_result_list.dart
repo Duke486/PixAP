@@ -1,6 +1,6 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/glass_form_control.dart';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/leader.dart';
@@ -325,7 +325,7 @@ class _NovelResultListState extends State<NovelResultList> {
                             onValueChanged: (int? index) {
                               if (accountStore.now != null && index == 2) {
                                 if (accountStore.now!.isPremium == 0) {
-                                  BotToast.showText(text: 'not premium');
+                                  NativeFeedback.showText(text: 'not premium');
                                   Navigator.of(context).pop();
                                   return;
                                 }

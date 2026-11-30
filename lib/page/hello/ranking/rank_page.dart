@@ -503,6 +503,6 @@ class _PhoneRankStripState extends State<_PhoneRankStrip> {
     return PositionedDirectional(key: ValueKey(start ? 'rank-blur-start' : 'rank-blur-end'),
       start: start ? 0 : null, end: start ? null : 0,
       width: math.min(9.0, hidden), top: 0, bottom: 0,
-      child: FadingBackdrop(direction: left ? AxisDirection.right : AxisDirection.left));
+      child: ToolbarEdgeShade(direction: left ? AxisDirection.right : AxisDirection.left));
   }
 }

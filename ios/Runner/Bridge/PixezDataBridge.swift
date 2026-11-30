@@ -41,8 +41,12 @@ final class PixezDataBridge {
             defaults.set(enabled, forKey: key)
             result(nil)
             DispatchQueue.main.async {
-                window.rootViewController = UIStoryboard(name: "Main", bundle: nil).instantiateInitialViewController()
-                window.makeKeyAndVisible()
+                guard let scene = window.windowScene?.delegate as? SceneDelegate,
+                      let flutter = UIStoryboard(name: "Main", bundle: nil).instantiateInitialViewController() as? FlutterViewController else { return }
+                if let shell = window.rootViewController as? PhoneTabShellController {
+                    scene.unregisterSceneLifeCycle(with: shell.flutter.engine)
+                }
+                scene.install(flutter, in: window)
             }
         }
         let batteryChannel = FlutterMethodChannel(name: "samples.flutter.dev/battery",
@@ -62,11 +66,10 @@ final class PixezDataBridge {
             GIFExporter.save(path: path, delay: delay, message: message, result: result)
         })
         if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PixezGlassRail") {
-            registrar.register(FadingBackdropFactory(), withId: "pixez/fadingBackdrop")
             registrar.register(FormControlFactory(registrar.messenger()), withId: "pixez/formControl")
             registrar.register(GlassSurfaceFactory(), withId: "pixez/glassSurface")
-            registrar.register(GlassRailFactory(registrar.messenger()), withId: "pixez/glassRail")
         }
+        NativeDialogService.bind(engineBridge.applicationRegistrar.messenger())
         DocumentPlugin.bind(engineBridge)
         DeepLinkPlugin.register(with: engineBridge.pluginRegistry.registrar(forPlugin: "DeepLinkPlugin")!)
         bindAppWidgetChannel(engineBridge)

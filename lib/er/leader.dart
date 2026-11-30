@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -16,7 +17,6 @@
 import 'dart:convert';
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'dart:io';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/lprinter.dart';
@@ -99,7 +99,7 @@ class Leader {
     }
     if (link.host == "pixiv.me") {
       try {
-        BotToast.showText(text: "Pixiv me...");
+        NativeFeedback.showText(text: "Pixiv me...");
         var dio = Dio();
         Response response = await dio.getUri(link);
         if (response.isRedirect == true) {
@@ -127,7 +127,7 @@ class Leader {
     if (link.scheme == "pixiv") {
       if (link.host.contains("account")) {
         try {
-          BotToast.showText(text: "working....");
+          NativeFeedback.showText(text: "working....");
           String code = link.queryParameters['code']!;
           LPrinter.d("here we go:" + code);
           Response response = await oAuthClient.code2Token(code);
@@ -153,14 +153,14 @@ class Leader {
           );
           await accountProvider.insert(accountPersist);
           await accountStore.fetch();
-          BotToast.showText(text: "Login Success");
+          NativeFeedback.showText(text: "Login Success");
           if (context.mounted && Platform.isIOS) {
             pushUntilHome(context);
           }
           return true;
         } catch (e) {
           LPrinter.d(e);
-          BotToast.showText(text: e.toString());
+          NativeFeedback.showText(text: e.toString());
         }
       } else if (link.host.contains("illusts") ||
           link.host.contains("user") ||
@@ -263,7 +263,7 @@ class Leader {
         if (link.pathSegments.length == 1 &&
             link.pathSegments[0] == "info.php") {
           try {
-            BotToast.showText(text: "info.php not supported yet");
+            NativeFeedback.showText(text: "info.php not supported yet");
             SharePlus.instance.share(
               ShareParams(
                 text: link.toString(),
