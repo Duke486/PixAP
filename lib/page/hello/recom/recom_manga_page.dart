@@ -1,4 +1,4 @@
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/i18n.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,8 +45,8 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        forceMaterialTransparency: MorePageSurface.active(context),
-        leading: MorePageSurface.backButton(context),
+        forceMaterialTransparency: inSettingsNavigation(context),
+        leading: settingsBackButton(context),
         title: Text(I18n.of(context).manga),
       ),
       extendBody: true,

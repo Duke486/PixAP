@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -214,7 +215,7 @@ abstract class _SaveStoreBase with Store {
                           }
                         }
                       },
-                      icon: Icon(Icons.refresh),
+                      icon: Icon(Apple.CupertinoIcons.refresh),
                     ),
                   ],
                 ),
@@ -234,7 +235,7 @@ abstract class _SaveStoreBase with Store {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   IconButton(
-                    icon: Icon(Icons.refresh),
+                    icon: Icon(Apple.CupertinoIcons.refresh),
                     onPressed: () {
                       saveStore.redo(stream.data, stream.index ?? 0);
                     },

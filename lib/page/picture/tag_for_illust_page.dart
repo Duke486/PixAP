@@ -1,4 +1,5 @@
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/component/apple_controls.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/i18n.dart';
@@ -55,7 +56,7 @@ class _TagForIllustPageState extends State<TagForIllustPage> {
                 )),
                 // 确认图标
                 IconButton(
-                    icon: Icon(Icons.check),
+                    icon: Icon(Apple.CupertinoIcons.check_mark),
                     onPressed: () {
                       confirm();
                     })

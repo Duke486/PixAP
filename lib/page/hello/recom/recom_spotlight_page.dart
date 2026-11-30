@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/cover_blur.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -425,7 +426,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
           Padding(
             child: TextButton.icon(
               iconAlignment: IconAlignment.end,
-              icon: const Icon(Icons.chevron_right, size: 17),
+              icon: const Icon(Apple.CupertinoIcons.chevron_right, size: 17),
               label: Text(
                 I18n.of(context).more,
                 style: Theme.of(context).textTheme.bodySmall,

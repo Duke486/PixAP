@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/page/picture/artwork_edge_extension.dart';
@@ -174,7 +175,7 @@ class _IllustRowPageState extends State<IllustRowPage>
       //   backgroundColor: Colors.transparent,
       //   actions: [
       //     IconButton(
-      //         icon: Icon(Icons.more_vert),
+      //         icon: Icon(Apple.CupertinoIcons.ellipsis_vertical),
       //         onPressed: () {
       //           buildShowModalBottomSheet(context, _illustStore.illusts!);
       //         })
@@ -722,7 +723,7 @@ class _IllustRowPageState extends State<IllustRowPage>
               illust.metaPages.isNotEmpty
                   ? ListTile(
                       title: Text(I18n.of(context).muti_choice_save),
-                      leading: Icon(Icons.save),
+                      leading: Icon(Apple.CupertinoIcons.arrow_down_to_line),
                       onTap: () async {
                         Navigator.of(context).pop();
                         _showMutiChoiceDialog(illust, context);
@@ -730,7 +731,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                     )
                   : Container(),
               ListTile(
-                leading: Icon(Icons.save_alt),
+                leading: Icon(Apple.CupertinoIcons.square_arrow_down),
                 onTap: () async {
                   Navigator.of(context).pop();
                   saveStore.saveImage(illust, index: index);
@@ -744,7 +745,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                 title: Text(I18n.of(context).save),
               ),
               ListTile(
-                leading: Icon(Icons.cancel),
+                leading: Icon(Apple.CupertinoIcons.xmark_circle),
                 onTap: () => Navigator.of(context).pop(),
                 title: Text(I18n.of(context).cancel),
               ),
@@ -822,7 +823,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                                         child: Padding(
                                           padding: const EdgeInsets.all(4.0),
                                           child: Icon(
-                                            Icons.check_circle,
+                                            Apple.CupertinoIcons.check_mark_circled_solid,
                                             color: Colors.green,
                                           ),
                                         ),
@@ -844,7 +845,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                       leading: Icon(
                         !allOn
                             ? Icons.check_circle_outline
-                            : Icons.check_circle,
+                            : Apple.CupertinoIcons.check_mark_circled_solid,
                       ),
                       title: Text(I18n.of(context).all),
                       onTap: () {
@@ -856,7 +857,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                       },
                     ),
                     ListTile(
-                      leading: Icon(Icons.save),
+                      leading: Icon(Apple.CupertinoIcons.arrow_down_to_line),
                       title: Text(I18n.of(context).save),
                       onTap: () {
                         Navigator.of(context).pop("OK");

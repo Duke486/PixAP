@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:flutter/services.dart' show MethodCall;
@@ -93,7 +94,7 @@ class _HelloPageState extends State<HelloPage> {
       ),
       NewPage(),
       SearchPage(key: _searchKey),
-      SettingPage(key: _settingsKey, transparentMenu: Platform.isIOS),
+      SettingPage(key: _settingsKey, nativeHome: true, transparentMenu: Platform.isIOS),
     ];
     Constants.type = 0;
     fetcher.context = context;
@@ -160,7 +161,7 @@ class _HelloPageState extends State<HelloPage> {
         if (avatarUrl != _avatarUrl) {
           _avatarUrl = avatarUrl;
           _avatarPath = null;
-          if (!isIPhone && avatarUrl != null && avatarUrl.isNotEmpty) _loadAvatar(avatarUrl);
+          if (avatarUrl != null && avatarUrl.isNotEmpty) _loadAvatar(avatarUrl);
         }
         final labels = [strings.home, strings.rank, strings.quick_view, strings.search, strings.more];
         final tint = theme.colorScheme.primary.toARGB32();
@@ -233,23 +234,23 @@ class _HelloPageState extends State<HelloPage> {
             },
             destinations: <NavigationRailDestination>[
               NavigationRailDestination(
-                icon: Icon(Icons.home),
+                icon: Icon(Apple.CupertinoIcons.house),
                 label: Text(I18n.of(context).home),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.leaderboard),
+                icon: Icon(Apple.CupertinoIcons.chart_bar),
                 label: Text(I18n.of(context).rank),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.favorite),
+                icon: Icon(Apple.CupertinoIcons.heart_fill),
                 label: Text(I18n.of(context).quick_view),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.search),
+                icon: Icon(Apple.CupertinoIcons.search),
                 label: Text(I18n.of(context).search),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.more_horiz),
+                icon: Icon(Apple.CupertinoIcons.ellipsis),
                 label: Text(I18n.of(context).more),
               ),
             ],
@@ -309,6 +310,8 @@ class _HelloPageState extends State<HelloPage> {
     }
   }
 
+  int? _destination;
+
   void _selectDestination(int destination) {
     final home = ModalRoute.of(context);
     if (home == null) return;
@@ -319,7 +322,14 @@ class _HelloPageState extends State<HelloPage> {
       if (destination == 4) _settingsKey.currentState?.showPreferences();
       topStore.setTop("${destination + 1}00");
     } else {
-      _pageController.jumpToPage(destination);
+      _destination = destination;
+      _pageController.animateToPage(destination, duration: const Duration(milliseconds: 360),
+        curve: Curves.easeOutCubic).whenComplete(() {
+          if (mounted && _destination == destination) {
+            _destination = null;
+            setState(() => index = _pageController.page?.round() ?? destination);
+          }
+        });
       setState(() => index = destination);
       _scrollRange = null;
     }
@@ -336,23 +346,23 @@ class _HelloPageState extends State<HelloPage> {
           ).colorScheme.surface.withValues(alpha: 0.9),
           destinations: [
             NavigationDestination(
-              icon: Icon(Icons.home),
+              icon: Icon(Apple.CupertinoIcons.house),
               label: I18n.of(context).home,
             ),
             NavigationDestination(
-              icon: Icon(Icons.leaderboard),
+              icon: Icon(Apple.CupertinoIcons.chart_bar),
               label: I18n.of(context).rank,
             ),
             NavigationDestination(
-              icon: Icon(Icons.favorite),
+              icon: Icon(Apple.CupertinoIcons.heart_fill),
               label: I18n.of(context).quick_view,
             ),
             NavigationDestination(
-              icon: Icon(Icons.search),
+              icon: Icon(Apple.CupertinoIcons.search),
               label: I18n.of(context).search,
             ),
             NavigationDestination(
-              icon: Icon(Icons.more_horiz),
+              icon: Icon(Apple.CupertinoIcons.ellipsis),
               label: I18n.of(context).more,
             ),
           ],
@@ -377,6 +387,7 @@ class _HelloPageState extends State<HelloPage> {
       itemCount: 5,
       controller: _pageController,
       onPageChanged: (index) {
+        if (_destination != null && _destination != index) return;
         if (index == 3) _searchKey.currentState?.refreshGrid();
         setState(() {
           this.index = index;

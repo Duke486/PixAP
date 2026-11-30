@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:math';
+import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:dio/dio.dart';
 import 'package:pixez/models/account.dart' show AccountPersist;
 import 'package:pixez/models/amwork.dart';
@@ -24,58 +24,7 @@ class DemoCatalog extends Interceptor {
     '黄昏时分',
   ];
   static const date = '2026-04-18T09:30:00+09:00';
-  static const photos = [
-    '1470770841072-f978cf4d019e',
-    '1464822759023-fed622ff2c3b',
-    '1507525428034-b723cf961d3e',
-    '1448375240586-882707db888b',
-    '1477959858617-67f85cf4f1df',
-    '1490750967868-88aa4486c946',
-    '1501785888041-af3ef285b470',
-    '1433086966358-54859d0ed716',
-    '1472214103451-9374bd1c798e',
-    '1470252649378-9c29740c9fa8',
-    '1470071459604-3b5ec3a7fe05',
-    '1441974231531-c6227db76b6e',
-    '1472396961693-142e6e269027',
-    '1473448912268-2022ce9509d8',
-    '1500530855697-b586d89ba3ee',
-    '1475924156734-496f6cac6ec1',
-    '1518837695005-2083093ee35b',
-    '1484291470158-b8f8d608850d',
-    '1500534314209-a25ddb2bd429',
-    '1455218873509-8097305ee378',
-    '1454496522488-7a8e488e8606',
-    '1519681393784-d120267933ba',
-    '1462275646964-a0e3386b89fa',
-    '1511497584788-876760111969',
-    '1418065460487-3e41a6c84dc5',
-    '1500534623283-312aade485b7',
-    '1476673160081-cf065607f449',
-    '1444723121867-7a241cacace9',
-    '1519501025264-65ba15a82390',
-    '1519608487953-e999c86e7455',
-    '1511300636408-a63a89df3482',
-    '1502082553048-f009c37129b9',
-    '1501004318641-b39e6451bec6',
-    '1469334031218-e382a71b716b',
-  ];
-  static const portraits = [
-    '1517841905240-472988babdf9',
-    '1534528741775-53994a69daeb',
-    '1506794778202-cbfcc65ca6b2',
-    '1544005313-94ddf0286df2',
-    '1500648767791-00dcc994a43e',
-    '1507003211169-0a1dd7228f2d',
-    '1524504388940-b1c1722653e1',
-    '1508214751196-bcfd4ca60f91',
-  ];
-  final picks = List.of(photos)..shuffle(Random());
-  final ids = [
-    for (var start = 0; start < 72; start += photos.length)
-      ...(List.generate(min(72 - start, photos.length), (i) => start + i + 1)
-        ..shuffle()),
-  ];
+  final ids = List.generate(72, (i) => i + 1);
   final bookmarks = {1, 3, 5, 8, 11, 14, 17, 23, 29};
   final novelBookmarks = {2, 4, 9, 13, 18, 28};
   final following = {2, 3, 4, 6, 8};
@@ -83,10 +32,8 @@ class DemoCatalog extends Interceptor {
   bool restricted = false;
   bool showAi = true;
   final comments = <String, List<Json>>{};
-  String photo(int id, int w, int h) =>
-      'https://images.unsplash.com/photo-${picks[id % picks.length]}?auto=format&fit=crop&w=$w&h=$h';
-  String avatar(int id) =>
-      'https://images.unsplash.com/photo-${portraits[(id - 1) % portraits.length]}?auto=format&fit=crop&w=144&h=144';
+  String photo(int id, int w, int h) => DemoMode.image(id % 32);
+  String avatar(int id) => DemoMode.image(32 + (id - 1) % 4);
   String title(int id) =>
       '${subjects[id % subjects.length]} · ${(id - 1) ~/ subjects.length + 1}';
   int author(int id) => (id - 1) % names.length + 1;
@@ -108,17 +55,17 @@ class DemoCatalog extends Interceptor {
     'is_followed': following.contains(id),
     'is_access_blocking_user': false,
   };
-  AccountPersist get account => AccountPersist.fromJson({
-    'id': 1,
-    'user_id': '1',
-    'name': names.first,
-    'account': 'studio1',
-    'user_image': avatar(1),
+  AccountPersist demoAccount(int id) => AccountPersist.fromJson({
+    'id': id,
+    'user_id': '$id',
+    'name': names[id - 1],
+    'account': 'studio$id',
+    'user_image': avatar(id),
     'device_token': '',
     'access_token': '',
     'refresh_token': '',
     'password': '',
-    'mail_address': '',
+    'mail_address': 'studio$id@example.invalid',
     'is_premium': 0,
     'is_mail_authorized': 0,
     'x_restrict': 0,

@@ -1,9 +1,10 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_content_page.dart';
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'dart:io';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -150,7 +151,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
         }
         return Scaffold(
           appBar: AppBar(elevation: 0.0, backgroundColor: Colors.transparent),
-          body: Container(child: Center(child: CircularProgressIndicator())),
+          body: Container(child: Center(child: Apple.CupertinoActivityIndicator())),
         );
       },
     );
@@ -218,7 +219,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
       elevation: 0.0,
       leading: IconButton(
         icon: Icon(
-          Icons.arrow_back,
+          Apple.CupertinoIcons.back,
           color: Theme.of(context).textTheme.bodyLarge!.color,
         ),
         onPressed: () {
@@ -248,7 +249,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
           builder: (context) {
             return IconButton(
               icon: Icon(
-                Icons.more_vert,
+                Apple.CupertinoIcons.ellipsis_vertical,
                 color: Theme.of(context).textTheme.bodyLarge!.color,
               ),
               onPressed: () {
@@ -337,8 +338,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
                 top: 0.0,
                 bottom: 0.0,
               ),
-              child: InkWell(
-                onTap: () {
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                   Leader.push(
                     context,
                     NovelSeriesPage(_novelStore.novel!.series.id!),
@@ -637,7 +637,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
               ),
               ListTile(
                 title: Text(I18n.of(context).setting),
-                leading: Icon(Icons.settings),
+                leading: Icon(Apple.CupertinoIcons.gear),
                 onTap: () {
                   Navigator.of(context).pop();
                   _showSettings(context);
@@ -647,7 +647,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
                 builder: (context) {
                   return ListTile(
                     title: Text(I18n.of(context).share),
-                    leading: Icon(Icons.share),
+                    leading: Icon(Apple.CupertinoIcons.share),
                     onTap: () {
                       Navigator.of(context).pop();
                       final box = context.findRenderObject() as RenderBox?;

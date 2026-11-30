@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_extension.dart';
 import 'package:pixez/component/glass_sheet.dart';
@@ -476,29 +478,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                 onLongPress: () async {
                   HapticUtil.heavy();
                   if (userSetting.longPressSaveConfirm) {
-                    final result = await showDialog(
-                      context: context,
-                      builder: (context) {
-                        return AlertDialog(
-                          title: Text(I18n.of(context).save),
-                          content: Text(list[index].illusts?.title ?? ""),
-                          actions: <Widget>[
-                            TextButton(
-                              child: Text(I18n.of(context).cancel),
-                              onPressed: () {
-                                Navigator.of(context).pop(false);
-                              },
-                            ),
-                            TextButton(
-                              child: Text(I18n.of(context).ok),
-                              onPressed: () {
-                                Navigator.of(context).pop(true);
-                              },
-                            ),
-                          ],
-                        );
-                      },
-                    );
+                    final result = await confirmAction(context, title: I18n.of(context).save, action: I18n.of(context).ok, message: list[index].illusts?.title ?? '');
                     if (!result) {
                       return;
                     }
@@ -860,7 +840,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
               illust.metaPages.isNotEmpty
                   ? ListTile(
                       title: Text(I18n.of(context).muti_choice_save),
-                      leading: Icon(Icons.save),
+                      leading: Icon(Apple.CupertinoIcons.arrow_down_to_line),
                       onTap: () async {
                         Navigator.of(context).pop();
                         _showMutiChoiceDialog(illust, context);
@@ -868,7 +848,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                     )
                   : Container(),
               ListTile(
-                leading: Icon(Icons.save_alt),
+                leading: Icon(Apple.CupertinoIcons.square_arrow_down),
                 onTap: () async {
                   Navigator.of(context).pop();
                   saveStore.saveImage(illust, index: index);
@@ -881,7 +861,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                 title: Text(I18n.of(context).save),
               ),
               ListTile(
-                leading: Icon(Icons.cancel),
+                leading: Icon(Apple.CupertinoIcons.xmark_circle),
                 onTap: () => Navigator.of(context).pop(),
                 title: Text(I18n.of(context).cancel),
               ),
@@ -959,7 +939,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                                         child: Padding(
                                           padding: const EdgeInsets.all(4.0),
                                           child: Icon(
-                                            Icons.check_circle,
+                                            Apple.CupertinoIcons.check_mark_circled_solid,
                                             color: Colors.green,
                                           ),
                                         ),
@@ -981,7 +961,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                       leading: Icon(
                         !allOn
                             ? Icons.check_circle_outline
-                            : Icons.check_circle,
+                            : Apple.CupertinoIcons.check_mark_circled_solid,
                       ),
                       title: Text(I18n.of(context).all),
                       onTap: () {
@@ -993,7 +973,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                       },
                     ),
                     ListTile(
-                      leading: Icon(Icons.save),
+                      leading: Icon(Apple.CupertinoIcons.arrow_down_to_line),
                       title: Text(I18n.of(context).save),
                       onTap: () async {
                         Navigator.of(context).pop("OK");

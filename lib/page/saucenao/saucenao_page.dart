@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -60,7 +61,7 @@ class _SauceNaoPageState extends State<SauceNaoPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       floatingActionButton: FloatingActionButton(
-        child: Icon(Icons.add_photo_alternate),
+        child: Icon(Apple.CupertinoIcons.photo_on_rectangle),
         backgroundColor: Theme.of(context).colorScheme.secondary,
         onPressed: () {
           _store.findImage(context: context);
@@ -87,8 +88,7 @@ class _SauceNaoPageState extends State<SauceNaoPage> {
                   ),
                 );
               }
-              return InkWell(
-                child: Card(
+              return GestureDetector(behavior: HitTestBehavior.opaque, child: Card(
                   child: _store.results.isNotEmpty
                       ? Padding(
                           padding: const EdgeInsets.all(8.0),

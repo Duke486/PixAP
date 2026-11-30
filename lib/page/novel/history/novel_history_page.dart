@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -13,7 +14,7 @@
  *  this program. If not, see <http://www.gnu.org/licenses/>.
  */
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/er/leader.dart';
@@ -40,7 +41,7 @@ class _NovelHistoryState extends State<NovelHistory> {
     return Observer(
       builder: (_) {
         return Scaffold(
-          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).history)),
+          appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), title: Text(I18n.of(context).history)),
           floatingActionButton: GalleryFavoriteButton(heroTag: 'novel-history-clear',
             child: Icon(Icons.delete_forever),
             onPressed: () async {
@@ -67,8 +68,7 @@ if (accepted) {
                         itemBuilder: (context, index) {
                           final novel = novelHistoryStore.data[index];
                           return Card(
-                            child: InkWell(
-                              onTap: () {
+                            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                                 HapticUtil.selectionClick();
                                 Leader.push(
                                   context,
@@ -98,7 +98,7 @@ if (accepted) {
                                       alignment: AlignmentDirectional.bottomEnd,
                                       child: IconButton(
                                         tooltip: I18n.of(context).delete,
-                                        icon: const Icon(Icons.delete_outline),
+                                        icon: const Icon(Apple.CupertinoIcons.trash),
                                         onPressed: () {
                                           HapticUtil.selectionClick();
                                           novelHistoryStore.delete(
@@ -128,7 +128,7 @@ if (accepted) {
                               );
                             },
                             trailing: IconButton(
-                              icon: Icon(Icons.delete),
+                              icon: Icon(Apple.CupertinoIcons.trash_fill),
                               onPressed: () {
                                 HapticUtil.selectionClick();
                                 novelHistoryStore.delete(novel.novelId);

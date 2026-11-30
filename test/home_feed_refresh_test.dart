@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -42,14 +43,14 @@ void main() {
     final startup = fixture.refresh.refresh(manual: false);
     await tester.pump();
     expect(find.text('Old feed'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(Apple.CupertinoActivityIndicator), findsOneWidget);
     fixture.complete(0, 'First update');
     expect(await startup, isTrue);
     await tester.pump();
     expect(find.text('First update'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(Apple.CupertinoActivityIndicator), findsNothing);
     expect(find.text('Refreshed'), findsOneWidget);
-    expect(find.byIcon(Icons.undo), findsOneWidget);
+    expect(find.byIcon(Apple.CupertinoIcons.arrow_uturn_left), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 400));
     expect(
       tester

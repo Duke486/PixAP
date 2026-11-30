@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -94,7 +95,7 @@ if (accepted) {
       return null;
     }, []);
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
         title: TextField(
             controller: _textEditingController,
             onChanged: (word) {
@@ -110,7 +111,7 @@ if (accepted) {
             )),
         actions: <Widget>[
           IconButton(
-            icon: Icon(Icons.close),
+            icon: Icon(Apple.CupertinoIcons.xmark),
             onPressed: () {
               _textEditingController.clear();
               ref.read(historyProvider.notifier).fetch();
@@ -119,7 +120,7 @@ if (accepted) {
         ],
       ),
       floatingActionButton: GalleryFavoriteButton(heroTag: 'illust-history-clear',
-        child: Icon(Icons.delete),
+        child: Icon(Apple.CupertinoIcons.trash_fill),
         onPressed: () {
           _cleanAll(context, ref);
         },

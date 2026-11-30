@@ -5,6 +5,8 @@
   "protected_members": 2,
   "legacy_effects": 16,
   "fab_drawer": 9,
+  "drawers": 1,
+  "tab_sidebar": 2,
   "dialogs": 27,
   "toast": 71,
   "progress": 27,

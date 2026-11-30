@@ -75,7 +75,8 @@ void main() {
       final filters = find.byType(SortGroup);
       final translations = AppLocalizations.of(tester.element(pager))!;
       NativeGlassControl tabs() => tester.widget<NativeGlassControl>(pager);
-      final fixedRect = tester.getRect(pager);
+      final viewport = find.ancestor(of: pager, matching: find.byType(GlassSegmentPicker)).first;
+      final fixedRect = tester.getRect(viewport);
       expect(fixedRect.center.dx, 540);
       expect(tabs().labels.take(2), [translations.bookmark, translations.news]);
       expect(tabs().index, 0);
@@ -93,7 +94,7 @@ void main() {
           .onSelect(1);
       await tester.pump();
       expect(network.restrictions.last, 'private');
-      expect(tester.getRect(pager), fixedRect);
+      expect(tester.getRect(viewport), fixedRect);
 
       final gesture = await tester.startGesture(const Offset(850, 350));
       await gesture.moveBy(
@@ -115,14 +116,14 @@ void main() {
       rootPages.jumpToPage(1);
       await tester.pump();
       expect(tabs().index, 0);
-      expect(tester.getRect(pager), fixedRect);
+      expect(tester.getRect(viewport), fixedRect);
 
       tabs().onSelect(2);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(tabs().index, 2);
       expect(filters, findsNothing);
-      expect(tester.getRect(pager), fixedRect);
+      expect(tester.getRect(viewport), fixedRect);
 
       topStore.setTop('300');
       await tester.pump();
@@ -133,7 +134,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(tabs().index, 0);
       expect(tester.widget<SortGroup>(filters).initIndex, 1);
-      expect(tester.getRect(pager), fixedRect);
+      expect(tester.getRect(viewport), fixedRect);
       const device = MethodChannel('pixez/device');
       var phone = true;
       messenger.setMockMethodCallHandler(device, (_) async => phone);

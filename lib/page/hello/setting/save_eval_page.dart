@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'dart:convert';
 
@@ -92,7 +93,7 @@ function eval(illust, index, mime) {
                 await userSetting.setFileNameEval(0);
                 Navigator.of(context).pop();
               },
-              icon: Icon(Icons.cancel)),
+              icon: Icon(Apple.CupertinoIcons.xmark_circle)),
           IconButton(
               onPressed: () async {
                 final text = _textEditingController.text.trim();
@@ -107,7 +108,7 @@ function eval(illust, index, mime) {
                 await userSetting.setFileNameEval(1);
                 Navigator.of(context).pop();
               },
-              icon: Icon(Icons.check))
+              icon: Icon(Apple.CupertinoIcons.check_mark))
         ],
       ),
       body: SingleChildScrollView(
@@ -156,7 +157,7 @@ function eval(illust, index, mime) {
               },
             ),
             ListTile(
-              leading: Icon(Icons.play_arrow),
+              leading: Icon(Apple.CupertinoIcons.play_fill),
               title: Text(I18n.of(context).script_test),
               onTap: () async {
                 final text = _textEditingController.text.trim();

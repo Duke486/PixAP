@@ -1,7 +1,9 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:io';
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/more_page_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -124,32 +126,13 @@ class _AccountEditPageState extends State<AccountEditPage> {
   }
 
   Future<void> _showAccountDeletionDialog() async {
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          title: Text("${I18n.of(ctx).account_deletion}?"),
-          content: Text("${I18n.of(ctx).account_deletion_subtitle}"),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-              },
-              child: Text(I18n.of(ctx).cancel),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await accountStore.deleteAll();
-                await Leader.push(context, AccountDeletionPage());
-                Navigator.of(context).pop();
-              },
-              child: Text(I18n.of(ctx).ok),
-            ),
-          ],
-        );
-      },
-    );
+    confirmAction(context, title: I18n.of(context).account_deletion, action: I18n.of(context).ok, message: I18n.of(context).account_deletion_subtitle, destructive: true).then((ok) async {
+      if (!ok || !mounted) return;
+      await accountStore.deleteAll();
+      if (!mounted) return;
+      await Leader.push(context, AccountDeletionPage());
+      if (mounted) Navigator.of(context).pop();
+    });
   }
 
   @override
@@ -159,7 +142,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
         accountStore.now != null && accountStore.now!.isMailAuthorized == 1;
 
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
         title: Text(I18n.of(context).account_message),
         actions: <Widget>[GlassActionButton(compact: true, label: I18n.of(context).save, onPressed: _save)],
       ),
@@ -217,7 +200,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
               child: ListTile(
                 leading: Icon(Icons.lock_outline),
                 title: Text(I18n.of(context).change_password),
-                trailing: Icon(Icons.chevron_right),
+                trailing: Icon(Apple.CupertinoIcons.chevron_right),
                 onTap: _showChangePasswordDialog,
               ),
             ),
@@ -225,7 +208,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
             SettingsSection(
               margin: EdgeInsets.symmetric(horizontal: 8.0),
               child: ListTile(
-                leading: Icon(Icons.delete_outline, color: errorColor),
+                leading: Icon(Apple.CupertinoIcons.trash, color: errorColor),
                 title: Text(
                   I18n.of(context).account_deletion,
                   style: TextStyle(color: errorColor),

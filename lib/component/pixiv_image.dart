@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -168,7 +169,7 @@ class _PixivImageState extends State<PixivImage> {
                 height: size,
                 child: const Padding(
                   padding: const EdgeInsets.all(8.0),
-                  child: const CircularProgressIndicator(),
+                  child: const Apple.CupertinoActivityIndicator(),
                 ),
               ),
             ),

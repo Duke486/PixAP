@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/follow_detail_alert.dart';
 import 'package:pixez/component/ipad_surface.dart';
@@ -74,7 +75,7 @@ class _UserFollowButtonState extends State<UserFollowButton> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
               child: Center(widthFactor: 1, heightFactor: 1, child: _loading
-                  ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.5))
+                  ? const SizedBox.square(dimension: 14, child: Apple.CupertinoActivityIndicator())
                   : Text(label)),
             ),
           ),
@@ -90,7 +91,7 @@ class _UserFollowButtonState extends State<UserFollowButton> {
             child: SizedBox(
               width: 12,
               height: 12,
-              child: CircularProgressIndicator(strokeWidth: 1),
+              child: Apple.CupertinoActivityIndicator(),
             ),
           ),
         ),

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -241,7 +242,7 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
                         SliverToBoxAdapter(
                           child: Container(
                             height: 200,
-                            child: Center(child: CircularProgressIndicator()),
+                            child: Center(child: Apple.CupertinoActivityIndicator()),
                           ),
                         ),
                       SliverWaterfallFlow(
@@ -408,7 +409,7 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
               child: Chip(
                 label: Row(
                   children: [
-                    Icon(Icons.sort),
+                    Icon(Apple.CupertinoIcons.sort_down),
                     Text(currentTag ?? I18n.of(context).all),
                   ],
                 ),

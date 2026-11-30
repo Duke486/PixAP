@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -79,13 +80,13 @@ class _SaveFormatPageState extends State<SaveFormatPage> {
         title: Text(I18n.of(context).save_format),
         actions: <Widget>[
           IconButton(
-              icon: Icon(Icons.refresh),
+              icon: Icon(Apple.CupertinoIcons.refresh),
               onPressed: () async {
                 _textEditingController.text = intialFormat;
                 await userSetting.setFormat(intialFormat);
               }),
           IconButton(
-              icon: Icon(Icons.save),
+              icon: Icon(Apple.CupertinoIcons.arrow_down_to_line),
               onPressed: () {
                 var needBack = false;
                 badText.forEach((element) {

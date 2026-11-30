@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
@@ -201,7 +202,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
         Expanded(child: Align(heightFactor: 1, alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: _group(context, [
                 IconButton(
                   tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                  icon: Icon(Icons.arrow_back, color: Colors.white),
+                  icon: Icon(Apple.CupertinoIcons.back, color: Colors.white),
                   onPressed: () async {
                     Navigator.of(context).pop();
                   },
@@ -222,7 +223,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 GestureDetector(
                   child: IconButton(
                     tooltip: I18n.of(context).save,
-                  icon: Icon(Icons.save_alt, color: Colors.white),
+                  icon: Icon(Apple.CupertinoIcons.square_arrow_down, color: Colors.white),
                     onPressed: () {
                       if (_illusts.metaPages.isNotEmpty)
                         saveStore.saveImage(widget.illusts, index: _index);
@@ -253,7 +254,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                     builder: (context) {
                       return IconButton(
                         tooltip: I18n.of(context).share,
-                  icon: Icon(Icons.share, color: Colors.white),
+                  icon: Icon(Apple.CupertinoIcons.share, color: Colors.white),
                         onPressed: () async {
                           var file = await pixivCacheManager!.getFileFromCache(
                             nowUrl,

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -158,7 +159,7 @@ class _RankPageState extends State<RankPage>
                 SizedBox(
                   width: kMinInteractiveDimension,
                   child: IconButton(
-                    icon: const Icon(Icons.date_range),
+                    icon: const Icon(Apple.CupertinoIcons.calendar),
                     onPressed: () => _showTimePicker(context),
                   ),
                 ),
@@ -166,7 +167,7 @@ class _RankPageState extends State<RankPage>
               const outerInset = 8.0;
               const trackInset = 4.0;
               const spacing = 2.0;
-              const labelPadding = 6.0;
+              const labelPadding = 12.0;
               final labelStyle = Theme.of(context).textTheme.labelLarge!
                   .copyWith(fontSize: 14, fontWeight: FontWeight.w600);
               // Measure against the same width and spacing used by the Wrap so
@@ -189,17 +190,14 @@ class _RankPageState extends State<RankPage>
                   text: TextSpan(text: title, style: labelStyle),
                   textDirection: Directionality.of(context),
                   textScaler: media.textScaler,
-                )..layout(maxWidth: math.max(1.0, width - labelPadding * 2));
-                final labelWidth = math.min(
-                  width,
-                  painter.width.ceilToDouble() + labelPadding * 2,
-                );
+                )..layout();
+                final labelWidth = painter.width.ceilToDouble() + labelPadding * 2;
                 rowHeight = math.max(
                   rowHeight,
                   painter.height.ceilToDouble() + 8,
                 );
                 painter.dispose();
-                if (!usesCompactAppleLayout(context) && rowWidth > 0 && rowWidth + spacing + labelWidth > width) {
+                if (!usesAppleControls(context) && rowWidth > 0 && rowWidth + spacing + labelWidth > width) {
                   rows.add([]);
                   rowWidth = 0;
                 }
@@ -303,7 +301,7 @@ class _RankPageState extends State<RankPage>
                   Padding(
                     padding: EdgeInsets.only(top: tablet ? 0 : top),
                     child: TabBarView(
-                      physics: const NeverScrollableScrollPhysics(),
+                      physics: usesAppleControls(context) ? null : const NeverScrollableScrollPhysics(),
                       children: [
                         for (final (i, mode) in modes.indexed)
                           RankModePage(
@@ -342,7 +340,7 @@ class _RankPageState extends State<RankPage>
                                   children: [
                                     Expanded(
                                       child: Center(
-                                        child: usesCompactAppleLayout(context)
+                                        child: usesAppleControls(context)
                                             ? _PhoneRankStrip(
                                                 contentWidth: 6 + widths.fold<double>(0, (sum, w) => sum + w),
                                                 child: nativePicker,

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
@@ -149,7 +150,7 @@ class NovelSeriesPage extends HookConsumerWidget {
                   SharePlus.instance
                       .share(ShareParams(text: link, sharePositionOrigin: pos));
                 },
-                icon: Icon(Icons.share));
+                icon: Icon(Apple.CupertinoIcons.share));
           })
         ],
       ),
@@ -283,8 +284,7 @@ class NovelSeriesPage extends HookConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4.0),
       child: Card(
-        child: InkWell(
-          onTap: () async {
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () async {
             await Navigator.of(context, rootNavigator: true)
                 .push(MaterialPageRoute(
                     builder: (BuildContext context) => NovelViewerPage(

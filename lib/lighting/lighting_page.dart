@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -40,7 +41,7 @@ class _WaterFallLoadingState extends State<WaterFallLoading> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      child: Center(child: CircularProgressIndicator()),
+      child: Center(child: Apple.CupertinoActivityIndicator()),
     );
   }
 }

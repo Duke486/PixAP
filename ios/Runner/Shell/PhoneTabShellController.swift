@@ -1,3 +1,4 @@
+import SwiftUI
 import Flutter
 import UIKit
 
@@ -6,6 +7,8 @@ import UIKit
 class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     let flutter: FlutterViewController
     let channel: FlutterMethodChannel
+    private let moreModel: MoreSettingsModel
+    private lazy var more = UIHostingController(rootView: MoreRootView(model: moreModel, pad: UIDevice.current.userInterfaceIdiom == .pad))
     private var destinations: [UITab] = []
     private var hosts: [FlutterContentViewController] = []
     private var routeID: Int?
@@ -13,11 +16,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     #if targetEnvironment(simulator)
     private var reportedStartup = false
     #endif
-    private var chromeVisible = false
-    private var restoreSidebar = false
+    private(set) var chromeVisible = false
+    var usesFloatingRail: Bool { false }
 
     init(flutter: FlutterViewController) {
         self.flutter = flutter
+        moreModel = MoreSettingsModel(flutter.binaryMessenger)
         channel = FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: flutter.binaryMessenger)
         super.init(nibName: nil, bundle: nil)
         delegate = self
@@ -111,10 +115,33 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 self.select(index)
                 self.setChromeVisible(args["visible"] as? Bool == true)
                 self.updateAccount(args)
+                if self.moreModel.avatar != args["avatar"] as? String { self.moreModel.avatar = args["avatar"] as? String }
+                self.updateMore()
                 #if targetEnvironment(simulator)
                 if !self.reportedStartup, self.chromeVisible, self.view.window?.rootViewController === self,
                    self.flutter.parent === self.hosts[index] {
                     self.reportedStartup = true
+                    if UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled"),
+                       let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"],
+                       ["home", "ranking", "more", "quality", "theme", "shield", "data", "about"].contains(preview) {
+                        DispatchQueue.main.async {
+                            let index = preview == "home" ? 0 : preview == "ranking" ? 1 : 4
+                            if index == 4 && preview != "more" {
+                                self.moreModel.selected = preview
+                                self.moreModel.path = [preview]
+                            }
+                            self.channel.invokeMethod("select", arguments: index)
+                            if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",
+                               let limits = self.view.window?.windowScene?.sizeRestrictions {
+                                limits.minimumSize = CGSize(width: 320, height: 480)
+                                limits.maximumSize = CGSize(width: 560, height: 1200)
+                            }
+                            if let direction = ProcessInfo.processInfo.environment["PIXAP_DEMO_ORIENTATION"] {
+                                self.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations:
+                                    direction == "landscape" ? .landscapeRight : .portrait))
+                            }
+                        }
+                    }
                     NSLog("PixAP shell ready: %@, %ld destinations", String(describing: type(of: self)), self.tabs.count)
                 }
                 #endif
@@ -138,17 +165,44 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private func setChromeVisible(_ visible: Bool) {
         guard visible != chromeVisible else { return }
         chromeVisible = visible
-        if mode == .tabSidebar {
-            if !visible { restoreSidebar = !sidebar.isHidden; sidebar.isHidden = true }
-            else if restoreSidebar { sidebar.isHidden = false }
-        }
-        setTabBarHidden(!visible, animated: view.window != nil)
+        updateMore()
+        refreshNavigation(animated: view.window != nil)
     }
 
-    private func select(_ index: Int) {
+    func refreshNavigation(animated: Bool) {
+        let hidden = !chromeVisible || usesFloatingRail
+        if isTabBarHidden != hidden { setTabBarHidden(hidden, animated: animated) }
+
+    }
+
+    func reserveRailSpace(_ width: CGFloat) {
+        for host in hosts where host.railInset != width {
+            host.railInset = width
+        }
+        if moreModel.wide != usesFloatingRail { moreModel.wide = usesFloatingRail }
+    }
+
+    private func updateMore() {
+        let host = hosts[4]
+        let visible = chromeVisible && selectedTab === destinations[4]
+        if visible && more.parent == nil {
+            host.addChild(more)
+            more.view.frame = host.contentFrame
+            more.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.view.addSubview(more.view)
+            more.didMove(toParent: host)
+        }
+        if more.parent != nil {
+            more.view.isHidden = !visible
+            if visible { host.view.bringSubviewToFront(more.view) }
+        }
+    }
+
+    func select(_ index: Int) {
         let tab = destinations[index]
         if selectedTab !== tab { selectedTab = tab }
         hosts[index].attach(flutter)
+        updateMore()
     }
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
@@ -164,11 +218,27 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
         guard let index = destinations.firstIndex(of: selectedTab) else { return }
         hosts[index].attach(flutter)
+        updateMore()
         channel.invokeMethod("select", arguments: index)
     }
 }
 
 final class FlutterContentViewController: UIViewController {
+    var railInset: CGFloat = 0 {
+        didSet {
+            guard isViewLoaded else { return }
+            layoutContent()
+        }
+    }
+    var contentFrame: CGRect {
+        view.bounds.inset(by: UIEdgeInsets(top: 0, left: min(railInset, view.bounds.width), bottom: 0, right: 0))
+    }
+    private func layoutContent() {
+        for child in children where child.viewIfLoaded?.superview === view {
+            if child.view.frame != contentFrame { child.view.frame = contentFrame }
+        }
+    }
+
     override func loadView() {
         view = UIView()
         view.backgroundColor = .systemBackground
@@ -176,9 +246,7 @@ final class FlutterContentViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let child = children.first, child.view.superview === view {
-            child.view.frame = view.bounds
-        }
+        layoutContent()
     }
 
     func attach(_ content: FlutterViewController) {
@@ -187,7 +255,7 @@ final class FlutterContentViewController: UIViewController {
             if content.view.superview !== view {
                 view.addSubview(content.view)
             }
-            content.view.frame = view.bounds
+            content.view.frame = contentFrame
             return
         }
         if content.parent != nil {
@@ -198,7 +266,7 @@ final class FlutterContentViewController: UIViewController {
         addChild(content)
         content.view.translatesAutoresizingMaskIntoConstraints = true
         content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        content.view.frame = view.bounds
+        content.view.frame = contentFrame
         view.addSubview(content.view)
         content.didMove(toParent: self)
     }

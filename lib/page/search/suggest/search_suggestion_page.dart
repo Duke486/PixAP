@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/main.dart' show muteStore;
@@ -290,7 +291,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
           appBar: _buildAppBar(context),
           floatingActionButton: FloatingActionButton(
             onPressed: () => _sauceStore.findImage(context: context),
-            child: const Icon(Icons.add_photo_alternate),
+            child: const Icon(Apple.CupertinoIcons.photo_on_rectangle),
           ),
           body: suggestions,
         );
@@ -462,7 +463,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
           child: Row(
             children: [
               IconButton(
-                icon: const Icon(Icons.search),
+                icon: const Icon(Apple.CupertinoIcons.search),
                 tooltip: I18n.of(context).search,
                 onPressed: hasQuery
                     ? () => _submitSearch(_filter.text)
@@ -473,7 +474,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
               ),
               if (_filter.text.isNotEmpty)
                 IconButton(
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Apple.CupertinoIcons.xmark),
                   onPressed: () {
                     _filter.clear();
                     onChange('');
@@ -520,7 +521,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
       actions: <Widget>[
         IconButton(
           icon: Icon(
-            Icons.close,
+            Apple.CupertinoIcons.xmark,
             color: Theme.of(context).textTheme.bodyLarge!.color,
           ),
           onPressed: () {

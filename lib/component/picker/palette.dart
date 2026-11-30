@@ -1,4 +1,4 @@
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /// The components of HSV Color Picker
 ///
 /// Try to create a Color Picker with other layout on your own :)
@@ -1195,18 +1195,6 @@ class ColorPickerSlider extends StatelessWidget {
           break;
       }
 
-      if (usesNativeFormControls && box.maxWidth > 30) {
-        return Stack(alignment: Alignment.center, children: [
-          FractionallySizedBox(heightFactor: .2, widthFactor: 1,
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 15),
-              child: ClipRRect(borderRadius: BorderRadius.circular(50),
-                child: CustomPaint(painter: TrackPainter(trackType, hsvColor))))),
-          Positioned.fill(child: GlassFormControl('slider', {
-            'value': (thumbOffset - 15) / (box.maxWidth - 30), 'clearTrack': true,
-            'label': trackType.name,
-          }, (value) => changeProgress(value as double))),
-        ]);
-      }
       return CustomMultiChildLayout(
         delegate: _SliderLayout(),
         children: <Widget>[

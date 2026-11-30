@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -123,9 +124,9 @@ class _NetworkSettingPageState extends State<NetworkSettingPage> {
 
   Widget _buildCheckIcon(int status) {
     if (status == 0) {
-      return CircularProgressIndicator();
+      return Apple.CupertinoActivityIndicator();
     } else if (status == 1) {
-      return Icon(Icons.check);
+      return Icon(Apple.CupertinoIcons.check_mark);
     } else {
       return Icon(Icons.error);
     }

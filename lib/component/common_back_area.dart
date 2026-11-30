@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/component/ipad_surface.dart';
@@ -17,7 +18,7 @@ class _CommonBackAreaState extends State<CommonBackArea> {
     final button = GestureDetector(
       child: IconButton(
         tooltip: isIPhone ? MaterialLocalizations.of(context).backButtonTooltip : null,
-        icon: _isLongPress ? Icon(Icons.home) : BackButtonIcon(),
+        icon: _isLongPress ? Icon(Apple.CupertinoIcons.house) : BackButtonIcon(),
         onPressed: () {
           Navigator.pop(context);
         },

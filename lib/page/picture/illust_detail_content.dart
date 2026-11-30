@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/ipad_surface.dart';
 
@@ -182,7 +183,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
                 width: 4.0,
               ),
               Icon(
-                Icons.favorite,
+                Apple.CupertinoIcons.heart_fill,
                 color: Theme.of(context).colorScheme.onSurface,
                 size: 12.0,
               ),
@@ -313,7 +314,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
                 onTap: () {
                   _illustStore?.fetch();
                 },
-                child: Icon(Icons.refresh)),
+                child: Icon(Apple.CupertinoIcons.refresh)),
           ),
         ),
       );
@@ -323,7 +324,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
           child: Center(
         child: Padding(
           padding: const EdgeInsets.all(16.0),
-          child: CircularProgressIndicator(),
+          child: Apple.CupertinoActivityIndicator(),
         ),
       ));
     }

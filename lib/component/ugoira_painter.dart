@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -531,7 +532,7 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
   Widget build(BuildContext context) {
     final shown = _shown;
     final controls = Row(children: [
-      IconButton(icon: Icon(_playing ? Icons.pause : Icons.play_arrow), onPressed: () {
+      IconButton(icon: Icon(_playing ? Icons.pause : Apple.CupertinoIcons.play_fill), onPressed: () {
         setState(() => _playing = !_playing);
         if (_playing) { _ensureTicking(); } else { _stopTicker(); }
         widget.onPosition?.call((_index, _speed, _playing));

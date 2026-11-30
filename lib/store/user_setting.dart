@@ -477,7 +477,7 @@ abstract class _UserSetting with Store {
     padMode = prefs.getInt(PAD_MODE_KEY) ?? 0;
     await Hoster.initMap();
     themeInitState = 1;
-    fetcher.start(pictureSource!);
+    if (!DemoMode.active) fetcher.start(pictureSource!);
   }
 
   Future<void> _applyNetworkClients() async {

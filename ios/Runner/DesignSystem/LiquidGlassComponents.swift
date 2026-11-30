@@ -1,3 +1,4 @@
+import SwiftUI
 import Flutter
 import UIKit
 
@@ -54,5 +55,11 @@ private final class CircularGlassEffectView: UIVisualEffectView {
     override func layoutSubviews() {
         layer.cornerRadius = min(bounds.width, bounds.height) / 2
         super.layoutSubviews()
+    }
+}
+
+extension View {
+    func railGlass<S: Shape>(in shape: S) -> some View {
+        glassEffect(.regular.interactive(), in: shape)
     }
 }

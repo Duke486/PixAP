@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -65,11 +66,11 @@ class _StarIconState extends State<StarIcon> {
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         );
       case 1:
-        return Icon(Icons.favorite,
+        return Icon(Apple.CupertinoIcons.heart_fill,
             color: Theme.of(context).colorScheme.onSurfaceVariant);
       default:
         return Icon(
-          Icons.favorite,
+          Apple.CupertinoIcons.heart_fill,
           color: Colors.red,
         );
     }

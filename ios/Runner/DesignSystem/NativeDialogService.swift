@@ -18,6 +18,18 @@ enum NativeDialogService {
             case "loading":
                 NativeHUD.setLoading(call.arguments as? Bool == true, in: window)
                 result(nil)
+            case "prompt":
+                guard presenter.presentedViewController == nil else {
+                    result(nil)
+                    return
+                }
+                let alert = UIAlertController(title: args["title"] as? String, message: args["message"] as? String, preferredStyle: .alert)
+                alert.addTextField { $0.placeholder = args["hint"] as? String }
+                let cancelTitle = (args["cancel"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Cancel"
+                let actionTitle = (args["action"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "OK"
+                alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in result(nil) })
+                alert.addAction(UIAlertAction(title: actionTitle, style: .default) { [weak alert] _ in result(alert?.textFields?.first?.text) })
+                presenter.present(alert, animated: true)
             case "confirm":
                 guard presenter.presentedViewController == nil else {
                     result(false)
@@ -31,6 +43,33 @@ enum NativeDialogService {
                 alert.addAction(UIAlertAction(title: actionTitle,
                     style: args["destructive"] as? Bool == true ? .destructive : .default) { _ in result(true) })
                 presenter.present(alert, animated: true)
+            case "menu":
+                guard presenter.presentedViewController == nil,
+                      let labels = args["labels"] as? [String], !labels.isEmpty else {
+                    result(nil)
+                    return
+                }
+                let danger = args["destructiveFrom"] as? Int ?? Int.max
+                let selectedIndex = args["index"] as? Int
+                let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+                for (index, title) in labels.enumerated() {
+                    let displayTitle = index == selectedIndex ? "✓ \(title)" : title
+                    let style: UIAlertAction.Style = index >= danger ? .destructive : .default
+                    sheet.addAction(UIAlertAction(title: displayTitle, style: style) { _ in result(index) })
+                }
+                let cancelTitle = (args["cancel"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Cancel"
+                sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in result(nil) })
+                if let popover = sheet.popoverPresentationController {
+                    popover.sourceView = presenter.view
+                    if let x = args["x"] as? Double, let y = args["y"] as? Double,
+                       let shell = window.rootViewController as? PhoneTabShellController {
+                        let anchor = shell.flutter.view.convert(CGPoint(x: x, y: y), to: presenter.view)
+                        popover.sourceRect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
+                    } else {
+                        popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+                    }
+                }
+                presenter.present(sheet, animated: true)
             case "choose":
                 guard presenter.presentedViewController == nil else {
                     result(nil)

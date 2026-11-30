@@ -1,3 +1,4 @@
+import 'package:pixez/page/hello/setting/demo_mode.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -49,6 +50,19 @@ abstract class _MuteStoreBase with Store {
   @action
   Future<void> init() async {
     await Prefer.init();
+    if (DemoMode.active && Prefer.getBool('shield_samples') != true) {
+      await fetchBanTags();
+      await fetchBanUserIds();
+      await fetchBanIllusts();
+      if (!banTags.any((tag) => tag.name == '演示标签')) {
+        await insertBanTag(BanTagPersist(name: '演示标签', translateName: 'Demo tag'));
+      }
+      if (!banUserIds.any((user) => user.userId == '8100')) await insertBanUserId('8100', '演示画师');
+      if (!banillusts.any((work) => work.illustId == '8100')) {
+        await insertBanIllusts(BanIllustIdPersist(illustId: '8100', name: '演示作品'));
+      }
+      await Prefer.setBool('shield_samples', true);
+    }
     fetchBanAI();
     fetchBanUserIds();
     fetchBanIllusts();

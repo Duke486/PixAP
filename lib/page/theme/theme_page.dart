@@ -1,5 +1,7 @@
-import 'package:pixez/component/more_page_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/settings_form.dart';
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -25,6 +27,8 @@ import 'package:pixez/main.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class ThemePage extends StatefulWidget {
+  const ThemePage({super.key, this.nativeForm = false});
+  final bool nativeForm;
   @override
   _ThemePageState createState() => _ThemePageState();
 }
@@ -39,8 +43,25 @@ class _ThemePageState extends State<ThemePage> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     return Observer(
       builder: (context) {
+        if (widget.nativeForm) {
+          final s = I18n.of(context);
+          return SettingsForm('theme', s.theme, [SettingsGroup('', [
+            SettingsRow('appearance', s.theme, kind: 'segments', options: [s.system, s.light, s.dark],
+              value: userSetting.themeMode.index, change: (v) => userSetting.setThemeMode(v as int)),
+            SettingsRow('amoled', 'AMOLED', kind: 'toggle', value: userSetting.isAMOLED,
+              change: (v) => userSetting.setIsAMOLED(v as bool)),
+            SettingsRow('dynamic', s.dynamic_color, kind: 'toggle', value: userSetting.useDynamicColor,
+              change: (v) async { await userSetting.setUseDynamicColor(v as bool); topStore.setTop("main"); }),
+            if (!userSetting.useDynamicColor) ...[
+              SettingsRow('picker', s.seed_color, symbol: 'eyedropper', change: (_) => _pickColor()),
+              SettingsRow('presets', s.seed_color, kind: 'colors', value: userSetting.seedColor.toARGB32(),
+                options: const ['FF0096FA','FF00ACC1','FF43A047','FFFF9800','FFFB7299','FF8E63CE'],
+                change: (v) => _apply(Color(v as int))),
+            ],
+          ])]);
+        }
         return Scaffold(
-          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+          appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
             title: Text(I18n.of(context).theme),
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(48),
@@ -150,7 +171,7 @@ class _ThemePageState extends State<ThemePage> with TickerProviderStateMixin {
                                           userSetting.seedColor.toARGB32() ==
                                               shade
                                           ? const Icon(
-                                              Icons.check,
+                                              Apple.CupertinoIcons.check_mark,
                                               size: 18,
                                               color: Colors.white,
                                             )

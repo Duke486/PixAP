@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -65,7 +66,7 @@ void main() {
     ];
     expect(
       tester.getCenter(find.text('重选')).dx,
-      lessThan(tester.getCenter(find.byIcon(Icons.date_range)).dx),
+      lessThan(tester.getCenter(find.byIcon(Apple.CupertinoIcons.calendar)).dx),
     );
     for (final label in labels) {
       expect(find.text(label).hitTestable(), findsOneWidget);
@@ -103,13 +104,22 @@ void main() {
       expect(rows.expand((row) => row.labels), orderedEquals(labels));
       expect(rows.last.index, rows.last.labels.length - 1);
       expect(rows.every((row) => row.prominent), isTrue);
-      if (width < 600) {
+      {
         expect(rows, hasLength(1));
         final strip = find.ancestor(of: glass, matching: find.byType(SingleChildScrollView));
         final position = tester.state<ScrollableState>(find.descendant(
           of: strip.first, matching: find.byType(Scrollable),
         ).first).position;
-        expect(position.maxScrollExtent, greaterThan(0));
+        final stripWidth = tester.getSize(strip.first).width;
+        expect(stripWidth, lessThanOrEqualTo(width));
+        final row = rows.single;
+        for (final (i, label) in labels.indexed) {
+          final text = TextPainter(textDirection: TextDirection.ltr,
+            text: TextSpan(text: label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)))..layout();
+          expect(row.segmentWidths![i], greaterThanOrEqualTo(text.width));
+          text.dispose();
+        }
+        if (position.maxScrollExtent == 0) continue;
         position.jumpTo(0);
         await tester.pump();
         final startBlur = find.byKey(const ValueKey('rank-blur-start'));
@@ -127,14 +137,6 @@ void main() {
         await tester.drag(strip.first, const Offset(-160, 0));
         await tester.pump(const Duration(milliseconds: 350));
         expect(position.pixels, greaterThan(0));
-        continue;
-      }
-      for (final view in glass.evaluate()) {
-        final rect = tester.getRect(
-          find.byElementPredicate((element) => element == view),
-        );
-        expect(rect.left, greaterThanOrEqualTo(0));
-        expect(rect.right, lessThanOrEqualTo(width));
       }
     }
     messenger.setMockMethodCallHandler(device, null);
@@ -151,14 +153,14 @@ void main() {
       return response;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(dates, null));
-    await tester.tap(find.byIcon(Icons.date_range));
+    await tester.tap(find.byIcon(Apple.CupertinoIcons.calendar));
     await tester.pump();
     expect(requests.single.method, 'pick');
     expect(requests.single.arguments['minimum'], [2007, 8, 1]);
     expect(network.dates.last, isNull);
 
     response = [2020, 2, 3];
-    await tester.tap(find.byIcon(Icons.date_range));
+    await tester.tap(find.byIcon(Apple.CupertinoIcons.calendar));
     await tester.pump();
     await tester.pump();
     expect(network.dates.last, '2020-02-03');

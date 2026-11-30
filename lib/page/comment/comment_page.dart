@@ -1,6 +1,7 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'dart:math' as math;
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -261,8 +262,7 @@ class _CommentPageState extends State<CommentPage> {
           for (var i in emojisMap.keys)
             Padding(
               padding: const EdgeInsets.all(4.0),
-              child: InkWell(
-                onTap: () {
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                   String key = i;
                   String text = _editController.text;
                   TextSelection textSelection = _editController.selection;
@@ -417,7 +417,7 @@ class _CommentPageState extends State<CommentPage> {
                             if (parentCommentId != null && !widget.isReplay)
                               IconButton(
                                 tooltip: I18n.of(context).cancel,
-                                icon: const Icon(Icons.close, size: 18),
+                                icon: const Icon(Apple.CupertinoIcons.xmark, size: 18),
                                 onPressed: () => setState(() {
                                   parentCommentId = null;
                                   parentCommentName = null;
@@ -549,7 +549,7 @@ class _CommentPageState extends State<CommentPage> {
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: const Color(0xff007aff)),
           icon: Icon(
-            expanded ? Icons.expand_less : Icons.expand_more,
+            expanded ? Apple.CupertinoIcons.chevron_up : Apple.CupertinoIcons.chevron_down,
             size: 16,
           ),
           label: Text(expanded ? strings.hide : strings.view_replies),
@@ -677,8 +677,7 @@ class _CommentPageState extends State<CommentPage> {
   Widget _buildTrailingRow(Comment comment, BuildContext context) {
     return Row(
       children: [
-        InkWell(
-          onTap: () {
+        GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
             if (widget.isReplay) return;
             parentCommentId = comment.id;
             _editFocus.requestFocus();
@@ -697,14 +696,14 @@ class _CommentPageState extends State<CommentPage> {
         SizedBox.square(
           dimension: 44,
           child: usesAppleControls(context)
-              ? GlassFormControl('menu', {
+              ? AppleMenuButton({
                   'symbol': 'ellipsis',
                   'label': I18n.of(context).more,
                   'labels': [I18n.of(context).ban, I18n.of(context).report],
                   'symbols': ['nosign', 'flag'],
                   'fixedOrder': true,
                   'dark': Theme.of(context).brightness == Brightness.dark,
-                }, (index) => _commentAction(comment, index as int))
+                }, (index) => _commentAction(comment, index))
               : PopupMenuButton<int>(
                   onSelected: (value) => _commentAction(comment, value),
                   itemBuilder: (_) => [

@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixez/network/api_client.dart';
@@ -16,12 +17,14 @@ void main() {
   test(
     'original account, feed, profile, search, spotlight and novel readers use demo data',
     () async {
+      SharedPreferences.setMockInitialValues({});
       DemoMode.active = true;
       addTearDown(() => DemoMode.active = false);
       final account = AccountStore();
       await account.fetch();
       expect(account.now!.name, '晴川');
-      expect(account.accounts, isEmpty);
+      expect(account.accounts, hasLength(2));
+      expect(account.now!.mailAddress, 'studio1@example.invalid');
       final client = ApiClient();
       final feed = Recommend.fromJson((await client.getRecommend()).data);
       expect(feed.illusts.length, 72);
@@ -34,7 +37,7 @@ void main() {
       );
       expect(
         Uri.parse(feed.illusts.first.imageUrls.medium).host,
-        'images.unsplash.com',
+        '127.0.0.1',
       );
       expect(
         UserDetail.fromJson((await client.getUser(1)).data).user.name,

@@ -1,7 +1,9 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
+import 'package:pixez/bridge/settings_form.dart';
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -33,6 +35,8 @@ import 'package:pixez/page/shield/user_show_ai_setting.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class ShieldPage extends StatefulWidget {
+  const ShieldPage({super.key, this.nativeForm = false});
+  final bool nativeForm;
   @override
   _ShieldPageState createState() => _ShieldPageState();
 }
@@ -55,8 +59,34 @@ class _ShieldPageState extends State<ShieldPage> {
           ..sort(
             (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
           );
+        if (widget.nativeForm) {
+          final strings = I18n.of(context);
+          return SettingsForm('shield', strings.shielding_settings, [
+            SettingsGroup('', [
+              SettingsRow('ai', strings.ai_work_display_settings, symbol: 'sparkles', change: (_) => _openAI(context)),
+              SettingsRow('hideAI', strings.make_works_with_ai_generated_flags_invisible,
+                kind: 'toggle', value: muteStore.banAIIllust, change: (v) {
+                  HapticUtil.light();
+                  muteStore.changeBanAI(v as bool);
+                }),
+            ]),
+            SettingsGroup(strings.tag, [
+              SettingsRow('add', strings.input, kind: 'prompt', symbol: 'plus', detail: strings.input_regexp_hint,
+                options: [strings.ok, strings.cancel, "regex example: r'pattern'"], change: (v) {
+                  if (v is String && v.isNotEmpty) muteStore.insertBanTag(BanTagPersist(name: v, translateName: ''));
+                }),
+              for (final tag in sortedBanTags)
+                SettingsRow('tag-${tag.id}', tag.name, kind: 'copyable', options: [strings.copy],
+                  change: (_) async { await deleteTag(context, tag); }),
+            ]),
+            SettingsGroup(strings.painter, [for (final user in muteStore.banUserIds)
+              SettingsRow('user-${user.id}', user.name ?? user.userId ?? '', change: (_) async { await _deleteUserIdTag(context, user); })]),
+            SettingsGroup(strings.illust, [for (final work in muteStore.banillusts)
+              SettingsRow('work-${work.id}', work.name, change: (_) async { await _deleteIllust(context, work); })]),
+          ]);
+        }
         return Scaffold(
-          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).shielding_settings)),
+          appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), title: Text(I18n.of(context).shielding_settings)),
           body: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -68,25 +98,8 @@ class _ShieldPageState extends State<ShieldPage> {
                       ListTile(
                         leading: Icon(Icons.smart_toy_outlined),
                         title: Text(I18n.of(context).ai_work_display_settings),
-                        trailing: Icon(Icons.chevron_right),
-                        onTap: () async {
-                          try {
-                            NativeFeedback.showLoading();
-                            Response response = await apiClient
-                                .getUserAISettings();
-                            var showAIResponse = ShowAIResponse.fromJson(
-                              response.data,
-                            );
-                            MorePageSurface.push(
-                              context,
-                              UserShowAISetting(showAI: showAIResponse.showAI),
-                            );
-                          } catch (e) {
-                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).loading_failed_retry_message)));
-                          } finally {
-                            NativeFeedback.closeAllLoading();
-                          }
-                        },
+                        trailing: Icon(Apple.CupertinoIcons.chevron_right),
+                        onTap: () => _openAI(context),
                       ),
                       glassSwitchTile(SwitchListTile(
                         secondary: Icon(Icons.visibility_off_outlined),
@@ -130,7 +143,7 @@ class _ShieldPageState extends State<ShieldPage> {
                 _buildBanSection(
                   context,
                   title: I18n.of(context).painter,
-                  icon: Icons.person_outline,
+                  icon: Apple.CupertinoIcons.person,
                   children: muteStore.banUserIds
                       .map(
                         (f) => ActionChip(
@@ -160,6 +173,25 @@ class _ShieldPageState extends State<ShieldPage> {
         );
       },
     );
+  }
+
+  Future<void> _openAI(BuildContext context) async {
+                          try {
+                            NativeFeedback.showLoading();
+                            Response response = await apiClient
+                                .getUserAISettings();
+                            var showAIResponse = ShowAIResponse.fromJson(
+                              response.data,
+                            );
+                            pushSetting(
+                              context,
+                              UserShowAISetting(showAI: showAIResponse.showAI),
+                            );
+                          } catch (e) {
+                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).loading_failed_retry_message)));
+                          } finally {
+                            NativeFeedback.closeAllLoading();
+                          }
   }
 
   Widget _buildBanSection(
@@ -201,49 +233,10 @@ class _ShieldPageState extends State<ShieldPage> {
   }
 
   _showBanTagAddDialog(BuildContext context) async {
-    final controller = TextEditingController();
-    final result = await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).input),
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('regex example:"r\'pattern\'"'),
-              SizedBox(height: 8),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: I18n.of(context).input_regexp_hint,
-                  hintStyle: TextStyle(fontSize: 12),
-                ),
-                onSubmitted: (value) {
-                  Navigator.pop(context, value);
-                },
-              ),
-            ],
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: Text(I18n.of(context).cancel),
-              onPressed: () {
-                Navigator.pop(context);
-              },
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context, controller.text);
-              },
-              child: Text(I18n.of(context).ok),
-            ),
-          ],
-        );
-      },
-    );
-    if (result != null && result is String && result.isNotEmpty) {
+    final strings = I18n.of(context);
+    final result = await requestText(context, title: strings.input,
+      hint: strings.input_regexp_hint, message: "regex example: r'pattern'");
+    if (result != null && result.isNotEmpty) {
       muteStore.insertBanTag(BanTagPersist(name: result, translateName: ""));
     }
   }

@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -14,7 +16,6 @@
  */
 
 import 'package:pixez/component/ipad_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/constants.dart';
 import 'package:pixez/i18n.dart';
@@ -83,9 +84,8 @@ class _NovelRailState extends State<NovelRail> {
               DateTime.now().difference(_preTime!) <= Duration(seconds: 2),
       child: Scaffold(
         floatingActionButton: usesAppleControls(context)
-            ? SizedBox.square(dimension: 48, child: GlassFormControl('action', {
-                'label': I18n.of(context).illust_page, 'symbol': 'photo', 'iconOnly': true,
-              }, (_) => _openArtworks()))
+            ? SizedBox.square(dimension: 48, child: IconButton(tooltip: I18n.of(context).illust_page,
+                icon: const Icon(CupertinoIcons.photo), onPressed: _openArtworks))
             : FloatingActionButton(onPressed: _openArtworks, child: const Icon(Icons.picture_in_picture)),
         extendBody: usesCompactAppleLayout(context),
         bottomNavigationBar: usesAppleControls(context) && !usesIPadLayout(context)
@@ -127,7 +127,7 @@ class _NovelRailState extends State<NovelRail> {
         setState(() {
           this.selectedIndex = index;
         });
-        if (_pageController.hasClients) _pageController.jumpToPage(index);
+        if (_pageController.hasClients) _pageController.animateToPage(index, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic);
 
   }
 
@@ -135,18 +135,18 @@ class _NovelRailState extends State<NovelRail> {
     return NavigationBar(
       destinations: [
         NavigationDestination(
-            icon: Icon(Icons.home), label: I18n.of(context).home),
+            icon: Icon(Apple.CupertinoIcons.house), label: I18n.of(context).home),
         NavigationDestination(
             icon: Icon(
-              Icons.leaderboard,
+              Apple.CupertinoIcons.chart_bar,
             ),
             label: I18n.of(context).rank),
         NavigationDestination(
-            icon: Icon(Icons.favorite), label: I18n.of(context).news),
+            icon: Icon(Apple.CupertinoIcons.heart_fill), label: I18n.of(context).news),
         NavigationDestination(
-            icon: Icon(Icons.search), label: I18n.of(context).search),
+            icon: Icon(Apple.CupertinoIcons.search), label: I18n.of(context).search),
         NavigationDestination(
-            icon: Icon(Icons.settings), label: I18n.of(context).setting)
+            icon: Icon(Apple.CupertinoIcons.gear), label: I18n.of(context).setting)
       ],
       selectedIndex: selectedIndex,
       onDestinationSelected: _select,

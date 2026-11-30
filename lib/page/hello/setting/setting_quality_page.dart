@@ -1,7 +1,9 @@
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/settings_form.dart';
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/store/user_setting.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -37,7 +39,7 @@ import 'package:pixez/page/network/network_page.dart';
 import 'package:pixez/store/welcome_page_type.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
-Widget _preferenceSwitch(SwitchListTile tile) {
+Widget _flutterPreferenceSwitch(SwitchListTile tile) {
   if (!usesNativeFormControls) return tile;
   return ListTile(title: tile.title, subtitle: tile.subtitle,
     onTap: tile.onChanged == null ? null : () => tile.onChanged!(!tile.value),
@@ -45,6 +47,8 @@ Widget _preferenceSwitch(SwitchListTile tile) {
 }
 
 class SettingQualityPage extends StatefulWidget {
+  const SettingQualityPage({super.key, this.nativeForm = false});
+  final bool nativeForm;
   @override
   _SettingQualityPageState createState() => _SettingQualityPageState();
 }
@@ -61,19 +65,11 @@ class _SettingQualityPageState extends State<SettingQualityPage>
   }
 
   _initData() async {
-    final type = await Prefer.getString("widget_illust_type") ?? "recom";
-    int index = _typeList.indexOf(type);
-    final normalizedType = index == -1 ? "recom" : type;
-    if (index != -1) {
-      setState(() {
-        _widgetTypeIndex = index;
-      });
-    } else {
-      setState(() {
-        _widgetTypeIndex = 0;
-      });
-    }
-    await _saveWidgetIllustType(normalizedType);
+    final stored = Prefer.getString('widget_illust_type');
+    final index = _typeList.indexOf(stored ?? 'recom');
+    if (!mounted) return;
+    setState(() => _widgetTypeIndex = index < 0 ? 0 : index);
+    if (stored != null && index < 0) await _saveWidgetIllustType('recom');
   }
 
   Future<void> _saveWidgetIllustType(String type) async {
@@ -107,6 +103,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
   @override
   Widget build(BuildContext context) {
     final appleNavigation = usesAppleControls(context);
+    Widget preferenceSwitch(SwitchListTile tile) => widget.nativeForm ? tile : _flutterPreferenceSwitch(tile);
     Widget group(String title, List<Widget> rows) {
       return CupertinoListSection.insetGrouped(
         backgroundColor: Colors.transparent,
@@ -116,24 +113,23 @@ class _SettingQualityPageState extends State<SettingQualityPage>
         children: [for (final row in rows) Material(type: MaterialType.transparency, child: row)],
       );
     }
-    return Scaffold(
-
-      appBar: AppBar(
-        centerTitle: appleNavigation ? true : null,
-        forceMaterialTransparency: appleNavigation,
-        leading: MorePageSurface.backButton(context),
-        title: Text(I18n.of(context).quality_setting),
-      ),
-      body: Observer(
-        builder: (context) {
+    final body = Observer(builder: (context) {
+          final nativeGroups = <SettingsGroup>[];
+          Widget section(String title, List<Widget> rows) {
+            if (!widget.nativeForm) return group(title, rows);
+            nativeGroups.add(SettingsGroup(title, [
+              for (final (i, row) in rows.indexed) _nativeRow(i, row),
+            ]));
+            return const SizedBox.shrink();
+          }
           final strings = I18n.of(context);
           final sections = [
-            group(strings.more, [
+            section(strings.more, [
               ListTile(
                 leading: const Icon(Icons.network_check),
                 title: Text(I18n.of(context).network),
                 trailing: const Icon(Icons.arrow_right),
-                onTap: () => MorePageSurface.push(
+                onTap: () => pushSetting(
                   context,
                   NetworkPage(automaticallyImplyLeading: true),
                 ),
@@ -142,11 +138,11 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 leading: const Icon(Icons.info_outline),
                 title: Text(I18n.of(context).share_info_format),
                 trailing: const Icon(Icons.arrow_right),
-                onTap: () => MorePageSurface.push(context, CopyTextPage()),
+                onTap: () => pushSetting(context, CopyTextPage()),
               ),
               _buildLanguageSelect(),
             ]),
-            group(strings.artwork_quality, [
+            section(strings.artwork_quality, [
               ListTile(
                 leading: const Icon(Icons.feed),
                 title: Text(I18n.of(context).feed_preview_quality),
@@ -206,9 +202,9 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
             ]),
-            group(strings.layout_mode, [
+            section(strings.layout_mode, [
               ListTile(
-                leading: const Icon(Icons.home),
+                leading: const Icon(Apple.CupertinoIcons.house),
                 title: Text(I18n.of(context).welcome_page),
                 trailing: SettingSelectMenu(
                   index: userSetting.materialWelcomePageIndex,
@@ -243,7 +239,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   onChange: (index) async {
                     if (index == 3) {
                       await userSetting.setCrossAdapt(true);
-                      MorePageSurface.push(context, SettingCrossAdpaterPage(h: false));
+                      if (!widget.nativeForm) pushSetting(context, SettingCrossAdpaterPage(h: false));
                       return;
                     }
                     await userSetting.setCrossAdapt(false);
@@ -265,7 +261,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   onChange: (index) async {
                     if (index == 3) {
                       await userSetting.setHCrossAdapt(true);
-                      MorePageSurface.push(context, SettingCrossAdpaterPage(h: true));
+                      if (!widget.nativeForm) pushSetting(context, SettingCrossAdpaterPage(h: true));
                       return;
                     }
                     await userSetting.setHCrossAdapt(false);
@@ -320,8 +316,8 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
             ]),
-            group(strings.browsing_gestures, [
-              _preferenceSwitch(SwitchListTile(
+            section(strings.browsing_gestures, [
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.longPressSaveConfirm,
                 title: Text(I18n.of(context).long_press_save_confirm),
                 onChanged: (value) async {
@@ -329,7 +325,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setLongPressSaveConfirm(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.isReturnAgainToExit,
                 title: Text(I18n.of(context).return_again_to_exit),
                 onChanged: (value) async {
@@ -337,7 +333,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setIsReturnAgainToExit(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.swipeChangeArtwork,
                 title: Text(I18n.of(context).swipe_to_switch_artworks),
                 onChanged: (value) async {
@@ -346,7 +342,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 },
               )),
               if (Platform.isIOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: userSetting.artworkRightEdgeBack,
                   title: Text(I18n.of(context).artwork_right_edge_back),
                   subtitle: Text(
@@ -362,7 +358,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   },
                 )),
               if (Platform.isIOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: userSetting.hapticFeedback,
                   title: Text(I18n.of(context).haptic_feedback),
                   onChanged: (value) async {
@@ -371,7 +367,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   },
                 )),
               if (Platform.isIOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: userSetting.nsfwMask,
                   title: Text(
                     Platform.isIOS
@@ -384,7 +380,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   },
                 )),
               if (!Platform.isIOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: userSetting.useSaunceNaoWebview,
                   title: Text(I18n.of(context).open_saucenao_using_webview),
                   onChanged: (value) async {
@@ -392,7 +388,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                     userSetting.setUseSaunceNaoWebview(value);
                   },
                 )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.illustDetailSaveSkipLongPress,
                 title: Text(I18n.of(context).illust_detail_save_skip_confirm),
                 onChanged: (value) async {
@@ -400,7 +396,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setIllustDetailSaveSkipLongPress(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.feedAIBadge,
                 title: Text(I18n.of(context).show_feed_ai_badge),
                 onChanged: (value) async {
@@ -409,7 +405,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 },
               )),
               if (Platform.isMacOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: Updater.result == Result.yes &&
                       Updater.latestVersion != null &&
                       userSetting.ignoreUpdateVersion == Updater.latestVersion,
@@ -432,8 +428,8 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   },
                 )),
             ]),
-            group(strings.bookmark, [
-              _preferenceSwitch(SwitchListTile(
+            section(strings.bookmark, [
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.followAfterStar,
                 title: Text(I18n.of(context).follow_after_star),
                 onChanged: (value) async {
@@ -441,7 +437,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setFollowAfterStar(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.defaultPrivateLike,
                 title: Text(I18n.of(context).private_like_by_default),
                 onChanged: (value) async {
@@ -449,7 +445,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setDefaultPrivateLike(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.saveAfterStar,
                 title: Text(
                   I18n.of(context).automatically_download_when_bookmarking,
@@ -459,7 +455,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setSaveAfterStar(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.starAfterSave,
                 title: Text(
                   I18n.of(context).automatically_bookmark_when_downloading,
@@ -469,7 +465,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   userSetting.setStarAfterSave(value);
                 },
               )),
-              _preferenceSwitch(SwitchListTile(
+              preferenceSwitch(SwitchListTile(
                 value: userSetting.autoTagWhenStar,
                 title: Text(
                   I18n.of(context).automatically_tag_when_bookmarking,
@@ -480,9 +476,9 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 },
               )),
             ]),
-            if (Platform.isIOS) group(strings.more, [
+            if (Platform.isIOS) section(strings.more, [
               if (Platform.isIOS)
-                _preferenceSwitch(SwitchListTile(
+                preferenceSwitch(SwitchListTile(
                   value: DemoMode.active,
                   title: Text(strings.demo_mode_title),
                   subtitle: Text(strings.demo_mode_hint),
@@ -490,15 +486,68 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 )),
             ]),
           ];
+          if (widget.nativeForm) {
+            final widths = <SettingsRow>[];
+            for (final horizontal in [false, if (!isIPhone) true]) {
+              final adaptive = horizontal ? userSetting.hCrossAdapt : userSetting.crossAdapt;
+              if (!adaptive) continue;
+              final value = horizontal ? userSetting.hCrossAdapterWidth : userSetting.crossAdapterWidth;
+              widths.add(SettingsRow(horizontal ? 'landscapeWidth' : 'portraitWidth', strings.grid_column_width,
+                kind: 'gridWidth', symbol: horizontal ? 'rectangle' : 'rectangle.portrait',
+                value: value.clamp(50, 2160), detail: strings.crosscount, change: (v) async {
+                  final width = v as int;
+                  if (horizontal) {
+                    await userSetting.setHCrossAdapterWidth(width);
+                    await userSetting.persisitHCrossAdapterWidth(width);
+                  } else {
+                    await userSetting.setCrossAdapterWidth(width);
+                    await userSetting.persisitCrossAdapterWidth(width);
+                  }
+                }));
+            }
+            if (widths.isNotEmpty) nativeGroups.add(SettingsGroup(strings.layout_mode, widths));
+            return SettingsForm('quality', strings.quality_setting, nativeGroups);
+          }
           return CustomScrollView(slivers: [
             SliverSafeArea(
               top: false,
               sliver: SliverList.list(children: sections),
             ),
           ]);
-        },
+        });
+    if (widget.nativeForm) return body;
+    return Scaffold(
+
+      appBar: AppBar(
+        centerTitle: appleNavigation ? true : null,
+        forceMaterialTransparency: appleNavigation,
+        leading: settingsBackButton(context),
+        title: Text(I18n.of(context).quality_setting),
       ),
+      body: body,
     );
+  }
+
+  SettingsRow _nativeRow(int position, Widget row) {
+    if (row is SwitchListTile) {
+      final title = (row.title as Text).data!;
+      return SettingsRow('$position:$title', title, detail: (row.subtitle as Text?)?.data,
+        kind: 'toggle', value: row.value, change: (v) => row.onChanged?.call(v as bool));
+    }
+    final tile = row as ListTile;
+    final title = (tile.title as Text).data!;
+    final menu = tile.trailing;
+    if (menu is SettingSelectMenu) {
+      final leading = tile.leading;
+      final symbol = switch (leading is Icon ? leading.icon : null) {
+        Icons.stay_primary_portrait => 'rectangle.portrait',
+        Icons.stay_primary_landscape => 'rectangle',
+        _ => null,
+      };
+      return SettingsRow('$position:$title', title, kind: 'menu', options: menu.items,
+        symbol: symbol, value: menu.index, change: (v) => menu.onChange(v as int));
+    }
+    return SettingsRow('$position:$title', title, change: (_) => tile.onTap?.call());
   }
 
   Widget _buildLanguageSelect() {

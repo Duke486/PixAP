@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -95,7 +96,7 @@ class _NovelUserBookmarkPageState extends State<NovelUserBookmarkPage> {
                           delegate: SliverChipDelegate(Container(
                             child: Center(
                               child: IconButton(
-                                  icon: Icon(Icons.list),
+                                  icon: Icon(Apple.CupertinoIcons.list_bullet),
                                   onPressed: () {
                                     _buildShowModalBottomSheet(context);
                                   }),
@@ -120,8 +121,7 @@ class _NovelUserBookmarkPageState extends State<NovelUserBookmarkPage> {
       Novel novel = _store.novels[index].novel!;
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4.0),
-        child: InkWell(
-          onTap: () {
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
             Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
                 builder: (BuildContext context) => NovelViewerPage(
                       id: novel.id,

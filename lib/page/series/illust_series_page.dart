@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter/foundation.dart';
@@ -82,7 +83,7 @@ class _IllustSeriesPageState extends ConsumerState<IllustSeriesPage> {
                   SharePlus.instance.share(ShareParams(text: link, sharePositionOrigin: pos));
                 }
               },
-              icon: Icon(Icons.share),
+              icon: Icon(Apple.CupertinoIcons.share),
             );
           })
         ],
@@ -90,7 +91,7 @@ class _IllustSeriesPageState extends ConsumerState<IllustSeriesPage> {
       body: Container(
         child: isLoading
             ? Center(
-                child: CircularProgressIndicator(),
+                child: Apple.CupertinoActivityIndicator(),
               )
             : errorMessage != null
                 ? _buildErrorContent(context, errorMessage)

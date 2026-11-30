@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/i18n.dart';
 import 'package:flutter/material.dart';
 import 'package:pixez/utils/haptic_util.dart';
@@ -133,7 +134,7 @@ class _DetailJumpButtonState extends State<DetailJumpButton> {
     if (_atTop && !_anchorBelow) return const SizedBox.shrink();
     return IconButton(
       tooltip: _anchorBelow ? I18n.of(context).artwork_information : I18n.of(context).scroll_to_top,
-      icon: Icon(_anchorBelow ? Icons.expand_more : Icons.expand_less),
+      icon: Icon(_anchorBelow ? Apple.CupertinoIcons.chevron_down : Apple.CupertinoIcons.chevron_up),
       onPressed: _jump,
     );
   }

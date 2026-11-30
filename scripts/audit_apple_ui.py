@@ -12,6 +12,8 @@ RULES = {
     "protected_members": r"invalid_use_of_protected_member",
     "legacy_effects": r"\b(?:HomeAurora|CardReflection|FadingBackdrop)\b",
     "fab_drawer": r"\b(?:FloatingActionButton\b|Drawer\s*\()",
+    "drawers": r"\bDrawer\s*\(",
+    "tab_sidebar": r"\.tabSidebar\b",
     "dialogs": r"\b(?:AlertDialog|SimpleDialog|GlassChoiceDialog)\s*\(",
     "toast": r"\bBotToast\.",
     "progress": r"\bCircularProgressIndicator\b",
@@ -43,7 +45,7 @@ if __name__ == '__main__':
         limits['rail_backdrop_channels'] = 0
         limits['gradient_masks'] = 0
     if args.phase >= 2:
-        limits.update(embedded_views=2, hidden_route_controls=0, form_control=0,
+        limits.update(embedded_views=2, hidden_route_controls=0, form_control=0, drawers=0, tab_sidebar=0,
                       more_surface=0, dialogs=15, toast=40, progress=15, ink=30,
                       material_icons=150, fab_drawer=7)
     if args.phase >= 4:

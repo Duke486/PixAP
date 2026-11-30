@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:pixez/i18n.dart';
@@ -76,7 +77,7 @@ class _State extends ConsumerState<FollowDetailAlert> {
                   final content = _isLoading
                     ? Container(
                         height: 100,
-                        child: const Center(child: CircularProgressIndicator()))
+                        child: const Center(child: Apple.CupertinoActivityIndicator()))
                     : _failed ? TextButton(onPressed: _init, child: Text(I18n.of(context).loading_failed_retry_message)) : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

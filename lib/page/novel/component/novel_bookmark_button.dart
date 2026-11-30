@@ -40,8 +40,7 @@ class _NovelBookmarkButtonState extends State<NovelBookmarkButton> {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onLongPress: () => _toggle(private: true),
+    return GestureDetector(behavior: HitTestBehavior.opaque, onLongPress: () => _toggle(private: true),
       child: IconButton(
         isSelected: widget.novel.isBookmarked,
         tooltip: widget.novel.isBookmarked ? I18n.of(context).remove_bookmark : I18n.of(context).bookmark,

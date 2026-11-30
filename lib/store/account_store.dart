@@ -66,8 +66,12 @@ abstract class _AccountStoreBase with Store {
   @action
   Future<void> fetch() async {
     if (DemoMode.active) {
-      accounts.clear();
-      now = DemoCatalog.instance.account;
+      accounts
+        ..clear()
+        ..addAll([for (final id in [1, 2]) DemoCatalog.instance.demoAccount(id)]);
+      await Prefer.init();
+      index = (Prefer.getInt('account_select_num') ?? 0).clamp(0, accounts.length - 1);
+      now = accounts[index];
       return;
     }
     feching = true;

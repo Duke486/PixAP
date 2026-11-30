@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/bridge/native_shell.dart';
 /*
@@ -173,7 +174,7 @@ class _MyAppState extends State<MyApp> {
                         ? Colors.black
                         : Colors.white,
                     child: Center(
-                      child: Material(child: CircularProgressIndicator()),
+                      child: Material(child: Apple.CupertinoActivityIndicator()),
                     ),
                   );
                 }

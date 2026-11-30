@@ -1,3 +1,4 @@
+import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:pixez/component/glass_sheet.dart';
@@ -90,29 +91,7 @@ class _IllustCardState extends State<IllustCard> {
   _onLongPressSave() async {
     HapticUtil.heavy();
     if (userSetting.longPressSaveConfirm) {
-      final result = await showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            title: Text(I18n.of(context).save),
-            content: Text(store.illusts?.title ?? ""),
-            actions: <Widget>[
-              TextButton(
-                child: Text(I18n.of(context).cancel),
-                onPressed: () {
-                  Navigator.of(context).pop(false);
-                },
-              ),
-              TextButton(
-                child: Text(I18n.of(context).ok),
-                onPressed: () {
-                  Navigator.of(context).pop(true);
-                },
-              ),
-            ],
-          );
-        },
-      );
+      final result = await confirmAction(context, title: I18n.of(context).save, action: I18n.of(context).ok, message: store.illusts?.title ?? '');
       if (result != true) {
         return;
       }
