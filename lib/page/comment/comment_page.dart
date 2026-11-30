@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'dart:math' as math;
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:pixez/component/glass_sheet.dart';
@@ -17,7 +18,6 @@ import 'package:pixez/component/glass_sheet.dart';
  *
  */
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -505,7 +505,7 @@ class _CommentPageState extends State<CommentPage> {
       _store.fetch();
       if (parent != null && _expanded.contains(parent)) _loadReplies(parent);
     } catch (_) {
-      if (mounted) BotToast.showText(text: I18n.of(context).failed);
+      if (mounted) NativeFeedback.showText(text: I18n.of(context).failed);
     } finally {
       if (mounted) setState(() => _sending = false);
     }

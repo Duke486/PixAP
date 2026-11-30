@@ -1,6 +1,9 @@
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/component/ipad_surface.dart';
-import 'package:pixez/component/progressive_toolbar_blur.dart';
+import 'package:flutter/services.dart' show MethodCall;
+import 'package:pixez/bridge/native_shell.dart';
+import 'package:pixez/component/pixiv_image.dart';
+import 'package:pixez/er/hoster.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -41,70 +44,17 @@ import 'package:pixez/page/search/search_page.dart';
 import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
-final iPadRailObserver = IPadRailObserver();
-
-class IPadRailObserver extends NavigatorObserver {
-  final _railRoutes = Expando<bool>();
-  final updates = ValueNotifier<int>(0);
-  Route<dynamic>? _top;
-  bool _updateScheduled = false;
-
-  bool get showsRail => _top != null && _railRoutes[_top!] == true;
-
-  void register(BuildContext context) {
-    final route = ModalRoute.of(context);
-    if (route == null || _railRoutes[route] == true) return;
-    _railRoutes[route] = true;
-    if (route == _top) refresh();
-  }
-
-  void refresh() {
-    if (_updateScheduled) return;
-    _updateScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _updateScheduled = false;
-      updates.value++;
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  @override
-  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
-    _top = topRoute;
-    refresh();
-  }
-}
-
-class IPadRailLayer extends StatelessWidget {
-  const IPadRailLayer({super.key, required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-    child,
-    ValueListenableBuilder<int>(
-      valueListenable: iPadRailObserver.updates,
-      builder: (context, _, _) {
-        final home = _HelloPageState.active;
-        if (home == null || !home.mounted) return const SizedBox.shrink();
-        return Offstage(
-          offstage: !iPadRailObserver.showsRail,
-          child: home._rail(context),
-        );
-      },
-    ),
-  ]);
-}
-
 class HelloPage extends StatefulWidget {
   @override
   _HelloPageState createState() => _HelloPageState();
 }
 
 class _HelloPageState extends State<HelloPage> {
-  static const _railContentInset = 82.0;
-  static _HelloPageState? active;
-  late StreamSubscription _sub;
+  Route<dynamic>? _homeRoute;
+  StreamSubscription? _sub, _saves;
+  String? _avatarUrl, _avatarPath;
+  Object? _sent;
+  double? _scrollRange;
   late int index;
   late PageController _pageController;
   double? bottomNavigatorHeight = null;
@@ -114,19 +64,15 @@ class _HelloPageState extends State<HelloPage> {
 
   @override
   void dispose() {
-    if (active == this) {
-      active = null;
-      iPadRailObserver.refresh();
-    }
-    _sub.cancel();
+    if (Platform.isIOS) nativeShell.detach(_homeRoute);
+    _saves?.cancel();
+    _sub?.cancel();
     _pageController.dispose();
     super.dispose();
   }
 
   @override
   void initState() {
-    active = this;
-    iPadRailObserver.refresh();
     _lists = <Widget>[
       Observer(
         builder: (context) {
@@ -146,7 +92,7 @@ class _HelloPageState extends State<HelloPage> {
         },
       ),
       NewPage(),
-      SearchPage(key: _searchKey, iPadRailInset: _railContentInset),
+      SearchPage(key: _searchKey),
       SettingPage(key: _settingsKey, transparentMenu: Platform.isIOS),
     ];
     Constants.type = 0;
@@ -157,7 +103,7 @@ class _HelloPageState extends State<HelloPage> {
     );
     super.initState();
     saveStore.ctx = this.context;
-    saveStore.saveStream.listen((stream) {
+    _saves = saveStore.saveStream.listen((stream) {
       saveStore.listenBehavior(stream);
     });
     initLinksStream();
@@ -183,6 +129,7 @@ class _HelloPageState extends State<HelloPage> {
   Future<void> initLinksStream() async {
     try {
       Uri? initialLink = await DeepLinkPlugin.getInitialUri();
+      if (!mounted) return;
       if (initialLink != null) Leader.pushWithUri(context, initialLink);
       _sub = DeepLinkPlugin.uriLinkStream.listen(
         (Uri? link) => Leader.pushWithUri(context, link!),
@@ -195,23 +142,59 @@ class _HelloPageState extends State<HelloPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    iPadRailObserver.register(context);
+    if (Platform.isIOS) {
+      _homeRoute = ModalRoute.of(context);
+      nativeShell.attach(_homeRoute, _handleShell);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isIOS) {
+      return Observer(builder: (context) {
+        final strings = I18n.of(context);
+        final theme = Theme.of(context);
+        final account = accountStore.now;
+        final visible = ModalRoute.isCurrentOf(context) == true && !fullScreenStore.fullscreen;
+        final avatarUrl = account?.userImage;
+        if (avatarUrl != _avatarUrl) {
+          _avatarUrl = avatarUrl;
+          _avatarPath = null;
+          if (!isIPhone && avatarUrl != null && avatarUrl.isNotEmpty) _loadAvatar(avatarUrl);
+        }
+        final labels = [strings.home, strings.rank, strings.quick_view, strings.search, strings.more];
+        final tint = theme.colorScheme.primary.toARGB32();
+        final appearance = userSetting.themeMode.name;
+        final state = (index, strings, tint, appearance, visible, account?.name, _avatarPath);
+        if (_sent != state) {
+          _sent = state;
+          final payload = {
+            'index': index, 'labels': labels, 'tint': tint, 'appearance': appearance,
+            'visible': visible, 'account': account?.name, 'avatar': _avatarPath,
+          };
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _sent == state) {
+              NativeShellNavigation.channel.invokeMethod<void>('configure', payload);
+            }
+          });
+        }
+        return Scaffold(
+          extendBody: true,
+          body: _buildPageView(context),
+        );
+      });
+    }
     if (bottomNavigatorHeight == null) {
       bottomNavigatorHeight = MediaQuery.of(context).padding.bottom + 80;
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final glassBar = Platform.isIOS && MediaQuery.of(context).size.shortestSide >= 600;
-        final wide = !Platform.isIOS && !glassBar && constraints.maxWidth > constraints.maxHeight;
+        final wide = constraints.maxWidth > constraints.maxHeight;
         final pages = _buildPageView(context);
         return Scaffold(
           body: wide ? Row(children: [..._buildRail(context), Expanded(child: pages)]) : pages,
-          extendBody: !glassBar,
-          bottomNavigationBar: wide || glassBar
+          extendBody: true,
+          bottomNavigationBar: wide
               ? null
               : Observer(
                   builder: (context) {
@@ -222,7 +205,7 @@ class _HelloPageState extends State<HelloPage> {
                         fullScreenStore.fullscreen ? bottomNavigatorHeight! : 0,
                         0,
                       ),
-                      child: Platform.isIOS ? _phoneNavigation(context) : _buildNavigationBar(context),
+                      child: _desktopNavigation(context),
                     );
                   },
                 ),
@@ -307,49 +290,28 @@ class _HelloPageState extends State<HelloPage> {
     ];
   }
 
-  static const _glassRailWidth = 64.0;
+  Future<void> _loadAvatar(String url) async {
+    try {
+      final file = await pixivCacheManager?.getSingleFile(url, headers: Hoster.header(url: url));
+      if (mounted && file != null && _avatarUrl == url) setState(() => _avatarPath = file.path);
+    } on Exception {
+      // UIKit displays the system account symbol when the avatar is unavailable.
+    }
+  }
 
-  Widget _rail(BuildContext context) => SafeArea(
-    right: false,
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: const EdgeInsets.only(left: 10),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _glassSideBar(context),
-          Observer(builder: (_) {
-            final account = accountStore.now;
-            if (account == null) return const SizedBox.shrink();
-            final id = int.tryParse(account.userId) ?? 0;
-            return Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Leader.push(this.context, UsersPage(id: id)),
-                child: IPadSurface(
-                  circular: true,
-                  child: SizedBox.square(
-                    dimension: 50,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: IgnorePointer(
-                        child: PainterAvatar(url: account.userImage, id: id),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
-        ]),
-      ),
-    ),
-  );
+  Future<void> _handleShell(MethodCall call) async {
+    if (!mounted) return;
+    if (call.method == 'select') {
+      _selectDestination(call.arguments as int);
+    } else if (call.method == 'profile' && accountStore.now != null) {
+      final id = int.tryParse(accountStore.now!.userId);
+      if (id != null) Leader.push(context, UsersPage(id: id));
+    }
+  }
 
-  void _selectRailDestination(int destination) {
+  void _selectDestination(int destination) {
     final home = ModalRoute.of(context);
     if (home == null) return;
-    HapticUtil.selectionClick();
     FocusManager.instance.primaryFocus?.unfocus();
     if (!home.isCurrent) home.navigator?.popUntil((route) => route == home);
     if (!_pageController.hasClients) return;
@@ -359,38 +321,11 @@ class _HelloPageState extends State<HelloPage> {
     } else {
       _pageController.jumpToPage(destination);
       setState(() => index = destination);
-      iPadRailObserver.refresh();
+      _scrollRange = null;
     }
   }
 
-  Widget _glassSideBar(BuildContext context) {
-    final strings = I18n.of(context);
-    final control = NativeGlassControl(index: index, pages: _pageController,
-          tint: Theme.of(context).colorScheme.primary,
-          labels: [strings.home, strings.rank, strings.quick_view, strings.search, strings.more],
-          onSelect: _selectRailDestination,
-        );
-    return SizedBox(width: _glassRailWidth, height: 294, child: control);
-  }
-
-  Widget _phoneNavigation(BuildContext context) {
-    final strings = I18n.of(context);
-    final labels = [strings.home, strings.rank, strings.quick_view, strings.search, strings.more];
-    return SizedBox(
-      width: double.infinity,
-      height: 62 + MediaQuery.viewPaddingOf(context).bottom,
-      child: NativeGlassControl(
-        phoneTabs: true,
-        pages: _pageController,
-        index: index,
-        tint: Theme.of(context).colorScheme.primary,
-        labels: labels,
-        onSelect: _selectRailDestination,
-      ),
-    );
-  }
-
-  Widget _buildNavigationBar(BuildContext context) {
+  Widget _desktopNavigation(BuildContext context) {
     return ClipRRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
@@ -446,27 +381,25 @@ class _HelloPageState extends State<HelloPage> {
         setState(() {
           this.index = index;
         });
-        iPadRailObserver.refresh();
+        _scrollRange = null;
       },
-      itemBuilder: (context, index) {
-        final page = _lists[index];
-        if (!Platform.isIOS || (!usesIPadLayout(context) && !(isIPhone && index == 0))) return page;
-        if (index >= 1 && index <= 3) {
-          return Padding(
-            padding: const EdgeInsets.only(left: _railContentInset),
-            child: page,
-          );
-        }
-        if (index != 0) return Padding(padding: const EdgeInsets.only(left: 82), child: page);
-        final top = MediaQuery.paddingOf(context).top;
-        return Stack(fit: StackFit.expand, children: [
-          if (isIPhone) page else Padding(padding: const EdgeInsets.only(left: 82), child: page),
-          if (top > 0)
-            Positioned(
-              top: 0, left: 0, right: 0, height: top,
-              child: const ProgressiveToolbarBlur(),
-            ),
-        ]);
+      itemBuilder: (_, page) {
+        if (!Platform.isIOS) return _lists[page];
+        return NotificationListener<Notification>(onNotification: (event) {
+          if (page != index || !nativeShell.atHome) return false;
+          final metrics = switch (event) {
+            ScrollMetricsNotification n => n.metrics,
+            ScrollStartNotification n => n.metrics,
+            _ => null,
+          };
+          if (metrics == null || metrics.axis != Axis.vertical || !metrics.maxScrollExtent.isFinite) return false;
+          final range = metrics.maxScrollExtent - metrics.minScrollExtent;
+          if (range != _scrollRange) {
+            _scrollRange = range;
+            NativeShellNavigation.channel.invokeMethod<void>('scroll', range);
+          }
+          return false;
+        }, child: _lists[page]);
       },
     );
   }
@@ -541,23 +474,17 @@ class _IPadReadingPageState extends State<IPadReadingPage> {
     super.dispose();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    iPadRailObserver.register(context);
-  }
 
   @override
   Widget build(BuildContext context) {
     if (!usesIPadLayout(context)) return widget.child;
-    final home = _HelloPageState.active;
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     final sideInset = landscape ? widget.landscapeSideInset : null;
     final maxWidth = landscape ? widget.landscapeWidth : widget.portraitWidth;
     return Scaffold(body: LayoutBuilder(builder: (context, box) {
-      final minMargin = home == null ? 20.0 : 82.0;
+      const minMargin = 20.0;
       final margin = ((box.maxWidth - maxWidth) / 2).clamp(minMargin, box.maxWidth / 2).toDouble();
-      final leftMargin = sideInset == null ? margin : (home == null ? 0.0 : minMargin) + sideInset;
+      final leftMargin = sideInset == null ? margin : sideInset;
       final rightMargin = sideInset ?? margin;
       return Stack(children: [
         Positioned.fill(left: leftMargin, right: rightMargin, child: NotificationListener<Notification>(

@@ -197,18 +197,23 @@ class _LightingListState extends State<LightingList> {
   }
 
   Widget _buildContent(context) {
-    return _store.errorMessage != null
-        ? Padding(
-            padding: EdgeInsets.only(top: widget.topInset),
-            child: _buildErrorContent(context),
-          )
-        : _store.iStores.isNotEmpty
-            ? (widget.header != null
-                ? _buildWithHeader(context)
-                : _buildWithoutHeader(context))
-            : Container(
-                child: _store.refreshing ? WaterFallLoading() : Container(),
-              );
+    if (_store.errorMessage != null) {
+      return Padding(
+        padding: EdgeInsets.only(top: widget.topInset),
+        child: _buildErrorContent(context),
+      );
+    }
+    if (_store.iStores.isEmpty) {
+      if (_store.refreshing) return const WaterFallLoading();
+      final source = widget.source;
+      if (source is! ApiForceSource || source.nextPage == null) {
+        return const SizedBox.shrink();
+      }
+      // Keep pagination available when a batch is empty or locally filtered.
+    }
+    return widget.header != null
+        ? _buildWithHeader(context)
+        : _buildWithoutHeader(context);
   }
 
   Widget _buildErrorContent(context) {

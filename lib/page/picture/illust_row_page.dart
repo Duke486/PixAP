@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/page/picture/artwork_edge_extension.dart';
 import 'package:pixez/component/glass_sheet.dart';
@@ -21,7 +22,6 @@ import 'package:pixez/component/ipad_surface.dart';
  *
  */
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -222,7 +222,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                     bool followSuccess = await _illustStore.followAfterStar();
                     if (followSuccess) {
                       userStore?.isFollow = true;
-                      BotToast.showText(
+                      NativeFeedback.showText(
                         text:
                             "${_illustStore.illusts!.user.name} ${I18n.of(context).followed}",
                       );

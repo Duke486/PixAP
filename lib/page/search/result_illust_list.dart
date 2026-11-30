@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/page/search/estimated_popularity.dart';
 import 'package:pixez/component/glass_form_control.dart';
@@ -19,7 +20,7 @@ import 'package:pixez/component/glass_form_control.dart';
 
 import 'dart:async';
 
-import 'package:bot_toast/bot_toast.dart';
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/prefer.dart';
 import 'package:pixez/i18n.dart';
@@ -338,42 +339,37 @@ class _ResultIllustListState extends State<ResultIllustList> {
     }
   }
 
-  _changeQueryParams() {
-    if (selectSort == 'estimated') {
-      final word = widget.word;
-      final target = searchTarget;
-      final dates = _dateTimeRange;
-      final ai = searchAIType;
-      final bookmarkRange = List.of(_bookmarkNumList);
+  void _changeQueryParams() {
+    final word =
+        _starValue == 0 ? widget.word : '${widget.word} ${_starValue}users入り';
+    final target = searchTarget;
+    final dates = _dateTimeRange;
+    final ai = searchAIType;
+    final bookmarkRange = List.of(_bookmarkNumList);
+    final estimated = selectSort == 'estimated';
+    final order = estimated ? 'date_desc' : selectSort;
+    Future<Response> fetch(bool force) => apiClient.getSearchIllust(
+      word,
+      search_target: target,
+      sort: order,
+      start_date: dates?.start,
+      end_date: dates?.end,
+      bookmark_num: bookmarkRange,
+      search_ai_type: ai,
+      force: force,
+    );
+    if (estimated) {
       final search = EstimatedPopularity(
-        minimum: _starValue,
-        fetchTier: (count) => apiClient.getSearchIllust(count == 0 ? word : '$word ${count}users入り',
-            search_target: target, sort: 'date_desc', start_date: dates?.start, end_date: dates?.end,
-            bookmark_num: bookmarkRange, search_ai_type: ai),
+        fetchFirst: fetch,
         fetchNext: apiClient.getNext,
       );
-      futureGet = ApiForceSource(futureGet: search.refresh, nextPage: search.page);
-      return;
+      futureGet = ApiForceSource(
+        futureGet: search.refresh,
+        nextPage: search.page,
+      );
+    } else {
+      futureGet = ApiForceSource(futureGet: fetch);
     }
-    if (_starValue == 0)
-      futureGet = ApiForceSource(
-          futureGet: (bool e) => apiClient.getSearchIllust(widget.word,
-              search_target: searchTarget,
-              sort: selectSort,
-              start_date: _dateTimeRange?.start,
-              end_date: _dateTimeRange?.end,
-              bookmark_num: _bookmarkNumList,
-              search_ai_type: searchAIType));
-    else
-      futureGet = ApiForceSource(
-          futureGet: (bool e) => apiClient.getSearchIllust(
-              '${widget.word} ${_starValue}users入り',
-              search_target: searchTarget,
-              sort: selectSort,
-              start_date: _dateTimeRange?.start,
-              end_date: _dateTimeRange?.end,
-              bookmark_num: _bookmarkNumList,
-              search_ai_type: searchAIType));
   }
 
   void _buildShowBottomSheet(BuildContext context) {
@@ -721,7 +717,7 @@ class _ResultIllustSortWidgetState extends State<ResultIllustSortWidget> {
       onTap: () {
         if (accountStore.now != null && index == 2) {
           if (accountStore.now!.isPremium == 0) {
-            BotToast.showText(text: 'not premium');
+            NativeFeedback.showText(text: 'not premium');
             widget.onPremium();
             Navigator.of(context).pop();
             return;

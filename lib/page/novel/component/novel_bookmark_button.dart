@@ -31,28 +31,17 @@ class NovelBookmarkButton extends StatefulWidget {
 }
 
 class _NovelBookmarkButtonState extends State<NovelBookmarkButton> {
+  Future<void> _toggle({bool private = false}) async {
+    try {
+      await toggleNovelBookmark(widget.novel, private: private);
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onLongPress: () async {
-        if (!widget.novel.isBookmarked) {
-          try {
-            await apiClient.postNovelBookmarkAdd(widget.novel.id, "private");
-            HapticUtil.heavy();
-            setState(() {
-              widget.novel.isBookmarked = true;
-            });
-          } catch (e) {}
-        } else {
-          try {
-            await apiClient.postNovelBookmarkDelete(widget.novel.id);
-            HapticUtil.light();
-            setState(() {
-              widget.novel.isBookmarked = false;
-            });
-          } catch (e) {}
-        }
-      },
+      onLongPress: () => _toggle(private: true),
       child: IconButton(
         isSelected: widget.novel.isBookmarked,
         tooltip: widget.novel.isBookmarked ? I18n.of(context).remove_bookmark : I18n.of(context).bookmark,
@@ -61,27 +50,21 @@ class _NovelBookmarkButtonState extends State<NovelBookmarkButton> {
                 color: Theme.of(context).textTheme.bodySmall!.color)
             : Icon(Icons.bookmark_border,
                 color: Theme.of(context).textTheme.bodySmall!.color),
-        onPressed: () async {
-          if (!widget.novel.isBookmarked) {
-            try {
-              await apiClient.postNovelBookmarkAdd(widget.novel.id,
-                  userSetting.defaultPrivateLike ? "private" : "public");
-              HapticUtil.medium();
-              setState(() {
-                widget.novel.isBookmarked = true;
-              });
-            } catch (e) {}
-          } else {
-            try {
-              await apiClient.postNovelBookmarkDelete(widget.novel.id);
-              HapticUtil.light();
-              setState(() {
-                widget.novel.isBookmarked = false;
-              });
-            } catch (e) {}
-          }
-        },
+        onPressed: _toggle,
       ),
     );
+  }
+}
+
+
+Future<void> toggleNovelBookmark(Novel novel, {bool private = false}) async {
+  if (novel.isBookmarked) {
+    await apiClient.postNovelBookmarkDelete(novel.id);
+    novel.isBookmarked = false;
+    HapticUtil.light();
+  } else {
+    await apiClient.postNovelBookmarkAdd(novel.id, private || userSetting.defaultPrivateLike ? "private" : "public");
+    novel.isBookmarked = true;
+    if (private) { HapticUtil.heavy(); } else { HapticUtil.medium(); }
   }
 }

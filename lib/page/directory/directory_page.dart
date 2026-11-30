@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -16,7 +17,6 @@
 
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:mobx/mobx.dart';
@@ -51,7 +51,7 @@ class _DirectoryPageState extends State<DirectoryPage> {
     PermissionStatus statuses =
         await Permission.storage.request();
     if (statuses == PermissionStatus.denied) {
-      BotToast.showText(text: I18n.of(context).permission_denied);
+      NativeFeedback.showText(text: I18n.of(context).permission_denied);
       Navigator.of(context).pop();
     }
     directoryStore.init(widget.initPath);

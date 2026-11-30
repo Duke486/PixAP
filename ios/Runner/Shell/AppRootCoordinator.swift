@@ -10,14 +10,14 @@ enum AppRootCoordinator {
     }
 
     private static func visibleViewController(from viewController: UIViewController?) -> UIViewController? {
+        if let presentedViewController = viewController?.presentedViewController {
+            return visibleViewController(from: presentedViewController)
+        }
         if let navigationController = viewController as? UINavigationController {
             return visibleViewController(from: navigationController.visibleViewController)
         }
         if let tabBarController = viewController as? UITabBarController {
             return visibleViewController(from: tabBarController.selectedViewController)
-        }
-        if let presentedViewController = viewController?.presentedViewController {
-            return visibleViewController(from: presentedViewController)
         }
         return viewController
     }

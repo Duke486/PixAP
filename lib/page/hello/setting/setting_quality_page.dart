@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/store/user_setting.dart';
 import 'package:pixez/component/glass_form_control.dart';
@@ -22,7 +23,6 @@ import 'package:flutter/cupertino.dart' show CupertinoListSection;
 import 'demo_mode.dart';
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -248,7 +248,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                     }
                     await userSetting.setCrossAdapt(false);
                     await userSetting.setCrossCount(index + 2);
-                    BotToast.showText(
+                    NativeFeedback.showText(
                       text: I18n.of(context).need_to_restart_app,
                     );
                   },
@@ -270,7 +270,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                     }
                     await userSetting.setHCrossAdapt(false);
                     userSetting.setHCrossCount(index + 2);
-                    BotToast.showText(
+                    NativeFeedback.showText(
                       text: I18n.of(context).need_to_restart_app,
                     );
                   },

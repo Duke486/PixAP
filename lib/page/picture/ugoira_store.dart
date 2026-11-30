@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -18,7 +19,6 @@ import 'dart:io';
 import 'package:pixez/bridge/pixez_data_bridge.dart';
 import 'package:pixez/i18n.dart';
 import 'package:archive/archive.dart';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
 import 'package:mobx/mobx.dart';
@@ -69,16 +69,16 @@ abstract class _UgoiraStoreBase with Store {
         zipFileName = applySingleFolder(illusts, zipFileName);
         final success = await DocumentPlugin.save(data, zipFileName);
         if (success == true) {
-          BotToast.showText(text: "export success");
+          NativeFeedback.showText(text: "export success");
         } else {
-          BotToast.showText(text: "export failed");
+          NativeFeedback.showText(text: "export failed");
         }
       } else {
-        BotToast.showText(text: "zip file not found, please download first");
+        NativeFeedback.showText(text: "zip file not found, please download first");
       }
     } catch (e) {
       LPrinter.d(e);
-      BotToast.showText(text: "export error: ${e.toString()}");
+      NativeFeedback.showText(text: "export error: ${e.toString()}");
     }
   }
 
@@ -86,13 +86,13 @@ abstract class _UgoiraStoreBase with Store {
   Future<void> encodeGif(Illusts illusts) async {
     if (isEncoding) return;
     if (drawPool.isEmpty || ugoiraMetadataResponse == null) {
-      BotToast.showText(text: "not ready");
+      NativeFeedback.showText(text: "not ready");
       return;
     }
     try {
       isEncoding = true;
       final gifName = await buildSaveFileName(illusts, 0, ".gif");
-      BotToast.showText(text: "[Encoding] $gifName");
+      NativeFeedback.showText(text: "[Encoding] $gifName");
       final gifPath = await PixezDataBridge.encodeGif(
         directory: drawPool.first.parent.path,
         delays: ugoiraMetadataResponse!.ugoiraMetadata.frames.map((e) => e.delay).toList(),
@@ -102,12 +102,12 @@ abstract class _UgoiraStoreBase with Store {
         if (!Platform.isIOS) {
           final targetName = applySingleFolder(illusts, gifName);
           await DocumentPlugin.saveFromPath(gifPath, targetName);
-          BotToast.showText(text: "[GifSaved] $gifName");
+          NativeFeedback.showText(text: "[GifSaved] $gifName");
         }
         await _autoBookmarkAfterSave(illusts);
       }
     } on PlatformException catch (e) {
-      BotToast.showText(text: "encode failed: ${e.message ?? e.toString()}");
+      NativeFeedback.showText(text: "encode failed: ${e.message ?? e.toString()}");
     } finally {
       isEncoding = false;
     }

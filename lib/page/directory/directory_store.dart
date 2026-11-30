@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -16,7 +17,6 @@
 
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:mobx/mobx.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pixez/er/prefer.dart';
@@ -41,11 +41,11 @@ abstract class _DirectoryStoreBase with Store {
       list = ObservableList.of(fileSystemEntity.listSync());
     } on Exception catch (e) {
       print('Exception details:\n $e');
-      BotToast.showText(text: e.toString());
+      NativeFeedback.showText(text: e.toString());
     } catch (e, s) {
       print('Exception details:\n $e');
       print('Stack trace:\n $s');
-      BotToast.showText(text: s.toString());
+      NativeFeedback.showText(text: s.toString());
     }
   }
 
@@ -75,11 +75,11 @@ abstract class _DirectoryStoreBase with Store {
       list = ObservableList.of(fileSystemEntity.listSync());
     } on Exception catch (e) {
       print('Exception details:\n $e');
-      BotToast.showText(text: e.toString());
+      NativeFeedback.showText(text: e.toString());
     } catch (e, s) {
       print('Exception details:\n $e');
       print('Stack trace:\n $s');
-      BotToast.showText(text: s.toString());
+      NativeFeedback.showText(text: s.toString());
     }
   }
 
@@ -101,11 +101,11 @@ abstract class _DirectoryStoreBase with Store {
       list = ObservableList.of(Directory(path!).listSync());
     } on Exception catch (e) {
       print('Exception details:\n $e');
-      BotToast.showText(text: e.toString());
+      NativeFeedback.showText(text: e.toString());
     } catch (e, s) {
       print('Exception details:\n $e');
       print('Stack trace:\n $s');
-      BotToast.showText(text: s.toString());
+      NativeFeedback.showText(text: s.toString());
     }
   }
 }

@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/main.dart' show muteStore;
 import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
@@ -20,7 +21,6 @@ import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 import 'package:material_ui/material_ui.dart';
@@ -92,7 +92,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
           ),
         );
       } else {
-        BotToast.showText(text: I18n.ofContext().no_result);
+        NativeFeedback.showText(text: I18n.ofContext().no_result);
       }
     });
     var query = widget.preword ?? '';
@@ -232,7 +232,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                         ])));
                       if (action == 'copy') {
                         await Clipboard.setData(ClipboardData(text: tag.name));
-                        BotToast.showText(text: strings.copied_to_clipboard);
+                        NativeFeedback.showText(text: strings.copied_to_clipboard);
                       } else if (action == 'mute') {
                         await muteStore.insertBanTag(BanTagPersist(name: tag.name, translateName: tag.translated_name ?? ''));
                       }

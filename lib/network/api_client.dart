@@ -447,11 +447,15 @@ class ApiClient {
     DateTime? end_date,
     List<int>? bookmark_num,
     int? search_ai_type,
+    bool force = false,
   }) async {
     final bookmark_num_min = bookmark_num?.elementAtOrNull(0);
     final bookmark_num_max = bookmark_num?.elementAtOrNull(1);
     return httpClient.get(
       "/v1/search/illust",
+      options: force
+          ? options.copyWith(policy: CachePolicy.refresh).toOptions()
+          : null,
       queryParameters: notNullMap({
         "filter": "for_ios",
         "merge_plain_keyword_results": true,

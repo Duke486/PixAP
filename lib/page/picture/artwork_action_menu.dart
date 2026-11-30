@@ -1,4 +1,4 @@
-import 'package:bot_toast/bot_toast.dart';
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/glass_form_control.dart';
@@ -43,7 +43,7 @@ class ArtworkActionMenu extends StatelessWidget {
               ? userSetting.illustToShareInfoText(artwork)
               : url.toString();
           await Clipboard.setData(ClipboardData(text: value));
-          BotToast.showText(text: strings.copied_to_clipboard);
+          NativeFeedback.showText(text: strings.copied_to_clipboard);
         case _Action.share:
           final button = context.findRenderObject() as RenderBox;
           await SharePlus.instance.share(

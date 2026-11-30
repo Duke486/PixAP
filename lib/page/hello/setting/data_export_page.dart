@@ -1,9 +1,9 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 import 'package:flutter/cupertino.dart' show CupertinoColors, CupertinoIcons;
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -73,7 +73,7 @@ class DataExportPage extends HookConsumerWidget {
               await tagHistoryStore.importData();
             } catch (e) {
               print(e);
-              BotToast.showText(text: e.toString());
+              NativeFeedback.showText(text: e.toString());
             }
           },
         ),
@@ -94,7 +94,7 @@ class DataExportPage extends HookConsumerWidget {
               await bookTagStore.importData();
             } catch (e) {
               print(e);
-              BotToast.showText(text: e.toString());
+              NativeFeedback.showText(text: e.toString());
             }
           },
         ),
@@ -117,7 +117,7 @@ class DataExportPage extends HookConsumerWidget {
               await ref.read(historyProvider.notifier).importData();
             } catch (e) {
               print(e);
-              BotToast.showText(text: e.toString());
+              NativeFeedback.showText(text: e.toString());
             }
           },
         ),
@@ -140,7 +140,7 @@ class DataExportPage extends HookConsumerWidget {
               await novelHistoryStore.importData();
             } catch (e) {
               print(e);
-              BotToast.showText(text: e.toString());
+              NativeFeedback.showText(text: e.toString());
             }
           },
         ),
@@ -161,7 +161,7 @@ class DataExportPage extends HookConsumerWidget {
               await muteStore.importFile();
             } catch (e) {
               print(e);
-              BotToast.showText(text: e.toString());
+              NativeFeedback.showText(text: e.toString());
             }
           },
         ),

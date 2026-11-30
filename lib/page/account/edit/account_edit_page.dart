@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/more_page_surface.dart';
 import 'package:pixez/component/glass_form_control.dart';
 /*
@@ -69,6 +71,10 @@ class _AccountEditPageState extends State<AccountEditPage> {
     }
     if (_emailController.text.isNotEmpty &&
         !_emailController.text.contains('@')) {
+      if (Platform.isIOS) {
+        NativeFeedback.showText(text: I18n.of(context).invalid_email, kind: 'error');
+        return;
+      }
       BotToast.showCustomText(
         toastBuilder: (_) => Align(
           alignment: Alignment(0, 0.8),
@@ -200,7 +206,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
                     Clipboard.setData(
                       ClipboardData(text: accountStore.now!.refreshToken),
                     );
-                    BotToast.showText(
+                    NativeFeedback.showText(
                       text: I18n.of(context).copied_to_clipboard,
                     );
                   },

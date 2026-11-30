@@ -1,8 +1,8 @@
 import 'package:pixez/bridge/pixez_data_bridge.dart';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, Factory;
-import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/cupertino.dart' show CupertinoColors;
 import 'package:material_ui/material_ui.dart';
 
 // UIKit identifies the device even when an iPad window is phone-sized.
@@ -178,7 +178,7 @@ class IPadGalleryCard extends StatelessWidget {
   }
 }
 
-class NativeGlassControl extends StatefulWidget {
+class NativeGlassControl extends StatelessWidget {
   const NativeGlassControl({super.key, this.horizontal = false, this.phoneTabs = false, this.prominent = false,
     this.pages, this.segmentWidths, this.tint, required this.index, required this.labels, required this.onSelect});
   final bool horizontal;
@@ -191,81 +191,67 @@ class NativeGlassControl extends StatefulWidget {
   final List<String> labels;
   final ValueChanged<int> onSelect;
   @override
-  State<NativeGlassControl> createState() => NativeGlassControlState();
+  Widget build(BuildContext context) {
+    final row = horizontal || phoneTabs;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final colors = Theme.of(context).colorScheme;
+    final trackColor = CupertinoColors.tertiarySystemFill.resolveFrom(context);
+    final thumbColor = dark
+        ? CupertinoColors.secondarySystemFill.resolveFrom(context)
+        : CupertinoColors.systemBackground.resolveFrom(context);
+    final children = <Widget>[
+      for (var i = 0; i < labels.length; i++)
+        Expanded(
+          flex: segmentWidths == null ? 1 : math.max(1, segmentWidths![i].round()),
+          child: Semantics(
+            selected: index == i,
+            button: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onSelect(i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: ShapeDecoration(
+                  shape: const StadiumBorder(),
+                  color: index == i ? thumbColor : Colors.transparent,
+                  shadows: index == i && !dark
+                      ? const [BoxShadow(color: Color(0x16000000), blurRadius: 4, offset: Offset(0, 1))]
+                      : const [],
+                ),
+                child: Text(
+                  labels[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: index == i ? FontWeight.w600 : FontWeight.w500,
+                    color: index == i ? (tint ?? colors.onSurface) : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ];
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        shape: const StadiumBorder(),
+        color: trackColor,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Flex(
+          direction: row ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
 }
-
-class NativeGlassControlState extends State<NativeGlassControl> {
-  MethodChannel? channel;
-  Map<String, Object> get args => {
-    'horizontal': widget.horizontal, if (widget.phoneTabs) 'phoneTabs': true, 'prominent': widget.prominent,
-    'index': widget.index, 'labels': widget.labels,
-    if (widget.segmentWidths != null) 'widths': widget.segmentWidths!,
-    if (widget.tint != null) 'tint': widget.tint!.toARGB32(),
-  };
-  void _sendPage() {
-    final pages = widget.pages;
-    if (pages == null || pages.positions.length != 1 || !pages.position.hasContentDimensions) return;
-    // A programmatic jump is handled by the native tab selection animation.
-    final value = pages.page;
-    if (value == null) return;
-    if (value != value.roundToDouble()) {
-      _trackingPage = true;
-    } else if (!_trackingPage) {
-      return;
-    } else {
-      _trackingPage = false;
-    }
-    channel?.invokeMethod<void>('page', value);
-  }
-
-  bool _trackingPage = false;
-  @override
-  void initState() {
-    super.initState();
-    widget.pages?.addListener(_sendPage);
-  }
-
-  @override
-  void didUpdateWidget(NativeGlassControl oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.pages != widget.pages) {
-      oldWidget.pages?.removeListener(_sendPage);
-      widget.pages?.addListener(_sendPage);
-    }
-    if (oldWidget.index != widget.index || !listEquals(oldWidget.labels, widget.labels) ||
-        !listEquals(oldWidget.segmentWidths, widget.segmentWidths) ||
-        oldWidget.tint != widget.tint ||
-        oldWidget.phoneTabs != widget.phoneTabs || oldWidget.prominent != widget.prominent) {
-      channel?.invokeMethod<void>('update', args);
-    }
-  }
-  @override
-  void dispose() {
-    widget.pages?.removeListener(_sendPage);
-    channel?.setMethodCallHandler(null);
-    super.dispose();
-  }
-  @override
-  Widget build(BuildContext context) => UiKitView(
-    viewType: 'pixez/glassRail',
-    gestureRecognizers: widget.pages == null ? const {} : {
-      Factory<OneSequenceGestureRecognizer>(() => widget.phoneTabs
-          ? HorizontalDragGestureRecognizer() : VerticalDragGestureRecognizer()),
-    },
-    creationParams: args,
-    creationParamsCodec: const StandardMessageCodec(),
-    onPlatformViewCreated: (id) {
-      if (!mounted) return;
-      channel = MethodChannel('pixez/glassRail/$id');
-      channel!.setMethodCallHandler((call) async {
-        if (call.method == 'select') widget.onSelect(call.arguments as int);
-      });
-      channel!.invokeMethod<void>('update', args);
-      _sendPage();
-    },
-  );
-}
-
 
 class GlassSegmentPicker extends StatelessWidget {
   const GlassSegmentPicker({super.key, required this.labels, required this.index,

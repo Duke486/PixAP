@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/network/demo_catalog.dart';
 /*
@@ -18,7 +19,6 @@ import 'package:pixez/network/demo_catalog.dart';
 
 import 'dart:io';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_compatibility_layer/dio_compatibility_layer.dart';
 import 'package:mobx/mobx.dart';
@@ -80,7 +80,7 @@ abstract class _SoupStoreBase with Store {
       }
     } on DioException {
       loadFailed = true;
-      BotToast.showText(text: "404 NOT FOUND");
+      NativeFeedback.showText(text: "404 NOT FOUND");
     } catch (_) {
       loadFailed = true;
     }

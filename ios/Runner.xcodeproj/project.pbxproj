@@ -14,6 +14,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		F6776616DC87918AE11BD272 /* GIFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1F98130704F93EFF7BEE4C /* GIFExporter.swift */; };
 		C0E4C7B0663DC7CB730768A5 /* NativeHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74F82E492C5179A853156A0 /* NativeHUD.swift */; };
+		A3CFEEF6176643FC1BFD8325 /* NativeDialogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B223E9567AF3E4E8BD332B31 /* NativeDialogService.swift */; };
 		7AEC6B7BAD60F31D681D4F27 /* ThemeColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CB27DBA18FBEC5249B2F149 /* ThemeColorPicker.swift */; };
 		19A785CE1595ADFB15941C95 /* AppleThemeTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B702E1215A683DA888E145 /* AppleThemeTokens.swift */; };
 		116A52B1CFFF7A5C019287F2 /* FormControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236D9FDA21B470D8C53C8B82 /* FormControl.swift */; };
@@ -35,7 +36,6 @@
 		CF725E382ACE7C7600615536 /* DeepLinkPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF725E372ACE7C7600615536 /* DeepLinkPlugin.swift */; };
 		CFB8EE8C28C4437500B8D74E /* AppWidgetDBManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB8EE8B28C4437500B8D74E /* AppWidgetDBManager.swift */; };
 		CFC7D9302FCE8606004A2613 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */; };
-		ABAC00901010100100000002 /* ArtworkNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABAC00901010100100000001 /* ArtworkNavigation.swift */; };
 		CFFFA8242D0F000000800F00 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8B5968260F680500098D5C /* WidgetKit.framework */; };
 		CFFFA8252C3B75EC00800F00 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8B5968260F680500098D5C /* WidgetKit.framework */; };
 		CFFFA8262C3B75EC00800F00 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8B596A260F680500098D5C /* SwiftUI.framework */; };
@@ -80,6 +80,7 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		DC1F98130704F93EFF7BEE4C /* GIFExporter.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/GIFExporter.swift; sourceTree = "<group>"; };
 		E74F82E492C5179A853156A0 /* NativeHUD.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DesignSystem/NativeHUD.swift; sourceTree = "<group>"; };
+		B223E9567AF3E4E8BD332B31 /* NativeDialogService.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DesignSystem/NativeDialogService.swift; sourceTree = "<group>"; };
 		2CB27DBA18FBEC5249B2F149 /* ThemeColorPicker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/ThemeColorPicker.swift; sourceTree = "<group>"; };
 		33B702E1215A683DA888E145 /* AppleThemeTokens.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DesignSystem/AppleThemeTokens.swift; sourceTree = "<group>"; };
 		236D9FDA21B470D8C53C8B82 /* FormControl.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/FormControl.swift; sourceTree = "<group>"; };
@@ -121,7 +122,6 @@
 		CFB8EEAE28C4B50800B8D74E /* FMDB.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = FMDB.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		CFB8EEB228C4B86B00B8D74E /* FMDB.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = FMDB.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
-		ABAC00901010100100000001 /* ArtworkNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkNavigation.swift; sourceTree = "<group>"; };
 		CFFFA8242C3B75EC00800F00 /* TinkerExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TinkerExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CFFFA8282C3B75EC00800F00 /* TinkerBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinkerBundle.swift; sourceTree = "<group>"; };
 		CFFFA82A2C3B75EC00800F00 /* Tinker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tinker.swift; sourceTree = "<group>"; };
@@ -205,7 +205,6 @@
 			isa = PBXGroup;
 			children = (
 				CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */,
-				ABAC00901010100100000001 /* ArtworkNavigation.swift */,
 				7CC54C3726103351009033DF /* Runner.entitlements */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
@@ -217,6 +216,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				DC1F98130704F93EFF7BEE4C /* GIFExporter.swift */,
 				E74F82E492C5179A853156A0 /* NativeHUD.swift */,
+				B223E9567AF3E4E8BD332B31 /* NativeDialogService.swift */,
 				2CB27DBA18FBEC5249B2F149 /* ThemeColorPicker.swift */,
 				33B702E1215A683DA888E145 /* AppleThemeTokens.swift */,
 				236D9FDA21B470D8C53C8B82 /* FormControl.swift */,
@@ -408,10 +408,10 @@
 			files = (
 				CFB8EE8C28C4437500B8D74E /* AppWidgetDBManager.swift in Sources */,
 				CFC7D9302FCE8606004A2613 /* SceneDelegate.swift in Sources */,
-				ABAC00901010100100000002 /* ArtworkNavigation.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				F6776616DC87918AE11BD272 /* GIFExporter.swift in Sources */,
 				C0E4C7B0663DC7CB730768A5 /* NativeHUD.swift in Sources */,
+				A3CFEEF6176643FC1BFD8325 /* NativeDialogService.swift in Sources */,
 				7AEC6B7BAD60F31D681D4F27 /* ThemeColorPicker.swift in Sources */,
 				19A785CE1595ADFB15941C95 /* AppleThemeTokens.swift in Sources */,
 				116A52B1CFFF7A5C019287F2 /* FormControl.swift in Sources */,

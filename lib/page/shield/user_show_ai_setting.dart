@@ -1,5 +1,5 @@
+import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/more_page_surface.dart';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';
@@ -28,7 +28,7 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
 
   _changeShowAI(bool value) async {
     try {
-      BotToast.showLoading();
+      NativeFeedback.showLoading();
       Response response = await apiClient.postUserAIShowSettings(value);
       var showAIResponse = ShowAIResponse.fromJson(response.data);
       if (mounted) {
@@ -39,7 +39,7 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(I18n.of(context).failed)));
     } finally {
-      BotToast.closeAllLoading();
+      NativeFeedback.closeAllLoading();
     }
   }
 

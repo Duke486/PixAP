@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -124,6 +125,10 @@ abstract class _SaveStoreBase with Store {
   }
 
   void listenBehavior(SaveStream stream) {
+    if (Platform.isIOS && stream.state != SaveState.SUCCESS) {
+      _showQueueFeedback(stream);
+      return;
+    }
     switch (stream.state) {
       case SaveState.SUCCESS:
         Toaster.downloadOk(
@@ -249,6 +254,29 @@ abstract class _SaveStoreBase with Store {
           ),
         );
         break;
+    }
+  }
+
+  Future<void> _showQueueFeedback(SaveStream stream) async {
+    final context = ctx;
+    if (context == null || !context.mounted) return;
+    final strings = I18n.of(context);
+    final queued = stream.state == SaveState.INQUEUE;
+    final already = stream.state == SaveState.ALREADY;
+    final retry = stream.entity;
+    final action = await NativeFeedback.showText(
+      text: already ? "${stream.data.title} (p${stream.index ?? 0}) ${strings.already_saved}"
+          : queued ? strings.already_in_query : strings.append_to_query,
+      actions: already ? [strings.retry] : [strings.downloads, if (queued && retry is QueueRetryEntity) strings.retry],
+    );
+    if (action == null || !context.mounted) return;
+    if (already) {
+      redo(stream.data, stream.index ?? 0);
+    } else if (action == 0) {
+      Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => JobPage()));
+    } else if (retry is QueueRetryEntity && retry.taskPersist.id != null) {
+      await fetcher.taskPersistProvider.remove(retry.taskPersist.id!);
+      await _joinQueue(retry.url, retry.illusts, retry.fileName);
     }
   }
 
