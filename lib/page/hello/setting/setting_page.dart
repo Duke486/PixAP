@@ -18,7 +18,7 @@ import 'package:pixez/component/more_page_surface.dart';
 
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoColors, CupertinoListSection;
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute, CupertinoIcons, CupertinoColors, CupertinoListSection;
 import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -133,8 +133,7 @@ class SettingPageState extends State<SettingPage> {
       final pane = Navigator(
         key: _detail,
         onGenerateInitialRoutes: (_, _) => [
-          PageRouteBuilder<void>(transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero,
-            pageBuilder: (_, __, ___) => _selected),
+          CupertinoPageRoute<void>(builder: (_) => _selected),
         ],
       );
       if (box.maxWidth < 520) {

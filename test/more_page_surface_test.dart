@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pixez/component/home_aurora.dart';
 import 'package:pixez/component/more_page_surface.dart';
 
 void main() {
@@ -30,10 +29,9 @@ void main() {
     const page = MorePageSurface(child: Scaffold(body: Text('Detail')));
     for (final split in [true, false]) {
       await tester.pumpWidget(MaterialApp(home: split
-          ? const Stack(children: [Positioned.fill(child: HomeAurora()),
-              MorePageSurface(useHomeCanvas: true, child: page)])
+          ? const MorePageSurface(useHomeCanvas: true, child: page)
           : page));
-      expect(find.byType(HomeAurora), findsOneWidget);
+      expect(find.descendant(of: find.byType(MorePageSurface).first, matching: find.byType(ColoredBox)), split ? findsNothing : findsWidgets);
       final context = tester.element(find.text('Detail'));
       expect(Theme.of(context).scaffoldBackgroundColor, Colors.transparent);
       expect(Theme.of(context).appBarTheme.backgroundColor, Colors.transparent);

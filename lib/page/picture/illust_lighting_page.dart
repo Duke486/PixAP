@@ -24,7 +24,6 @@ import 'package:pixez/component/ipad_surface.dart';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:easy_refresh/easy_refresh.dart';
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -32,7 +31,6 @@ import 'package:pixez/component/ban_page.dart';
 import 'package:pixez/component/common_back_area.dart';
 import 'package:pixez/component/detail_jump_button.dart';
 import 'package:pixez/component/null_hero.dart';
-import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/component/star_icon.dart';
@@ -50,11 +48,9 @@ import 'package:pixez/page/picture/illust_store.dart';
 import 'package:pixez/page/picture/picture_list_page.dart';
 import 'package:pixez/page/picture/tag_for_illust_page.dart';
 import 'package:pixez/page/picture/ugoira_loader.dart';
-import 'package:pixez/page/picture/user_follow_button.dart';
 import 'package:pixez/utils/haptic_util.dart';
 import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/user/user_store.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/zoom/photo_zoom_page.dart';
 
 class IllustLightingPage extends StatefulWidget {
@@ -842,109 +838,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
     );
   }
 
-  Widget _buildNameAvatar(BuildContext context, Illusts illust) {
-    if (userStore == null)
-      userStore = UserStore(illust.user.id, null, illust.user);
-    return Observer(
-      builder: (_) {
-        Future.delayed(Duration(seconds: 2), () {
-          _loadAbout();
-        });
-        return InkWell(
-          onTap: () async {
-            await _push2UserPage(context, illust);
-          },
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: <Widget>[
-              Padding(
-                child: Hero(
-                  tag:
-                      illust.user.profileImageUrls.medium +
-                      this.hashCode.toString(),
-                  child: PainterAvatar(
-                    url: illust.user.profileImageUrls.medium,
-                    id: illust.user.id,
-                    size: Size(32, 32),
-                    onTap: () async {
-                      await Leader.push(
-                        context,
-                        UsersPage(
-                          id: illust.user.id,
-                          userStore: userStore,
-                          heroTag: this.hashCode.toString(),
-                        ),
-                      );
-                      _illustStore.illusts!.user.isFollowed =
-                          userStore!.isFollow;
-                    },
-                  ),
-                ),
-                padding: EdgeInsets.only(left: 16.0),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.all(12.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.start,
-                    children: <Widget>[
-                      Hero(
-                        tag: illust.user.name + this.hashCode.toString(),
-                        child: SelectionArea(
-                          child: Text(
-                            illust.user.name,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Theme.of(
-                                context,
-                              ).textTheme.bodySmall!.color,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              UserFollowButton(
-                glass: true,
-                id: illust.user.id,
-                followed:
-                    userStore?.isFollow ?? illust.user.isFollowed ?? false,
-                onPressed: () async {
-                  await userStore?.follow();
-                  if (userStore?.isFollow != null) {
-                    _illustStore.illusts?.user.isFollowed = userStore?.isFollow;
-                  }
-                },
-                onConfirm: (follow, restrict) {
-                  userStore?.followWithRestrict(follow, restrict);
-                  if (userStore?.isFollow != null) {
-                    _illustStore.illusts?.user.isFollowed = userStore?.isFollow;
-                  }
-                },
-              ),
-              SizedBox(width: 12),
-            ],
-          ),
-        );
-      },
-    );
-  }
 
-  Future<void> _push2UserPage(BuildContext context, Illusts illust) async {
-    await Leader.push(
-      context,
-      UsersPage(
-        id: illust.user.id,
-        userStore: userStore,
-        heroTag: this.hashCode.toString(),
-      ),
-    );
-    _illustStore.illusts!.user.isFollowed = userStore!.isFollow;
-  }
 
   Future<void> _pressSave(Illusts illust, int index) async {
     HapticUtil.heavy();

@@ -20,7 +20,6 @@ import 'package:pixez/component/ipad_surface.dart';
 import 'dart:math' as math;
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/i18n.dart';

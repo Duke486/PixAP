@@ -18,7 +18,7 @@ import 'package:pixez/component/glass_form_control.dart';
  */
 
 import 'dart:async';
-import 'package:flutter/cupertino.dart' show CupertinoSwitch, CupertinoActionSheet, CupertinoActionSheetAction, showCupertinoModalPopup, CupertinoColors, CupertinoListSection;
+import 'package:flutter/cupertino.dart' show CupertinoListSection;
 import 'demo_mode.dart';
 import 'dart:io';
 

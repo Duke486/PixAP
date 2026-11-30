@@ -90,18 +90,7 @@ class MyApp extends StatefulWidget {
   _MyAppState createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
-  AppLifecycleState? _appState;
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (Platform.isIOS) {
-      setState(() {
-        _appState = state;
-      });
-    }
-  }
-
+class _MyAppState extends State<MyApp> {
   @override
   void dispose() {
     TrayManagerHelper.instance.dispose();
@@ -109,7 +98,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     topStore.dispose();
     fetcher.stop();
     subscription.cancel();
-    if (Platform.isIOS) WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -130,7 +118,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     muteStore.init();
 
     super.initState();
-    if (Platform.isIOS) WidgetsBinding.instance.addObserver(this);
   }
 
   @override
@@ -234,7 +221,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                         dialogTheme: theme.dialogTheme.copyWith(backgroundColor: scheme.surface),
                       ), child: usesCompactAppleLayout(context) ? (child ?? const SizedBox.shrink()) : IPadRailLayer(child: child ?? const SizedBox.shrink()));
                     }
-                    if (Platform.isIOS) child = _buildMaskBuilder(context, child);
                     I18n.context = context;
                     return botToastBuilder(context, child);
                   },
@@ -286,17 +272,6 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             );
           },
     );
-  }
-
-  Widget? _buildMaskBuilder(BuildContext context, Widget? widget) {
-    if (!userSetting.nsfwMask) return widget;
-    final covered = _appState != null && _appState != AppLifecycleState.resumed;
-    return Stack(fit: StackFit.expand, children: [
-      widget ?? const SizedBox.shrink(),
-      if (covered) ColoredBox(key: const ValueKey('recent_screen_mask'),
-        color: Theme.of(context).canvasColor,
-        child: const Center(child: Icon(Icons.privacy_tip_outlined))),
-    ]);
   }
 }
 

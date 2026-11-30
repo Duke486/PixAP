@@ -30,6 +30,8 @@ class NovelRecomResponse {
 
   NovelRecomResponse({required this.novels});
 
+  Map<String, dynamic> toJson() => _$NovelRecomResponseToJson(this);
+
   factory NovelRecomResponse.fromJson(Map<String, dynamic> json) =>
       _$NovelRecomResponseFromJson(json);
 }
@@ -98,6 +100,8 @@ class Novel {
     required this.NovelAIType,
   });
 
+  Map<String, dynamic> toJson() => _$NovelToJson(this);
+
   factory Novel.fromJson(Map<String, dynamic> json) => _$NovelFromJson(json);
 }
 
@@ -114,6 +118,8 @@ class ImageUrls {
     required this.large,
   });
 
+  Map<String, dynamic> toJson() => _$ImageUrlsToJson(this);
+
   factory ImageUrls.fromJson(Map<String, dynamic> json) =>
       _$ImageUrlsFromJson(json);
 }
@@ -127,6 +133,8 @@ class Series {
     this.id,
     this.title,
   });
+
+  Map<String, dynamic> toJson() => _$SeriesToJson(this);
 
   factory Series.fromJson(Map<String, dynamic> json) => _$SeriesFromJson(json);
 }
@@ -144,6 +152,8 @@ class Tag {
     required this.translatedName,
     required this.addedByUploadedUser,
   });
+
+  Map<String, dynamic> toJson() => _$TagToJson(this);
 
   factory Tag.fromJson(Map<String, dynamic> json) => _$TagFromJson(json);
 }
@@ -166,6 +176,8 @@ class User {
     required this.isFollowed,
   });
 
+  Map<String, dynamic> toJson() => _$UserToJson(this);
+
   factory User.fromJson(Map<String, dynamic> json) => _$UserFromJson(json);
 }
 
@@ -176,6 +188,8 @@ class ProfileImageUrls {
   ProfileImageUrls({
     required this.medium,
   });
+
+  Map<String, dynamic> toJson() => _$ProfileImageUrlsToJson(this);
 
   factory ProfileImageUrls.fromJson(Map<String, dynamic> json) =>
       _$ProfileImageUrlsFromJson(json);

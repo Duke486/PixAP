@@ -74,11 +74,11 @@ PixAP는 PixEz Flutter를 바탕으로 만든 비공식 pixiv 클라이언트입
 
 ## 설치
 
-[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 `PixAP-iOS.ipa`를 다운로드합니다. IPA는 iPhone과 iPad에서 사용할 수 있는 미서명 패키지입니다. 사용하는 서명 도구로 서명한 뒤 새로 설치하거나 기존 앱을 업데이트하세요. 네이티브 Liquid Glass는 iOS 또는 iPadOS 26 이상에서 사용할 수 있습니다.
+[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 `PixAP-iOS.ipa`를 다운로드합니다. IPA는 iPhone과 iPad에서 사용할 수 있는 미서명 패키지입니다. 사용하는 서명 도구로 서명한 뒤 새로 설치하거나 기존 앱을 업데이트하세요. 이 소스로 빌드한 PixAP는 iOS 또는 iPadOS 27 이상에서 사용할 수 있습니다.
 
 ## 소스에서 빌드
 
-iOS 26 이상 SDK가 포함된 Xcode, [mise.toml](mise.toml)에 지정된 버전의 Flutter, Rust 도구 체인이 필요합니다. 기기용 미서명 앱을 빌드하는 절차는 [iOS 빌드 워크플로 예시](docs/build-workflows/build_ios.yml)를 참고하세요.
+iOS 27 이상 SDK가 포함된 Xcode, [mise.toml](mise.toml)에 지정된 버전의 Flutter, Rust 도구 체인이 필요합니다. 기기용 미서명 앱을 빌드하는 절차는 [iOS 빌드 워크플로 예시](docs/build-workflows/build_ios.yml)를 참고하세요.
 
 ```sh
 flutter pub get

@@ -1,6 +1,5 @@
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/component/ipad_surface.dart';
-import 'package:pixez/component/home_aurora.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -210,16 +209,7 @@ class _HelloPageState extends State<HelloPage> {
         final wide = !Platform.isIOS && !glassBar && constraints.maxWidth > constraints.maxHeight;
         final pages = _buildPageView(context);
         return Scaffold(
-          body: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (Platform.isIOS) const HomeAurora(),
-              if (wide)
-                Row(children: [..._buildRail(context), Expanded(child: pages)])
-              else
-                pages,
-            ],
-          ),
+          body: wide ? Row(children: [..._buildRail(context), Expanded(child: pages)]) : pages,
           extendBody: !glassBar,
           bottomNavigationBar: wide || glassBar
               ? null

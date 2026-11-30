@@ -74,11 +74,11 @@ The posters and screenshots show artwork, manga, work titles, artist names, and 
 
 ## Installation
 
-Download `PixAP-iOS.ipa` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest). The unsigned IPA supports both iPhone and iPad. Use your preferred signing tool before installing or updating the app. Native Liquid Glass requires iOS or iPadOS 26 or later.
+Download `PixAP-iOS.ipa` from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest). The unsigned IPA supports both iPhone and iPad. Use your preferred signing tool before installing or updating the app. Builds from this source require iOS or iPadOS 27 or later.
 
 ## Build from source
 
-Use Xcode with the iOS 26 SDK or later, the Flutter version pinned in [mise.toml](mise.toml), and the Rust toolchain. The [example iOS build workflow](docs/build-workflows/build_ios.yml) builds an unsigned device app.
+Use Xcode with the iOS 27 SDK or later, the Flutter version pinned in [mise.toml](mise.toml), and the Rust toolchain. The [example iOS build workflow](docs/build-workflows/build_ios.yml) builds an unsigned device app.
 
 ```sh
 flutter pub get

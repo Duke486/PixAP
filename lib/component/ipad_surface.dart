@@ -1,3 +1,4 @@
+import 'package:pixez/bridge/pixez_data_bridge.dart';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals, Factory;
@@ -9,7 +10,7 @@ bool _isIPhone = false;
 bool get isIPhone => _isIPhone;
 
 Future<void> initializeAppleDevice() async {
-  _isIPhone = await const MethodChannel('pixez/device').invokeMethod<bool>('isPhone') == true;
+  _isIPhone = await PixezDataBridge.isPhone();
 }
 
 bool usesAppleControls(BuildContext context) => defaultTargetPlatform == TargetPlatform.iOS;
