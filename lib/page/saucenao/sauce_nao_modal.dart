@@ -1,3 +1,5 @@
+import 'package:pixez/bridge/native_feedback.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:convert';
 import 'dart:io';
 
@@ -74,18 +76,7 @@ class SauceNaoModal extends StatefulWidget {
       return picked?.path;
     } on PlatformException {
       if (context.mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            content: Text(strings.saucenao_image_error),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(strings.ok),
-              ),
-            ],
-          ),
-        );
+        await NativeFeedback.showText(text: strings.saucenao_image_error, kind: 'error');
       }
       return null;
     }
@@ -485,7 +476,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               ListTile(
                 title: Text("SauceNAO"),
                 trailing: IconButton(
-                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip, icon: Icon(Icons.close),
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip, icon: Icon(Apple.CupertinoIcons.xmark),
                   onPressed: () {
                     _cancelRequest();
                     Navigator.of(context).pop();
@@ -531,7 +522,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _pickAndSearch,
-              icon: Icon(Icons.add_photo_alternate),
+              icon: Icon(Apple.CupertinoIcons.photo_on_rectangle),
               label: Text(I18n.of(context).upload_picture),
             ),
           ],
@@ -648,7 +639,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               Builder(
                 builder: (anchor) => FilledButton.icon(
                   onPressed: () => _pickAndSearch(anchor: anchor),
-                  icon: Icon(Icons.add_photo_alternate),
+                  icon: Icon(Apple.CupertinoIcons.photo_on_rectangle),
                   label: Text(I18n.of(context).upload_picture),
                 ),
               ),
@@ -679,7 +670,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               Builder(
                 builder: (anchor) => TextButton.icon(
                   onPressed: () => _pickAndSearch(anchor: anchor),
-                  icon: Icon(Icons.add_photo_alternate),
+                  icon: Icon(Apple.CupertinoIcons.photo_on_rectangle),
                   label: Text(I18n.of(context).upload_picture),
                 ),
               ),
@@ -717,7 +708,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: Icon(Icons.chevron_right),
+                trailing: Icon(Apple.CupertinoIcons.chevron_right),
                 onTap: () {
                   Leader.push(context, IllustLightingPage(id: item.illustId));
                 },
@@ -787,11 +778,11 @@ class _PixivIllustThumbnailState extends State<_PixivIllustThumbnail> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       alignment: Alignment.center,
       child: failed
-          ? IconButton(tooltip: I18n.of(context).retry, icon: const Icon(Icons.refresh), onPressed: () { setState(() => _loading = true); _fetch(); })
+          ? IconButton(tooltip: I18n.of(context).retry, icon: const Icon(Apple.CupertinoIcons.refresh), onPressed: () { setState(() => _loading = true); _fetch(); })
           : const SizedBox(
               width: 16,
               height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: Apple.CupertinoActivityIndicator(),
             ),
     );
   }

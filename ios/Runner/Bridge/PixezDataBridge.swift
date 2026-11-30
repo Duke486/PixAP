@@ -66,7 +66,6 @@ final class PixezDataBridge {
             GIFExporter.save(path: path, delay: delay, message: message, result: result)
         })
         if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PixezGlassRail") {
-            registrar.register(FormControlFactory(registrar.messenger()), withId: "pixez/formControl")
             registrar.register(GlassSurfaceFactory(), withId: "pixez/glassSurface")
         }
         NativeDialogService.bind(engineBridge.applicationRegistrar.messenger())

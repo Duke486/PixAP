@@ -1,7 +1,7 @@
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/ban_illust_id.dart';
@@ -68,7 +68,7 @@ class ArtworkActionMenu extends StatelessWidget {
     if (usesNativeFormControls) {
       return SizedBox.square(
         dimension: 44,
-        child: GlassFormControl('menu', {
+        child: AppleMenuButton({
           'label': strings.more,
           'symbol': 'ellipsis',
           'fixedOrder': true,
@@ -76,7 +76,7 @@ class ArtworkActionMenu extends StatelessWidget {
           'symbols': [for (final item in actions) item.$3],
           'destructiveFrom': actions.length - 2,
           'dark': Theme.of(context).brightness == Brightness.dark,
-        }, (index) => choose(actions[index as int].$1)),
+        }, (index) => choose(actions[index].$1)),
       );
     }
     return PopupMenuButton<_Action>(

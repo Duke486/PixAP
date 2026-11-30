@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/detail_jump_button.dart';
@@ -32,13 +33,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.expand_less), findsNothing);
+      expect(find.byIcon(Apple.CupertinoIcons.chevron_up), findsNothing);
       scroll.jumpTo(85);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.expand_less));
+      await tester.tap(find.byIcon(Apple.CupertinoIcons.chevron_up));
       await tester.pumpAndSettle();
       expect(scroll.offset, scroll.position.minScrollExtent);
-      expect(find.byIcon(Icons.expand_less), findsNothing);
+      expect(find.byIcon(Apple.CupertinoIcons.chevron_up), findsNothing);
     },
   );
 }

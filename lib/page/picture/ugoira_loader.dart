@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -159,7 +160,7 @@ class _UgoiraLoaderState extends State<UgoiraLoader> {
                       child: Container(
                         height: 72.0,
                         width: 72.0,
-                        child: Icon(Icons.play_arrow),
+                        child: Icon(Apple.CupertinoIcons.play_fill),
                       ),
                     ),
                   ),

@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -176,7 +177,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                 Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: 12));
       case 2:
         return Icon(
-          Icons.check_circle,
+          Apple.CupertinoIcons.check_mark_circled_solid,
           color: Colors.green,
           size: 16,
         );
@@ -198,7 +199,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
         elevation: 0,
         title: Text(I18n.of(context).task_progress),
         actions: [
@@ -223,7 +224,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                   });
                   _reQueryFilter();
                 },
-                tooltip: I18n.of(context).sort_order, icon: Icon(Icons.sort)),
+                tooltip: I18n.of(context).sort_order, icon: Icon(Apple.CupertinoIcons.sort_down)),
           ),
           buildIconButton(context),
         ],
@@ -239,7 +240,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
 
   IconButton buildIconButton(BuildContext context) {
     return IconButton(
-        tooltip: I18n.of(context).more, icon: Icon(Icons.more_vert),
+        tooltip: I18n.of(context).more, icon: Icon(Apple.CupertinoIcons.ellipsis_vertical),
         onPressed: () async {
           await showGlassSheet(
               context: context,
@@ -376,8 +377,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(12))),
-      child: InkWell(
-        onTap: () {
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
           Leader.push(context, IllustLightingPage(id: taskPersist.illustId));
         },
         child: Stack(
@@ -442,18 +442,16 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                             ),
                           ),
                           if (_itemSimple) ...[
-                            InkWell(
-                                onTap: () {
+                            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                                   _retryJob(taskPersist);
                                 },
-                                child: Icon(Icons.refresh)),
+                                child: Icon(Apple.CupertinoIcons.refresh)),
                             Padding(
                               padding: const EdgeInsets.all(8.0),
-                              child: InkWell(
-                                  onTap: () {
+                              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                                     _deleteJob(taskPersist);
                                   },
-                                  child: Icon(Icons.delete)),
+                                  child: Icon(Apple.CupertinoIcons.trash_fill)),
                             ),
                           ],
                           Padding(
@@ -491,12 +489,12 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                                         onPressed: () {
                                           _retryJob(taskPersist);
                                         },
-                                        icon: Icon(Icons.refresh)),
+                                        icon: Icon(Apple.CupertinoIcons.refresh)),
                                     IconButton(
                                         onPressed: () {
                                           _deleteJob(taskPersist);
                                         },
-                                        icon: Icon(Icons.delete)),
+                                        icon: Icon(Apple.CupertinoIcons.trash_fill)),
                                   ],
                                 )
                               ],

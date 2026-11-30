@@ -1,6 +1,7 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/login/pixap_glass_logo.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -66,7 +67,7 @@ class _LoginPageState extends State<LoginPage> {
         actions: [
           if (theme.platform == TargetPlatform.macOS) ...[
             IconButton(
-              icon: const Icon(Icons.settings),
+              icon: const Icon(Apple.CupertinoIcons.gear),
               onPressed: () => Leader.push(context, SettingQualityPage()),
             ),
             IconButton(

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
 
 
@@ -29,7 +30,7 @@ class _NovelNewListState extends State<NovelNewList> {
         Align(
           alignment: Alignment.centerRight,
           child: IconButton(
-              icon: Icon(Icons.list),
+              icon: Icon(Apple.CupertinoIcons.list_bullet),
               onPressed: () {
                 showGlassSheet(
                     context: context,

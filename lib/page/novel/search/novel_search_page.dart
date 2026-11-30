@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -111,7 +113,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
               ),
               actions: [
                 IconButton(
-                  icon: Icon(Icons.search),
+                  icon: Icon(Apple.CupertinoIcons.search),
                   onPressed: () {
                     if (_textEditingController.text.isNotEmpty) {
                       Leader.push(
@@ -127,8 +129,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
             if (_id != null)
               SliverList(
                   delegate: SliverChildListDelegate([
-                InkWell(
-                    onTap: () {
+                GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                       Leader.push(context, NovelViewerPage(id: _id!));
                     },
                     child: Padding(
@@ -148,8 +149,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                 Divider(
                   height: 1,
                 ),
-                InkWell(
-                    onTap: () {
+                GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                       Leader.push(context, NovelSeriesPage(_id!));
                     },
                     child: Padding(
@@ -169,8 +169,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                 Divider(
                   height: 1,
                 ),
-                InkWell(
-                    onTap: () {
+                GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                       Leader.push(context, NovelUsersPage(id: _id!));
                     },
                     child: Padding(
@@ -206,8 +205,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                 if (tagHistoryStore.tags
                     .where((element) => element.type == 1)
                     .isNotEmpty)
-                  return InkWell(
-                    onTap: () {
+                  return GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                       tagHistoryStore.deleteAll();
                     },
                     child: Center(
@@ -218,7 +216,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Icon(
-                              Icons.delete_outline,
+                              Apple.CupertinoIcons.trash,
                               size: 18.0,
                               color:
                                   Theme.of(context).textTheme.bodySmall!.color,
@@ -278,8 +276,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
         onLongPress: () {
           Leader.push(context, IllustLightingPage(id: tag.illust.id));
         },
-        child: InkWell(
-          onTap: () {
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
             Leader.push(context, NovelResultPage(word: (tag.tag)));
           },
           child: Stack(
@@ -319,28 +316,8 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
   }
 
   Widget buildActionChip(TagsPersist f, BuildContext context) {
-    return InkWell(
-      onLongPress: () {
-        showDialog(
-            context: context,
-            builder: (context) {
-              return AlertDialog(
-                title: Text('${I18n.of(context).delete}?'),
-                actions: [
-                  TextButton(
-                      onPressed: () {
-                        tagHistoryStore.delete(f.id!);
-                        Navigator.of(context).pop();
-                      },
-                      child: Text(I18n.of(context).ok)),
-                  TextButton(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                      },
-                      child: Text(I18n.of(context).cancel)),
-                ],
-              );
-            });
+    return GestureDetector(behavior: HitTestBehavior.opaque, onLongPress: () {
+        confirmAction(context, title: I18n.of(context).delete, action: I18n.of(context).ok, message: f.name, destructive: true).then((ok) { if (ok) tagHistoryStore.delete(f.id!); });
       },
       onTap: () {
         Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(

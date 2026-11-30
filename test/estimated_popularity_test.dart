@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -160,7 +161,7 @@ void main() {
       final strings = AppLocalizations.of(
         tester.element(find.byType(LightingList)),
       )!;
-      await tester.tap(find.byIcon(Icons.date_range));
+      await tester.tap(find.byIcon(Apple.CupertinoIcons.calendar));
       await tester.pumpAndSettle();
       await tester.tap(find.text(strings.date_preset_1week));
       await tester.pumpAndSettle();

@@ -1,5 +1,6 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';
@@ -46,14 +47,14 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
         title: Text(I18n.of(context).ai_work_display_settings),
       ),
       body: ListView(
         children: [
           ListTile(
             title: Text(I18n.of(context).show),
-            trailing: !_showAI ? null : Icon(Icons.check),
+            trailing: !_showAI ? null : Icon(Apple.CupertinoIcons.check_mark),
             onTap: () {
               if (!_showAI) {
                 _changeShowAI(true);
@@ -62,7 +63,7 @@ class _UserShowAISettingState extends State<UserShowAISetting> {
           ),
           ListTile(
             title: Text(I18n.of(context).partially_hidden),
-            trailing: _showAI ? null : Icon(Icons.check),
+            trailing: _showAI ? null : Icon(Apple.CupertinoIcons.check_mark),
             onTap: () {
               if (_showAI) {
                 _changeShowAI(false);

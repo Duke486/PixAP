@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/i18n.dart';
 import 'article_reader.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
@@ -82,7 +83,7 @@ class _SoupPageState extends State<SoupPage> {
                       const BackButton(),
                       Expanded(child: Text(item?.pureTitle ?? '', textAlign: TextAlign.center,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium)),
-                      if (item != null) IconButton(icon: const Icon(Icons.share), onPressed: () => launchUrlString(item.articleUrl)),
+                      if (item != null) IconButton(icon: const Icon(Apple.CupertinoIcons.share), onPressed: () => launchUrlString(item.articleUrl)),
                     ])),
                   ])),
                 cover: item == null ? const SizedBox.shrink() : ClipRRect(borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)), child: SizedBox(height: 160 + coverOverlap,
@@ -91,7 +92,7 @@ class _SoupPageState extends State<SoupPage> {
                 itemCount: count + 1,
                 itemBuilder: _article,
                 status: wait || count == 0 ? Padding(padding: const EdgeInsets.all(28), child: Center(
-                  child: wait ? const CircularProgressIndicator() : Column(children: [
+                  child: wait ? const Apple.CupertinoActivityIndicator() : Column(children: [
                     Text(_soupStore.loadFailed ? '文章加载失败' : '这篇文章没有可展示的作品'),
                     TextButton(onPressed: () => setState(() => _load = _soupStore.fetch(widget.url)), child: Text(I18n.of(context).retry)),
                   ]))) : null,
@@ -138,7 +139,7 @@ class _SoupPageState extends State<SoupPage> {
       ),
       actions: <Widget>[
         IconButton(
-          icon: Icon(Icons.share),
+          icon: Icon(Apple.CupertinoIcons.share),
           onPressed: () async {
             var url = widget.spotlight!.articleUrl;
             await launchUrlString(url);

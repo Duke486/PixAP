@@ -1,5 +1,7 @@
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/settings_form.dart';
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -49,9 +51,9 @@ import 'package:pixez/page/task/job_page.dart';
 import 'package:pixez/page/theme/theme_page.dart';
 
 class SettingPage extends StatefulWidget {
-  const SettingPage({Key? key, this.transparentMenu = false}) : super(key: key);
+  const SettingPage({Key? key, this.transparentMenu = false, this.nativeHome = false}) : super(key: key);
 
-  final bool transparentMenu;
+  final bool transparentMenu, nativeHome;
 
   @override
   SettingPageState createState() => SettingPageState();
@@ -84,7 +86,9 @@ class SettingPageState extends State<SettingPage> {
   bool _authenticatingHistory = false;
 
   void showPreferences() {
-    if (_detail.currentState != null) _select(SettingQualityPage());
+    if (widget.nativeHome && Platform.isIOS) {
+      const MethodChannel('pixez/settings').invokeMethod<void>('preferences');
+    } else if (_detail.currentState != null) { _select(SettingQualityPage()); }
   }
 
   Future<void> _openHistory(BuildContext context) async {
@@ -118,7 +122,7 @@ class SettingPageState extends State<SettingPage> {
 
   Future<void> _open(BuildContext context, Widget page) async {
     if (_detail.currentState == null) {
-      await MorePageSurface.push(context, page);
+      await pushSetting(context, page);
     } else {
       _select(page);
     }
@@ -126,7 +130,17 @@ class SettingPageState extends State<SettingPage> {
 
   @override
   Widget build(BuildContext context) {
-    return MorePageSurface(useHomeCanvas: widget.transparentMenu, child: LayoutBuilder(builder: (context, box) {
+    if (widget.nativeHome && Platform.isIOS) {
+      return Stack(children: [
+        Observer(builder: (_) => _nativeMenu(context)),
+        const SettingQualityPage(nativeForm: true),
+        const ThemePage(nativeForm: true),
+        const DataExportPage(nativeForm: true),
+        const ShieldPage(nativeForm: true),
+        AboutPage(nativeForm: true, newVersion: _effectiveHasNewVersion),
+      ]);
+    }
+    return LayoutBuilder(builder: (context, box) {
       if (!usesAppleControls(context) || isIPhone) return _menu(context);
       final pane = Navigator(
         key: _detail,
@@ -140,7 +154,53 @@ class SettingPageState extends State<SettingPage> {
         const VerticalDivider(width: 1),
         Expanded(child: pane),
       ]);
-    }));
+    });
+  }
+
+  Widget _nativeMenu(BuildContext context) {
+    final s = I18n.of(context);
+    final account = accountStore.now;
+    SettingsRow open(String id, String title, String symbol, Widget Function() page) =>
+        SettingsRow(id, title, symbol: symbol, change: (_) => _open(context, page()));
+    return SettingsForm('more', s.more, [
+      if (account != null) SettingsGroup('', [
+        open('profile', account.name, 'person.crop.circle', () => UsersPage(id: int.parse(account.userId))),
+        if (account.mailAddress.isNotEmpty) SettingsRow('email', hideEmail ? account.hiddenEmail() : account.mailAddress,
+          symbol: hideEmail ? 'eye' : 'eye.slash', detail: hideEmail ? s.reveal : s.hide,
+          change: (_) => setState(() => hideEmail = !hideEmail)),
+        SettingsRow('accounts', s.account_change, symbol: 'arrow.left.arrow.right', change: (_) async {
+          await AccountSelectPage.show(context);
+          if (mounted) setState(() => hideEmail = true);
+        }),
+      ]),
+      SettingsGroup(s.my, [
+        SettingsRow('history', s.history_record, symbol: 'clock', change: (_) => _openHistory(context)),
+        open('tags', s.favorited_tag, 'bookmark', () => BookTagPage()),
+        open('jobs', s.task_progress, 'tray.and.arrow.down', () => JobPage()),
+      ]),
+      SettingsGroup(s.setting, [
+        SettingsRow('quality', s.quality_setting, symbol: 'slider.horizontal.3', target: 'quality'),
+        SettingsRow('theme', s.theme, symbol: 'paintbrush', target: 'theme'),
+      ]),
+      SettingsGroup(s.app_data, [
+        SettingsRow('shield', s.shielding_settings, symbol: 'nosign', target: 'shield'),
+        SettingsRow('data', s.app_data, symbol: 'folder', target: 'data'),
+      ]),
+      SettingsGroup('${s.manga} / ${s.novel}', [
+        open('manga', s.manga, 'book', () => RecomMangaPage()),
+        SettingsRow('novel', s.novel, symbol: 'text.book.closed', change: (_) {
+          Navigator.of(context, rootNavigator: true).pushReplacement(MaterialPageRoute(builder: (_) => NovelRail()));
+        }),
+      ]),
+      SettingsGroup(s.about, [
+        SettingsRow('about', s.about, detail: _effectiveHasNewVersion ? s.new_version_update_information : null,
+          symbol: 'info.circle', target: 'about'),
+        if (_needBoardSection) open('board', s.bulletin_board, 'doc.text', () => BoardPage(boardList: _boardList)),
+        if (account != null) SettingsRow('logout', s.logout, kind: 'destructive', symbol: 'rectangle.portrait.and.arrow.right',
+          change: (_) async { await _showLogoutDialog(context); })
+        else open('login', s.login, 'person.crop.circle', () => LoginPage()),
+      ]),
+    ]);
   }
 
   Widget _menu(BuildContext context) {
@@ -269,7 +329,7 @@ class SettingPageState extends State<SettingPage> {
                         if (_detail.currentState != null) {
                           showPreferences();
                         } else {
-                          MorePageSurface.push(context, SettingQualityPage());
+                          pushSetting(context, SettingQualityPage());
                         }
                       },
                     ),
@@ -338,7 +398,7 @@ class SettingPageState extends State<SettingPage> {
                         );
                       else
                         return ListTile(
-                          leading: Icon(Icons.arrow_back),
+                          leading: Icon(Apple.CupertinoIcons.back),
                           title: Text(I18n.of(context).login),
                           onTap: () => _open(context, LoginPage()),
                         );

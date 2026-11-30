@@ -1,5 +1,7 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -126,7 +128,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
             Builder(
               builder: (context) {
                 return IconButton(
-                  icon: Icon(Icons.share),
+                  icon: Icon(Apple.CupertinoIcons.share),
                   onPressed: () {
                     final box = context.findRenderObject() as RenderBox?;
                     final pos = box != null
@@ -208,36 +210,8 @@ class _NovelUsersPageState extends State<NovelUsersPage>
       height: MediaQuery.of(context).padding.top + 160,
       child: userStore.userDetail != null
           ? userStore.userDetail!.profile.background_image_url != null
-                ? InkWell(
-                    onLongPress: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) {
-                          return AlertDialog(
-                            title: Text(I18n.of(context).save),
-                            actions: [
-                              TextButton(
-                                onPressed: () async {
-                                  Navigator.of(context).pop();
-                                },
-                                child: Text(I18n.of(context).cancel),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  Navigator.of(context).pop();
-                                  await _saveUserBg(
-                                    userStore
-                                        .userDetail!
-                                        .profile
-                                        .background_image_url!,
-                                  );
-                                },
-                                child: Text(I18n.of(context).ok),
-                              ),
-                            ],
-                          );
-                        },
-                      );
+                ? GestureDetector(behavior: HitTestBehavior.opaque, onLongPress: () {
+                      confirmAction(context, title: I18n.of(context).save, action: I18n.of(context).ok).then((ok) async { if (ok) await _saveUserBg(userStore.userDetail!.profile.background_image_url!); });
                     },
                     child: CachedNetworkImage(
                       imageUrl:
@@ -356,29 +330,8 @@ class _NovelUsersPageState extends State<NovelUsersPage>
             break;
           case 1:
             {
-              final result = await showDialog(
-                context: context,
-                builder: (context) {
-                  return AlertDialog(
-                    title: Text('${I18n.of(context).block_user}?'),
-                    actions: <Widget>[
-                      TextButton(
-                        child: Text(I18n.of(context).ok),
-                        onPressed: () {
-                          Navigator.of(context).pop("OK");
-                        },
-                      ),
-                      TextButton(
-                        child: Text(I18n.of(context).cancel),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                        },
-                      ),
-                    ],
-                  );
-                },
-              );
-              if (result == "OK") {
+              final result = await confirmAction(context, title: I18n.of(context).block_user, action: I18n.of(context).ok, destructive: true);
+              if (result) {
                 await muteStore.insertBanUserId(
                   widget.id.toString(),
                   userStore.userDetail!.user.name,
@@ -476,8 +429,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
                 ),
               ),
             ),
-            InkWell(
-              onTap: () {
+            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (BuildContext context) {
@@ -544,29 +496,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
   }
 
   _showSaveAvatarDialog() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(I18n.of(context).save_painter_avatar),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                Navigator.of(context).pop();
-              },
-              child: Text(I18n.of(context).cancel),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.of(context).pop();
-                await _saveUserC();
-              },
-              child: Text(I18n.of(context).ok),
-            ),
-          ],
-        );
-      },
-    );
+    confirmAction(context, title: I18n.of(context).save_painter_avatar, action: I18n.of(context).ok).then((ok) async { if (ok) await _saveUserC(); });
   }
 
   Widget _buildAvatarFollow(BuildContext context) {

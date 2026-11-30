@@ -1,7 +1,8 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/page/search/estimated_popularity.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -182,8 +183,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
           Row(
             children: <Widget>[
               Expanded(
-                child: InkWell(
-                  onTap: () {
+                child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                     Navigator.of(context).push(MaterialPageRoute(
                         builder: (context) => SearchSuggestionPage(
                               preword: widget.word,
@@ -218,8 +218,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
                         padding: const EdgeInsets.all(4.0),
                         child: _buildStar(),
                       ),
-                      InkWell(
-                          child: Padding(
+                      GestureDetector(behavior: HitTestBehavior.opaque, child: Padding(
                             padding: const EdgeInsets.all(4.0),
                             child: Icon(Icons.filter_alt_outlined),
                           ),
@@ -269,7 +268,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
       child: Padding(
         padding: const EdgeInsets.all(4.0),
         child: Icon(
-          Icons.date_range,
+          Apple.CupertinoIcons.calendar,
           color: _dateTimeRange != null
               ? Theme.of(context).colorScheme.primary
               : null,
@@ -470,7 +469,7 @@ class _ResultIllustListState extends State<ResultIllustList> {
     return glassPopup(context, PopupMenuButton(
       initialValue: _starValue,
       child: Icon(
-        Icons.sort,
+        Apple.CupertinoIcons.sort_down,
       ),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(16.0))),

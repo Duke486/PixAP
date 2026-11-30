@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pixez/component/glass_form_control.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/apple_controls.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/er/prefer.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/page/hello/setting/setting_quality_page.dart';
@@ -16,6 +16,38 @@ import 'package:pixez/src/generated/i18n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('native theme actions persist and publish the updated state', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefer.init();
+    await userSetting.init();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const settings = MethodChannel('pixez/settings');
+    final updates = <Map>[];
+    messenger.setMockMethodCallHandler(settings, (call) async {
+      updates.add(call.arguments as Map);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(settings, null));
+    await tester.pumpWidget(const MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ThemePage(nativeForm: true),
+    ));
+    Map row(String id) => ((updates.last['groups'] as List).first['rows'] as List)
+        .cast<Map>().singleWhere((item) => item['id'] == id);
+    expect(updates.last['page'], 'theme');
+    final next = !(row('amoled')['value'] as bool);
+    const codec = StandardMethodCodec();
+    await messenger.handlePlatformMessage('pixez/settings/theme',
+      codec.encodeMethodCall(MethodCall('change', {'group': 0, 'id': 'amoled', 'value': next})), (_) {});
+    await tester.pumpAndSettle();
+    expect(row('amoled')['value'], next);
+    expect((await SharedPreferences.getInstance()).getBool('is_amoled'), next);
+    await tester.pumpWidget(const SizedBox());
+    await userSetting.init();
+    expect(userSetting.isAMOLED, next);
+  });
+
   testWidgets(
     'iPad menu replaces its detail root and only deeper pages can pop',
     (tester) async {
@@ -100,7 +132,7 @@ void main() {
           home: Builder(
             builder: (context) => TextButton(
               onPressed: () =>
-                  MorePageSurface.push(context, SettingQualityPage()),
+                  pushSetting(context, SettingQualityPage()),
               child: const Text('open'),
             ),
           ),

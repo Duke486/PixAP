@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/i18n.dart';
 import 'artwork_edge_back.dart';
 /*
@@ -203,7 +204,7 @@ class _PictureListNextPageState extends State<PictureListNextPage> {
     }
     return Scaffold(
       body: Center(
-        child: CircularProgressIndicator(),
+        child: Apple.CupertinoActivityIndicator(),
       ),
     );
   }

@@ -1,4 +1,4 @@
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *

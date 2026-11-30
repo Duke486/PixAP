@@ -1,8 +1,10 @@
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:flutter/cupertino.dart' show showCupertinoModalPopup, CupertinoActionSheet, CupertinoActionSheetAction;
 import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -61,7 +63,7 @@ class _BookTagPageState extends State<BookTagPage>
                 backgroundColor: Colors.transparent,
                 actions: [
                   IconButton(
-                      icon: Icon(Icons.save),
+                      icon: Icon(Apple.CupertinoIcons.arrow_down_to_line),
                       onPressed: () {
                         setState(() {
                           edit = false;
@@ -89,7 +91,7 @@ class _BookTagPageState extends State<BookTagPage>
         // Tags are added from the tag long-press menu on the detail page;
         // without a hint the empty page looks broken.
         return Scaffold(
-          appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), elevation: 0.0),
+          appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), elevation: 0.0),
           body: Center(
             child: Padding(
               padding: const EdgeInsets.all(24.0),
@@ -103,12 +105,12 @@ class _BookTagPageState extends State<BookTagPage>
             onPressed: () {
               Navigator.of(context).pop();
             },
-            child: Icon(Icons.close),
+            child: Icon(Apple.CupertinoIcons.xmark),
           ),
         );
       }
       return Scaffold(
-        appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context),
+        appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
           elevation: 0.0,
           title: IPadPageTabs(tabs: TabBar(
             onTap: (i) {
@@ -125,19 +127,24 @@ class _BookTagPageState extends State<BookTagPage>
             ],
           )),
           actions: [
-            if (Platform.isIOS)
               IconButton(icon: const Icon(CupertinoIcons.list_bullet),
                 tooltip: I18n.of(context).bookmark_tag,
                 onPressed: () async {
                   final tags = List<String>.of(bookTagStore.bookTagList);
-                  final choice = await NativeFeedback.choose(I18n.of(context).bookmark_tag, tags);
+                  final choice = Platform.isIOS
+                      ? await NativeFeedback.choose(I18n.of(context).bookmark_tag, tags)
+                      : await showCupertinoModalPopup<int>(context: context, builder: (sheet) =>
+                          CupertinoActionSheet(title: Text(I18n.of(context).bookmark_tag), actions: [
+                            for (final (i, tag) in tags.indexed) CupertinoActionSheetAction(
+                              onPressed: () => Navigator.pop(sheet, i), child: Text(tag)),
+                          ]));
                   if (choice == null || !mounted) return;
                   final current = bookTagStore.bookTagList.indexOf(tags[choice]);
                   if (current >= 0) _tabController.animateTo(current);
                 }),
             IconButton(
                 icon: Icon(
-                  Icons.undo,
+                  Apple.CupertinoIcons.arrow_uturn_left,
                 ),
                 onPressed: () {
                   setState(() {
@@ -156,22 +163,9 @@ class _BookTagPageState extends State<BookTagPage>
           onPressed: () {
             Navigator.of(context).pop();
           },
-          child: Icon(Icons.close),
+          child: Icon(Apple.CupertinoIcons.xmark),
         ),
-        endDrawer: Platform.isIOS ? null : Drawer(
-          child: ListView(
-            children: [
-              for (var j in bookTagStore.bookTagList)
-                ListTile(
-                  title: Text(j),
-                  onTap: () {
-                    _tabController
-                        .animateTo(bookTagStore.bookTagList.indexOf(j));
-                  },
-                )
-            ],
-          ),
-        ),
+
       );
     });
   }
@@ -194,7 +188,7 @@ class _BookTagPageState extends State<BookTagPage>
             },
             background: Container(
               color: Colors.red,
-              child: Icon(Icons.delete),
+              child: Icon(Apple.CupertinoIcons.trash_fill),
             ),
             child: ListTile(
               key: Key('$index'),

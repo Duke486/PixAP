@@ -26,3 +26,25 @@ Future<bool> confirmAction(BuildContext context, {
     ),
   ) ?? false;
 }
+
+Future<String?> requestText(BuildContext context, {required String title, String? hint, String? message}) async {
+  final strings = I18n.of(context);
+  if (Platform.isIOS) {
+    return NativeFeedback.channel.invokeMethod<String>('prompt', {
+      'title': title, 'hint': hint, 'message': message, 'action': strings.ok, 'cancel': strings.cancel,
+    });
+  }
+  var text = '';
+  return showCupertinoDialog<String>(context: context, builder: (dialog) => CupertinoAlertDialog(
+    title: Text(title),
+    content: Column(children: [
+      if (message != null) Text(message),
+      CupertinoTextField(placeholder: hint, autofocus: true, onChanged: (value) => text = value,
+        onSubmitted: (value) => Navigator.pop(dialog, value)),
+    ]),
+    actions: [
+      CupertinoDialogAction(onPressed: () => Navigator.pop(dialog), child: Text(strings.cancel)),
+      CupertinoDialogAction(onPressed: () => Navigator.pop(dialog, text), child: Text(strings.ok)),
+    ],
+  ));
+}

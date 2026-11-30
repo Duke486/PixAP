@@ -1,5 +1,7 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/page/hello/hello_page.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -292,12 +294,8 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
         sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
       ));
     }
-    return SizedBox.square(dimension: 44, child: usesNativeFormControls
-      ? GlassFormControl('action', {
-          'iconOnly': true, 'label': label, 'symbol': 'square.and.arrow.up',
-          'dark': Theme.of(buttonContext).brightness == Brightness.dark,
-        }, (_) => share())
-      : IconButton(tooltip: label, icon: const Icon(Icons.share), onPressed: share));
+    return SizedBox.square(dimension: 44, child: IconButton(
+      tooltip: label, icon: const Icon(Apple.CupertinoIcons.share), onPressed: share));
   });
 
   List<Widget> _HeaderSlivers(bool? innerBoxIsScrolled, BuildContext context) {
@@ -573,29 +571,8 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
             break;
           case 1:
             {
-              final result = await showDialog(
-                context: context,
-                builder: (context) {
-                  return AlertDialog(
-                    title: Text('${I18n.of(context).block_user}?'),
-                    actions: <Widget>[
-                      TextButton(
-                        child: Text(I18n.of(context).ok),
-                        onPressed: () {
-                          Navigator.of(context).pop("OK");
-                        },
-                      ),
-                      TextButton(
-                        child: Text(I18n.of(context).cancel),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                        },
-                      ),
-                    ],
-                  );
-                },
-              );
-              if (result == "OK") {
+              final result = await confirmAction(context, title: I18n.of(context).block_user, action: I18n.of(context).ok, destructive: true);
+              if (result) {
                 await muteStore.insertBanUserId(
                   widget.id.toString(),
                   userStore.userDetail!.user.name,

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/hello/ranking/rank_date_picker.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
@@ -64,7 +65,7 @@ class _NovelRankPageState extends State<NovelRankPage>
               ])),
           actions: [
             IconButton(
-              icon: Icon(Icons.date_range),
+              icon: Icon(Apple.CupertinoIcons.calendar),
               onPressed: () async {
                 var nowdate = DateTime.now();
                 var date = await pickRankDate(context, DateTime(2007, 8), nowdate, nowDateTime);

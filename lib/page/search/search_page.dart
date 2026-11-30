@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -427,7 +429,7 @@ class SearchPageState extends State<SearchPage>
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 19),
+                    icon: const Icon(Apple.CupertinoIcons.trash, size: 19),
                     tooltip: I18n.of(context).clear_search_tag_history,
                     onPressed: () => _confirmClearHistory(context),
                   ),
@@ -442,7 +444,7 @@ class SearchPageState extends State<SearchPage>
                   if (tags.length > 12)
                     ActionChip(
                       label: Icon(
-                        _tagExpand ? Icons.expand_less : Icons.expand_more,
+                        _tagExpand ? Apple.CupertinoIcons.chevron_up : Apple.CupertinoIcons.chevron_down,
                         size: 18,
                       ),
                       onPressed: () => setState(() => _tagExpand = !_tagExpand),
@@ -458,27 +460,7 @@ class SearchPageState extends State<SearchPage>
 
   void _confirmClearHistory(BuildContext context) {
     HapticUtil.heavy();
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: Text(I18n.of(dialogContext).clean_history),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(I18n.of(dialogContext).cancel),
-            ),
-            TextButton(
-              onPressed: () {
-                tagHistoryStore.deleteAll();
-                Navigator.of(dialogContext).pop();
-              },
-              child: Text(I18n.of(dialogContext).ok),
-            ),
-          ],
-        );
-      },
-    );
+    confirmAction(context, title: I18n.of(context).clean_history, action: I18n.of(context).ok, destructive: true).then((ok) { if (ok) tagHistoryStore.deleteAll(); });
   }
 
   List<Widget> _historySlivers(BuildContext context) => [
@@ -533,7 +515,7 @@ class SearchPageState extends State<SearchPage>
                             return ScaleTransition(child: child, scale: anim);
                           },
                           child: Icon(
-                            !_tagExpand ? Icons.expand_more : Icons.expand_less,
+                            !_tagExpand ? Apple.CupertinoIcons.chevron_down : Apple.CupertinoIcons.chevron_up,
                           ),
                         ),
                         padding: EdgeInsets.all(0.0),
@@ -571,8 +553,7 @@ class SearchPageState extends State<SearchPage>
           if (tagHistoryStore.tags
               .where((element) => element.type == null || element.type == 0)
               .isNotEmpty)
-            return InkWell(
-              onTap: () => _confirmClearHistory(context),
+            return GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _confirmClearHistory(context),
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.all(8.0),
@@ -581,7 +562,7 @@ class SearchPageState extends State<SearchPage>
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Icon(
-                        Icons.delete_outline,
+                        Apple.CupertinoIcons.trash,
                         size: 18.0,
                         color: Theme.of(context).textTheme.bodySmall!.color,
                       ),
@@ -610,29 +591,7 @@ class SearchPageState extends State<SearchPage>
     return GestureDetector(
       onLongPress: () {
         HapticUtil.heavy();
-        showDialog(
-          context: context,
-          builder: (context) {
-            return AlertDialog(
-              title: Text('${I18n.of(context).delete}「${f.name}」？'),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    tagHistoryStore.delete(f.id!);
-                    Navigator.of(context).pop();
-                  },
-                  child: Text(I18n.of(context).ok),
-                ),
-                TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                  },
-                  child: Text(I18n.of(context).cancel),
-                ),
-              ],
-            );
-          },
-        );
+        confirmAction(context, title: I18n.of(context).delete, action: I18n.of(context).ok, message: f.name, destructive: true).then((ok) { if (ok) tagHistoryStore.delete(f.id!); });
       },
       child: ActionChip(
         padding: inline

@@ -1,3 +1,5 @@
+import 'package:pixez/component/confirm_action.dart';
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -67,45 +69,20 @@ class _DirectoryPageState extends State<DirectoryPage> {
           Navigator.of(context).pop(directoryStore.path);
         },
         label: Text(I18n.of(context).ok),
-        icon: Icon(Icons.check),
+        icon: Icon(Apple.CupertinoIcons.check_mark),
       ),
       appBar: AppBar(
         title: Text(I18n.of(context).choose_directory),
         actions: <Widget>[
           IconButton(
-              icon: Icon(Icons.undo),
+              icon: Icon(Apple.CupertinoIcons.arrow_uturn_left),
               onPressed: () {
                 directoryStore.undo();
               }),
           IconButton(
               icon: Icon(Icons.create_new_folder_outlined),
               onPressed: () async {
-                final result = await showDialog(
-                    context: context,
-                    builder: (context) {
-                      final controller = TextEditingController();
-                      return AlertDialog(
-                        title: Text(I18n.of(context).create_folder),
-                        content: TextFormField(
-                          controller: controller,
-                          decoration: InputDecoration(),
-                        ),
-                        actions: [
-                          TextButton(
-                            child: Text(I18n.of(context).cancel),
-                            onPressed: () {
-                              Navigator.of(context).pop();
-                            },
-                          ),
-                          TextButton(
-                            child: Text(I18n.of(context).ok),
-                            onPressed: () {
-                              Navigator.of(context).pop(controller.text);
-                            },
-                          ),
-                        ],
-                      );
-                    });
+                final result = await requestText(context, title: I18n.of(context).create_folder);
                 if (result != null) {
                   String folderName = result
                       .replaceAll("/", "")

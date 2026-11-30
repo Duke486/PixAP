@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -155,7 +156,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('4/5'), findsOneWidget);
-      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      expect(find.byIcon(Apple.CupertinoIcons.play_fill), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

@@ -1,7 +1,8 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/glass_sheet.dart';
-import 'package:pixez/component/glass_form_control.dart';
-import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:pixez/component/apple_controls.dart';
+import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/i18n.dart';
@@ -46,8 +47,7 @@ class _NovelResultListState extends State<NovelResultList> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              InkWell(
-                onTap: () {
+              GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                   Leader.push(
                       context, NovelSearchPage(initialQuery: widget.word));
                 },
@@ -133,7 +133,7 @@ class _NovelResultListState extends State<NovelResultList> {
       child: Padding(
         padding: const EdgeInsets.all(8.0),
         child: Icon(
-          Icons.date_range,
+          Apple.CupertinoIcons.calendar,
           color: _dateTimeRange != null
               ? Theme.of(context).colorScheme.primary
               : null,
@@ -274,29 +274,12 @@ class _NovelResultListState extends State<NovelResultList> {
                         padding: const EdgeInsets.all(8.0),
                         child: SizedBox(
                           width: double.infinity,
-                          child: CupertinoSlidingSegmentedControl(
-                            groupValue: search_target.indexOf(draftTarget),
-                            children: <int, Widget>{
-                              0: Text(
-                                I18n.of(context).partial_match_for_tag,
-                                maxLines: 1,
-                              ),
-                              1: Text(
-                                I18n.of(context).exact_match_for_tag,
-                                maxLines: 1,
-                              ),
-                              2: Text(
-                                I18n.of(context).text,
-                                maxLines: 1,
-                              ),
-                              3: Text(
-                                I18n.of(context).key_word,
-                                maxLines: 1,
-                              ),
-                            },
-                            onValueChanged: (int? index) {
+                          child: GlassSegmentPicker(compact: true,
+                            index: search_target.indexOf(draftTarget),
+                            labels: [I18n.of(context).partial_match_for_tag, I18n.of(context).exact_match_for_tag, I18n.of(context).text, I18n.of(context).key_word],
+                            onSelect: (index) {
                               setS(() {
-                                draftTarget = search_target[index!];
+                                draftTarget = search_target[index];
                               });
                             },
                           ),
@@ -306,23 +289,10 @@ class _NovelResultListState extends State<NovelResultList> {
                         padding: const EdgeInsets.all(8.0),
                         child: SizedBox(
                           width: double.infinity,
-                          child: CupertinoSlidingSegmentedControl(
-                            groupValue: sort.indexOf(draftSort),
-                            children: <int, Widget>{
-                              0: Text(
-                                I18n.of(context).date_desc,
-                                maxLines: 1,
-                              ),
-                              1: Text(
-                                I18n.of(context).date_asc,
-                                maxLines: 1,
-                              ),
-                              2: Text(
-                                I18n.of(context).popular_desc,
-                                maxLines: 1,
-                              ),
-                            },
-                            onValueChanged: (int? index) {
+                          child: GlassSegmentPicker(compact: true,
+                            index: sort.indexOf(draftSort),
+                            labels: [I18n.of(context).date_desc, I18n.of(context).date_asc, I18n.of(context).popular_desc],
+                            onSelect: (index) {
                               if (accountStore.now != null && index == 2) {
                                 if (accountStore.now!.isPremium == 0) {
                                   NativeFeedback.showText(text: 'not premium');
@@ -331,7 +301,7 @@ class _NovelResultListState extends State<NovelResultList> {
                                 }
                               }
                               setS(() {
-                                draftSort = sort[index!];
+                                draftSort = sort[index];
                               });
                             },
                           ),
@@ -351,7 +321,7 @@ class _NovelResultListState extends State<NovelResultList> {
     return glassPopup(context, PopupMenuButton(
       initialValue: _starValue,
       child: Icon(
-        Icons.sort,
+        Apple.CupertinoIcons.sort_down,
       ),
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(16.0))),

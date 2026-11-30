@@ -213,7 +213,7 @@ class NativeGlassControl extends StatelessWidget {
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 decoration: ShapeDecoration(
                   shape: const StadiumBorder(),
                   color: index == i ? thumbColor : Colors.transparent,
@@ -268,7 +268,7 @@ class GlassSegmentPicker extends StatelessWidget {
       final naturalWidth = widths.fold(6.0, (sum, width) => sum + width);
       return LayoutBuilder(builder: (context, box) {
         final width = box.constrainWidth(math.min(naturalWidth, math.min(box.maxWidth, maxWidth)));
-        final largeText = MediaQuery.textScalerOf(context).scale(14) > 17;
+        final largeText = naturalWidth > width;
         final contentWidth = largeText ? math.max(width, naturalWidth) : width;
         final scale = (contentWidth - 6) / (naturalWidth - 6);
         final control = SizedBox(width: contentWidth, height: 44, child: NativeGlassControl(

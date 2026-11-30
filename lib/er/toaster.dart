@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:io';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:bot_toast/bot_toast.dart';
@@ -18,7 +19,7 @@ class Toaster {
                     Padding(
                       padding: EdgeInsets.symmetric(horizontal: 8.0),
                       child: Icon(
-                        Icons.check_circle,
+                        Apple.CupertinoIcons.check_mark_circled_solid,
                         color: Colors.green,
                       ),
                     ),

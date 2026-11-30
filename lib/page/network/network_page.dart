@@ -1,5 +1,6 @@
-import 'package:pixez/component/more_page_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/cupertino.dart' show CupertinoListSection;
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -48,7 +49,7 @@ class _NetworkPageState extends State<NetworkPage> {
         return ListView(
           padding: widget.embedded ? const EdgeInsets.all(12) : null,
           children: [
-            if (widget.embedded || !MorePageSurface.active(context)) Padding(
+            if (widget.embedded || !inSettingsNavigation(context)) Padding(
               padding: const EdgeInsets.all(8.0),
               child: Text(
                 I18n.of(context).network,
@@ -167,7 +168,7 @@ class _NetworkPageState extends State<NetworkPage> {
                                     context,
                                   ).requestFocus(FocusNode());
                                 },
-                                icon: Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
+                                icon: Icon(Apple.CupertinoIcons.check_mark, color: Theme.of(context).colorScheme.primary),
                               ),
                               labelText: I18n.of(context).custom_host,
                             ),
@@ -185,7 +186,7 @@ class _NetworkPageState extends State<NetworkPage> {
     );
     return widget.embedded ? content : Scaffold(
 
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), automaticallyImplyLeading: _automaticallyImplyLeading, title: MorePageSurface.active(context) ? Text(I18n.of(context).network) : null),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), automaticallyImplyLeading: _automaticallyImplyLeading, title: inSettingsNavigation(context) ? Text(I18n.of(context).network) : null),
       body: content,
     );
   }
@@ -230,7 +231,7 @@ class _NetworkPageState extends State<NetworkPage> {
         for (final mode in NetworkMode.selectableValues)
           Material(type: MaterialType.transparency, child: ListTile(
             selected: mode == groupValue,
-            trailing: mode == groupValue ? const Icon(Icons.check) : null,
+            trailing: mode == groupValue ? const Icon(Apple.CupertinoIcons.check_mark) : null,
             title: Text(_networkModeTitle(context, mode)),
             onTap: () { if (mode != groupValue) onChanged(mode); },
           )),

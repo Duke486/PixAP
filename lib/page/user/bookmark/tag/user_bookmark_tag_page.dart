@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -142,7 +143,7 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
                             icon: Icon(Icons.clear),
                           ),
                         IconButton(
-                          icon: Icon(Icons.check),
+                          icon: Icon(Apple.CupertinoIcons.check_mark),
                           onPressed: () {
                             final text = _tagController.text.trim();
                             if (text.isEmpty) {

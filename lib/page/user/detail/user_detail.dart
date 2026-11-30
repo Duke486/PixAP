@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -14,7 +15,7 @@
  *
  */
 
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:io';
 import 'package:pixez/main.dart';
@@ -206,7 +207,7 @@ class _UserDetailPageState extends State<UserDetailPage> {
           SliverToBoxAdapter(child: ListTile(
             leading: const Icon(Icons.manage_accounts_outlined),
             title: Text(I18n.of(context).account_message),
-            onTap: () => MorePageSurface.push(context, AccountEditPage()),
+            onTap: () => pushSetting(context, AccountEditPage()),
           )),
         if (_isNewNested)
           SliverOverlapInjector(
@@ -252,8 +253,7 @@ class _UserDetailPageState extends State<UserDetailPage> {
                                     ).colorScheme.surfaceContainerLow,
                                     borderRadius: BorderRadius.circular(14),
                                     clipBehavior: Clip.antiAlias,
-                                    child: InkWell(
-                                      onTap: row.cells.last.onTap,
+                                    child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: row.cells.last.onTap,
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 16,
@@ -285,7 +285,7 @@ class _UserDetailPageState extends State<UserDetailPage> {
                                             ),
                                             if (row.cells.last.onTap != null)
                                               const Icon(
-                                                Icons.chevron_right,
+                                                Apple.CupertinoIcons.chevron_right,
                                                 size: 16,
                                               ),
                                           ],

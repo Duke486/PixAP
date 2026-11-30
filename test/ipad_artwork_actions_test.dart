@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -5,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/ipad_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/network/demo_catalog.dart';
 import 'package:pixez/page/picture/artwork_action_menu.dart';
@@ -44,8 +45,8 @@ void main() {
             ),
           ),
         );
-        final menu = tester.widget<GlassFormControl>(
-          find.byType(GlassFormControl),
+        final menu = tester.widget<AppleMenuButton>(
+          find.byType(AppleMenuButton),
         );
         expect(menu.parameters['symbols'], [
           if (multipage) 'square.and.arrow.down',
@@ -131,10 +132,10 @@ void main() {
     );
     await tester.tap(followButton);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(Apple.CupertinoActivityIndicator), findsOneWidget);
     follow.complete(null);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(Apple.CupertinoActivityIndicator), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;

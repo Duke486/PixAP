@@ -1,4 +1,7 @@
-import 'package:pixez/component/more_page_surface.dart';
+import 'package:pixez/page/hello/setting/demo_mode.dart';
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/bridge/settings_form.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -29,19 +32,23 @@ import 'package:url_launcher/url_launcher.dart';
 class AboutPage extends StatelessWidget {
   final bool? newVersion;
 
-  const AboutPage({super.key, this.newVersion});
+  const AboutPage({super.key, this.newVersion, this.nativeForm = false});
+  final bool nativeForm;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).about)),
-      body: AboutContent(
+    final content = AboutContent(
+        nativeForm: nativeForm,
         newVersion: newVersion ?? false,
         onCheckUpdates:
             kDebugMode
-            ? () => MorePageSurface.push(context, UpdatePage())
+            ? () => pushSetting(context, UpdatePage())
             : null,
-      ),
+    );
+    if (nativeForm) return content;
+    return Scaffold(
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), title: Text(I18n.of(context).about)),
+      body: content,
     );
   }
 }
@@ -50,10 +57,10 @@ class AboutContent extends StatelessWidget {
   const AboutContent({
     super.key,
     required this.newVersion,
-    this.onCheckUpdates,
+    this.onCheckUpdates, this.nativeForm = false,
   });
 
-  final bool newVersion;
+  final bool newVersion, nativeForm;
   final VoidCallback? onCheckUpdates;
 
   static final _repository = Uri.https('github.com', '/${Constants.repositoryPath}');
@@ -62,6 +69,57 @@ class AboutContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = I18n.of(context);
+    final credits = [
+                  (
+                    'Perol_Notsfsssf',
+                    strings.perol_message,
+                    'assets/images/me.jpg',
+                    null,
+                  ),
+                  (
+                    'Right now',
+                    strings.right_now_message,
+                    'assets/images/right_now.jpg',
+                    null,
+                  ),
+                  (
+                    'Skimige',
+                    strings.skimige_message,
+                    null,
+                    DemoMode.active ? DemoMode.image(32) : contributorAvatarUrl('9017470'),
+                  ),
+                  for (final contributor in originalContributors)
+                    (
+                      contributor.name,
+                      contributor.detail,
+                      null,
+                      DemoMode.active ? DemoMode.image(32 + int.parse(contributor.avatar) % 4) : contributorAvatarUrl(contributor.avatar),
+                    ),
+                ];
+    if (nativeForm) {
+      return SettingsForm('about', strings.about, [
+        SettingsGroup('', [
+          if (Constants.hasAppleBranding) ...[
+            SettingsRow('brand', Constants.appleAppName, kind: 'text', detail: Constants.appleAppTagline),
+            SettingsRow('repo', 'GitHub · Duke486/PixAP', symbol: 'link', change: (_) async { await launchUrl(_repository, mode: LaunchMode.externalApplication); }),
+          ],
+          SettingsRow('origin', strings.about_origin, kind: 'text'),
+          SettingsRow('upstream', strings.about_original_project, symbol: 'link', change: (_) async { await launchUrl(_upstream, mode: LaunchMode.externalApplication); }),
+          if (onCheckUpdates != null) SettingsRow('updates', strings.check_for_updates, detail: newVersion ? strings.new_version_update_information : null, change: (_) => onCheckUpdates!()),
+        ]),
+        SettingsGroup('', [
+          SettingsRow('license', strings.about_open_source_licenses, detail: 'GNU GPL v3', symbol: 'doc.text', change: (_) => showLicensePage(context: context, applicationName: Constants.displayName)),
+          SettingsRow('signing', strings.about_signing_certificate, kind: 'text', detail: strings.about_signing_certificate_summary, symbol: 'checkmark.seal'),
+          SettingsRow('share', strings.share, symbol: 'square.and.arrow.up', change: (_) async {
+            final size = MediaQuery.sizeOf(context);
+            await SharePlus.instance.share(ShareParams(text: Constants.displayName,
+              sharePositionOrigin: Rect.fromCenter(center: size.center(Offset.zero), width: 1, height: 1)));
+          }),
+        ]),
+        SettingsGroup(strings.about_original_credits, [for (final (name, detail, asset, url) in credits)
+          SettingsRow(name, name, kind: 'credit', detail: detail, value: asset ?? url)]),
+      ]);
+    }
     final theme = Theme.of(context);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
@@ -109,7 +167,7 @@ class AboutContent extends StatelessWidget {
           leading: const Icon(Icons.description_outlined),
           title: Text(strings.about_open_source_licenses),
           subtitle: const Text('GNU GPL v3'),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: const Icon(Apple.CupertinoIcons.chevron_right),
           onTap: () => showLicensePage(
             context: context,
             applicationName: Constants.displayName,
@@ -167,33 +225,7 @@ class AboutContent extends StatelessWidget {
               spacing: spacing,
               runSpacing: spacing,
               children: [
-                for (final (name, detail, asset, url) in [
-                  (
-                    'Perol_Notsfsssf',
-                    strings.perol_message,
-                    'assets/images/me.jpg',
-                    null,
-                  ),
-                  (
-                    'Right now',
-                    strings.right_now_message,
-                    'assets/images/right_now.jpg',
-                    null,
-                  ),
-                  (
-                    'Skimige',
-                    strings.skimige_message,
-                    null,
-                    contributorAvatarUrl('9017470'),
-                  ),
-                  for (final contributor in originalContributors)
-                    (
-                      contributor.name,
-                      contributor.detail,
-                      null,
-                      contributorAvatarUrl(contributor.avatar),
-                    ),
-                ])
+                for (final (name, detail, asset, url) in credits)
                   SizedBox(
                     width: width,
                     height: height,
@@ -226,7 +258,7 @@ class AboutContent extends StatelessWidget {
               radius: 20,
               foregroundImage: asset == null ? null : AssetImage(asset),
               child: url == null
-                  ? const Icon(Icons.person_outline)
+                  ? const Icon(Apple.CupertinoIcons.person)
                   : ClipOval(
                       child: Image.network(
                         url,
@@ -234,7 +266,7 @@ class AboutContent extends StatelessWidget {
                         height: 40,
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) =>
-                            const Icon(Icons.person_outline),
+                            const Icon(Apple.CupertinoIcons.person),
                       ),
                     ),
             ),

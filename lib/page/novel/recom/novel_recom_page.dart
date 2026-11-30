@@ -115,8 +115,7 @@ class _NovelRecomPageState extends State<NovelRecomPage>
   Widget _buildItem(BuildContext context, Novel novel, int index) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4.0),
-      child: InkWell(
-        onTap: () {
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
           HapticUtil.selectionClick();
           Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
               builder: (BuildContext context) => NovelViewerPage(

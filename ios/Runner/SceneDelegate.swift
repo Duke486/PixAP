@@ -22,7 +22,7 @@ class SceneDelegate: FlutterSceneDelegate {
     func install(_ flutter: FlutterViewController, in window: UIWindow) {
         registerSceneLifeCycle(with: flutter.engine)
         let shell = UIDevice.current.userInterfaceIdiom == .pad
-            ? PadSplitShellController(flutter: flutter) : PhoneTabShellController(flutter: flutter)
+            ? PadRailShellController(flutter: flutter) : PhoneTabShellController(flutter: flutter)
         window.rootViewController = shell
         shell.mountContent()
         window.makeKeyAndVisible()

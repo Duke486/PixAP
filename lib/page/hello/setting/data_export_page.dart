@@ -1,7 +1,12 @@
+import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/er/prefer.dart';
+import 'package:pixez/page/hello/setting/demo_mode.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:pixez/bridge/native_feedback.dart';
+import 'package:pixez/bridge/settings_form.dart';
 import 'package:pixez/component/confirm_action.dart';
-import 'package:pixez/component/more_page_surface.dart';
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/settings_navigation.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:flutter/cupertino.dart' show CupertinoColors, CupertinoIcons;
 
 import 'package:material_ui/material_ui.dart';
@@ -13,20 +18,43 @@ import 'package:pixez/models/glance_illust_persist.dart';
 import 'package:pixez/page/history/history_store.dart';
 
 class DataExportPage extends HookConsumerWidget {
-  const DataExportPage({super.key});
+  const DataExportPage({super.key, this.nativeForm = false});
+  final bool nativeForm;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final demoCache = useState(Prefer.getInt('demo_cache_mb') ?? 24);
+    Future<void> clear() async {
+      await _showClearCacheDialog(context);
+      if (context.mounted && DemoMode.active) demoCache.value = Prefer.getInt('demo_cache_mb') ?? 24;
+    }
+    final data = _actions(context, ref);
+    final strings = I18n.of(context);
+    if (nativeForm) {
+      return SettingsForm('data', strings.app_data, [
+        for (final item in data) SettingsGroup(item.title, [
+          SettingsRow('import', strings.import_title, symbol: 'square.and.arrow.down', change: (_) => item.onImport()),
+          SettingsRow('export', strings.export, symbol: 'square.and.arrow.up', change: (_) => item.onExport()),
+        ]),
+        SettingsGroup('', [SettingsRow('clear', strings.clear_all_cache, kind: 'destructive',
+          detail: DemoMode.active ? '${demoCache.value} MB' : null, symbol: 'trash', change: (_) => clear())]),
+      ]);
+    }
     final errorColor = CupertinoColors.systemRed.resolveFrom(context);
     return Scaffold(
 
-      appBar: AppBar(forceMaterialTransparency: MorePageSurface.active(context), leading: MorePageSurface.backButton(context), title: Text(I18n.of(context).app_data)),
+      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), title: Text(I18n.of(context).app_data)),
       body: SingleChildScrollView(
         child: Column(
           children: [
             SettingsSection(
               margin: EdgeInsets.all(8.0),
-              child: _buildColumn(context, ref),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final (i, item) in data.indexed) ...[
+                  if (i > 0) const Divider(),
+                  _buildAppDataListTile(context, item.title, item.icon, item.onExport, item.onImport),
+                ],
+              ]),
             ),
             const SizedBox(height: 24),
             SettingsSection(
@@ -53,22 +81,15 @@ class DataExportPage extends HookConsumerWidget {
     );
   }
 
-  Widget _buildColumn(BuildContext context, WidgetRef ref) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _buildAppDataListTile(
-          context,
-          I18n.of(context).search_history,
-          Icons.search,
-          () async {
+  List<({String title, IconData icon, Future<void> Function() onImport, Future<void> Function() onExport})> _actions(BuildContext context, WidgetRef ref) => [
+        (title: I18n.of(context).search_history, icon: Apple.CupertinoIcons.search, onExport: () async {
             try {
               await tagHistoryStore.exportData(context);
             } catch (e) {
               print(e);
             }
           },
-          () async {
+          onImport: () async {
             try {
               await tagHistoryStore.importData();
             } catch (e) {
@@ -77,19 +98,14 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        Divider(),
-        _buildAppDataListTile(
-          context,
-          I18n.of(context).bookmark_tag,
-          Icons.star_outline,
-          () async {
+        (title: I18n.of(context).bookmark_tag, icon: Icons.star_outline, onExport: () async {
             try {
               await bookTagStore.exportData(context);
             } catch (e) {
               print(e);
             }
           },
-          () async {
+          onImport: () async {
             try {
               await bookTagStore.importData();
             } catch (e) {
@@ -98,12 +114,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        Divider(),
-        _buildAppDataListTile(
-          context,
-          I18n.of(context).illust_history,
-          Icons.photo_library_outlined,
-          () async {
+        (title: I18n.of(context).illust_history, icon: Icons.photo_library_outlined, onExport: () async {
             try {
               await ref.read(historyProvider.notifier).fetch();
               await ref.read(historyProvider.notifier).exportData(context);
@@ -111,7 +122,7 @@ class DataExportPage extends HookConsumerWidget {
               print(e);
             }
           },
-          () async {
+          onImport: () async {
             try {
               await ref.read(historyProvider.notifier).fetch();
               await ref.read(historyProvider.notifier).importData();
@@ -121,12 +132,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        Divider(),
-        _buildAppDataListTile(
-          context,
-          I18n.of(context).novel_history,
-          Icons.menu_book_outlined,
-          () async {
+        (title: I18n.of(context).novel_history, icon: Icons.menu_book_outlined, onExport: () async {
             try {
               await novelHistoryStore.fetch();
               await novelHistoryStore.exportData(context);
@@ -134,7 +140,7 @@ class DataExportPage extends HookConsumerWidget {
               print(e);
             }
           },
-          () async {
+          onImport: () async {
             try {
               await novelHistoryStore.fetch();
               await novelHistoryStore.importData();
@@ -144,19 +150,14 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        Divider(),
-        _buildAppDataListTile(
-          context,
-          I18n.of(context).mute_data,
-          Icons.block,
-          () async {
+        (title: I18n.of(context).mute_data, icon: Icons.block, onExport: () async {
             try {
               await muteStore.export(context);
             } catch (e) {
               print(e);
             }
           },
-          () async {
+          onImport: () async {
             try {
               await muteStore.importFile();
             } catch (e) {
@@ -165,13 +166,15 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-      ],
-    );
-  }
+  ];
 
   Future _showClearCacheDialog(BuildContext context) async {
     final accepted = await confirmAction(context, title: I18n.of(context).clear_all_cache, action: I18n.of(context).clear, destructive: true);
     if (!accepted) return;
+    if (DemoMode.active) {
+      await Prefer.setInt('demo_cache_mb', 0);
+      return;
+    }
     try {
       final temp = await getTemporaryDirectory();
       await temp.delete(recursive: true);

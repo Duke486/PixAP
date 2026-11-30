@@ -1,4 +1,4 @@
-import 'package:pixez/component/glass_form_control.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart';

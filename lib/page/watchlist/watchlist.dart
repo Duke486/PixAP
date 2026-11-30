@@ -138,8 +138,7 @@ class MangaSeriesItem extends StatelessWidget {
                   SizedBox(height: 8),
                   ClipRRect(
                       borderRadius: BorderRadius.circular(24),
-                      child: InkWell(
-                        onTap: () {
+                      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                           Leader.push(context,
                               IllustLightingPage(id: data.latestContentId));
                         },

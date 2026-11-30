@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:async';
 import 'dart:convert';
 
@@ -189,7 +190,7 @@ class HomeFeedOverlay<T> extends StatelessWidget {
                 child: Center(
                   child: SizedBox.square(
                     dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                    child: Apple.CupertinoActivityIndicator(),
                   ),
                 ),
               ),
@@ -259,7 +260,7 @@ class _RefreshTip extends StatelessWidget {
                       const SizedBox(width: 4),
                       TextButton.icon(
                         onPressed: onUndo,
-                        icon: const Icon(Icons.undo, size: 17),
+                        icon: const Icon(Apple.CupertinoIcons.arrow_uturn_left, size: 17),
                         label: Text(strings.undo),
                       ),
                     ],

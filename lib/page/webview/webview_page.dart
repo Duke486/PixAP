@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_content_page.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/i18n.dart';
@@ -125,7 +126,7 @@ javascript:(function() {
             onPressed: openLink,
           ),
           IconButton(
-            tooltip: I18n.of(context).refresh, icon: Icon(Icons.refresh),
+            tooltip: I18n.of(context).refresh, icon: Icon(Apple.CupertinoIcons.refresh),
             onPressed: () => _webViewController.reload(),
           ),
         ],

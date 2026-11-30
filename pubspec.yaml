@@ -100,6 +100,7 @@ flutter:
     - shaders/artwork_reflection.frag
   assets:
     - assets/images/
+    - assets/demo/
     - assets/json/host.json
     - assets/emojis/
     - LICENSE

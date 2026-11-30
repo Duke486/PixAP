@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';
@@ -29,10 +30,10 @@ class _SearchBarState extends State<SearchBar> {
   Widget build(BuildContext context) {
     if (usesAppleControls(context)) {
       return SizedBox(height: 48, child: Row(children: [
-        Expanded(child: InkWell(onTap: () => Navigator.of(context).push(
+        Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => SearchSuggestionPage())),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [
-            const Icon(Icons.search), const SizedBox(width: 10),
+            const Icon(Apple.CupertinoIcons.search), const SizedBox(width: 10),
             Expanded(child: Text(I18n.of(context).search_word_hint)),
           ])))),
         Builder(
@@ -56,11 +57,10 @@ class _SearchBarState extends State<SearchBar> {
           children: [
             Container(
               margin: const EdgeInsets.only(left: 8, right: 2),
-              child: IconButton(icon: Icon(Icons.search), onPressed: () {}),
+              child: IconButton(icon: Icon(Apple.CupertinoIcons.search), onPressed: () {}),
             ),
             Expanded(
-              child: InkWell(
-                onTap: () {
+              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
                   Navigator.push(
                     context,
                     PageRouteBuilder(

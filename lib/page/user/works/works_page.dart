@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -171,7 +172,7 @@ class _WorksPageState extends State<WorksPage> {
                             child: Container(
                               height: 200,
                               child: Center(
-                                child: CircularProgressIndicator(),
+                                child: Apple.CupertinoActivityIndicator(),
                               ),
                             ),
                           ),

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -65,7 +66,7 @@ class _UpdatePageState extends State<UpdatePage> {
               builder: (_) {
                 return error == null
                     ? Container(
-                        child: Center(child: CircularProgressIndicator()),
+                        child: Center(child: Apple.CupertinoActivityIndicator()),
                       )
                     : Center(child: TextButton(onPressed: () { setState(() => error = null); initData(); }, child: Text(I18n.of(context).loading_failed_retry_message)));
               },
@@ -103,7 +104,7 @@ class _UpdatePageState extends State<UpdatePage> {
           });
           initData();
         },
-        child: Icon(Icons.refresh),
+        child: Icon(Apple.CupertinoIcons.refresh),
       ),
     );
   }

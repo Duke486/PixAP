@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -108,7 +109,7 @@ class _NewIllustPageState extends State<NewIllustPage> {
       child: Align(
         alignment: Alignment.centerRight,
         child: IconButton(
-          icon: Icon(Icons.list),
+          icon: Icon(Apple.CupertinoIcons.list_bullet),
           onPressed: () {
             showGlassSheet(
               shape: RoundedRectangleBorder(
