@@ -74,11 +74,11 @@ PixAP 是基于 PixEz Flutter 改造的第三方 pixiv 客户端。iPhone 的底
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`，用自己的签名工具签名后覆盖安装或首次安装。该 IPA 为 iPhone / iPad 通用未签名包。原生 Liquid Glass 需要 iOS / iPadOS 26 或更新版本。
+从 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`，用自己的签名工具签名后覆盖安装或首次安装。该 IPA 为 iPhone / iPad 通用未签名包。当前源码构建的 PixAP 需要 iOS / iPadOS 27 或更新版本。
 
 ## 从源码构建
 
-使用带 iOS 26 或更新 SDK 的 Xcode、[mise.toml](mise.toml) 指定的 Flutter 版本，以及 Rust 工具链。构建未签名的 iOS 设备版可参考 [iOS 构建流程示例](docs/build-workflows/build_ios.yml)。
+使用带 iOS 27 或更新 SDK 的 Xcode、[mise.toml](mise.toml) 指定的 Flutter 版本，以及 Rust 工具链。构建未签名的 iOS 设备版可参考 [iOS 构建流程示例](docs/build-workflows/build_ios.yml)。
 
 ```sh
 flutter pub get

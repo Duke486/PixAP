@@ -1,0 +1,17 @@
+{
+  "embedded_views": 4,
+  "hidden_route_controls": 1,
+  "zero_transitions": 6,
+  "protected_members": 2,
+  "legacy_effects": 16,
+  "fab_drawer": 9,
+  "dialogs": 27,
+  "toast": 71,
+  "progress": 27,
+  "ink": 58,
+  "material_icons": 247,
+  "gradient_masks": 1,
+  "form_control": 20,
+  "rail_backdrop_channels": 8,
+  "more_surface": 51
+}

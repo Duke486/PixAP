@@ -31,6 +31,8 @@ class UserDetail {
     required this.workspace,
   });
 
+  Map<String, dynamic> toJson() => _$UserDetailToJson(this);
+
   factory UserDetail.fromJson(Map<String, dynamic> json) =>
       _$UserDetailFromJson(json);
 }
@@ -89,6 +91,8 @@ class Profile {
     required this.is_using_custom_profile_image,
   });
 
+  Map<String, dynamic> toJson() => _$ProfileToJson(this);
+
   factory Profile.fromJson(Map<String, dynamic> json) =>
       _$ProfileFromJson(json);
 }
@@ -110,6 +114,8 @@ class Profile_publicity {
     required this.job,
     required this.pawoo,
   });
+
+  Map<String, dynamic> toJson() => _$Profile_publicityToJson(this);
 
   factory Profile_publicity.fromJson(Map<String, dynamic> json) =>
       _$Profile_publicityFromJson(json);
@@ -146,6 +152,8 @@ class Workspace {
     required this.comment,
     this.workspace_image_url,
   });
+
+  Map<String, dynamic> toJson() => _$WorkspaceToJson(this);
 
   factory Workspace.fromJson(Map<String, dynamic> json) =>
       _$WorkspaceFromJson(json);

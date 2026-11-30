@@ -14,6 +14,7 @@
  */
 
 import 'dart:convert';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'dart:io';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:dio/dio.dart';
@@ -38,11 +39,7 @@ class Leader {
   static Future<void> pushUntilHome(BuildContext context, {bool startup = false}) async {
     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
       startup && Platform.isIOS
-          ? PageRouteBuilder<void>(
-              transitionDuration: Duration.zero,
-              reverseTransitionDuration: Duration.zero,
-              pageBuilder: (_, _, _) => HelloPage(),
-            )
+          ? CupertinoPageRoute<void>(builder: (_) => HelloPage())
           : MaterialPageRoute<void>(builder: (_) => HelloPage()),
       (route) => false,
     );

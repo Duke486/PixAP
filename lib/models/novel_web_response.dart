@@ -1,7 +1,7 @@
 import 'package:json_annotation/json_annotation.dart';
 part 'novel_web_response.g.dart';
 
-@JsonSerializable()
+@JsonSerializable(createFactory: false)
 class NovelWebResponse {
   String id;
   String title;

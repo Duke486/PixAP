@@ -15,6 +15,8 @@
  */
 
 import 'dart:io';
+import 'package:pixez/bridge/pixez_data_bridge.dart';
+import 'package:pixez/i18n.dart';
 import 'package:archive/archive.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/services.dart';
@@ -51,8 +53,6 @@ abstract class _UgoiraStoreBase with Store {
   int total = 1;
   @observable
   bool isEncoding = false;
-
-  static const _platform = const MethodChannel('samples.flutter.dev/battery');
 
   List<FileSystemEntity> drawPool = [];
   UgoiraMetadataResponse? ugoiraMetadataResponse;
@@ -93,17 +93,17 @@ abstract class _UgoiraStoreBase with Store {
       isEncoding = true;
       final gifName = await buildSaveFileName(illusts, 0, ".gif");
       BotToast.showText(text: "[Encoding] $gifName");
-      final gifPath = await _platform.invokeMethod('getBatteryLevel', {
-        "path": drawPool.first.parent.path, // guarded by isEmpty check above
-        "delay": ugoiraMetadataResponse!.ugoiraMetadata.frames.first.delay,
-        "delay_array": ugoiraMetadataResponse!.ugoiraMetadata.frames
-            .map((e) => e.delay)
-            .toList(),
-      });
+      final gifPath = await PixezDataBridge.encodeGif(
+        directory: drawPool.first.parent.path,
+        delays: ugoiraMetadataResponse!.ugoiraMetadata.frames.map((e) => e.delay).toList(),
+        savedMessage: I18n.ofContext().saved,
+      );
       if (gifPath != null) {
-        final targetName = applySingleFolder(illusts, gifName);
-        await DocumentPlugin.saveFromPath(gifPath, targetName);
-        BotToast.showText(text: "[GifSaved] $gifName");
+        if (!Platform.isIOS) {
+          final targetName = applySingleFolder(illusts, gifName);
+          await DocumentPlugin.saveFromPath(gifPath, targetName);
+          BotToast.showText(text: "[GifSaved] $gifName");
+        }
         await _autoBookmarkAfterSave(illusts);
       }
     } on PlatformException catch (e) {

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:pixez/component/home_aurora.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
 
 /// Share the home canvas across both iPad columns. A pushed phone route
 /// supplies its own canvas because the previous route may leave the tree.
@@ -12,9 +11,8 @@ class MorePageSurface extends StatelessWidget {
 
   static Future<T?> push<T>(BuildContext context, Widget child) =>
       Navigator.of(context).push<T>(defaultTargetPlatform == TargetPlatform.iOS
-        ? PageRouteBuilder<T>(opaque: true, allowSnapshotting: false,
-          transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero,
-          pageBuilder: (_, __, ___) => MorePageSurface(child: child))
+        ? CupertinoPageRoute<T>(allowSnapshotting: false,
+          builder: (_) => MorePageSurface(child: child))
         : MaterialPageRoute<T>(
         allowSnapshotting: false,
         builder: (_) => MorePageSurface(child: Scaffold(body: child)),
@@ -47,8 +45,6 @@ class MorePageSurface extends StatelessWidget {
         titleTextStyle: theme.textTheme.titleMedium?.copyWith(fontSize: 17, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface)),
     ), child: child);
     if (shared) return content;
-    return ColoredBox(color: theme.colorScheme.surface, child: Stack(
-      fit: StackFit.expand, children: [const HomeAurora(), content],
-    ));
+    return ColoredBox(color: theme.colorScheme.surface, child: content);
   }
 }

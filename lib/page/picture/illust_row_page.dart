@@ -3,7 +3,6 @@ import 'package:pixez/page/picture/artwork_edge_extension.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/page/picture/artwork_action_menu.dart';
 import 'package:pixez/er/illust_cacher.dart';
-import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
@@ -30,12 +29,10 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/ban_page.dart';
 import 'package:pixez/component/common_back_area.dart';
 import 'package:pixez/component/null_hero.dart';
-import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/component/star_icon.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/er/lprinter.dart';
-import 'package:pixez/exts.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/ban_tag.dart';
@@ -48,7 +45,6 @@ import 'package:pixez/page/picture/tag_for_illust_page.dart';
 import 'package:pixez/page/picture/ugoira_loader.dart';
 import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/user/user_store.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/zoom/photo_zoom_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
@@ -705,109 +701,6 @@ class _IllustRowPageState extends State<IllustRowPage>
     );
   }
 
-  Widget _buildNameAvatar(BuildContext context, Illusts illust) {
-    if (userStore == null)
-      userStore = UserStore(illust.user.id, null, illust.user);
-    return Observer(
-      builder: (_) {
-        Future.delayed(Duration(seconds: 2), () {
-          _loadAbout();
-        });
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            Padding(
-              child: GestureDetector(
-                onLongPress: () {
-                  userStore!.follow();
-                },
-                child: Container(
-                  height: 70,
-                  width: 70,
-                  child: Stack(
-                    children: <Widget>[
-                      Center(
-                        child: SizedBox(
-                          height: 70,
-                          width: 70,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: userStore!.isFollow
-                                  ? Colors.yellow
-                                  : Theme.of(context).colorScheme.secondary,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Center(
-                        child: Hero(
-                          tag:
-                              illust.user.profileImageUrls.medium +
-                              this.hashCode.toString(),
-                          child: PainterAvatar(
-                            url: illust.user.profileImageUrls.medium,
-                            id: illust.user.id,
-                            onTap: () async {
-                              await Leader.push(
-                                context,
-                                UsersPage(
-                                  id: illust.user.id,
-                                  userStore: userStore,
-                                  heroTag: this.hashCode.toString(),
-                                ),
-                              );
-                              _illustStore.illusts!.user.isFollowed =
-                                  userStore!.isFollow;
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              padding: EdgeInsets.all(8.0),
-            ),
-            Expanded(
-              child: Padding(
-                padding: EdgeInsets.all(8.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: <Widget>[
-                    SelectionArea(
-                      child: Text(
-                        illust.title,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.secondary,
-                        ),
-                      ),
-                    ),
-                    Container(height: 4.0),
-                    Hero(
-                      tag: illust.user.name + this.hashCode.toString(),
-                      child: SelectionArea(
-                        child: Text(
-                          illust.user.name,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      illust.createDate.toShortTime(),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
 
   Future<void> _pressSave(Illusts illust, int index) async {
     HapticUtil.heavy();

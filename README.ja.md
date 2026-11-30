@@ -74,11 +74,11 @@ PixAP は PixEz Flutter をベースにした非公式の pixiv クライアン�
 
 ## インストール
 
-[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から `PixAP-iOS.ipa` をダウンロードします。IPA は iPhone と iPad に対応する未署名版です。お使いの署名ツールで署名してから、新規インストールまたは上書きインストールしてください。ネイティブの Liquid Glass には iOS または iPadOS 26 以降が必要です。
+[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から `PixAP-iOS.ipa` をダウンロードします。IPA は iPhone と iPad に対応する未署名版です。お使いの署名ツールで署名してから、新規インストールまたは上書きインストールしてください。このソースからビルドした PixAP には iOS または iPadOS 27 以降が必要です。
 
 ## ソースからビルド
 
-iOS 26 以降の SDK を含む Xcode、[mise.toml](mise.toml) に指定されたバージョンの Flutter、Rust ツールチェーンを使います。未署名の実機向けアプリをビルドする手順は、[iOS ビルドワークフローの例](docs/build-workflows/build_ios.yml) にあります。
+iOS 27 以降の SDK を含む Xcode、[mise.toml](mise.toml) に指定されたバージョンの Flutter、Rust ツールチェーンを使います。未署名の実機向けアプリをビルドする手順は、[iOS ビルドワークフローの例](docs/build-workflows/build_ios.yml) にあります。
 
 ```sh
 flutter pub get

@@ -26,6 +26,8 @@ class TrendingTag {
     required this.trend_tags,
   });
 
+  Map<String, dynamic> toJson() => _$TrendingTagToJson(this);
+
   factory TrendingTag.fromJson(Map<String, dynamic> json) =>
       _$TrendingTagFromJson(json);
 }
@@ -40,6 +42,8 @@ class TrendTags {
   TrendTags(
       {required this.tag, required this.illust, required this.translatedName});
 
+  Map<String, dynamic> toJson() => _$TrendTagsToJson(this);
+
   factory TrendTags.fromJson(Map<String, dynamic> json) =>
       _$TrendTagsFromJson(json);
 }
@@ -51,6 +55,8 @@ class TrendTagsIllust {
   ImageUrls imageUrls;
 
   TrendTagsIllust({required this.id, required this.imageUrls});
+
+  Map<String, dynamic> toJson() => _$TrendTagsIllustToJson(this);
 
   factory TrendTagsIllust.fromJson(Map<String, dynamic> json) =>
       _$TrendTagsIllustFromJson(json);

@@ -52,6 +52,8 @@ class NovelMarker {
     this.page,
   });
 
+  Map<String, dynamic> toJson() => _$NovelMarkerToJson(this);
+
   factory NovelMarker.fromJson(Map<String, dynamic> json) =>
       _$NovelMarkerFromJson(json);
 }
@@ -62,6 +64,8 @@ class TextNovel {
   String? title;
 
   TextNovel({this.id,this.title});
+
+  Map<String, dynamic> toJson() => _$TextNovelToJson(this);
 
   factory TextNovel.fromJson(Map<String, dynamic> json) =>
       _$TextNovelFromJson(json);

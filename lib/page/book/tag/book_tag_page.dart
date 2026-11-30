@@ -189,11 +189,8 @@ class _BookTagPageState extends State<BookTagPage>
             ),
           ),
       ],
-      onReorder: (int oldIndex, int newIndex) {
+      onReorderItem: (int oldIndex, int newIndex) {
         setState(() {
-          if (oldIndex < newIndex) {
-            newIndex -= 1;
-          }
           final item = _items.removeAt(oldIndex);
           _items.insert(newIndex, item);
           bookTagStore.adjustBookTag(_items);

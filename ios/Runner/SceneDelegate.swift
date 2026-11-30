@@ -16,8 +16,8 @@ class SceneDelegate: FlutterSceneDelegate {
         guard UserDefaults.standard.bool(forKey: "flutter.nsfw_mask"),
               let windowScene = scene as? UIWindowScene, privacyCovers.isEmpty else { return }
         for window in windowScene.windows where !window.isHidden {
-            let cover = UIView(frame: window.bounds)
-            cover.backgroundColor = .systemBackground
+            let cover = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+            cover.frame = window.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             window.addSubview(cover)
             privacyCovers.append(cover)
