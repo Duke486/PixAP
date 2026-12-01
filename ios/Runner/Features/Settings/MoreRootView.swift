@@ -110,19 +110,68 @@ final class MoreSettingsModel: ObservableObject {
 struct MoreRootView: View {
     @ObservedObject var model: MoreSettingsModel
     let pad: Bool
+    @State private var accountDragOffset: CGFloat = 0
+
     var body: some View {
-        navigation(wide: pad && model.wide)
-            .sheet(item: $model.accountsSheet, onDismiss: {
-                model.accountsSheet?.onFinish(nil)
-            }) { sheet in
+        ZStack(alignment: .bottom) {
+            navigation(wide: pad && model.wide)
+            if pad, let sheet = model.accountsSheet {
+                Color.black.opacity(0.24)
+                    .ignoresSafeArea()
+                    .onTapGesture { dismissPadAccounts(sheet, outcome: nil) }
+                    .transition(.opacity)
+
                 NativeAccountSwitcherSheet(sheet: sheet) { outcome in
-                    model.accountsSheet = nil
-                    sheet.onFinish(outcome)
+                    dismissPadAccounts(sheet, outcome: outcome)
                 }
-                .presentationDetents(pad ? [.medium] : [.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationSizing(.form)
+                .frame(maxWidth: 460, maxHeight: 420)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
+                .offset(y: max(0, accountDragOffset))
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { value in
+                            accountDragOffset = max(0, value.translation.height)
+                        }
+                        .onEnded { value in
+                            if value.translation.height > 72 || value.predictedEndTranslation.height > 180 {
+                                dismissPadAccounts(sheet, outcome: nil)
+                            } else {
+                                withAnimation(.spring(duration: 0.28, bounce: 0.15)) {
+                                    accountDragOffset = 0
+                                }
+                            }
+                        }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .animation(.spring(duration: 0.32, bounce: 0.14), value: model.accountsSheet?.id)
+        .sheet(
+            item: Binding(
+                get: { pad ? nil : model.accountsSheet },
+                set: { if !pad { model.accountsSheet = $0 } }
+            ),
+            onDismiss: {
+                model.accountsSheet?.onFinish(nil)
+            }
+        ) { sheet in
+            NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+                model.accountsSheet = nil
+                sheet.onFinish(outcome)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func dismissPadAccounts(_ sheet: AccountsSheetModel, outcome: Any?) {
+        accountDragOffset = 0
+        model.accountsSheet = nil
+        sheet.onFinish(outcome)
     }
     @ViewBuilder private func navigation(wide: Bool) -> some View {
         if wide {
@@ -134,7 +183,11 @@ struct MoreRootView: View {
                         .navigationSplitViewColumnWidth(min: 300, ideal: 344, max: 396)
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
-                    NavigationStack { list(model.selected ?? "quality") }
+                    NavigationStack {
+                        list(model.selected ?? "quality")
+                            .navigationDestination(for: String.self) { list($0) }
+                    }
+                    .id(model.selected ?? "quality")
                 }
                 .padding(.leading, inset)
             }
@@ -246,8 +299,11 @@ struct MoreRootView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         } else if let dest = row.target {
-            if split {
-                Button { model.selected = dest } label: {
+            if split && page == "more" {
+                Button {
+                    model.selected = dest
+                    notify("select")
+                } label: {
                     HStack {
                         label(row)
                             .fontWeight(model.selected == dest ? .semibold : .regular)
@@ -262,6 +318,37 @@ struct MoreRootView: View {
                 NavigationLink(value: dest) {
                     label(row).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
+            }
+        } else if row.kind == "check" {
+            Button { notify(true) } label: {
+                HStack {
+                    label(row)
+                    Spacer()
+                    if row.flag {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(Color.accentColor)
+                            .fontWeight(.semibold)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        } else if row.kind == "multilineText" {
+            MultilineFormatRow(row: row, submit: { notify($0) })
+        } else if row.kind == "tokens" {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(row.options ?? [], id: \.self) { token in
+                        Button { notify(token) } label: {
+                            Text(token)
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
             }
         } else if row.kind == "toggle" {
             Toggle(isOn: Binding(get: { row.flag }, set: { notify($0) })) { label(row) }
@@ -391,6 +478,35 @@ private struct NativeAccountSwitcherSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct MultilineFormatRow: View {
+    let row: SettingEntry
+    let submit: (String) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !row.title.isEmpty {
+                Text(row.title).font(.caption).foregroundStyle(.secondary)
+            }
+            TextField("", text: $draft, axis: .vertical)
+                .lineLimit(3...7)
+                .font(.system(.subheadline, design: .monospaced))
+                .onAppear { draft = row.text ?? "" }
+                .onChange(of: row.text) { _, newValue in
+                    if let newValue, newValue != draft {
+                        draft = newValue
+                    }
+                }
+                .onChange(of: draft) { _, newValue in
+                    if newValue != (row.text ?? "") {
+                        submit(newValue)
+                    }
+                }
+        }
+        .padding(.vertical, 4)
     }
 }
 

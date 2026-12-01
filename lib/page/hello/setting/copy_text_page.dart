@@ -77,18 +77,26 @@ class _CopyTextPageState extends State<CopyTextPage> {
 
   @override
   Widget build(BuildContext context) {
+    final groupedBg = Apple.CupertinoColors.systemGroupedBackground.resolveFrom(context);
+    final cardBg = Apple.CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
+      backgroundColor: groupedBg,
+      appBar: AppBar(
+        backgroundColor: groupedBg,
+        forceMaterialTransparency: true,
+        leading: settingsBackButton(context),
         title: Text(I18n.of(context).share_info_format),
         actions: <Widget>[
           IconButton(
-              tooltip: I18n.of(context).default_title, icon: Icon(Apple.CupertinoIcons.refresh),
+              tooltip: I18n.of(context).default_title,
+              icon: const Icon(Apple.CupertinoIcons.refresh),
               onPressed: () async {
                 _textEditingController.text = intialFormat;
                 await userSetting.setCopyInfoText(intialFormat);
               }),
           IconButton(
-              tooltip: I18n.of(context).save, icon: Icon(Apple.CupertinoIcons.arrow_down_to_line),
+              tooltip: I18n.of(context).save,
+              icon: const Icon(Apple.CupertinoIcons.check_mark),
               onPressed: () async {
                 final text = _textEditingController.text;
                 await userSetting.setCopyInfoText(text);
@@ -96,35 +104,42 @@ class _CopyTextPageState extends State<CopyTextPage> {
               }),
         ],
       ),
-      body: Container(
-        child: ListView(children: [
-          Padding(
-            padding: EdgeInsets.all(12),
-            child: TextField(
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: TextField(
                 controller: _textEditingController,
                 maxLines: null,
+                minLines: 4,
                 decoration: InputDecoration(
-                  border: OutlineInputBorder(),
-                  labelText: I18n.of(context).share_info_format,
-                )),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: Wrap(
-              spacing: 6.0,
-              children: <Widget>[
-                _buildActionText("title"),
-                _buildActionText("illust_id"),
-                _buildActionText("user_id"),
-                _buildActionText("user_name"),
-                _buildActionText("tags"),
-                _buildActionNormalText(
-                    "https://www.pixiv.net/artworks/{illust_id}"),
-                _buildActionNormalText("https://www.pixiv.net/users/{user_id}"),
-              ],
+                  border: InputBorder.none,
+                  hintText: I18n.of(context).share_info_format,
+                ),
+              ),
             ),
           ),
-        ]),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 8.0,
+            children: <Widget>[
+              _buildActionText("title"),
+              _buildActionText("illust_id"),
+              _buildActionText("user_id"),
+              _buildActionText("user_name"),
+              _buildActionText("tags"),
+              _buildActionNormalText("https://www.pixiv.net/artworks/{illust_id}"),
+              _buildActionNormalText("https://www.pixiv.net/users/{user_id}"),
+            ],
+          ),
+        ],
       ),
     );
   }

@@ -14,49 +14,72 @@ private final class RailItems: ObservableObject {
 private struct PadRail: View {
     @ObservedObject var items: RailItems
     @Namespace private var highlight
-    @State private var dragged: Int?
-    @State private var pressed: Int?
+    @State private var hoverIndex: Int?
+    @State private var isTouching = false
     private let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
+    private static let itemHeight: CGFloat = 48
+    private static let trackPadding: CGFloat = 4
+
+    private var displayedSelection: Int {
+        hoverIndex ?? items.selection
+    }
+
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
+        GlassEffectContainer(spacing: 10) {
             VStack(spacing: 8) {
                 VStack(spacing: 0) {
                     ForEach(symbols.indices, id: \.self) { index in
-                        let active = items.selection == index
-                        let pressing = pressed == index || dragged == index
-                        Button { items.choose(index) } label: {
-                            Image(systemName: symbols[index])
-                                .symbolVariant(active ? .fill : .none)
-                                .foregroundStyle(active ? Color.accentColor : Color.primary)
-                                .scaleEffect(pressing ? 1.14 : 1.0)
-                                .frame(width: 50, height: 48)
-                                .background {
-                                    if active {
-                                        Capsule()
-                                            .fill(Color.accentColor.opacity(0.14))
-                                            .glassEffect(.regular.interactive(), in: Capsule())
-                                            .glassEffectID("selection", in: highlight)
-                                    }
+                        let active = displayedSelection == index
+                        let magnifying = isTouching && active
+                        Image(systemName: symbols[index])
+                            .font(.system(size: 18, weight: active ? .semibold : .regular))
+                            .symbolVariant(active ? .fill : .none)
+                            .foregroundStyle(active ? Color.accentColor : Color.primary)
+                            .scaleEffect(magnifying ? 1.16 : 1.0)
+                            .frame(width: 50, height: Self.itemHeight)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(Color.accentColor.opacity(magnifying ? 0.18 : 0.12))
+                                        .glassEffect(.regular.interactive(), in: Capsule())
+                                        .glassEffectID("selection", in: highlight)
+                                        .scaleEffect(magnifying ? 1.10 : 1.0)
                                 }
-                        }
-                        .buttonStyle(.plain)
-                        .simultaneousGesture(DragGesture(minimumDistance: 0)
-                            .onChanged { _ in if pressed != index { pressed = index } }
-                            .onEnded { _ in if pressed == index { pressed = nil } })
-                        .accessibilityLabel(items.titles[index])
-                        .accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(items.titles[index])
+                            .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
                     }
                 }
-                .padding(4)
+                .padding(Self.trackPadding)
+                .coordinateSpace(name: "railTrack")
                 .contentShape(Capsule())
-                .simultaneousGesture(DragGesture(minimumDistance: 8)
-                    .onChanged { event in
-                        let index = min(4, max(0, Int((event.location.y - 4) / 48)))
-                        if dragged != index {
-                            dragged = index
-                            if items.selection != index { items.choose(index) }
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("railTrack"))
+                        .onChanged { event in
+                            let raw = Int(floor((event.location.y - Self.trackPadding) / Self.itemHeight))
+                            let clamped = min(symbols.count - 1, max(0, raw))
+                            if !isTouching {
+                                isTouching = true
+                            }
+                            if hoverIndex != clamped {
+                                hoverIndex = clamped
+                                if items.selection != clamped {
+                                    items.choose(clamped)
+                                }
+                            }
                         }
-                    }.onEnded { _ in dragged = nil; pressed = nil })
+                        .onEnded { event in
+                            let raw = Int(floor((event.location.y - Self.trackPadding) / Self.itemHeight))
+                            let clamped = min(symbols.count - 1, max(0, raw))
+                            if items.selection != clamped {
+                                items.choose(clamped)
+                            }
+                            isTouching = false
+                            hoverIndex = nil
+                        }
+                )
                 .railGlass(in: Capsule())
                 if let account = items.account {
                     Button(action: items.profile) {
@@ -69,8 +92,8 @@ private struct PadRail: View {
                 }
             }
         }
-        .animation(.spring(duration: 0.32, bounce: 0.25), value: items.selection)
-        .animation(.spring(duration: 0.22, bounce: 0.30), value: pressed)
+        .animation(.spring(duration: 0.30, bounce: 0.28), value: displayedSelection)
+        .animation(.spring(duration: 0.22, bounce: 0.32), value: isTouching)
     }
 }
 
@@ -128,9 +151,10 @@ final class PadRailShellController: PhoneTabShellController {
     override func refreshNavigation(animated: Bool) {
         super.refreshNavigation(animated: animated)
         let visible = usesFloatingRail && chromeVisible
-        // Flutter, UIKit toolbars, and SwiftUI settings share the same physical content boundary.
-        let inset = visible ? view.safeAreaInsets.left + Self.railWidth + 2 * Self.railMargin : 0
-        reserveRailSpace(inset)
+        // Keep the rail inset steady whenever the floating rail layout is active
+        // so parent tabs never jump 80pt left/right during sub-route push/pop.
+        let steadyInset = usesFloatingRail ? view.safeAreaInsets.left + Self.railWidth + 2 * Self.railMargin : 0
+        reserveRailSpace(steadyInset)
         guard visible != railShown else { return }
         railShown = visible
         rail.view.isUserInteractionEnabled = visible

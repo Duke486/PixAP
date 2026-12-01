@@ -90,6 +90,7 @@ Future<void> openCommentPage(BuildContext context, CommentPage page) async {
     await Leader.push(context, page);
     return;
   }
+  final dismissedByDrag = ValueNotifier<bool>(false);
   await showGeneralDialog<void>(
     context: context,
     useRootNavigator: true,
@@ -97,8 +98,14 @@ Future<void> openCommentPage(BuildContext context, CommentPage page) async {
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black26,
     transitionDuration: const Duration(milliseconds: 280),
-    pageBuilder: (ctx, _, __) => _CommentPanel(child: page),
+    pageBuilder: (ctx, _, __) => _CommentPanel(
+      dismissedByDrag: dismissedByDrag,
+      child: page,
+    ),
     transitionBuilder: (ctx, animation, _, child) {
+      if (dismissedByDrag.value && animation.status == AnimationStatus.reverse) {
+        return child;
+      }
       final slide = Tween<Offset>(
         begin: const Offset(0, 1),
         end: Offset.zero,
@@ -106,11 +113,13 @@ Future<void> openCommentPage(BuildContext context, CommentPage page) async {
       return SlideTransition(position: slide, child: child);
     },
   );
+  dismissedByDrag.dispose();
 }
 
 class _CommentPanel extends StatefulWidget {
-  const _CommentPanel({required this.child});
+  const _CommentPanel({required this.child, required this.dismissedByDrag});
   final Widget child;
+  final ValueNotifier<bool> dismissedByDrag;
   @override
   State<_CommentPanel> createState() => _CommentPanelState();
 }
@@ -119,6 +128,12 @@ class _CommentPanelState extends State<_CommentPanel>
     with SingleTickerProviderStateMixin {
   double travel = 0;
   bool _dismissing = false;
+  bool _atListTop = true;
+  bool _pointerActive = false;
+  bool _draggingSheet = false;
+  double _lastPointerY = 0;
+  double _lastVelocityY = 0;
+  Duration? _lastEventTime;
   late final AnimationController _settle;
   Animation<double>? _settleAnimation;
 
@@ -127,7 +142,7 @@ class _CommentPanelState extends State<_CommentPanel>
     super.initState();
     _settle = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 320),
+      duration: const Duration(milliseconds: 280),
     )..addListener(() {
         final animation = _settleAnimation;
         if (animation == null) return;
@@ -141,14 +156,18 @@ class _CommentPanelState extends State<_CommentPanel>
     super.dispose();
   }
 
-  void _dismissSmoothly() {
+  void _dismissSmoothly({double releaseVelocity = 0}) {
     if (_dismissing) return;
     _dismissing = true;
+    widget.dismissedByDrag.value = true;
     final exitDistance = MediaQuery.sizeOf(context).height;
+    final remaining = math.max(1.0, exitDistance - travel);
+    final speed = math.max(releaseVelocity, 1600.0);
+    final ms = ((remaining / speed) * 1000).round().clamp(110, 220);
     _settle.stop();
-    _settle.duration = const Duration(milliseconds: 200);
+    _settle.duration = Duration(milliseconds: ms);
     _settleAnimation = Tween<double>(begin: travel, end: exitDistance).animate(
-      CurvedAnimation(parent: _settle, curve: Curves.easeInCubic),
+      CurvedAnimation(parent: _settle, curve: Curves.easeOut),
     );
     _settle.forward(from: 0).whenComplete(() {
       if (!mounted) return;
@@ -158,49 +177,65 @@ class _CommentPanelState extends State<_CommentPanel>
 
   void _bounceBack() {
     _settle.stop();
-    _settle.duration = const Duration(milliseconds: 320);
+    _settle.duration = const Duration(milliseconds: 280);
     _settleAnimation = Tween<double>(begin: travel, end: 0).animate(
-      CurvedAnimation(parent: _settle, curve: Curves.easeOutBack),
+      CurvedAnimation(parent: _settle, curve: Curves.easeOutCubic),
     );
     _settle.forward(from: 0).whenComplete(() {
       if (mounted) setState(() => travel = 0);
     });
   }
 
-  void _dragPanel(ScrollMetrics metrics, double? deltaY) {
-    if (deltaY == null || _dismissing) return;
-    // Follow finger whenever list is at or past the top (including iOS bounce).
-    if (metrics.pixels > metrics.minScrollExtent + 1.0 && travel == 0) return;
-    final next = math.max(0.0, travel + deltaY);
-    if (next != travel) setState(() => travel = next);
+  void _onPointerDown(PointerDownEvent e) {
+    if (_dismissing) return;
+    _settle.stop();
+    _pointerActive = true;
+    _draggingSheet = false;
+    _lastPointerY = e.position.dy;
+    _lastVelocityY = 0;
+    _lastEventTime = e.timeStamp;
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_pointerActive || _dismissing) return;
+    final dy = e.position.dy - _lastPointerY;
+    final dtMs = _lastEventTime == null
+        ? 16.0
+        : math.max(1.0, (e.timeStamp - _lastEventTime!).inMicroseconds / 1000.0);
+    _lastVelocityY = (dy / dtMs) * 1000.0;
+    _lastPointerY = e.position.dy;
+    _lastEventTime = e.timeStamp;
+
+    if (!_draggingSheet && _atListTop && dy > 0) {
+      _draggingSheet = true;
+    }
+    if (_draggingSheet) {
+      final next = math.max(0.0, travel + dy);
+      if (next != travel) setState(() => travel = next);
+      if (next == 0 && dy < 0) {
+        _draggingSheet = false;
+      }
+    }
+  }
+
+  void _onPointerEnd() {
+    if (!_pointerActive || _dismissing) return;
+    _pointerActive = false;
+    final wasDragging = _draggingSheet || travel > 0;
+    _draggingSheet = false;
+    if (!wasDragging) return;
+    final threshold = isIPhone ? 72.0 : 56.0;
+    final velocityThreshold = isIPhone ? 520.0 : 360.0;
+    if (travel > threshold || _lastVelocityY > velocityThreshold) {
+      _dismissSmoothly(releaseVelocity: _lastVelocityY);
+    } else if (travel > 0) {
+      _bounceBack();
+    }
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.metrics.axis != Axis.vertical || _dismissing) return false;
-    if (notification is ScrollStartNotification) {
-      _settle.stop();
-      return false;
-    }
-    if (notification is ScrollEndNotification) {
-      final velocity = notification.dragDetails?.primaryVelocity ?? 0;
-      final threshold = isIPhone ? 90.0 : 60.0;
-      final speedThreshold = isIPhone ? 650.0 : 380.0;
-      if (travel > threshold || velocity > speedThreshold) {
-        _dismissSmoothly();
-      } else if (travel != 0) {
-        _bounceBack();
-      }
-      return false;
-    }
-    if (notification is OverscrollNotification) {
-      _dragPanel(notification.metrics, notification.dragDetails?.delta.dy ?? -notification.overscroll);
-    } else if (notification is ScrollUpdateNotification) {
-      if (notification.dragDetails != null) {
-        _dragPanel(notification.metrics, notification.dragDetails!.delta.dy);
-      } else if (notification.metrics.pixels < notification.metrics.minScrollExtent) {
-        _dragPanel(notification.metrics, -(notification.scrollDelta ?? 0));
-      }
-    }
+    if (notification.metrics.axis != Axis.vertical) return false;
+    _atListTop = notification.metrics.pixels <= notification.metrics.minScrollExtent + 1.5;
     return false;
   }
 
@@ -220,34 +255,41 @@ class _CommentPanelState extends State<_CommentPanel>
                 alignment: isIPhone ? Alignment.bottomCenter : Alignment.center,
                 child: Transform.translate(
                   offset: Offset(0, travel),
-                  child: SizedBox(
-                    width: math.min(box.maxWidth - (isIPhone ? 12 : 32), 660),
-                    height: box.maxHeight * (isIPhone ? .90 : .82),
-                    child: GlassPanel(
-                      child: Column(
-                        children: [
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onVerticalDragStart: (_) => _settle.stop(),
-                            onVerticalDragUpdate: (d) => setState(
-                              () => travel = math.max(0, travel + d.delta.dy),
-                            ),
-                            onVerticalDragCancel: () =>
-                                setState(() => travel = 0),
-                            onVerticalDragEnd: (d) {
-                              if (travel > 32 ||
-                                  (d.primaryVelocity ?? 0) > 400) {
-                                _dismissSmoothly();
-                              } else {
-                                _bounceBack();
-                              }
-                            },
-                            child: SizedBox(
-                              width: double.infinity,
-                              height: 32,
-                              child: Center(
-                                child: Container(
-                                  width: 38,
+                  child: Listener(
+                    onPointerDown: _onPointerDown,
+                    onPointerMove: _onPointerMove,
+                    onPointerUp: (_) => _onPointerEnd(),
+                    onPointerCancel: (_) => _onPointerEnd(),
+                    child: SizedBox(
+                      width: math.min(box.maxWidth - (isIPhone ? 12 : 32), 660),
+                      height: box.maxHeight * (isIPhone ? .90 : .82),
+                      child: GlassPanel(
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragStart: (_) {
+                                _settle.stop();
+                                _draggingSheet = true;
+                              },
+                              onVerticalDragUpdate: (d) => setState(
+                                () => travel = math.max(0, travel + d.delta.dy),
+                              ),
+                              onVerticalDragCancel: _bounceBack,
+                              onVerticalDragEnd: (d) {
+                                final v = d.primaryVelocity ?? 0;
+                                if (travel > 32 || v > 360) {
+                                  _dismissSmoothly(releaseVelocity: v);
+                                } else {
+                                  _bounceBack();
+                                }
+                              },
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: 32,
+                                child: Center(
+                                  child: Container(
+                                    width: 38,
                                   height: 5,
                                   decoration: BoxDecoration(
                                     borderRadius: BorderRadius.circular(3),
@@ -270,6 +312,7 @@ class _CommentPanelState extends State<_CommentPanel>
                       ),
                     ),
                   ),
+                ),
                 ),
               );
             },

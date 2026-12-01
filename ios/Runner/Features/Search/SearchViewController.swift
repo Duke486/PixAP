@@ -117,14 +117,14 @@ final class SearchViewController: UIViewController,
     private let waterfall = WaterfallLayout()
     private let searchController = UISearchController(searchResultsController: nil)
     private let refreshControl = UIRefreshControl()
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private lazy var tableView = UITableView(frame: .zero, style: isPad ? .plain : .insetGrouped)
 
     // iPad floating search capsule & dropdown popover
     private let padSearchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let padSearchField = UITextField()
     private let padCameraButton = UIButton(type: .system)
     private let padDismissBackdrop = UIControl()
-    private let padPopoverCard = UIView()
+    private let padPopoverCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let phoneCameraButton = UIButton(type: .system)
 
     private var isPad: Bool {
@@ -182,6 +182,16 @@ final class SearchViewController: UIViewController,
         navigationItem.title = pageTitle
         navigationItem.largeTitleDisplayMode = .always
         navigationItem.rightBarButtonItem = nil
+
+        // Hide the collapsed inline "搜索" title when scrolling up on iPhone.
+        let standard = UINavigationBarAppearance()
+        standard.configureWithDefaultBackground()
+        standard.titleTextAttributes = [.foregroundColor: UIColor.clear]
+        navigationItem.standardAppearance = standard
+
+        let scrollEdge = UINavigationBarAppearance()
+        scrollEdge.configureWithTransparentBackground()
+        navigationItem.scrollEdgeAppearance = scrollEdge
     }
 
     private func configureCameraButton(_ button: UIButton) {
@@ -190,10 +200,27 @@ final class SearchViewController: UIViewController,
         config.baseForegroundColor = .secondaryLabel
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         button.configuration = config
-        button.menu = makeImageSearchMenu()
-        button.showsMenuAsPrimaryAction = true
+        button.addTarget(self, action: #selector(handlePadCameraTap(_:)), for: .touchUpInside)
         button.accessibilityLabel = "以图搜图"
         button.accessibilityIdentifier = "search-image-search"
+    }
+
+    @objc private func handlePadCameraTap(_ sender: UIButton) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: photosTitle, style: .default) { [weak self] _ in
+            self?.performImageSearch("photos")
+        })
+        sheet.addAction(UIAlertAction(title: filesTitle, style: .default) { [weak self] _ in
+            self?.performImageSearch("files")
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = sender
+            popover.sourceRect = sender.bounds
+            popover.permittedArrowDirections = [.up, .right]
+        }
+        present(sheet, animated: true)
     }
 
     private func makeImageSearchMenu() -> UIMenu {
@@ -231,10 +258,14 @@ final class SearchViewController: UIViewController,
         searchController.searchBar.returnKeyType = .search
         searchController.searchBar.autocorrectionType = .no
         searchController.searchBar.spellCheckingType = .no
-        configureCameraButton(phoneCameraButton)
-        phoneCameraButton.frame = CGRect(x: 0, y: 0, width: 34, height: 30)
-        searchController.searchBar.searchTextField.rightView = phoneCameraButton
-        searchController.searchBar.searchTextField.rightViewMode = .always
+        // Use UIKit's native bookmark slot inside the search text field so the
+        // camera icon stays visible on iOS 26/27 (which overrides `rightView`).
+        let cameraIcon = UIImage(
+            systemName: "camera.viewfinder",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        )
+        searchController.searchBar.showsBookmarkButton = true
+        searchController.searchBar.setImage(cameraIcon, for: .bookmark, state: .normal)
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
     }
@@ -284,19 +315,13 @@ final class SearchViewController: UIViewController,
         ])
 
         padDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.12)
+        padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
         padDismissBackdrop.alpha = 0
         padDismissBackdrop.isHidden = true
         padDismissBackdrop.addTarget(self, action: #selector(dismissPadSearch), for: .touchUpInside)
 
         padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
-        padPopoverCard.backgroundColor = .systemGroupedBackground
-        padPopoverCard.layer.cornerRadius = 22
-        padPopoverCard.layer.cornerCurve = .continuous
-        padPopoverCard.layer.shadowColor = UIColor.black.cgColor
-        padPopoverCard.layer.shadowOpacity = 0.16
-        padPopoverCard.layer.shadowRadius = 24
-        padPopoverCard.layer.shadowOffset = CGSize(width: 0, height: 10)
+        padPopoverCard.cornerConfiguration = .corners(radius: 22)
         padPopoverCard.alpha = 0
         padPopoverCard.isHidden = true
     }
@@ -355,10 +380,9 @@ final class SearchViewController: UIViewController,
 
         if isPad {
             collectionView.contentInset.top = 68
-            tableView.layer.cornerRadius = 22
-            tableView.layer.cornerCurve = .continuous
-            tableView.clipsToBounds = true
-            padPopoverCard.addSubview(tableView)
+            tableView.backgroundColor = .clear
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: 48, bottom: 0, right: 16)
+            padPopoverCard.contentView.addSubview(tableView)
             view.addSubview(padDismissBackdrop)
             view.addSubview(padPopoverCard)
             view.addSubview(padSearchCapsule)
@@ -388,10 +412,10 @@ final class SearchViewController: UIViewController,
                 padPopoverCard.heightAnchor.constraint(lessThanOrEqualToConstant: 420),
                 padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
 
-                tableView.topAnchor.constraint(equalTo: padPopoverCard.topAnchor),
-                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.leadingAnchor),
-                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.trailingAnchor),
-                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.bottomAnchor),
+                tableView.topAnchor.constraint(equalTo: padPopoverCard.contentView.topAnchor, constant: 6),
+                tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
+                tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
+                tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
                 tableView.heightAnchor.constraint(equalToConstant: 360),
             ])
         } else {
@@ -460,6 +484,7 @@ final class SearchViewController: UIViewController,
         searchController.searchBar.placeholder = placeholderText
         padSearchField.placeholder = placeholderText
 
+        let previousTags = self.trendTags
         if let trendTags = update.trendTags { self.trendTags = trendTags }
         if let history = update.history { self.history = history }
         if let suggestions = update.suggestions { self.suggestions = suggestions }
@@ -481,7 +506,18 @@ final class SearchViewController: UIViewController,
             refreshImageSearchMenu()
         }
 
-        collectionView.reloadData()
+        if previousTags != self.trendTags {
+            if !previousTags.isEmpty && previousTags.count == self.trendTags.count {
+                // Smoothly crossfade visible cells in-place without flashing or clearing.
+                for indexPath in collectionView.indexPathsForVisibleItems {
+                    guard self.trendTags.indices.contains(indexPath.item),
+                          let cell = collectionView.cellForItem(at: indexPath) as? TrendTagCell else { continue }
+                    cell.configure(with: self.trendTags[indexPath.item], crossfadeInPlace: true)
+                }
+            } else {
+                collectionView.reloadData()
+            }
+        }
         if isSearching {
             rebuildSections()
         }
@@ -529,6 +565,7 @@ final class SearchViewController: UIViewController,
     }
 
     private func setSearching(_ searching: Bool) {
+        guard searching != isSearching else { return }
         isSearching = searching
         guard isViewLoaded else { return }
         if isPad {
@@ -679,6 +716,23 @@ final class SearchViewController: UIViewController,
         submitQuery(searchBar.text ?? "")
     }
 
+    func searchBarBookmarkButtonClicked(_ searchBar: UISearchBar) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: photosTitle, style: .default) { [weak self] _ in
+            self?.performImageSearch("photos")
+        })
+        sheet.addAction(UIAlertAction(title: filesTitle, style: .default) { [weak self] _ in
+            self?.performImageSearch("files")
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = searchBar
+            popover.sourceRect = CGRect(x: searchBar.bounds.maxX - 36, y: searchBar.bounds.midY, width: 24, height: 24)
+        }
+        present(sheet, animated: true)
+    }
+
     // MARK: - UISearchControllerDelegate
 
     func willPresentSearchController(_ searchController: UISearchController) {
@@ -798,7 +852,7 @@ final class SearchViewController: UIViewController,
         let identifier = "SearchResultCell"
         let cell = tableView.dequeueReusableCell(withIdentifier: identifier)
             ?? UITableViewCell(style: .default, reuseIdentifier: identifier)
-        cell.backgroundColor = .secondarySystemGroupedBackground
+        cell.backgroundColor = isPad ? .clear : .secondarySystemGroupedBackground
         cell.accessoryType = .none
 
         guard sections.indices.contains(indexPath.section) else {
@@ -1024,7 +1078,8 @@ private final class TrendTagCell: UICollectionViewCell {
         translatedLabel.isHidden = false
     }
 
-    func configure(with item: TrendTagItem) {
+    func configure(with item: TrendTagItem, crossfadeInPlace: Bool = false) {
+        let sameTag = representedTag == item.tag
         representedTag = item.tag
         let translated = item.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         accessibilityLabel = translated.isEmpty
@@ -1033,15 +1088,46 @@ private final class TrendTagCell: UICollectionViewCell {
         accessibilityIdentifier = "trend-tag-" + item.tag
         isAccessibilityElement = true
 
-        tagLabel.text = "#" + item.tag
-        translatedLabel.text = translated
-        translatedLabel.isHidden = translated.isEmpty
+        let updateLabels = {
+            self.tagLabel.text = "#" + item.tag
+            self.translatedLabel.text = translated
+            self.translatedLabel.isHidden = translated.isEmpty
+        }
+        if crossfadeInPlace && !sameTag {
+            UIView.transition(
+                with: textStack,
+                duration: 0.24,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: updateLabels,
+                completion: nil
+            )
+        } else {
+            updateLabels()
+        }
 
         loadGeneration += 1
         let generation = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
-        artworkView.image = nil
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl) {
+            if crossfadeInPlace && artworkView.image !== cached {
+                UIView.transition(
+                    with: artworkView,
+                    duration: 0.26,
+                    options: [.transitionCrossDissolve, .allowUserInteraction],
+                    animations: { self.artworkView.image = cached },
+                    completion: nil
+                )
+            } else {
+                artworkView.image = cached
+            }
+            return
+        }
+
+        if !crossfadeInPlace {
+            artworkView.image = nil
+        }
 
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
@@ -1053,7 +1139,13 @@ private final class TrendTagCell: UICollectionViewCell {
                   let image else {
                 return
             }
-            self.artworkView.image = image
+            UIView.transition(
+                with: self.artworkView,
+                duration: 0.26,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: { self.artworkView.image = image },
+                completion: nil
+            )
         }
     }
 

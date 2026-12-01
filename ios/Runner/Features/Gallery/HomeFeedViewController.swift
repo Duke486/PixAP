@@ -8,7 +8,8 @@ import UIKit
 final class HomeFeedViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
-    WaterfallLayoutDelegate {
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding {
 
     // MARK: - Models
 
@@ -32,10 +33,12 @@ final class HomeFeedViewController: UIViewController,
 
     // MARK: - Stored properties
 
+    private let messenger: FlutterBinaryMessenger
     private let channel: FlutterMethodChannel
     private let waterfallLayout: WaterfallLayout
     private let collectionView: UICollectionView
     private let refreshControl = UIRefreshControl()
+    private weak var activePager: ArtworkPagerViewController?
 
     private var spotlights: [SpotlightItem] = []
     private var users: [RecommendedUserItem] = []
@@ -64,6 +67,7 @@ final class HomeFeedViewController: UIViewController,
     // MARK: - Lifecycle
 
     init(messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
         let layout = WaterfallLayout()
         waterfallLayout = layout
         channel = FlutterMethodChannel(name: "pixez/homeFeed", binaryMessenger: messenger)
@@ -136,7 +140,7 @@ final class HomeFeedViewController: UIViewController,
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
-        collectionView.topEdgeEffect.style = .soft
+        collectionView.topEdgeEffect.isHidden = true
         collectionView.bottomEdgeEffect.style = .soft
 
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -230,6 +234,7 @@ final class HomeFeedViewController: UIViewController,
 
         isWaitingForLoadMore = false
         collectionView.reloadData()
+        activePager?.updateItems(artworks)
         applyContentInsets()
         if !hasContent {
             hasContent = true
@@ -333,7 +338,40 @@ final class HomeFeedViewController: UIViewController,
               artworks.indices.contains(indexPath.item) else {
             return
         }
-        channel.invokeMethod("openArtwork", arguments: artworks[indexPath.item].id)
+        let pager = ArtworkPagerViewController(
+            items: artworks,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            messenger: messenger,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard let itemIndex = artworks.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: itemIndex, section: FeedSection.artworks.rawValue)
+        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        guard !isWaitingForLoadMore, !artworks.isEmpty else { return }
+        isWaitingForLoadMore = true
+        channel.invokeMethod("loadMore", arguments: nil)
     }
 
     func collectionView(
@@ -506,15 +544,20 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var moreConfiguration = UIButton.Configuration.plain()
-        moreConfiguration.image = UIImage(systemName: "chevron.right")
-        moreConfiguration.imagePlacement = .trailing
-        moreConfiguration.imagePadding = 2
+        var moreConfiguration = UIButton.Configuration.filled()
+        moreConfiguration.cornerStyle = .capsule
+        moreConfiguration.baseBackgroundColor = .tertiarySystemFill
         moreConfiguration.baseForegroundColor = .secondaryLabel
-        moreConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 0)
+        moreConfiguration.image = UIImage(
+            systemName: "chevron.forward",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        )
+        moreConfiguration.imagePlacement = .trailing
+        moreConfiguration.imagePadding = 3
+        moreConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 9)
         moreConfiguration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = UIFont.preferredFont(forTextStyle: .subheadline)
+            outgoing.font = UIFont.systemFont(ofSize: 13, weight: .medium)
             return outgoing
         }
         moreButton.configuration = moreConfiguration
@@ -647,13 +690,23 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.thumbnailPath, url: item.thumbnailUrl) {
+            imageView.image = cached
+            return
+        }
         imageView.image = nil
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.thumbnailPath,
             url: item.thumbnailUrl
         ) { [weak self] image in
             guard let self, self.representedItem == item, let image else { return }
-            self.imageView.image = image
+            UIView.transition(
+                with: self.imageView,
+                duration: 0.24,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: { self.imageView.image = image },
+                completion: nil
+            )
         }
     }
 
@@ -836,14 +889,26 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
             avatarView.centerXAnchor.constraint(equalTo: container.centerXAnchor)
         ])
 
-        if let token = NativeArtworkImageLoader.shared.loadImage(
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: user.avatarPath, url: user.avatarUrl) {
+            avatarView.image = cached
+            avatarView.tintColor = nil
+            avatarView.contentMode = .scaleAspectFill
+        } else if let token = NativeArtworkImageLoader.shared.loadImage(
             path: user.avatarPath,
             url: user.avatarUrl,
             completion: { [weak avatarView] image in
                 guard let avatarView, let image else { return }
-                avatarView.image = image
-                avatarView.tintColor = nil
-                avatarView.contentMode = .scaleAspectFill
+                UIView.transition(
+                    with: avatarView,
+                    duration: 0.22,
+                    options: [.transitionCrossDissolve, .allowUserInteraction],
+                    animations: {
+                        avatarView.image = image
+                        avatarView.tintColor = nil
+                        avatarView.contentMode = .scaleAspectFill
+                    },
+                    completion: nil
+                )
             }
         ) {
             avatarTokens.append(token)

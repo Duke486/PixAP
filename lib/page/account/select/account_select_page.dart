@@ -153,7 +153,7 @@ class _AccountSelectPageState extends State<AccountSelectPage> {
                                 label: I18n.of(context).delete,
                                 child: CupertinoButton(
                                   padding: EdgeInsets.zero,
-                                  minSize: 32,
+                                  minimumSize: const Size.square(32),
                                   onPressed: () => accountStore.deleteSingle(account.id!),
                                   child: const Icon(CupertinoIcons.trash, color: CupertinoColors.systemRed, size: 20),
                                 ),

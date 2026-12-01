@@ -216,13 +216,31 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
           );
         }
         if (userStore.user == null) {
+          final apple = usesAppleControls(context);
           return Scaffold(
-            appBar: AppBar(),
-            body: Container(
-              child: Center(
-                child: CircularProgressIndicator(
-                  color: Theme.of(context).colorScheme.primary,
-                ),
+            backgroundColor: apple
+                ? Apple.CupertinoColors.systemGroupedBackground.resolveFrom(context)
+                : null,
+            appBar: apple
+                ? null
+                : AppBar(),
+            body: SafeArea(
+              child: Stack(
+                children: [
+                  if (apple)
+                    const Positioned(
+                      top: 4,
+                      left: 8,
+                      child: SizedBox(width: 56, height: 44, child: CommonBackArea()),
+                    ),
+                  Center(
+                    child: apple
+                        ? const Apple.CupertinoActivityIndicator()
+                        : CircularProgressIndicator(
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                  ),
+                ],
               ),
             ),
           );
@@ -344,7 +362,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
             SizedBox(width: 44, child: _buildPopMenu(context)),
           ],
           flexibleSpace: _profileToolbar(
-            context, tablet && !isIPhone, compactHeight, tabs, FlexibleSpaceBar(
+            context, tablet, compactHeight, tabs, FlexibleSpaceBar(
             collapseMode: CollapseMode.pin,
             background: Container(
               color: Theme.of(context).cardColor,
@@ -400,7 +418,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
               ),
             ),
           )),
-          bottom: isIPhone ? PreferredSize(preferredSize: const Size.fromHeight(compactHeight), child: SizedBox(height: compactHeight, child: Center(child: IPadPageTabs(maxWidth: 640, tabs: tabs)))) : tablet ? null : ColoredTabBar(Theme.of(context).cardColor, tabs),
+          bottom: tablet ? null : ColoredTabBar(Theme.of(context).cardColor, tabs),
         ),
       ),
       // SliverPersistentHeader(
@@ -456,13 +474,15 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
     if (!tablet) return background;
     final top = MediaQuery.paddingOf(context).top + height;
     return LayoutBuilder(builder: (context, box) {
-      final inset = (1 - (box.maxHeight - top) / height).clamp(0.0, 1.0) * 100;
+      final collapseProgress = (1 - (box.maxHeight - top) / height).clamp(0.0, 1.0);
+      final leftInset = collapseProgress * (isIPhone ? 58.0 : 100.0);
+      final rightInset = collapseProgress * (isIPhone ? 104.0 : 100.0);
       return Stack(fit: StackFit.expand, children: [
         background,
         Positioned(top: 0, left: 0, right: 0, height: top,
           child: const ProgressiveToolbarBlur()),
-        Positioned(left: inset, right: inset, bottom: 0, height: height,
-          child: Center(child: IPadPageTabs(maxWidth: 640, tabs: tabs))),
+        Positioned(left: leftInset, right: rightInset, bottom: 0, height: height,
+          child: Center(child: IPadPageTabs(maxWidth: isIPhone ? 236 : 640, tabs: tabs))),
       ]);
     });
   }
@@ -492,73 +512,33 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
   }
 
   Widget _buildBackground(BuildContext context) {
-    return Container(
+    final bgUrl = userStore.userDetail?.profile.background_image_url;
+    return SizedBox(
       width: MediaQuery.of(context).size.width,
-      height: userStore.userDetail?.profile.background_image_url != null
+      height: bgUrl != null
           ? (usesIPadLayout(context) ? 283.4 : MediaQuery.of(context).size.width / 2)
           : MediaQuery.of(context).padding.top + 160,
       child: userStore.userDetail != null
-          ? userStore.userDetail!.profile.background_image_url != null
-                ? InkWell(
-                    onLongPress: () {
-                      showDialog(
-                        context: context,
-                        builder: (context) {
-                          return AlertDialog(
-                            title: Text(I18n.of(context).save),
-                            content: ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: CachedNetworkImage(
-                                imageUrl: userStore
-                                    .userDetail!
-                                    .profile
-                                    .background_image_url!,
-                                fit: BoxFit.cover,
-                                cacheManager: pixivCacheManager,
-                                httpHeaders: Hoster.header(
-                                  url: userStore
-                                      .userDetail!
-                                      .profile
-                                      .background_image_url,
-                                ),
-                              ),
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () async {
-                                  Navigator.of(context).pop();
-                                },
-                                child: Text(I18n.of(context).cancel),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  Navigator.of(context).pop();
-                                  await _saveUserBg(
-                                    userStore
-                                        .userDetail!
-                                        .profile
-                                        .background_image_url!,
-                                  );
-                                },
-                                child: Text(I18n.of(context).ok),
-                              ),
-                            ],
-                          );
-                        },
+          ? bgUrl != null
+                ? GestureDetector(
+                    onLongPress: () async {
+                      final confirmed = await confirmAction(
+                        context,
+                        title: I18n.of(context).save,
+                        action: I18n.of(context).ok,
                       );
+                      if (confirmed) {
+                        await _saveUserBg(bgUrl);
+                      }
                     },
-                    child: CachedNetworkImage(
-                      imageUrl:
-                          userStore.userDetail!.profile.background_image_url!,
+                    child: PixivImage(
+                      bgUrl,
+                      fade: true,
                       fit: usesIPadLayout(context) ? BoxFit.cover : BoxFit.fitWidth,
-                      cacheManager: pixivCacheManager,
-                      httpHeaders: Hoster.header(
-                        url: userStore.userDetail!.profile.background_image_url,
-                      ),
                     ),
                   )
-                : Container(color: Theme.of(context).colorScheme.secondary)
-          : Container(),
+                : ColoredBox(color: Apple.CupertinoColors.tertiarySystemFill.resolveFrom(context))
+          : ColoredBox(color: Apple.CupertinoColors.tertiarySystemFill.resolveFrom(context)),
     );
   }
 
