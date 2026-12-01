@@ -126,6 +126,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
           final sections = [
             section(strings.more, [
               ListTile(
+                key: const ValueKey('target:network'),
                 leading: const Icon(Icons.network_check),
                 title: Text(I18n.of(context).network),
                 trailing: const Icon(Icons.arrow_right),
@@ -135,6 +136,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
+                key: const ValueKey('target:copy_text'),
                 leading: const Icon(Icons.info_outline),
                 title: Text(I18n.of(context).share_info_format),
                 trailing: const Icon(Icons.arrow_right),
@@ -546,6 +548,13 @@ class _SettingQualityPageState extends State<SettingQualityPage>
       };
       return SettingsRow('$position:$title', title, kind: 'menu', options: menu.items,
         symbol: symbol, value: menu.index, change: (v) => menu.onChange(v as int));
+    }
+    final keyVal = tile.key is ValueKey<String> ? (tile.key as ValueKey<String>).value : null;
+    if (keyVal == 'target:network') {
+      return SettingsRow('network', title, symbol: 'network', target: 'network');
+    }
+    if (keyVal == 'target:copy_text') {
+      return SettingsRow('copy_text', title, symbol: 'square.and.arrow.up.on.square', target: 'copy_text');
     }
     return SettingsRow('$position:$title', title, change: (_) => tile.onTap?.call());
   }

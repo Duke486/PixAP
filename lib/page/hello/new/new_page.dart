@@ -19,7 +19,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
-import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/sort_group.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 import 'package:pixez/i18n.dart';
@@ -82,7 +81,10 @@ class _NewPageState extends State<NewPage>
         if (accountStore.now != null) {
           final glassToolbar = usesAppleControls(context);
           final id = int.parse(accountStore.now!.userId);
-          final top = kToolbarHeight + MediaQuery.paddingOf(context).top;
+          final compactLayout = usesCompactAppleLayout(context);
+          final double top = compactLayout
+              ? MediaQuery.paddingOf(context).top + 96
+              : kToolbarHeight + MediaQuery.paddingOf(context).top;
           final labels = [
             I18n.of(context).bookmark,
             I18n.of(context).news,
@@ -180,10 +182,36 @@ class _NewPageState extends State<NewPage>
                                   () => _filterIndices[tab] = index,
                                 ),
                               );
+                              if (compact) {
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(height: 2),
+                                    Center(
+                                      child: GlassSegmentPicker(
+                                        compact: true,
+                                        maxWidth: bounds.maxWidth - 16,
+                                        labels: labels,
+                                        index: tab,
+                                        onSelect: select,
+                                      ),
+                                    ),
+                                    if (tab != _watchlistTab) ...[
+                                      const SizedBox(height: 6),
+                                      Center(
+                                        child: SizedBox(
+                                          height: 40,
+                                          child: filter,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                );
+                              }
                               return Row(
                                 textDirection: TextDirection.ltr,
                                 children: [
-                                  if (!compact) const Spacer(),
+                                  const Spacer(),
                                   GlassSegmentPicker(
                                     compact: true,
                                     maxWidth: pickerMaxWidth,
@@ -201,13 +229,7 @@ class _NewPageState extends State<NewPage>
                                                   const EdgeInsets.symmetric(
                                                     horizontal: 4,
                                                   ),
-                                              child: compact
-                                                  ? SizedBox(
-                                                      width: filterWidth,
-                                                      height: 44,
-                                                      child: filter,
-                                                    )
-                                                  : filter,
+                                              child: filter,
                                             ),
                                           ),
                                   ),

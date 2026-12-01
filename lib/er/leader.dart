@@ -338,6 +338,11 @@ class Leader {
     Widget? icon,
     Widget? title,
   }) {
+    if (Platform.isIOS) {
+      return Navigator.of(context).push(
+        CupertinoPageRoute(builder: (context) => Scaffold(body: widget)),
+      );
+    }
     return Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (context) => Scaffold(body: widget)));
@@ -350,6 +355,11 @@ class Leader {
     Widget? title,
     bool forceSkipWrap = false,
   }) {
+    if (Platform.isIOS) {
+      return Navigator.of(context).push(
+        CupertinoPageRoute(builder: (context) => widget),
+      );
+    }
     return Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (context) => Scaffold(body: widget)));

@@ -195,10 +195,9 @@ class NativeGlassControl extends StatelessWidget {
     final row = horizontal || phoneTabs;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final colors = Theme.of(context).colorScheme;
-    final trackColor = CupertinoColors.tertiarySystemFill.resolveFrom(context);
     final thumbColor = dark
-        ? CupertinoColors.secondarySystemFill.resolveFrom(context)
-        : CupertinoColors.systemBackground.resolveFrom(context);
+        ? Colors.white.withValues(alpha: 0.22)
+        : Colors.white.withValues(alpha: 0.90);
     final children = <Widget>[
       for (var i = 0; i < labels.length; i++)
         Expanded(
@@ -213,12 +212,18 @@ class NativeGlassControl extends StatelessWidget {
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 decoration: ShapeDecoration(
                   shape: const StadiumBorder(),
                   color: index == i ? thumbColor : Colors.transparent,
-                  shadows: index == i && !dark
-                      ? const [BoxShadow(color: Color(0x16000000), blurRadius: 4, offset: Offset(0, 1))]
+                  shadows: index == i
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.12),
+                            blurRadius: 6,
+                            offset: const Offset(0, 1.5),
+                          ),
+                        ]
                       : const [],
                 ),
                 child: Text(
@@ -228,7 +233,7 @@ class NativeGlassControl extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: index == i ? FontWeight.w600 : FontWeight.w500,
-                    color: index == i ? (tint ?? colors.onSurface) : colors.onSurfaceVariant,
+                    color: index == i ? (tint ?? colors.onSurface) : colors.onSurface.withValues(alpha: 0.82),
                   ),
                 ),
               ),
@@ -236,19 +241,32 @@ class NativeGlassControl extends StatelessWidget {
           ),
         ),
     ];
+    final track = Padding(
+      padding: const EdgeInsets.all(3),
+      child: Flex(
+        direction: row ? Axis.horizontal : Axis.vertical,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: IPadSurface(
+          glass: true,
+          darkGlass: dark,
+          includeIPhone: true,
+          glassFillOpacity: dark ? 0.24 : 0.30,
+          child: track,
+        ),
+      );
+    }
     return DecoratedBox(
       decoration: ShapeDecoration(
         shape: const StadiumBorder(),
-        color: trackColor,
+        color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: Flex(
-          direction: row ? Axis.horizontal : Axis.vertical,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      ),
+      child: track,
     );
   }
 }

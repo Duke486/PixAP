@@ -26,6 +26,9 @@ final class ArtworkGridCell: UICollectionViewCell {
     private var bookmarked = false
     var onToggleBookmark: (() -> Void)?
 
+    /// Exposed for Phase 4's native zoom transition source view provider.
+    var transitionImageView: UIImageView { artworkView }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         buildView()
@@ -111,20 +114,44 @@ final class ArtworkGridCell: UICollectionViewCell {
         let generation = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
-        artworkView.image = nil
 
         // NSFW handling. `show` (or a non-NSFW work) leaves the overlay fully
         // hidden, so no blur, no emitter and no extra rendering cost.
         let effectiveMode = item.nsfw ? nsfwMode : "show"
         let replacesArtwork = effectiveMode == "replace"
+        let needsBlur = effectiveMode == "mask"
         artworkView.isHidden = replacesArtwork
-        nsfwOverlay.apply(mode: effectiveMode)
+        nsfwOverlay.apply(mode: effectiveMode, seed: item.id)
 
-        guard !replacesArtwork else { return }
-        imageToken = NativeArtworkImageLoader.shared.loadImage(path: item.imagePath, url: item.imageUrl) { [weak self] image in
+        guard !replacesArtwork else {
+            artworkView.image = nil
+            return
+        }
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur
+        ) {
+            artworkView.image = cached
+            return
+        }
+
+        artworkView.image = nil
+        imageToken = NativeArtworkImageLoader.shared.loadImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur
+        ) { [weak self] image in
             guard let self, self.loadGeneration == generation, self.representedID == item.id else { return }
             guard let image else { return }
-            self.artworkView.image = image
+            UIView.transition(
+                with: self.artworkView,
+                duration: 0.24,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: { self.artworkView.image = image },
+                completion: nil
+            )
         }
     }
 
@@ -365,27 +392,248 @@ final class ArtworkGridCell: UICollectionViewCell {
     }
 }
 
-// MARK: - NSFW mask
+// MARK: - NSFW mask (1:1 port of `lib/component/nsfw_artwork.dart`)
 
-/// Frosted "starry" privacy mask for NSFW artwork.
-///
-/// `mask` layers an ultra-thin dark material blur, a tiled `MediaSpeckle`
-/// texture and a sparse stardust emitter over the artwork. `replace` covers
-/// the artwork with an opaque placeholder carrying a centered eye-slash
-/// symbol. Any other mode (including `show`) keeps the view hidden, which
-/// means no blur, no emitter and no extra rendering cost.
-private final class NsfwStarMaskView: UIView {
+/// Shared 30fps clock driving visible `NsfwDustCanvasView` instances with zero
+/// overhead when no masked artwork is on screen.
+private final class NsfwDustClock {
+    static let shared = NsfwDustClock()
+    private let subscribers = NSHashTable<NsfwDustCanvasView>.weakObjects()
+    private var displayLink: CADisplayLink?
+
+    func add(_ view: NsfwDustCanvasView) {
+        subscribers.add(view)
+        updateLink()
+    }
+
+    func remove(_ view: NsfwDustCanvasView) {
+        subscribers.remove(view)
+        updateLink()
+    }
+
+    private func updateLink() {
+        let hasActive = subscribers.allObjects.contains { $0.window != nil && !$0.isHidden }
+        if hasActive && displayLink == nil {
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else if !hasActive, let link = displayLink {
+            link.invalidate()
+            displayLink = nil
+        }
+    }
+
+    @objc private func tick() {
+        let active = subscribers.allObjects.filter { $0.window != nil && !$0.isHidden }
+        if active.isEmpty {
+            updateLink()
+            return
+        }
+        for view in active {
+            view.setNeedsDisplay()
+        }
+    }
+}
+
+/// Exact CoreGraphics port of `_DustPainter` from `lib/component/nsfw_artwork.dart`.
+private final class NsfwDustCanvasView: UIView {
+    private struct Grain {
+        let px: Double
+        let py: Double
+        let tx: Double
+        let ty: Double
+        let phase: Double
+        let tone: Double
+        let band: Int
+    }
+
+    private static let density = 0.023
+    private static let dotSize = 1.638
+    private static let spacing = 27.511
+    private static let ridgeWidth = 4.230
+    private static let scatter = 0.045
+    private static let bend = 1.000
+    private static let drift = 2.631
+    private static let opacityScale = 1.240
+    private static let pulse = 38.569
+    private static let period = 7.191
+
+    var seed: Int = 0 {
+        didSet {
+            guard seed != oldValue else { return }
+            layoutSize = .zero
+            setNeedsDisplay()
+        }
+    }
+
+    private var layoutSize: CGSize = .zero
+    private var grains: [Grain] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                NsfwDustClock.shared.remove(self)
+            } else if window != nil {
+                NsfwDustClock.shared.add(self)
+            }
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil && !isHidden {
+            NsfwDustClock.shared.add(self)
+            setNeedsDisplay()
+        } else {
+            NsfwDustClock.shared.remove(self)
+        }
+    }
+
+    private func rebuildGrains(for size: CGSize) {
+        layoutSize = size
+        grains.removeAll(keepingCapacity: true)
+        guard size.width > 4, size.height > 4 else { return }
+
+        var state = UInt64(bitPattern: Int64(seed &* 2654435761 &+ 1013904223))
+        if state == 0 { state = 0x9E3779B97F4A7C15 }
+        func nextDouble() -> Double {
+            state ^= state >> 12
+            state ^= state << 25
+            state ^= state >> 27
+            let val = state &* 2685821657736338717
+            return Double(val >> 11) / Double(1 << 53)
+        }
+
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let maxCols = Int(floor(w / Self.spacing)) + 2
+        let maxRows = Int(floor(h / Self.spacing)) + 2
+        var centers: [(Double, Double)] = []
+        centers.reserveCapacity((maxCols + 5) * (maxRows + 5))
+        for y in -2...maxRows {
+            for x in -2...maxCols {
+                centers.append((
+                    (Double(x) + nextDouble()) * Self.spacing,
+                    (Double(y) + nextDouble()) * Self.spacing
+                ))
+            }
+        }
+
+        let count = min(3200, max(0, Int((w * h * Self.density).rounded())))
+        grains.reserveCapacity(count)
+        let maxAttempts = max(count * 12, 200)
+        var attempts = 0
+        let widthSq = Self.ridgeWidth * Self.ridgeWidth
+
+        while grains.count < count && attempts < maxAttempts {
+            attempts += 1
+            let px = nextDouble() * (w + 16.0) - 8.0
+            let py = nextDouble() * (h + 16.0) - 8.0
+            let sx = px + 6.0 * sin(py / 18.0) * Self.bend
+            let sy = py + 7.0 * sin(px / 24.0) * Self.bend
+
+            var first = Double.greatestFiniteMagnitude
+            var second = Double.greatestFiniteMagnitude
+            var nearX = 0.0, nearY = 0.0
+            var nextX = 0.0, nextY = 0.0
+
+            for (cx, cy) in centers {
+                let dx = sx - cx
+                let dy = sy - cy
+                let distSq = dx * dx + dy * dy
+                if distSq < first {
+                    second = first
+                    nextX = nearX
+                    nextY = nearY
+                    first = distSq
+                    nearX = cx
+                    nearY = cy
+                } else if distSq < second {
+                    second = distSq
+                    nextX = cx
+                    nextY = cy
+                }
+            }
+
+            let nx = nextX - nearX
+            let ny = nextY - nearY
+            let length = sqrt(nx * nx + ny * ny)
+            guard length > 0.0001 else { continue }
+            let edge = (second - first) / (2.0 * length)
+            let accept = Self.scatter + (1.0 - Self.scatter) * exp(-(edge * edge) / widthSq)
+            if nextDouble() > accept { continue }
+
+            let tone = nextDouble()
+            let band = min(7, max(0, Int(floor(tone * 8.0))))
+            grains.append(Grain(
+                px: px,
+                py: py,
+                tx: -ny / length,
+                ty: nx / length,
+                phase: nextDouble() * 2.0 * .pi,
+                tone: tone,
+                band: band
+            ))
+        }
+        grains.sort { $0.tone < $1.tone }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let cg = UIGraphicsGetCurrentContext() else { return }
+        if abs(layoutSize.width - bounds.width) > 0.5 || abs(layoutSize.height - bounds.height) > 0.5 {
+            rebuildGrains(for: bounds.size)
+        }
+        guard !grains.isEmpty else { return }
+
+        let animDisabled = UIAccessibility.isReduceMotionEnabled
+        let progress = animDisabled ? 0.25 : fmod(CACurrentMediaTime(), Self.period) / Self.period
+        let angle = progress * 2.0 * .pi
+
+        var currentBand = -1
+        for grain in grains {
+            if grain.band != currentBand {
+                currentBand = grain.band
+                let rawAlpha = (55.0 + Double(currentBand) * 19.0 + Self.pulse * sin(angle + Double(currentBand))) * Self.opacityScale
+                let clampedAlpha = min(255.0, max(0.0, rawAlpha.rounded())) / 255.0
+                cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(clampedAlpha)).cgColor)
+            }
+            let flow = angle + grain.px / 36.0 + grain.py / 57.0
+            let slide = 4.8 * sin(flow) + 1.4 * sin(angle + grain.phase)
+            let x = grain.px + Self.drift * (grain.tx * slide + 2.8 * sin(angle + grain.py / 30.0))
+            let y = grain.py + Self.drift * (grain.ty * slide + 2.8 * cos(angle + grain.px / 34.0))
+            let diameter = (0.54 + Double(currentBand) * 0.064) * Self.dotSize
+            let r = diameter * 0.5
+            cg.fillEllipse(in: CGRect(x: x - r, y: y - r, width: diameter, height: diameter))
+        }
+    }
+}
+
+/// Starry privacy mask for NSFW artwork, 1:1 matching `lib/component/nsfw_artwork.dart`.
+final class NsfwStarMaskView: UIView {
     private enum Mode: String {
         case show
         case mask
         case replace
     }
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private let tintView = UIView()
+    private let dustCanvas = NsfwDustCanvasView()
     private let replacementBackground = UIView()
     private let placeholderImageView = UIImageView()
-    private let emitterLayer = CAEmitterLayer()
     private var currentMode: Mode = .show
 
     override init(frame: CGRect) {
@@ -398,39 +646,31 @@ private final class NsfwStarMaskView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Restores the zero-cost hidden state. Called from `prepareForReuse()`.
     func reset() {
-        apply(mode: Mode.show.rawValue)
+        apply(mode: Mode.show.rawValue, seed: 0)
     }
 
-    func apply(mode: String) {
+    func apply(mode: String, seed: Int = 0) {
         let resolved = Mode(rawValue: mode) ?? .show
         currentMode = resolved
         isHidden = resolved == .show
         guard resolved != .show else {
-            stopEmitter()
+            dustCanvas.isHidden = true
             return
         }
 
         let isReplace = resolved == .replace
-        blurView.isHidden = isReplace
         tintView.isHidden = isReplace
+        dustCanvas.seed = seed
+        dustCanvas.isHidden = isReplace
         replacementBackground.isHidden = !isReplace
         placeholderImageView.isHidden = !isReplace
-
-        if isReplace {
-            stopEmitter()
-        } else {
-            startEmitter()
-        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        blurView.frame = bounds
         tintView.frame = bounds
+        dustCanvas.frame = bounds
         replacementBackground.frame = bounds
 
         let symbolSide = max(24, min(bounds.width, bounds.height) * 0.28)
@@ -440,20 +680,6 @@ private final class NsfwStarMaskView: UIView {
             width: symbolSide,
             height: symbolSide
         )
-
-        emitterLayer.frame = bounds
-        emitterLayer.emitterPosition = CGPoint(x: bounds.midX, y: bounds.midY)
-        emitterLayer.emitterSize = bounds.size
-        CATransaction.commit()
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window == nil {
-            stopEmitter()
-        } else if currentMode == .mask {
-            startEmitter()
-        }
     }
 
     private func buildView() {
@@ -462,14 +688,18 @@ private final class NsfwStarMaskView: UIView {
         clipsToBounds = true
         backgroundColor = .clear
 
-        blurView.isUserInteractionEnabled = false
-        blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(blurView)
-
         tintView.isUserInteractionEnabled = false
-        tintView.backgroundColor = UIColor.black.withAlphaComponent(0.06)
+        tintView.backgroundColor = UIColor(
+            red: 0x28 / 255.0,
+            green: 0x28 / 255.0,
+            blue: 0x30 / 255.0,
+            alpha: 0.056
+        )
         tintView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(tintView)
+
+        dustCanvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(dustCanvas)
 
         replacementBackground.backgroundColor = .secondarySystemGroupedBackground
         replacementBackground.isHidden = true
@@ -485,71 +715,6 @@ private final class NsfwStarMaskView: UIView {
         )
         placeholderImageView.isHidden = true
         addSubview(placeholderImageView)
-
-        emitterLayer.emitterShape = .rectangle
-        emitterLayer.emitterMode = .volume
-        emitterLayer.birthRate = 0
-        emitterLayer.emitterCells = [Self.makeStarCell()]
-        layer.addSublayer(emitterLayer)
     }
-
-    private func startEmitter() {
-        guard !isHidden, window != nil else { return }
-        if emitterLayer.birthRate == 0 {
-            emitterLayer.beginTime = CACurrentMediaTime() - 2.0
-            emitterLayer.birthRate = 1
-        }
-    }
-
-    private func stopEmitter() {
-        emitterLayer.birthRate = 0
-    }
-
-    private static func makeStarCell() -> CAEmitterCell {
-        let cell = CAEmitterCell()
-        cell.contents = starContents
-        cell.contentsScale = 2
-        cell.birthRate = 34
-        cell.lifetime = 2.4
-        cell.lifetimeRange = 0.9
-        cell.velocity = 3.5
-        cell.velocityRange = 3.5
-        cell.emissionRange = .pi * 2
-        cell.scale = 0.24
-        cell.scaleRange = 0.22
-        cell.alphaRange = 0.65
-        cell.alphaSpeed = -0.35
-        return cell
-    }
-
-    /// Soft round stardust sprite drawn once into a tiny bitmap.
-    private static let starContents: CGImage? = {
-        let size = CGSize(width: 10, height: 10)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let cgContext = context.cgContext
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let colors = [
-                UIColor.white.withAlphaComponent(0.95).cgColor,
-                UIColor.white.withAlphaComponent(0).cgColor
-            ] as CFArray
-            guard let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors,
-                locations: [0, 1]
-            ) else { return }
-            cgContext.drawRadialGradient(
-                gradient,
-                startCenter: center,
-                startRadius: 0,
-                endCenter: center,
-                endRadius: size.width / 2,
-                options: []
-            )
-        }
-        return image.cgImage
-    }()
 }
 

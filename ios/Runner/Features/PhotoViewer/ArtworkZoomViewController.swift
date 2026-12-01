@@ -1,0 +1,518 @@
+import UIKit
+
+/// iOS Photos-grade full-screen artwork zoom viewer.
+///
+/// - Pure black canvas with `UIPageViewController` + `UIScrollView` pinch/double-tap zoom.
+/// - Top bar: circular Liquid Glass close button, center glass capsule page indicator,
+///   and right `HD` original toggle glass capsule.
+/// - Bottom bar: centered translucent Liquid Glass action capsule (Save, Bookmark, Share),
+///   never backed by an opaque black bar.
+/// - Single tap toggles chrome & status bar smoothly (`0.22s`).
+/// - Presented via native `UIViewController.Transition.zoom`; the caller pins
+///   `sourceViewProvider` to the originally tapped image view so swiping pages
+///   still returns cleanly to the image that opened the viewer.
+final class ArtworkZoomViewController: UIViewController,
+    UIPageViewControllerDataSource,
+    UIPageViewControllerDelegate {
+
+    struct Callbacks {
+        let onSavePage: (_ pageIndex: Int) -> Void
+        let onToggleBookmark: () -> Bool
+        let onSharePage: (_ pageIndex: Int, _ sourceView: UIView) -> Void
+    }
+
+    private let pages: [ArtworkDetailPayload.PageImage]
+    private var currentIndex: Int
+    private var preferOriginal: Bool
+    private var isBookmarked: Bool
+    private let callbacks: Callbacks
+
+    private let pageVC: UIPageViewController
+    private let topBar = UIView()
+    private let closeButton = UIButton(type: .system)
+    private let pagePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let pageLabel = UILabel()
+    private let hdButton = UIButton(type: .system)
+
+    private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let bottomStack = UIStackView()
+    private let saveButton = UIButton(type: .system)
+    private let bookmarkButton = UIButton(type: .system)
+    private let shareButton = UIButton(type: .system)
+
+    private var chromeVisible = true
+    override var prefersStatusBarHidden: Bool { !chromeVisible }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    init(
+        pages: [ArtworkDetailPayload.PageImage],
+        initialIndex: Int,
+        isBookmarked: Bool,
+        preferOriginal: Bool = false,
+        callbacks: Callbacks
+    ) {
+        self.pages = pages
+        self.currentIndex = min(max(0, initialIndex), max(0, pages.count - 1))
+        self.isBookmarked = isBookmarked
+        self.preferOriginal = preferOriginal
+        self.callbacks = callbacks
+        self.pageVC = UIPageViewController(
+            transitionStyle: .scroll,
+            navigationOrientation: .horizontal,
+            options: [.interPageSpacing: 20]
+        )
+        super.init(nibName: nil, bundle: nil)
+        overrideUserInterfaceStyle = .dark
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        addChild(pageVC)
+        pageVC.view.frame = view.bounds
+        pageVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        pageVC.dataSource = self
+        pageVC.delegate = self
+        view.addSubview(pageVC.view)
+        pageVC.didMove(toParent: self)
+
+        if let initial = makePageController(at: currentIndex) {
+            pageVC.setViewControllers([initial], direction: .forward, animated: false)
+        }
+
+        buildTopBar()
+        buildBottomBar()
+        updatePageIndicator()
+        updateHDAppearance()
+        updateBookmarkAppearance()
+    }
+
+    // MARK: - Chrome UI
+
+    private func buildTopBar() {
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        topBar.backgroundColor = .clear
+        view.addSubview(topBar)
+
+        var closeConfig = UIButton.Configuration.glass()
+        closeConfig.cornerStyle = .capsule
+        closeConfig.image = UIImage(
+            systemName: "xmark",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        closeConfig.baseForegroundColor = .white
+        closeConfig.contentInsets = .zero
+        closeButton.configuration = closeConfig
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
+        closeButton.accessibilityLabel = "关闭"
+        topBar.addSubview(closeButton)
+
+        pagePill.translatesAutoresizingMaskIntoConstraints = false
+        pagePill.cornerConfiguration = .capsule()
+        pageLabel.translatesAutoresizingMaskIntoConstraints = false
+        pageLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        pageLabel.textColor = .white
+        pagePill.contentView.addSubview(pageLabel)
+        topBar.addSubview(pagePill)
+
+        var hdConfig = UIButton.Configuration.glass()
+        hdConfig.cornerStyle = .capsule
+        hdConfig.title = "HD"
+        hdConfig.baseForegroundColor = .white
+        hdConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        hdConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .bold)
+            return out
+        }
+        hdButton.configuration = hdConfig
+        hdButton.translatesAutoresizingMaskIntoConstraints = false
+        hdButton.addTarget(self, action: #selector(handleToggleHD), for: .touchUpInside)
+        hdButton.accessibilityLabel = "切换原图"
+        topBar.addSubview(hdButton)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+
+            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+
+            pagePill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            pagePill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            pagePill.heightAnchor.constraint(equalToConstant: 32),
+
+            pageLabel.leadingAnchor.constraint(equalTo: pagePill.contentView.leadingAnchor, constant: 14),
+            pageLabel.trailingAnchor.constraint(equalTo: pagePill.contentView.trailingAnchor, constant: -14),
+            pageLabel.centerYAnchor.constraint(equalTo: pagePill.contentView.centerYAnchor),
+
+            hdButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            hdButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            hdButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    private func buildBottomBar() {
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.cornerConfiguration = .capsule()
+        view.addSubview(bottomBar)
+
+        bottomStack.axis = .horizontal
+        bottomStack.alignment = .center
+        bottomStack.spacing = 8
+        bottomStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.contentView.addSubview(bottomStack)
+
+        configureActionButton(saveButton, symbol: "arrow.down.circle", label: "保存原图", action: #selector(handleSave))
+        configureActionButton(bookmarkButton, symbol: "heart", label: "收藏", action: #selector(handleBookmark))
+        configureActionButton(shareButton, symbol: "square.and.arrow.up", label: "分享", action: #selector(handleShare))
+
+        [saveButton, bookmarkButton, shareButton].forEach { bottomStack.addArrangedSubview($0) }
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            bottomBar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
+            bottomBar.heightAnchor.constraint(equalToConstant: 50),
+
+            bottomStack.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: 10),
+            bottomStack.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -10),
+            bottomStack.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: 3),
+            bottomStack.bottomAnchor.constraint(equalTo: bottomBar.contentView.bottomAnchor, constant: -3),
+        ])
+    }
+
+    private func configureActionButton(_ button: UIButton, symbol: String, label: String, action: Selector) {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        )
+        config.baseForegroundColor = .white
+        config.contentInsets = .zero
+        button.configuration = config
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.accessibilityLabel = label
+        button.addTarget(self, action: action, for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 46),
+            button.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    private func updatePageIndicator() {
+        pagePill.isHidden = pages.count <= 1
+        pageLabel.text = "\(currentIndex + 1) / \(max(1, pages.count))"
+    }
+
+    private func updateHDAppearance() {
+        var config = hdButton.configuration
+        config?.baseForegroundColor = preferOriginal ? .systemYellow : .white.withAlphaComponent(0.85)
+        hdButton.configuration = config
+    }
+
+    private func updateBookmarkAppearance() {
+        var config = bookmarkButton.configuration
+        config?.image = UIImage(
+            systemName: isBookmarked ? "heart.fill" : "heart",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        )
+        config?.baseForegroundColor = isBookmarked ? .systemPink : .white
+        bookmarkButton.configuration = config
+    }
+
+    private func toggleChrome() {
+        chromeVisible.toggle()
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.topBar.alpha = self.chromeVisible ? 1 : 0
+            self.bottomBar.alpha = self.chromeVisible ? 1 : 0
+            self.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func handleClose() {
+        dismiss(animated: true)
+    }
+
+    @objc private func handleToggleHD() {
+        preferOriginal.toggle()
+        UISelectionFeedbackGenerator().selectionChanged()
+        updateHDAppearance()
+        if let current = pageVC.viewControllers?.first as? ZoomableImagePageController {
+            current.setPreferOriginal(preferOriginal)
+        }
+    }
+
+    @objc private func handleSave() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        callbacks.onSavePage(currentIndex)
+    }
+
+    @objc private func handleBookmark() {
+        isBookmarked = callbacks.onToggleBookmark()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        updateBookmarkAppearance()
+        UIView.animate(springDuration: 0.32, bounce: 0.28) {
+            self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
+        } completion: { _ in
+            UIView.animate(springDuration: 0.28, bounce: 0.2) {
+                self.bookmarkButton.transform = .identity
+            }
+        }
+    }
+
+    @objc private func handleShare() {
+        callbacks.onSharePage(currentIndex, shareButton)
+    }
+
+    // MARK: - UIPageViewControllerDataSource & Delegate
+
+    private func makePageController(at index: Int) -> ZoomableImagePageController? {
+        guard pages.indices.contains(index) else { return nil }
+        let vc = ZoomableImagePageController(
+            page: pages[index],
+            pageIndex: index,
+            preferOriginal: preferOriginal
+        )
+        vc.onSingleTap = { [weak self] in self?.toggleChrome() }
+        return vc
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerBefore viewController: UIViewController
+    ) -> UIViewController? {
+        guard let current = viewController as? ZoomableImagePageController else { return nil }
+        return makePageController(at: current.pageIndex - 1)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        viewControllerAfter viewController: UIViewController
+    ) -> UIViewController? {
+        guard let current = viewController as? ZoomableImagePageController else { return nil }
+        return makePageController(at: current.pageIndex + 1)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController,
+        didFinishAnimating finished: Bool,
+        previousViewControllers: [UIViewController],
+        transitionCompleted completed: Bool
+    ) {
+        guard completed,
+              let current = pageViewController.viewControllers?.first as? ZoomableImagePageController else {
+            return
+        }
+        currentIndex = current.pageIndex
+        updatePageIndicator()
+    }
+}
+
+// MARK: - Single Zoomable Page
+
+private final class ZoomableImagePageController: UIViewController, UIScrollViewDelegate {
+    let pageIndex: Int
+    private let page: ArtworkDetailPayload.PageImage
+    private var preferOriginal: Bool
+    var onSingleTap: (() -> Void)?
+
+    private let scrollView = UIScrollView()
+    private let imageView = UIImageView()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private var imageToken: UUID?
+
+    init(page: ArtworkDetailPayload.PageImage, pageIndex: Int, preferOriginal: Bool) {
+        self.page = page
+        self.pageIndex = pageIndex
+        self.preferOriginal = preferOriginal
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        scrollView.frame = view.bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.delegate = self
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = 4.0
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scrollView)
+
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        scrollView.addSubview(imageView)
+
+        spinner.color = .white
+        spinner.hidesWhenStopped = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        scrollView.addGestureRecognizer(singleTap)
+
+        loadImage()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if scrollView.zoomScale == 1.0 {
+            layoutImageToFit()
+        } else {
+            centerImage()
+        }
+    }
+
+    func setPreferOriginal(_ prefer: Bool) {
+        guard prefer != preferOriginal else { return }
+        preferOriginal = prefer
+        loadImage()
+    }
+
+    private func loadImage() {
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        imageToken = nil
+
+        // Frame-0 cached preview immediately so there is never a black flash.
+        if let preview = NativeArtworkImageLoader.shared.cachedImage(path: page.previewPath, url: page.previewUrl) {
+            imageView.image = preview
+            layoutImageToFit()
+        }
+
+        let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
+        let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl) {
+            imageView.image = cached
+            spinner.stopAnimating()
+            layoutImageToFit()
+            return
+        }
+
+        if imageView.image == nil || preferOriginal {
+            spinner.startAnimating()
+        }
+        imageToken = NativeArtworkImageLoader.shared.loadImage(path: targetPath, url: targetUrl) { [weak self] image in
+            guard let self else { return }
+            self.spinner.stopAnimating()
+            guard let image else { return }
+            UIView.transition(
+                with: self.imageView,
+                duration: 0.22,
+                options: [.transitionCrossDissolve, .allowUserInteraction],
+                animations: { self.imageView.image = image },
+                completion: { _ in
+                    if self.scrollView.zoomScale == 1.0 {
+                        self.layoutImageToFit()
+                    }
+                }
+            )
+        }
+    }
+
+    private func layoutImageToFit() {
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+        let aspect: CGFloat
+        if let image = imageView.image, image.size.height > 0 {
+            aspect = image.size.width / image.size.height
+        } else if page.height > 0 {
+            aspect = CGFloat(page.width) / CGFloat(page.height)
+        } else {
+            aspect = 1.0
+        }
+        var targetWidth = boundsSize.width
+        var targetHeight = targetWidth / max(aspect, 0.05)
+        if targetHeight > boundsSize.height {
+            targetHeight = boundsSize.height
+            targetWidth = targetHeight * aspect
+        }
+        imageView.frame = CGRect(
+            x: (boundsSize.width - targetWidth) / 2,
+            y: (boundsSize.height - targetHeight) / 2,
+            width: targetWidth,
+            height: targetHeight
+        )
+        scrollView.contentSize = imageView.frame.size
+        centerImage()
+    }
+
+    private func centerImage() {
+        let boundsSize = scrollView.bounds.size
+        var frameToCenter = imageView.frame
+        frameToCenter.origin.x = frameToCenter.width < boundsSize.width
+            ? (boundsSize.width - frameToCenter.width) / 2 : 0
+        frameToCenter.origin.y = frameToCenter.height < boundsSize.height
+            ? (boundsSize.height - frameToCenter.height) / 2 : 0
+        imageView.frame = frameToCenter
+    }
+
+    @objc private func handleSingleTap() {
+        onSingleTap?()
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        if scrollView.zoomScale > 1.05 {
+            UIView.animate(springDuration: 0.34, bounce: 0.08) {
+                self.scrollView.zoomScale = 1.0
+                self.centerImage()
+            }
+        } else {
+            let point = gesture.location(in: imageView)
+            let targetScale: CGFloat = 2.5
+            let width = scrollView.bounds.width / targetScale
+            let height = scrollView.bounds.height / targetScale
+            let rect = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+            UIView.animate(springDuration: 0.36, bounce: 0.12) {
+                self.scrollView.zoom(to: rect, animated: false)
+                self.centerImage()
+            }
+        }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        imageView
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerImage()
+    }
+}

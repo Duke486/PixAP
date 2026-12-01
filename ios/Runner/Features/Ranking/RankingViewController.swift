@@ -16,7 +16,8 @@ import UIKit
 final class RankingViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
-    WaterfallLayoutDelegate {
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding {
 
     // MARK: - Channel payload
 
@@ -31,7 +32,9 @@ final class RankingViewController: UIViewController,
 
     // MARK: - State
 
+    private let messenger: FlutterBinaryMessenger
     let channel: FlutterMethodChannel
+    private weak var activePager: ArtworkPagerViewController?
 
     private let headerBar = RankingHeaderBar()
     private let waterfallLayout = WaterfallLayout()
@@ -73,6 +76,7 @@ final class RankingViewController: UIViewController,
     // MARK: - Init
 
     init(messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
         channel = FlutterMethodChannel(name: "pixez/rankingFeed", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
         channel.setMethodCallHandler { [weak self] call, result in
@@ -201,6 +205,7 @@ final class RankingViewController: UIViewController,
             hasContent = true
             onContentReady?()
         }
+        activePager?.updateItems(items)
     }
 
     private func scrollToTop() {
@@ -242,7 +247,40 @@ final class RankingViewController: UIViewController,
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         guard items.indices.contains(indexPath.item) else { return }
-        channel.invokeMethod("openArtwork", arguments: items[indexPath.item].id)
+        let pager = ArtworkPagerViewController(
+            items: items,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            messenger: messenger,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard let itemIndex = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: itemIndex, section: 0)
+        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        guard loadMoreArmed, !items.isEmpty else { return }
+        loadMoreArmed = false
+        channel.invokeMethod("loadMore", arguments: nil)
     }
 
     func collectionView(

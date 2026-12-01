@@ -16,8 +16,6 @@ import 'package:flutter/cupertino.dart' as Apple;
  */
 
 import 'package:pixez/i18n.dart';
-import 'dart:math';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_compatibility_layer/dio_compatibility_layer.dart';
@@ -152,7 +150,6 @@ class _PixivImageState extends State<PixivImage> {
     final width = widget.width;
     final height = widget.height;
     final fit = widget.fit;
-    final size = min(min(width ?? 60, height ?? 60), 60.0);
     final wrapImage = widget.loadedImageBuilder;
     return CachedNetworkImage(
       key: ValueKey(_attempt),
@@ -161,17 +158,11 @@ class _PixivImageState extends State<PixivImage> {
       ),
       placeholder: (context, url) =>
           widget.placeWidget ??
-          Container(
+          SizedBox(
+            width: width,
             height: height,
-            child: Center(
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: const Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: const Apple.CupertinoActivityIndicator(),
-                ),
-              ),
+            child: ColoredBox(
+              color: Apple.CupertinoColors.tertiarySystemFill.resolveFrom(context),
             ),
           ),
       errorWidget: (context, url, _) => Container(
@@ -186,9 +177,9 @@ class _PixivImageState extends State<PixivImage> {
         ),
       ),
       fadeInDuration: widget.fade && (wrapImage == null || widget.fadeProcessedImage)
-          ? const Duration(milliseconds: 500) : Duration.zero,
+          ? const Duration(milliseconds: 260) : Duration.zero,
       fadeOutDuration: widget.fade && wrapImage == null
-          ? const Duration(milliseconds: 1000) : Duration.zero,
+          ? const Duration(milliseconds: 180) : Duration.zero,
       // memCacheWidth: width?.toInt(),
       // memCacheHeight: height?.toInt(),
       imageUrl: url,

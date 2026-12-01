@@ -64,7 +64,7 @@ class _SaveFormatPageState extends State<SaveFormatPage> {
 
   Widget _buildActionText(BuildContext context, String text) => CupertinoButton(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      minSize: 0,
+      minimumSize: Size.zero,
       color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
       borderRadius: BorderRadius.circular(8),
       onPressed: () {

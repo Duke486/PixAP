@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/native_shell.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/hoster.dart';
@@ -92,7 +93,14 @@ class _HelloPageState extends State<HelloPage> {
             return _guestPreview(context);
         },
       ),
-      NewPage(),
+      Builder(
+        builder: (context) => Padding(
+          padding: EdgeInsets.only(
+            left: usesIPadLayout(context) ? 80.0 : 0.0,
+          ),
+          child: NewPage(),
+        ),
+      ),
       SearchPage(key: _searchKey),
       SettingPage(key: _settingsKey, nativeHome: true, transparentMenu: Platform.isIOS),
     ];
@@ -103,6 +111,7 @@ class _HelloPageState extends State<HelloPage> {
       initialPage: userSetting.materialWelcomePageIndex,
     );
     super.initState();
+    NativeArtworkDetailBridge.attach(context);
     saveStore.ctx = this.context;
     _saves = saveStore.saveStream.listen((stream) {
       saveStore.listenBehavior(stream);
@@ -179,9 +188,17 @@ class _HelloPageState extends State<HelloPage> {
             }
           });
         }
+        final nativeTabBacked = index == 4 || (index != 2 && account != null);
         return Scaffold(
+          backgroundColor: nativeTabBacked ? Colors.transparent : null,
           extendBody: true,
-          body: _buildPageView(context),
+          body: Opacity(
+            opacity: nativeTabBacked ? 0.0 : 1.0,
+            child: IgnorePointer(
+              ignoring: nativeTabBacked,
+              child: _buildPageView(context),
+            ),
+          ),
         );
       });
     }

@@ -27,13 +27,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/new_version_chip.dart';
 import 'package:pixez/component/painter_avatar.dart';
+import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/constants.dart';
+import 'package:pixez/network/network_mode.dart';
 import 'package:pixez/er/updater.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/account.dart';
 import 'package:pixez/models/board_info.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
+import 'package:pixez/models/illust_persist.dart';
+import 'package:pixez/models/task_persist.dart';
+import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/about/about_page.dart';
 import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/account/select/account_select_page.dart';
@@ -84,6 +90,49 @@ class SettingPageState extends State<SettingPage> {
   Widget _selected = SettingQualityPage();
 
   bool _authenticatingHistory = false;
+  bool _historyUnlocked = false;
+  List<IllustPersist> _padHistory = [];
+  List<TaskPersist> _padJobs = [];
+  int _padJobFilter = 0;
+
+  Future<void> _loadPadHistory(BuildContext context) async {
+    if (_authenticatingHistory) return;
+    if (!_historyUnlocked && Platform.isIOS) {
+      _authenticatingHistory = true;
+      bool authenticated = false;
+      try {
+        authenticated = await const MethodChannel('pixez/historyPrivacy')
+            .invokeMethod<bool>('authenticate', I18n.of(context).history_record) ?? false;
+      } on PlatformException {
+      } on MissingPluginException {
+      } finally {
+        _authenticatingHistory = false;
+      }
+      if (!mounted || !authenticated) return;
+      _historyUnlocked = true;
+    }
+    final provider = IllustPersistProvider();
+    await provider.open();
+    final items = await provider.getAllAccount();
+    if (mounted) {
+      setState(() => _padHistory = items.reversed.toList());
+    }
+  }
+
+  Future<void> _loadPadJobs() async {
+    final provider = TaskPersistProvider();
+    await provider.open();
+    final status = switch (_padJobFilter) {
+      1 => 1,
+      2 => 2,
+      3 => 3,
+      _ => 10,
+    };
+    final items = await provider.getDownloadTask(0, status, false);
+    if (mounted) {
+      setState(() => _padJobs = items);
+    }
+  }
 
   void showPreferences() {
     if (widget.nativeHome && Platform.isIOS) {
@@ -133,6 +182,11 @@ class SettingPageState extends State<SettingPage> {
     if (widget.nativeHome && Platform.isIOS) {
       return Stack(children: [
         Observer(builder: (_) => _nativeMenu(context)),
+        _nativeHistoryForm(context),
+        Observer(builder: (_) => _nativeTagsForm(context)),
+        _nativeJobsForm(context),
+        Observer(builder: (_) => _nativeNetworkForm(context)),
+        Observer(builder: (_) => _nativeCopyTextForm(context)),
         const SettingQualityPage(nativeForm: true),
         const ThemePage(nativeForm: true),
         const DataExportPage(nativeForm: true),
@@ -179,9 +233,18 @@ class SettingPageState extends State<SettingPage> {
         }),
       ]),
       SettingsGroup(s.my, [
-        SettingsRow('history', s.history_record, symbol: 'clock', change: (_) => _openHistory(context)),
-        open('tags', s.favorited_tag, 'bookmark', () => BookTagPage()),
-        open('jobs', s.task_progress, 'tray.and.arrow.down', () => JobPage()),
+        usesIPadLayout(context)
+            ? SettingsRow('history', s.history_record, symbol: 'clock', target: 'history',
+                change: (_) => _loadPadHistory(context))
+            : SettingsRow('history', s.history_record, symbol: 'clock',
+                change: (_) => _openHistory(context)),
+        usesIPadLayout(context)
+            ? SettingsRow('tags', s.favorited_tag, symbol: 'bookmark', target: 'tags')
+            : open('tags', s.favorited_tag, 'bookmark', () => BookTagPage()),
+        usesIPadLayout(context)
+            ? SettingsRow('jobs', s.task_progress, symbol: 'tray.and.arrow.down', target: 'jobs',
+                change: (_) => _loadPadJobs())
+            : open('jobs', s.task_progress, 'tray.and.arrow.down', () => JobPage()),
       ]),
       SettingsGroup(s.setting, [
         SettingsRow('quality', s.quality_setting, symbol: 'slider.horizontal.3', target: 'quality'),
@@ -204,6 +267,216 @@ class SettingPageState extends State<SettingPage> {
         if (account != null) SettingsRow('logout', s.logout, kind: 'destructive', symbol: 'rectangle.portrait.and.arrow.right',
           change: (_) async { await _showLogoutDialog(context); })
         else open('login', s.login, 'person.crop.circle', () => LoginPage()),
+      ]),
+    ]);
+  }
+
+  Widget _nativeHistoryForm(BuildContext context) {
+    final s = I18n.of(context);
+    return SettingsForm('history', s.history_record, [
+      if (!_historyUnlocked)
+        SettingsGroup('', [
+          SettingsRow('unlock', s.history_record, symbol: 'faceid',
+            detail: s.ok, change: (_) => _loadPadHistory(context)),
+        ])
+      else if (_padHistory.isEmpty)
+        SettingsGroup('', [
+          SettingsRow('empty', s.no_more_data, kind: 'text', symbol: 'clock'),
+        ])
+      else
+        SettingsGroup('', [
+          for (final item in _padHistory.take(80))
+            SettingsRow(
+              'h_${item.illustId}',
+              item.title?.isNotEmpty == true ? item.title! : '#${item.illustId}',
+              detail: item.userName ?? '',
+              symbol: 'photo',
+              change: (_) => _open(context, IllustLightingPage(id: item.illustId)),
+            ),
+        ]),
+    ]);
+  }
+
+  Widget _nativeTagsForm(BuildContext context) {
+    final s = I18n.of(context);
+    final tags = bookTagStore.bookTagList;
+    return SettingsForm('tags', s.favorited_tag, [
+      if (tags.isEmpty)
+        SettingsGroup('', [
+          SettingsRow('empty', s.no_more_data, kind: 'text', symbol: 'bookmark'),
+        ])
+      else
+        SettingsGroup('', [
+          for (final tag in tags)
+            SettingsRow(
+              'tag_$tag',
+              '#$tag',
+              symbol: 'number',
+              change: (_) => _open(context, ResultPage(word: tag)),
+            ),
+        ]),
+    ]);
+  }
+
+  Widget _nativeJobsForm(BuildContext context) {
+    final s = I18n.of(context);
+    return SettingsForm('jobs', s.task_progress, [
+      SettingsGroup('', [
+        SettingsRow(
+          'filter',
+          '',
+          kind: 'segments',
+          options: [s.all, s.running, s.complete, s.failed],
+          value: _padJobFilter,
+          change: (v) {
+            if (v is int) {
+              setState(() => _padJobFilter = v);
+              _loadPadJobs();
+            }
+          },
+        ),
+      ]),
+      if (_padJobs.isEmpty)
+        SettingsGroup('', [
+          SettingsRow('empty', s.no_more_data, kind: 'text', symbol: 'tray.and.arrow.down'),
+        ])
+      else
+        SettingsGroup('', [
+          for (final task in _padJobs.take(80))
+            SettingsRow(
+              'job_${task.id ?? task.illustId}_${task.fileName}',
+              task.title.isEmpty ? task.fileName : task.title,
+              detail: task.userName,
+              symbol: task.status == 2 ? 'checkmark.circle' : (task.status == 3 ? 'exclamationmark.circle' : 'arrow.down.circle'),
+              change: (_) => _open(context, IllustLightingPage(id: task.illustId)),
+            ),
+        ]),
+    ]);
+  }
+
+  String _networkModeLabel(BuildContext context, NetworkMode mode) {
+    final s = I18n.of(context);
+    return switch (mode) {
+      NetworkMode.compat => s.network_mode_compat,
+      NetworkMode.ech => s.network_mode_ech,
+      NetworkMode.standard => s.network_mode_standard,
+    };
+  }
+
+  Widget _nativeNetworkForm(BuildContext context) {
+    final s = I18n.of(context);
+    final modes = NetworkMode.selectableValues;
+    final oauthMode = userSetting.oauthNetworkMode;
+    final apiMode = userSetting.networkMode;
+    final picSource = userSetting.pictureSource ?? ImageHost;
+    return SettingsForm('network', s.network, [
+      SettingsGroup(s.network_mode_oauth, [
+        for (final mode in modes)
+          SettingsRow(
+            'oauth_${mode.name}',
+            _networkModeLabel(context, mode),
+            kind: 'check',
+            value: oauthMode == mode,
+            change: (_) => userSetting.setOAuthNetworkMode(mode),
+          ),
+      ]),
+      SettingsGroup(s.network_mode_api_service, [
+        for (final mode in modes)
+          SettingsRow(
+            'api_${mode.name}',
+            _networkModeLabel(context, mode),
+            kind: 'check',
+            value: apiMode == mode,
+            change: (_) => userSetting.setNetworkMode(mode),
+          ),
+      ]),
+      if (apiMode.allowsImageSource)
+        SettingsGroup(s.image_site, [
+          SettingsRow(
+            'host_default',
+            '${s.default_title} ($ImageHost)',
+            kind: 'check',
+            value: picSource == ImageHost,
+            change: (_) async {
+              await userSetting.setPictureSource(ImageHost);
+              splashStore.setHost(ImageHost);
+            },
+          ),
+          SettingsRow(
+            'host_cat',
+            ImageCatHost,
+            kind: 'check',
+            value: picSource == ImageCatHost,
+            change: (_) async {
+              await userSetting.setPictureSource(ImageCatHost);
+              splashStore.setHost(ImageCatHost);
+            },
+          ),
+          SettingsRow(
+            'host_custom',
+            s.custom_host,
+            kind: 'prompt',
+            detail: picSource,
+            value: picSource,
+            options: [s.ok, s.cancel],
+            change: (v) async {
+              if (v is String && v.trim().isNotEmpty && !v.trim().contains(' ')) {
+                final host = v.trim();
+                await userSetting.setPictureSource(host);
+                splashStore.setHost(host);
+              }
+            },
+          ),
+        ]),
+    ]);
+  }
+
+  Widget _nativeCopyTextForm(BuildContext context) {
+    final s = I18n.of(context);
+    const defaultFormat = 'title:{title}\npainter:{user_name}\nillust id:{illust_id}';
+    final currentText = userSetting.copyInfoText ?? defaultFormat;
+    const tokens = [
+      '{title}',
+      '{illust_id}',
+      '{user_name}',
+      '{user_id}',
+      '{tags}',
+      'https://www.pixiv.net/artworks/{illust_id}',
+      'https://www.pixiv.net/users/{user_id}',
+    ];
+    return SettingsForm('copy_text', s.share_info_format, [
+      SettingsGroup(s.share_info_format, [
+        SettingsRow(
+          'format_editor',
+          '',
+          kind: 'multilineText',
+          value: currentText,
+          change: (v) async {
+            if (v is String) {
+              await userSetting.setCopyInfoText(v);
+            }
+          },
+        ),
+        SettingsRow(
+          'insert_tokens',
+          '',
+          kind: 'tokens',
+          options: tokens,
+          change: (v) async {
+            if (v is String) {
+              final next = currentText.isEmpty ? v : '$currentText\n$v';
+              await userSetting.setCopyInfoText(next);
+            }
+          },
+        ),
+      ]),
+      SettingsGroup('', [
+        SettingsRow(
+          'reset_default',
+          s.default_title,
+          symbol: 'arrow.counterclockwise',
+          change: (_) => userSetting.setCopyInfoText(defaultFormat),
+        ),
       ]),
     ]);
   }

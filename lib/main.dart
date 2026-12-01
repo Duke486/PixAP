@@ -204,22 +204,24 @@ class _MyAppState extends State<MyApp> {
                     if (Platform.isIOS) {
                       final theme = Theme.of(context);
                       final dark = theme.brightness == Brightness.dark;
+                      final groupedBg = dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7);
+                      final cardSurface = dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF);
                       final scheme = ColorScheme.fromSeed(
                         seedColor: Colors.grey, brightness: theme.brightness,
                         dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
                       ).copyWith(primary: theme.colorScheme.primary, onPrimary: theme.colorScheme.onPrimary,
                         primaryContainer: theme.colorScheme.primaryContainer, onPrimaryContainer: theme.colorScheme.onPrimaryContainer,
-                        surface: dark ? Colors.black : Colors.white, surfaceTint: Colors.transparent);
+                        surface: cardSurface, surfaceContainerLow: cardSurface, surfaceTint: Colors.transparent);
                       child = Theme(data: theme.copyWith(colorScheme: scheme,
-                        appBarTheme: usesCompactAppleLayout(context) ? theme.appBarTheme.copyWith(
+                        appBarTheme: theme.appBarTheme.copyWith(
                           centerTitle: true, elevation: 0, scrolledUnderElevation: 0,
                           actionsPadding: const EdgeInsetsDirectional.only(end: 8),
-                          backgroundColor: scheme.surface, foregroundColor: scheme.onSurface,
-                        ) : theme.appBarTheme,
-                        primaryColor: scheme.primary, scaffoldBackgroundColor: scheme.surface,
-                        canvasColor: scheme.surface, cardColor: scheme.surface,
-                        chipTheme: theme.chipTheme.copyWith(backgroundColor: scheme.surfaceContainerLow),
-                        dialogTheme: theme.dialogTheme.copyWith(backgroundColor: scheme.surface),
+                          backgroundColor: groupedBg, foregroundColor: scheme.onSurface,
+                        ),
+                        primaryColor: scheme.primary, scaffoldBackgroundColor: groupedBg,
+                        canvasColor: groupedBg, cardColor: cardSurface,
+                        chipTheme: theme.chipTheme.copyWith(backgroundColor: cardSurface),
+                        dialogTheme: theme.dialogTheme.copyWith(backgroundColor: cardSurface),
                       ), child: child ?? const SizedBox.shrink());
                     }
                     I18n.context = context;
