@@ -1,4 +1,7 @@
 import 'package:flutter/cupertino.dart' as Apple;
+import 'dart:io';
+
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/component/settings_navigation.dart';
 /*
@@ -165,6 +168,12 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
     }
   }
 
+  double _progress(JobEntity job) {
+    final max = job.max ?? 0.0;
+    if (max <= 0) return 0;
+    return ((job.min ?? 0.0) / max).clamp(0.0, 1.0).toDouble();
+  }
+
   Widget _buildStatusWidget(int i) {
     switch (i) {
       case 0:
@@ -178,12 +187,13 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
       case 2:
         return Icon(
           Apple.CupertinoIcons.check_mark_circled_solid,
-          color: Colors.green,
+          color: Apple.CupertinoColors.systemGreen.resolveFrom(context),
           size: 16,
         );
       case 3:
         return Icon(
-          Icons.error,
+          Apple.CupertinoIcons.exclamationmark_circle,
+          color: Apple.CupertinoColors.systemRed.resolveFrom(context),
           size: 16,
         );
       default:
@@ -196,11 +206,21 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
 
   bool asc = false;
 
+  Color? _groupedBackground(BuildContext context) => Platform.isIOS
+      ? Apple.CupertinoColors.systemGroupedBackground.resolveFrom(context)
+      : null;
+
   @override
   Widget build(BuildContext context) {
+    final background = _groupedBackground(context);
     return Scaffold(
-      appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context),
+      backgroundColor: background,
+      appBar: AppBar(
+        forceMaterialTransparency: inSettingsNavigation(context),
+        leading: settingsBackButton(context),
         elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: background,
         title: Text(I18n.of(context).task_progress),
         actions: [
           IconButton(
@@ -210,7 +230,9 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                 });
               },
               tooltip: I18n.of(context).task_display,
-              icon: (_itemSimple ? Icon(Icons.hide_image) : Icon(Icons.image))),
+              icon: (_itemSimple
+                  ? Icon(Apple.CupertinoIcons.eye_slash)
+                  : Icon(Apple.CupertinoIcons.photo))),
           RotationTransition(
             turns: Tween(begin: 0.0, end: 0.5).animate(rotationController),
             child: IconButton(
@@ -224,7 +246,8 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                   });
                   _reQueryFilter();
                 },
-                tooltip: I18n.of(context).sort_order, icon: Icon(Apple.CupertinoIcons.sort_down)),
+                tooltip: I18n.of(context).sort_order,
+                icon: Icon(Apple.CupertinoIcons.sort_down)),
           ),
           buildIconButton(context),
         ],
@@ -240,7 +263,8 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
 
   IconButton buildIconButton(BuildContext context) {
     return IconButton(
-        tooltip: I18n.of(context).more, icon: Icon(Apple.CupertinoIcons.ellipsis_vertical),
+        tooltip: I18n.of(context).more,
+        icon: Icon(Apple.CupertinoIcons.ellipsis_vertical),
         onPressed: () async {
           await showGlassSheet(
               context: context,
@@ -372,12 +396,11 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
           visible: false,
         );
     }
-    return Card(
-      margin: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12))),
-      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
+    return SettingsSection(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
           Leader.push(context, IllustLightingPage(id: taskPersist.illustId));
         },
         child: Stack(
@@ -403,11 +426,22 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                                     height: 100,
                                     width: 100,
                                     child: Center(
-                                      child: CircularProgressIndicator(
-                                        value: ((jobEntity.min ?? 0.0) /
-                                                ((jobEntity.max ?? 0.0)))
-                                            .toDouble(),
-                                        backgroundColor: Colors.grey[200],
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Apple.CupertinoActivityIndicator(radius: 12),
+                                          if ((jobEntity.max ?? 0) > 0)
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 4),
+                                              child: Text(
+                                                '${(_progress(jobEntity) * 100).round()}%',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(fontWeight: FontWeight.w600),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   )
@@ -442,16 +476,22 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                             ),
                           ),
                           if (_itemSimple) ...[
-                            GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
-                                  _retryJob(taskPersist);
-                                },
-                                child: Icon(Apple.CupertinoIcons.refresh)),
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                _retryJob(taskPersist);
+                              },
+                              child: Icon(Apple.CupertinoIcons.refresh),
+                            ),
                             Padding(
                               padding: const EdgeInsets.all(8.0),
-                              child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
-                                    _deleteJob(taskPersist);
-                                  },
-                                  child: Icon(Apple.CupertinoIcons.trash_fill)),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  _deleteJob(taskPersist);
+                                },
+                                child: Icon(Apple.CupertinoIcons.trash_fill),
+                              ),
                             ),
                           ],
                           Padding(
@@ -512,16 +552,23 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
                     left: 0.0,
                     right: 0.0,
                     bottom: 0.0,
-                    child: LinearProgressIndicator(
-                      value: ((jobEntity.min ?? 0.0) /
-                              ((jobEntity.max ?? 0.0)))
-                          .toDouble(),
-                      backgroundColor: Colors.grey[200],
-                    ),
+                    child: _buildProgressBar(_progress(jobEntity)),
                   )
                 : Container(),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildProgressBar(double value) {
+    return Container(
+      height: 3,
+      color: Apple.CupertinoColors.systemFill.resolveFrom(context),
+      child: FractionallySizedBox(
+        alignment: Alignment.centerLeft,
+        widthFactor: value,
+        child: ColoredBox(color: Theme.of(context).colorScheme.primary),
       ),
     );
   }

@@ -1,7 +1,7 @@
 import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/component/ipad_surface.dart';
-import 'package:flutter/services.dart' show MethodCall;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:pixez/bridge/native_shell.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/hoster.dart';
@@ -314,12 +314,16 @@ class _HelloPageState extends State<HelloPage> {
 
   void _selectDestination(int destination) {
     final home = ModalRoute.of(context);
-    if (home == null) return;
+    if (home == null || !home.isActive) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    if (!home.isCurrent) home.navigator?.popUntil((route) => route == home);
+    if (!home.isCurrent) {
+      home.navigator?.popUntil((route) => identical(route, home) || route.isFirst);
+    }
     if (!_pageController.hasClients) return;
     if (index == destination) {
-      if (destination == 4) _settingsKey.currentState?.showPreferences();
+      if (destination == 4 && Platform.isIOS) {
+        const MethodChannel('pixez/settings').invokeMethod<void>('popToRoot');
+      }
       topStore.setTop("${destination + 1}00");
     } else {
       _destination = destination;

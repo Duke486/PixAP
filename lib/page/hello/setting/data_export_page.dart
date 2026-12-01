@@ -32,9 +32,10 @@ class DataExportPage extends HookConsumerWidget {
     final strings = I18n.of(context);
     if (nativeForm) {
       return SettingsForm('data', strings.app_data, [
-        for (final item in data) SettingsGroup(item.title, [
-          SettingsRow('import', strings.import_title, symbol: 'square.and.arrow.down', change: (_) => item.onImport()),
-          SettingsRow('export', strings.export, symbol: 'square.and.arrow.up', change: (_) => item.onExport()),
+        SettingsGroup('', [
+          for (final (i, item) in data.indexed) SettingsRow('data_$i', item.title, kind: 'importExport',
+            symbol: _symbolFor(i), options: [strings.import_title, strings.export],
+            change: (v) => v == 'import' ? item.onImport() : item.onExport()),
         ]),
         SettingsGroup('', [SettingsRow('clear', strings.clear_all_cache, kind: 'destructive',
           detail: DemoMode.active ? '${demoCache.value} MB' : null, symbol: 'trash', change: (_) => clear())]),
@@ -187,6 +188,15 @@ class DataExportPage extends HookConsumerWidget {
   }
 
   Future<void> cleanGlanceData() => GlanceIllustPersistProvider.clearCache();
+
+  String _symbolFor(int index) => switch (index) {
+        0 => 'magnifyingglass',
+        1 => 'star',
+        2 => 'photo.on.rectangle',
+        3 => 'book',
+        4 => 'nosign',
+        _ => 'doc',
+      };
 
   Widget _buildAppDataListTile(
     BuildContext context,

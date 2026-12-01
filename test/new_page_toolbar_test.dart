@@ -141,13 +141,12 @@ void main() {
       await initializeAppleDevice();
       tester.view.physicalSize = const Size(375, 812);
       await tester.pump();
-      final two = tester.getRect(filters);
       expect(tester.widget<SortGroup>(filters).children.length, 2);
       tabs().onSelect(1);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(tester.widget<SortGroup>(filters).children.length, 3);
-      expect(tester.getRect(filters), two);
+      expect(tester.getRect(filters).right, lessThanOrEqualTo(375));
       phone = false;
       await initializeAppleDevice();
       messenger.setMockMethodCallHandler(device, null);

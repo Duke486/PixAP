@@ -6,7 +6,6 @@ import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/ban_illust_id.dart' show BanIllustIdPersist;
 import 'package:pixez/models/ban_tag.dart' show BanTagPersist;
 import 'package:pixez/component/nsfw_artwork.dart';
-import 'package:pixez/component/card_reflection.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -297,8 +296,6 @@ class _IllustCardState extends State<IllustCard> {
     return Container(
       child: Stack(
         children: <Widget>[
-          if (usesAppleControls(context)) Positioned.fill(child: CardReflection(style: artworkReflection,
-            images: [PixivProvider.url(store.illusts!.cardPreviewUrl)])),
           Padding(
             padding: EdgeInsets.only(
               left: usesAppleControls(context) ? 12.0 : 8.0,
@@ -312,14 +309,14 @@ class _IllustCardState extends State<IllustCard> {
                 Text(
                   store.illusts!.title,
                   maxLines: 1,
-                  overflow: TextOverflow.clip,
+                  overflow: TextOverflow.ellipsis,
                   style: usesAppleControls(context) ? Theme.of(context).textTheme.titleSmall : Theme.of(context).textTheme.bodyMedium,
                   strutStyle: StrutStyle(forceStrutHeight: true, leading: 0),
                 ),
                 Text(
                   store.illusts!.user.name,
                   maxLines: 1,
-                  overflow: TextOverflow.clip,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall,
                   strutStyle: StrutStyle(forceStrutHeight: true, leading: 0),
                 ),

@@ -24,7 +24,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/comment_emoji_text.dart';
 import 'package:pixez/component/painter_avatar.dart';
-import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/exts.dart';
@@ -97,8 +96,15 @@ Future<void> openCommentPage(BuildContext context, CommentPage page) async {
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black26,
-    transitionDuration: const Duration(milliseconds: 180),
+    transitionDuration: const Duration(milliseconds: 280),
     pageBuilder: (ctx, _, __) => _CommentPanel(child: page),
+    transitionBuilder: (ctx, animation, _, child) {
+      final slide = Tween<Offset>(
+        begin: const Offset(0, 1),
+        end: Offset.zero,
+      ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
+      return SlideTransition(position: slide, child: child);
+    },
   );
 }
 
@@ -109,8 +115,95 @@ class _CommentPanel extends StatefulWidget {
   State<_CommentPanel> createState() => _CommentPanelState();
 }
 
-class _CommentPanelState extends State<_CommentPanel> {
+class _CommentPanelState extends State<_CommentPanel>
+    with SingleTickerProviderStateMixin {
   double travel = 0;
+  bool _dismissing = false;
+  late final AnimationController _settle;
+  Animation<double>? _settleAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _settle = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 320),
+    )..addListener(() {
+        final animation = _settleAnimation;
+        if (animation == null) return;
+        setState(() => travel = animation.value);
+      });
+  }
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  void _dismissSmoothly() {
+    if (_dismissing) return;
+    _dismissing = true;
+    final exitDistance = MediaQuery.sizeOf(context).height;
+    _settle.stop();
+    _settle.duration = const Duration(milliseconds: 200);
+    _settleAnimation = Tween<double>(begin: travel, end: exitDistance).animate(
+      CurvedAnimation(parent: _settle, curve: Curves.easeInCubic),
+    );
+    _settle.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    });
+  }
+
+  void _bounceBack() {
+    _settle.stop();
+    _settle.duration = const Duration(milliseconds: 320);
+    _settleAnimation = Tween<double>(begin: travel, end: 0).animate(
+      CurvedAnimation(parent: _settle, curve: Curves.easeOutBack),
+    );
+    _settle.forward(from: 0).whenComplete(() {
+      if (mounted) setState(() => travel = 0);
+    });
+  }
+
+  void _dragPanel(ScrollMetrics metrics, double? deltaY) {
+    if (deltaY == null || _dismissing) return;
+    // Follow finger whenever list is at or past the top (including iOS bounce).
+    if (metrics.pixels > metrics.minScrollExtent + 1.0 && travel == 0) return;
+    final next = math.max(0.0, travel + deltaY);
+    if (next != travel) setState(() => travel = next);
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical || _dismissing) return false;
+    if (notification is ScrollStartNotification) {
+      _settle.stop();
+      return false;
+    }
+    if (notification is ScrollEndNotification) {
+      final velocity = notification.dragDetails?.primaryVelocity ?? 0;
+      final threshold = isIPhone ? 90.0 : 60.0;
+      final speedThreshold = isIPhone ? 650.0 : 380.0;
+      if (travel > threshold || velocity > speedThreshold) {
+        _dismissSmoothly();
+      } else if (travel != 0) {
+        _bounceBack();
+      }
+      return false;
+    }
+    if (notification is OverscrollNotification) {
+      _dragPanel(notification.metrics, notification.dragDetails?.delta.dy ?? -notification.overscroll);
+    } else if (notification is ScrollUpdateNotification) {
+      if (notification.dragDetails != null) {
+        _dragPanel(notification.metrics, notification.dragDetails!.delta.dy);
+      } else if (notification.metrics.pixels < notification.metrics.minScrollExtent) {
+        _dragPanel(notification.metrics, -(notification.scrollDelta ?? 0));
+      }
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
@@ -135,6 +228,7 @@ class _CommentPanelState extends State<_CommentPanel> {
                         children: [
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
+                            onVerticalDragStart: (_) => _settle.stop(),
                             onVerticalDragUpdate: (d) => setState(
                               () => travel = math.max(0, travel + d.delta.dy),
                             ),
@@ -142,10 +236,10 @@ class _CommentPanelState extends State<_CommentPanel> {
                                 setState(() => travel = 0),
                             onVerticalDragEnd: (d) {
                               if (travel > 32 ||
-                                  (d.primaryVelocity ?? 0) > 450) {
-                                Navigator.pop(context);
+                                  (d.primaryVelocity ?? 0) > 400) {
+                                _dismissSmoothly();
                               } else {
-                                setState(() => travel = 0);
+                                _bounceBack();
                               }
                             },
                             child: SizedBox(
@@ -166,7 +260,12 @@ class _CommentPanelState extends State<_CommentPanel> {
                               ),
                             ),
                           ),
-                          Expanded(child: widget.child),
+                          Expanded(
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: _onScrollNotification,
+                              child: widget.child,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -329,10 +428,10 @@ class _CommentPageState extends State<CommentPage> {
           child: Column(
             children: <Widget>[
               Expanded(
+                // Pull-to-refresh is intentionally disabled: dragging down
+                // from the top of the list dismisses the panel instead.
                 child: EasyRefresh(
-                  header: PixezDefault.header(context),
                   controller: easyRefreshController,
-                  onRefresh: () => _store.fetch(),
                   onLoad: () => _store.next(),
                   child: Observer(
                     builder: (context) {

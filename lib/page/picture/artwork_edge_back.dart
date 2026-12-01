@@ -45,7 +45,13 @@ class ArtworkHeroRoute<T> extends MaterialPageRoute<T> {
         child,
       );
     }
-    return FadeTransition(opacity: animation, child: child);
+    return const CupertinoPageTransitionsBuilder().buildTransitions(
+      this,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
   }
 }
 

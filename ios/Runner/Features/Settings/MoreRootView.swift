@@ -29,18 +29,61 @@ struct SettingsPageModel: Decodable {
     let groups: [SettingsSectionModel]
 }
 
+struct AccountSheetEntry: Decodable, Identifiable {
+    let id: Int
+    let userId: String
+    let name: String
+    let email: String
+    let active: Bool
+}
+
+struct AccountsSheetModel: Identifiable {
+    let id = UUID()
+    let title: String
+    let loginTitle: String
+    let cancelTitle: String
+    let accounts: [AccountSheetEntry]
+    let onFinish: (Any?) -> Void
+}
+
 final class MoreSettingsModel: ObservableObject {
     @Published var pages: [String: SettingsPageModel] = [:]
     @Published var wide = false
+    @Published var railInset: CGFloat = 0
     @Published var avatar: String?
     @Published var selected: String? = "quality"
     @Published var path: [String] = []
+    @Published var accountsSheet: AccountsSheetModel?
     let messenger: FlutterBinaryMessenger
 
     init(_ messenger: FlutterBinaryMessenger) {
         self.messenger = messenger
         FlutterMethodChannel(name: "pixez/settings", binaryMessenger: messenger)
             .setMethodCallHandler { [weak self] call, result in
+                if call.method == "popToRoot" {
+                    self?.path = []
+                    result(nil)
+                    return
+                }
+                if call.method == "showAccounts", let args = call.arguments as? [String: Any],
+                   let raw = args["accounts"],
+                   let data = try? JSONSerialization.data(withJSONObject: raw),
+                   let accounts = try? JSONDecoder().decode([AccountSheetEntry].self, from: data) {
+                    var completed = false
+                    let finish: (Any?) -> Void = { value in
+                        guard !completed else { return }
+                        completed = true
+                        result(value)
+                    }
+                    self?.accountsSheet = AccountsSheetModel(
+                        title: args["title"] as? String ?? "账号切换",
+                        loginTitle: args["loginTitle"] as? String ?? "登录",
+                        cancelTitle: args["cancelTitle"] as? String ?? "取消",
+                        accounts: accounts,
+                        onFinish: finish
+                    )
+                    return
+                }
                 if call.method == "preferences" {
                     self?.selected = "quality"
                     self?.path = ["quality"]
@@ -69,14 +112,31 @@ struct MoreRootView: View {
     let pad: Bool
     var body: some View {
         navigation(wide: pad && model.wide)
+            .sheet(item: $model.accountsSheet, onDismiss: {
+                model.accountsSheet?.onFinish(nil)
+            }) { sheet in
+                NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+                    model.accountsSheet = nil
+                    sheet.onFinish(outcome)
+                }
+                .presentationDetents(pad ? [.medium] : [.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationSizing(.form)
+            }
     }
     @ViewBuilder private func navigation(wide: Bool) -> some View {
         if wide {
-            NavigationSplitView {
-                list("more", split: true)
-                    .navigationSplitViewColumnWidth(min: 248, ideal: 300, max: 344)
-            } detail: {
-                NavigationStack { list(model.selected ?? "quality") }
+            let inset = model.railInset
+            ZStack {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                NavigationSplitView {
+                    list("more", split: true)
+                        .navigationSplitViewColumnWidth(min: 300, ideal: 344, max: 396)
+                        .toolbar(removing: .sidebarToggle)
+                } detail: {
+                    NavigationStack { list(model.selected ?? "quality") }
+                }
+                .padding(.leading, inset)
             }
         } else {
             NavigationStack(path: $model.path) {
@@ -84,19 +144,23 @@ struct MoreRootView: View {
             }
         }
     }
-    private func list(_ key: String, split: Bool = false) -> some View {
+    private func list(_ key: String, split: Bool = false, leadingInset: CGFloat = 0) -> some View {
         let page = model.pages[key]
         return List {
             ForEach(Array((page?.groups ?? []).enumerated()), id: \.offset) { index, group in
                 Section {
                     ForEach(group.rows) { row in
                         entry(key, index, row, split)
+                            .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
                             .accessibilityIdentifier("settings-" + key + "-" + row.id)
                     }
                 } header: { if !group.title.isEmpty { Text(group.title) } }
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .safeAreaPadding(.leading, leadingInset)
         .accessibilityIdentifier("settings-page-" + key)
         .navigationTitle(page?.title ?? "")
         .navigationBarTitleDisplayMode(key == "more" ? .large : .inline)
@@ -135,7 +199,53 @@ struct MoreRootView: View {
     }
     @ViewBuilder private func entry(_ page: String, _ section: Int, _ row: SettingEntry, _ split: Bool) -> some View {
         let notify: (Any?) -> Void = { model.change(page, section, row, $0) }
-        if let dest = row.target {
+        if row.kind == "profile" {
+            Button { notify("openProfile") } label: {
+                HStack(spacing: 12) {
+                    Group {
+                        if let path = model.avatar, let image = UIImage(contentsOfFile: path) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.tertiary)
+                        }
+                    }.frame(width: 48, height: 48).clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.title).font(.headline).lineLimit(1)
+                        if let detail = row.detail, !detail.isEmpty {
+                            HStack(spacing: 6) {
+                                Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                Button { notify("toggleEmail") } label: {
+                                    Image(systemName: row.flag ? "eye" : "eye.slash")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 28, height: 28)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        } else if row.kind == "importExport" {
+            HStack(spacing: 8) {
+                label(row)
+                Spacer(minLength: 8)
+                if let options = row.options, options.count >= 2 {
+                    Button { notify("import") } label: {
+                        Text(options[0]).font(.footnote).contentShape(Rectangle())
+                    }.buttonStyle(.bordered).controlSize(.small)
+                    Button { notify("export") } label: {
+                        Text(options[1]).font(.footnote).contentShape(Rectangle())
+                    }.buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        } else if let dest = row.target {
             if split {
                 Button { model.selected = dest } label: {
                     HStack {
@@ -144,9 +254,15 @@ struct MoreRootView: View {
                             .foregroundStyle(model.selected == dest ? Color.accentColor : .primary)
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }.contentShape(Rectangle())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(model.selected == dest ? .isSelected : [])
-            } else { NavigationLink(value: dest) { label(row) } }
+            } else {
+                NavigationLink(value: dest) {
+                    label(row).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+            }
         } else if row.kind == "toggle" {
             Toggle(isOn: Binding(get: { row.flag }, set: { notify($0) })) { label(row) }
         } else if row.kind == "menu" || row.kind == "segments" {
@@ -174,8 +290,10 @@ struct MoreRootView: View {
         } else if row.kind == "prompt" {
             SettingsPrompt(row: row, submit: { notify($0) })
         } else if row.kind == "copyable" {
-            Button { notify(nil) } label: { label(row) }
-                .contextMenu { Button(row.options?.first ?? "Copy") { UIPasteboard.general.string = row.title } }
+            Button { notify(nil) } label: {
+                label(row).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .contextMenu { Button(row.options?.first ?? "Copy") { UIPasteboard.general.string = row.title } }
         } else if row.kind == "text" || row.kind == "credit" {
             label(row)
         } else if row.kind == "destructive" {
@@ -185,12 +303,93 @@ struct MoreRootView: View {
                         Image(systemName: symbol).frame(width: 28)
                     }
                     Text(row.title)
+                    Spacer()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
         } else {
             Button { notify(nil) } label: {
                 HStack { label(row); Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct NativeAccountSwitcherSheet: View {
+    let sheet: AccountsSheetModel
+    let complete: (Any?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !sheet.accounts.isEmpty {
+                    Section {
+                        ForEach(sheet.accounts) { account in
+                            Button {
+                                complete(["action": "select", "index": account.id])
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.crop.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(Color.accentColor)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(account.name).font(.body)
+                                        if !account.email.isEmpty {
+                                            Text(account.email).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if account.active {
+                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    complete(["action": "delete", "id": account.id])
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        complete(["action": "login"])
+                    } label: {
+                        HStack {
+                            Label(sheet.loginTitle, systemImage: "person.badge.plus")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(sheet.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(sheet.cancelTitle) { complete(nil) }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        complete(["action": "login"])
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
         }
     }
 }
@@ -202,7 +401,11 @@ private struct SettingsPrompt: View {
     @State private var text = ""
 
     var body: some View {
-        Button { text = ""; editing = true } label: { Label(row.title, systemImage: "plus") }
+        Button { text = ""; editing = true } label: {
+            Label(row.title, systemImage: "plus")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
             .alert(row.title, isPresented: $editing) {
                 TextField(row.detail ?? "", text: $text)
                 Button(row.options?.first ?? "OK") { submit(text) }

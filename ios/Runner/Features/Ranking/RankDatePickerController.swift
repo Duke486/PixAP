@@ -20,7 +20,7 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
         super.init(nibName: nil, bundle: nil)
 
         picker.datePickerMode = .date
-        picker.preferredDatePickerStyle = .wheels
+        picker.preferredDatePickerStyle = .inline
         picker.calendar = calendar
         if let locale = arguments["locale"] as? String { picker.locale = Locale(identifier: locale) }
         picker.minimumDate = minimum
@@ -43,15 +43,37 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
         picker.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(picker)
         let safe = view.safeAreaLayoutGuide
-        let wheelHeight = picker.heightAnchor.constraint(equalToConstant: 216)
-        wheelHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            picker.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
-            picker.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+            picker.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            picker.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
             picker.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-            picker.heightAnchor.constraint(lessThanOrEqualTo: safe.heightAnchor),
-            wheelHeight,
+            picker.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor),
+            picker.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor),
         ])
+        updatePreferredContentSize()
+    }
+
+    /// The inline calendar sizes itself to its content. Report that size so a
+    /// `.pageSheet` / `.medium()` detent can show the whole month without clipping.
+    private func updatePreferredContentSize() {
+        let width: CGFloat = 420
+        let fitting = picker.systemLayoutSizeFitting(
+            CGSize(width: width - 24, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        let pickerHeight = fitting.height > 1 ? ceil(fitting.height) : 350
+        let contentSize = CGSize(width: width, height: pickerHeight + 16)
+        if preferredContentSize != contentSize {
+            preferredContentSize = contentSize
+        }
+        if let navigation = navigationController {
+            let barHeight = max(44, navigation.navigationBar.frame.height)
+            let navigationSize = CGSize(width: width, height: contentSize.height + barHeight + 8)
+            if navigation.preferredContentSize != navigationSize {
+                navigation.preferredContentSize = navigationSize
+            }
+        }
     }
 
     @objc private func cancel() { finish(nil) }

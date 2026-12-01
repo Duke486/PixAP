@@ -28,7 +28,15 @@ class NativeShellNavigation extends NavigatorObserver {
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
     _top = topRoute;
-    if (Platform.isIOS && _home != null)
-      channel.invokeMethod<void>('visibility', atHome);
+    if (Platform.isIOS && _home != null) {
+      final visible = atHome;
+      if (visible) {
+        channel.invokeMethod<void>('visibility', true);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!atHome) channel.invokeMethod<void>('visibility', false);
+        });
+      }
+    }
   }
 }
