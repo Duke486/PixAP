@@ -15,6 +15,7 @@
  */
 
 import 'dart:ui';
+import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/pixiv_image.dart';
 
@@ -58,8 +59,10 @@ class _ZoomPageState extends State<ZoomPage> {
       ),
       floatingActionButton: Visibility(
         visible: fabvisible,
-        child: FloatingActionButton(
-          child: Icon(Icons.flip_to_back),
+        child: CupertinoButton.filled(
+          padding: const EdgeInsets.all(14),
+          borderRadius: BorderRadius.circular(28),
+          child: const Icon(CupertinoIcons.xmark, color: Colors.white),
           onPressed: () {
             Navigator.of(context).pop();
           },

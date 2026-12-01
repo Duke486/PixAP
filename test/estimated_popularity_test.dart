@@ -169,7 +169,7 @@ void main() {
       expect(dates['start_date'], isNotNull);
       expect(dates['end_date'], isNotNull);
 
-      await tester.tap(find.byIcon(Icons.filter_alt_outlined));
+      await tester.tap(find.byIcon(Apple.CupertinoIcons.slider_horizontal_3));
       await tester.pumpAndSettle();
       await tester.tap(find.text(strings.exact_match_for_tag));
       final estimated = find.text(strings.estimated_popularity);

@@ -270,7 +270,7 @@ class IllustDetailBody extends StatelessWidget {
     switch (await showDialog(
         context: context,
         builder: (BuildContext context) {
-          return GlassChoiceDialog(
+          return AppleChoiceModal(
             title: Text(f.name),
             children: <Widget>[
               SimpleDialogOption(

@@ -311,9 +311,7 @@ class _IllustRowPageState extends State<IllustRowPage>
     if (data == null)
       return Container(
         child: Center(
-          child: CircularProgressIndicator(
-            color: Theme.of(context).colorScheme.secondary,
-          ),
+          child: const Apple.CupertinoActivityIndicator(),
         ),
       );
     final expectWidth = (width * .62 + userSetting.dragStartX).clamp(300.0, width - 300);
@@ -419,7 +417,7 @@ class _IllustRowPageState extends State<IllustRowPage>
         var list = _aboutStore.illusts
             .map((element) => IllustStore(element.id, element))
             .toList();
-        return InkWell(
+        return GestureDetector(behavior: HitTestBehavior.opaque, 
           onTap: () {
             HapticUtil.selectionClick();
             Leader.push(
@@ -474,7 +472,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                   BuildContext context,
                   int index,
                 ) {
-                  return InkWell(
+                  return GestureDetector(behavior: HitTestBehavior.opaque, 
                     onLongPress: () {
                       _pressSave(data, index);
                     },
@@ -505,7 +503,7 @@ class _IllustRowPageState extends State<IllustRowPage>
           }
           final previewUrl = widget.heroString == null ? data.imageUrls.medium : data.cardPreviewUrl;
                   final placeWidget = SizedBox(height: height);
-          return InkWell(
+          return GestureDetector(behavior: HitTestBehavior.opaque, 
             onLongPress: () {
               _pressSave(data, 0);
             },
@@ -614,7 +612,7 @@ class _IllustRowPageState extends State<IllustRowPage>
     switch (await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return GlassChoiceDialog(
+        return AppleChoiceModal(
           title: Text(f.name),
           children: <Widget>[
             SimpleDialogOption(
@@ -790,7 +788,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                           return Container(
                             child: Padding(
                               padding: const EdgeInsets.all(8.0),
-                              child: InkWell(
+                              child: GestureDetector(behavior: HitTestBehavior.opaque, 
                                 onTap: () {
                                   setDialogState(() {
                                     indexs[index] = !indexs[index];
@@ -844,7 +842,7 @@ class _IllustRowPageState extends State<IllustRowPage>
                     ListTile(
                       leading: Icon(
                         !allOn
-                            ? Icons.check_circle_outline
+                            ? Apple.CupertinoIcons.checkmark_circle
                             : Apple.CupertinoIcons.check_mark_circled_solid,
                       ),
                       title: Text(I18n.of(context).all),

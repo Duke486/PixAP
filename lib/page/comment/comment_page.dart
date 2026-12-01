@@ -59,7 +59,7 @@ class ArtworkCommentButton extends StatelessWidget {
         foregroundColor: colors.onSurface,
       ),
       onPressed: onPressed ?? () => showArtworkComments(context, id),
-      icon: const Icon(Icons.chat_bubble_outline, size: 17),
+      icon: const Icon(Apple.CupertinoIcons.chat_bubble, size: 17),
       label: Text('${I18n.of(context).view_comment}$count'),
     );
   }
@@ -97,7 +97,7 @@ Future<void> openCommentPage(BuildContext context, CommentPage page) async {
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black26,
-    transitionDuration: const Duration(milliseconds: 280),
+    transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (ctx, _, __) => _CommentPanel(
       dismissedByDrag: dismissedByDrag,
       child: page,
@@ -536,11 +536,7 @@ class _CommentPageState extends State<CommentPage> {
                             )
                           : Container(
                               child: Center(
-                                child: CircularProgressIndicator(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.secondary,
-                                ),
+                                child: const Apple.CupertinoActivityIndicator(),
                               ),
                             );
                     },
@@ -566,7 +562,7 @@ class _CommentPageState extends State<CommentPage> {
                                 }),
                               ),
                             IconButton(
-                              icon: const Icon(Icons.emoji_emotions_outlined),
+                              icon: const Icon(Apple.CupertinoIcons.smiley),
                               onPressed: () {
                                 setState(
                                   () => _emojiPanelShow = !_emojiPanelShow,
@@ -599,7 +595,7 @@ class _CommentPageState extends State<CommentPage> {
                                 tooltip: I18n.of(context).send_comment,
                                 color: const Color(0xff007aff),
                                 iconSize: 32,
-                                icon: const Icon(Icons.arrow_circle_up),
+                                icon: const Icon(Apple.CupertinoIcons.arrow_up_circle),
                                 onPressed: _sending || value.text.trim().isEmpty
                                     ? null
                                     : _send,

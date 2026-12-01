@@ -74,70 +74,7 @@ class ColorPicker extends StatefulWidget {
   /// Allowed characters are Latin A-F case insensitive and numbers 0-9.
   /// It does respect the [enableAlpha] flag, so if alpha is disabled, all inputs
   /// with transparency are also converted to non-transparent color values.
-  /// ```dart
-  ///   MaterialButton(
-  ///    elevation: 3.0,
-  ///    onPressed: () {
-  ///      // The initial value can be provided directly to the controller.
-  ///      final textController =
-  ///          TextEditingController(text: '#2F19DB');
-  ///      showDialog(
-  ///        context: context,
-  ///        builder: (BuildContext context) {
-  ///          return AlertDialog(
-  ///            scrollable: true,
-  ///            titlePadding: const EdgeInsets.all(0.0),
-  ///            contentPadding: const EdgeInsets.all(0.0),
-  ///            content: Column(
-  ///              children: [
-  ///                ColorPicker(
-  ///                  pickerColor: currentColor,
-  ///                  onColorChanged: changeColor,
-  ///                  colorPickerWidth: 300.0,
-  ///                  pickerAreaHeightPercent: 0.7,
-  ///                  enableAlpha:
-  ///                      true, // hexInputController will respect it too.
-  ///                  displayThumbColor: true,
-  ///                  showLabel: true,
-  ///                  paletteType: PaletteType.hsv,
-  ///                  pickerAreaBorderRadius: const BorderRadius.only(
-  ///                    topLeft: const Radius.circular(2.0),
-  ///                    topRight: const Radius.circular(2.0),
-  ///                  ),
-  ///                  hexInputController: textController, // <- here
-  ///                  portraitOnly: true,
-  ///                ),
-  ///                Padding(
-  ///                  padding: const EdgeInsets.all(16),
-  ///                  /* It can be any text field, for example:
-  ///                  * TextField
-  ///                  * TextFormField
-  ///                  * CupertinoTextField
-  ///                  * EditableText
-  ///                  * any text field from 3-rd party package
-  ///                  * your own text field
-  ///                  so basically anything that supports/uses
-  ///                  a TextEditingController for an editable text.
-  ///                  */
-  ///                  child: CupertinoTextField(
-  ///                    controller: textController,
-  ///                    // Everything below is purely optional.
-  ///                    prefix: Padding(
-  ///                      padding: const EdgeInsets.only(left: 8),
-  ///                      child: const Icon(Icons.tag),
-  ///                    ),
-  ///                    suffix: IconButton(
-  ///                      icon:
-  ///                          const Icon(Icons.content_paste_rounded),
-  ///                      onPressed: () async =>
-  ///                          copyToClipboard(textController.text),
-  ///                    ),
-  ///                    autofocus: true,
-  ///                    maxLength: 9,
-  ///                    inputFormatters: [
-  ///                      // Any custom input formatter can be passed
-  ///                      // here or use any Form validator you want.
-  ///                      UpperCaseTextFormatter(),
+  /// See Flutter Cupertino color picker usage examples.
   ///                      FilteringTextInputFormatter.allow(
   ///                          RegExp(kValidHexPattern)),
   ///                    ],

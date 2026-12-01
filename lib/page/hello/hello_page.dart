@@ -323,7 +323,13 @@ class _HelloPageState extends State<HelloPage> {
       _selectDestination(call.arguments as int);
     } else if (call.method == 'profile' && accountStore.now != null) {
       final id = int.tryParse(accountStore.now!.userId);
-      if (id != null) Leader.push(context, UsersPage(id: id));
+      if (id != null) {
+        if (Platform.isIOS) {
+          NativeShellNavigation.channel.invokeMethod<void>('openUserProfile', id);
+        } else {
+          Leader.push(context, UsersPage(id: id));
+        }
+      }
     }
   }
 

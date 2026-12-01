@@ -38,7 +38,7 @@ class _SearchBarState extends State<SearchBar> {
           ])))),
         Builder(
           builder: (anchor) => IconButton(
-            icon: const Icon(Icons.image_search_outlined),
+            icon: const Icon(Apple.CupertinoIcons.camera_viewfinder),
             onPressed: () => widget.onSaucenao?.call(anchor),
           ),
         ),
@@ -83,7 +83,7 @@ class _SearchBarState extends State<SearchBar> {
               margin: const EdgeInsets.only(right: 8, left: 4),
               child: Builder(
                 builder: (anchor) => IconButton(
-                  icon: const Icon(Icons.image_search),
+                  icon: const Icon(Apple.CupertinoIcons.camera_viewfinder),
                   onPressed: () => widget.onSaucenao?.call(anchor),
                 ),
               ),

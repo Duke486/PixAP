@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
@@ -232,7 +233,7 @@ class _IllustCardState extends State<IllustCard> {
   }
 
   Widget _buildAnimationWraper(BuildContext context, Widget child) {
-    return InkWell(
+    return GestureDetector(behavior: HitTestBehavior.opaque, 
       onLongPress: () {
         _buildLongPressToSaveHint();
       },
@@ -249,13 +250,13 @@ class _IllustCardState extends State<IllustCard> {
     final strings = I18n.of(context);
     final action = await showGlassSheet<String>(context: context, showDragHandle: true,
       builder: (sheet) => SafeArea(child: ListView(shrinkWrap: true, children: [
-        ListTile(leading: const Icon(Icons.download_outlined), title: Text(strings.save),
+        ListTile(leading: const Icon(Apple.CupertinoIcons.arrow_down_to_line), title: Text(strings.save),
           onTap: () => Navigator.pop(sheet, 'save')),
-        ListTile(leading: const Icon(Icons.hide_image_outlined), title: Text('${strings.ban} · ${art.title}'),
+        ListTile(leading: const Icon(Apple.CupertinoIcons.eye_slash), title: Text('${strings.ban} · ${art.title}'),
           onTap: () => Navigator.pop(sheet, 'art')),
-        ListTile(leading: const Icon(Icons.person_off_outlined), title: Text('${strings.ban} · ${art.user.name}'),
+        ListTile(leading: const Icon(Apple.CupertinoIcons.person_crop_circle_badge_xmark), title: Text('${strings.ban} · ${art.user.name}'),
           onTap: () => Navigator.pop(sheet, 'user')),
-        if (art.tags.isNotEmpty) ExpansionTile(leading: const Icon(Icons.tag), title: Text('${strings.ban} · ${strings.tag}'),
+        if (art.tags.isNotEmpty) ExpansionTile(leading: const Icon(Apple.CupertinoIcons.tag), title: Text('${strings.ban} · ${strings.tag}'),
           children: [for (final t in art.tags) ListTile(title: Text(t.name), subtitle: t.translatedName == null ? null : Text(t.translatedName!),
             onTap: () => Navigator.pop(sheet, 'tag:${t.name}'))]),
       ])));

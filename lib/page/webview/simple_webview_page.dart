@@ -21,10 +21,10 @@
 //         title: Text(""),
 //         actions: <Widget>[
 //           IconButton(
-//               icon: Icon(Icons.open_in_browser),
+//               icon: Icon(Apple.CupertinoIcons.compass),
 //               onPressed: () => launch(widget.url)),
 //           IconButton(
-//               icon: Icon(Icons.refresh),
+//               icon: Icon(Apple.CupertinoIcons.refresh),
 //               onPressed: () => _webViewController?.reload())
 //         ],
 //       ),

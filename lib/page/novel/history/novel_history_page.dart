@@ -43,7 +43,7 @@ class _NovelHistoryState extends State<NovelHistory> {
         return Scaffold(
           appBar: AppBar(forceMaterialTransparency: inSettingsNavigation(context), leading: settingsBackButton(context), title: Text(I18n.of(context).history)),
           floatingActionButton: GalleryFavoriteButton(heroTag: 'novel-history-clear',
-            child: Icon(Icons.delete_forever),
+            child: Icon(Apple.CupertinoIcons.trash),
             onPressed: () async {
               HapticUtil.selectionClick();
               final accepted = await confirmAction(context, title: I18n.of(context).clean_history, action: I18n.of(context).delete, destructive: true, message: I18n.of(context).novel_history);

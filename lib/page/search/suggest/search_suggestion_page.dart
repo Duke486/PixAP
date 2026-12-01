@@ -226,9 +226,9 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                       final strings = I18n.of(context);
                       final action = await showGlassSheet<String>(context: context, showDragHandle: true,
                         builder: (sheet) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          ListTile(leading: const Icon(Icons.copy), title: Text(strings.copy),
+                          ListTile(leading: const Icon(Apple.CupertinoIcons.doc_on_doc), title: Text(strings.copy),
                             onTap: () => Navigator.pop(sheet, 'copy')),
-                          ListTile(leading: const Icon(Icons.visibility_off_outlined), title: Text('${strings.ban} · ${tag.name}'),
+                          ListTile(leading: const Icon(Apple.CupertinoIcons.eye_slash), title: Text('${strings.ban} · ${tag.name}'),
                             onTap: () => Navigator.pop(sheet, 'mute')),
                         ])));
                       if (action == 'copy') {
@@ -289,9 +289,11 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
         }
         return Scaffold(
           appBar: _buildAppBar(context),
-          floatingActionButton: FloatingActionButton(
+          floatingActionButton: Apple.CupertinoButton.filled(
+            padding: const EdgeInsets.all(14),
+            borderRadius: BorderRadius.circular(28),
             onPressed: () => _sauceStore.findImage(context: context),
-            child: const Icon(Apple.CupertinoIcons.photo_on_rectangle),
+            child: const Icon(Apple.CupertinoIcons.photo_on_rectangle, color: Colors.white),
           ),
           body: suggestions,
         );
@@ -480,10 +482,10 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
                     onChange('');
                   },
                 ),
-              IconButton(icon: const Icon(Icons.paste), onPressed: _paste),
+              IconButton(icon: const Icon(Apple.CupertinoIcons.doc_on_clipboard), onPressed: _paste),
               Builder(
                 builder: (anchor) => IconButton(
-                  icon: const Icon(Icons.image_search_outlined),
+                  icon: const Icon(Apple.CupertinoIcons.camera_viewfinder),
                   onPressed: () {
                     focusNode.unfocus();
                     widget.onImageSearch?.call(anchor);
@@ -530,7 +532,7 @@ class _SearchSuggestionPageState extends State<SearchSuggestionPage> {
         ),
         IconButton(
           icon: Icon(
-            Icons.paste,
+            Apple.CupertinoIcons.doc_on_clipboard,
             color: Theme.of(context).textTheme.bodyLarge!.color,
           ),
           onPressed: _paste,

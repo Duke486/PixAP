@@ -31,7 +31,7 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
             title: arguments["cancel"] as? String, style: .plain, target: self, action: #selector(cancel)
         )
         navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: arguments["done"] as? String, style: .done, target: self, action: #selector(confirm)
+            title: arguments["done"] as? String, style: .prominent, target: self, action: #selector(confirm)
         )
     }
 

@@ -11,6 +11,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private lazy var more = UIHostingController(rootView: MoreRootView(model: moreModel, pad: UIDevice.current.userInterfaceIdiom == .pad))
     private let homeFeed: HomeFeedViewController
     private let rankingFeed: RankingViewController
+    private let quickViewBar: QuickViewTopBar
     private let searchFeed: SearchViewController
     private lazy var searchNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: searchFeed)
@@ -34,11 +35,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         moreModel = MoreSettingsModel(flutter.binaryMessenger)
         homeFeed = HomeFeedViewController(messenger: flutter.binaryMessenger)
         rankingFeed = RankingViewController(messenger: flutter.binaryMessenger)
+        quickViewBar = QuickViewTopBar(messenger: flutter.binaryMessenger)
         searchFeed = SearchViewController(messenger: flutter.binaryMessenger)
         channel = FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: flutter.binaryMessenger)
         super.init(nibName: nil, bundle: nil)
         homeFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         rankingFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
+        quickViewBar.onConfigured = { [weak self] in self?.updateNativeTabs() }
         searchFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         delegate = self
         mode = .tabBar
@@ -165,6 +168,15 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             case "visibility":
                 self.setChromeVisible(call.arguments as? Bool == true)
                 result(nil)
+            case "openUserProfile":
+                if let userId = call.arguments as? Int {
+                    let profileVC = UserProfileViewController(userId: userId, messenger: self.flutter.binaryMessenger)
+                    let nav = UINavigationController(rootViewController: profileVC)
+                    nav.setNavigationBarHidden(true, animated: false)
+                    nav.modalPresentationStyle = .fullScreen
+                    self.present(nav, animated: true)
+                }
+                result(nil)
             case "scroll":
                 result(nil)
             default: result(FlutterMethodNotImplemented)
@@ -200,6 +212,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         if moreModel.railInset != width { moreModel.railInset = width }
         if homeFeed.railInset != width { homeFeed.railInset = width }
         if rankingFeed.railInset != width { rankingFeed.railInset = width }
+        if quickViewBar.railInset != width { quickViewBar.railInset = width }
         if searchFeed.railInset != width { searchFeed.railInset = width }
     }
 
@@ -260,6 +273,19 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             active: selectedTab === destinations[4],
             interactive: chromeVisible
         )
+        let quickHost = hosts[2]
+        let showQuickBar = selectedTab === destinations[2] && chromeVisible && quickViewBar.hasConfigured
+        if showQuickBar && quickViewBar.superview !== quickHost.view {
+            quickViewBar.frame = quickHost.view.bounds
+            quickViewBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            quickHost.view.addSubview(quickViewBar)
+        }
+        if quickViewBar.superview === quickHost.view {
+            quickViewBar.isHidden = !showQuickBar
+            if showQuickBar {
+                quickHost.view.bringSubviewToFront(quickViewBar)
+            }
+        }
     }
 
     func select(_ index: Int) {

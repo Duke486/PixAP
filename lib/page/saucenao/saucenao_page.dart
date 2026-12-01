@@ -60,15 +60,16 @@ class _SauceNaoPageState extends State<SauceNaoPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton(
-        child: Icon(Apple.CupertinoIcons.photo_on_rectangle),
-        backgroundColor: Theme.of(context).colorScheme.secondary,
+      floatingActionButton: Apple.CupertinoButton.filled(
+        padding: const EdgeInsets.all(14),
+        borderRadius: BorderRadius.circular(28),
+        child: const Icon(Apple.CupertinoIcons.photo_on_rectangle, color: Colors.white),
         onPressed: () {
           _store.findImage(context: context);
         },
       ),
       appBar: AppBar(
-        title: Icon(Icons.dashboard),
+        title: const Icon(Apple.CupertinoIcons.square_grid_2x2),
       ),
       body: Container(
         child: ListView(

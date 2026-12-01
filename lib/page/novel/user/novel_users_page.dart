@@ -532,9 +532,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
               child: userStore.userDetail == null
                   ? Container(
                       padding: const EdgeInsets.only(right: 16.0, bottom: 4.0),
-                      child: CircularProgressIndicator(
-                        color: Theme.of(context).colorScheme.secondary,
-                      ),
+                      child: const Apple.CupertinoActivityIndicator(),
                     )
                   : Padding(
                       padding: const EdgeInsets.only(right: 16.0, bottom: 4.0),

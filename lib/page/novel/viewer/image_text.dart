@@ -1,3 +1,4 @@
+import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/component/glass_sheet.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -48,7 +49,7 @@ class UploadedImageSpan extends WidgetSpan {
                 final action = await showDialog<String>(
                   context: context,
                   builder: (context) {
-                    return GlassChoiceDialog(
+                    return AppleChoiceModal(
                       children: <Widget>[
                         SimpleDialogOption(
                           onPressed: () {
@@ -347,30 +348,13 @@ class NovelSpansGenerator {
         style: TextStyle(color: Theme.of(context).colorScheme.primary),
         recognizer: TapGestureRecognizer()
           ..onTap = () async {
-            final open = await showDialog(
-              context: context,
-              builder: (context) {
-                return AlertDialog(
-                  title: Text(I18n.of(context).external_link),
-                  content: SelectionArea(child: Text(data.text)),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        Navigator.of(context).pop("open");
-                      },
-                      child: Text(I18n.of(context).open_link),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                      },
-                      child: Text(I18n.of(context).cancel),
-                    ),
-                  ],
-                );
-              },
+            final confirmed = await confirmAction(
+              context,
+              title: I18n.of(context).external_link,
+              message: data.text,
+              action: I18n.of(context).open_link,
             );
-            if (open == "open") {
+            if (confirmed) {
               launchUrlString(data.text);
             }
           },

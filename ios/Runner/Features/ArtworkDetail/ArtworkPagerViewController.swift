@@ -83,6 +83,7 @@ final class ArtworkPagerViewController: UIViewController,
         return ArtworkDetailViewController(
             card: items[index],
             nsfwMode: nsfwMode,
+            messenger: messenger,
             channel: channel,
             onDismiss: { [weak self] in
                 self?.dismiss(animated: true)

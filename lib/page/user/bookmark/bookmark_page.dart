@@ -385,7 +385,7 @@ class _BookMarkNestedPageState extends State<BookMarkNestedPage> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8.0),
-            child: InkWell(
+            child: GestureDetector(behavior: HitTestBehavior.opaque, 
               onTap: () async {
                 final result = await Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => UserBookmarkTagPage()),

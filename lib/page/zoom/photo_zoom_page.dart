@@ -192,7 +192,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
             SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
           },
           tooltip: I18n.of(context).exit_full_screen,
-                  icon: const Icon(Icons.fullscreen_exit, color: Colors.white),
+                  icon: const Icon(Apple.CupertinoIcons.fullscreen_exit, color: Colors.white),
         )]),
       ]));
     }
@@ -209,7 +209,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 ),
                 IconButton(
                   tooltip: I18n.of(context).enter_full_screen,
-                  icon: Icon(Icons.fullscreen, color: Colors.white),
+                  icon: Icon(Apple.CupertinoIcons.fullscreen, color: Colors.white),
                   onPressed: () {
                     setState(() {
                       _fullScreen = true;
@@ -291,7 +291,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
                 IconButton(
                   tooltip: I18n.of(context).source,
                   icon: Icon(
-                    !_loadSource ? Icons.hd_outlined : Icons.hd,
+                    !_loadSource ? Apple.CupertinoIcons.sparkles : Apple.CupertinoIcons.sparkles,
                     color: Colors.white,
                   ),
                   onPressed: () {
@@ -334,7 +334,7 @@ class _PhotoZoomPageState extends State<PhotoZoomPage> {
       child: Container(
         width: 20.0,
         height: 20.0,
-        child: CircularProgressIndicator(value: value),
+        child: const Apple.CupertinoActivityIndicator(),
       ),
     );
   }

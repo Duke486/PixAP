@@ -1,6 +1,5 @@
 import 'package:pixez/component/confirm_action.dart';
 import 'package:flutter/cupertino.dart' as Apple;
-import 'dart:io';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/component/apple_controls.dart';
@@ -20,7 +19,6 @@ import 'package:pixez/component/apple_controls.dart';
  *
  */
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:pixez/er/leader.dart';
@@ -73,21 +71,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
     }
     if (_emailController.text.isNotEmpty &&
         !_emailController.text.contains('@')) {
-      if (Platform.isIOS) {
-        NativeFeedback.showText(text: I18n.of(context).invalid_email, kind: 'error');
-        return;
-      }
-      BotToast.showCustomText(
-        toastBuilder: (_) => Align(
-          alignment: Alignment(0, 0.8),
-          child: Card(
-            child: ListTile(
-              leading: Icon(Icons.error),
-              title: Text(I18n.of(context).invalid_email),
-            ),
-          ),
-        ),
-      );
+      NativeFeedback.showText(text: I18n.of(context).invalid_email, kind: 'error');
       return;
     }
     bool success = await _accountEditStore.fetch(
@@ -182,9 +166,9 @@ class _AccountEditPageState extends State<AccountEditPage> {
               SettingsSection(
                 margin: const EdgeInsets.fromLTRB(8, 16, 8, 0),
                 child: ListTile(
-                  leading: Icon(Icons.vpn_key_outlined),
+                  leading: Icon(Apple.CupertinoIcons.lock_shield),
                   title: Text(I18n.of(context).export + " Token"),
-                  trailing: Icon(Icons.copy),
+                  trailing: Icon(Apple.CupertinoIcons.doc_on_doc),
                   onTap: () async {
                     Clipboard.setData(
                       ClipboardData(text: accountStore.now!.refreshToken),
@@ -198,7 +182,7 @@ class _AccountEditPageState extends State<AccountEditPage> {
             SettingsSection(
               margin: const EdgeInsets.fromLTRB(8, 16, 8, 0),
               child: ListTile(
-                leading: Icon(Icons.lock_outline),
+                leading: Icon(Apple.CupertinoIcons.lock),
                 title: Text(I18n.of(context).change_password),
                 trailing: Icon(Apple.CupertinoIcons.chevron_right),
                 onTap: _showChangePasswordDialog,
@@ -283,62 +267,75 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(I18n.of(context).change_password),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextFormField(
-            autofocus: true,
-            obscureText: _obscureText,
-            controller: widget.oldPasswordController,
-            decoration: InputDecoration(
-              hintText: I18n.of(context).current_password,
-              labelText: I18n.of(context).current_password,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureText ? Icons.visibility : Icons.visibility_off,
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              I18n.of(context).change_password,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              autofocus: true,
+              obscureText: _obscureText,
+              controller: widget.oldPasswordController,
+              decoration: InputDecoration(
+                hintText: I18n.of(context).current_password,
+                labelText: I18n.of(context).current_password,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureText ? Apple.CupertinoIcons.eye : Apple.CupertinoIcons.eye_slash,
+                  ),
+                  onPressed: _toggle,
                 ),
-                onPressed: _toggle,
               ),
             ),
-          ),
-          TextFormField(
-            obscureText: _obscureText,
-            controller: widget.passwordController,
-            decoration: InputDecoration(
-              hintText: I18n.of(context).new_password,
-              labelText: I18n.of(context).new_password,
+            TextFormField(
+              obscureText: _obscureText,
+              controller: widget.passwordController,
+              decoration: InputDecoration(
+                hintText: I18n.of(context).new_password,
+                labelText: I18n.of(context).new_password,
+              ),
+              onFieldSubmitted: (_) => _submit(),
             ),
-            onFieldSubmitted: (_) => _submit(),
-          ),
-          if (_errorMessage.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8.0),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.2,
-                ),
-                child: SingleChildScrollView(
-                  child: Text(
-                    _errorMessage,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+            if (_errorMessage.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8.0),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.2,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      _errorMessage,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                   ),
                 ),
               ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(I18n.of(context).cancel),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _submit, child: Text(I18n.of(context).ok)),
+              ],
             ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(I18n.of(context).cancel),
+          ],
         ),
-        FilledButton(onPressed: _submit, child: Text(I18n.of(context).ok)),
-      ],
+      ),
     );
   }
 }

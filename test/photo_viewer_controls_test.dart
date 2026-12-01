@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -81,7 +82,7 @@ void main() {
           home: Builder(
             builder: (ctx) => TextButton(
               onPressed: () => Navigator.of(ctx).push(
-                MaterialPageRoute(
+                Apple.CupertinoPageRoute(
                   builder: (_) => PhotoZoomPage(
                     index: 0,
                     illusts: work,
@@ -96,7 +97,7 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      for (final control in [find.text('1/2'), find.byIcon(Icons.fullscreen)]) {
+      for (final control in [find.text('1/2'), find.byIcon(Apple.CupertinoIcons.fullscreen)]) {
         expect(tester.getCenter(control).dy, greaterThan(790));
       }
       final route = ModalRoute.of(tester.element(find.byType(PhotoZoomPage)))!;
@@ -121,11 +122,13 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
       final freshRoute = ModalRoute.of(tester.element(find.byType(PhotoZoomPage)))!;
-      final pull = await tester.startGesture(const Offset(190, 220));
-      await pull.moveBy(const Offset(0, 100));
+      final edgeSwipe = await tester.startGesture(const Offset(3, 220));
+      await edgeSwipe.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await edgeSwipe.moveBy(const Offset(240, 0));
       await tester.pump();
       expect(freshRoute.animation!.value, inExclusiveRange(0, 1));
-      await pull.up();
+      await edgeSwipe.up();
       await tester.pumpAndSettle();
       expect(find.byType(PhotoZoomPage), findsNothing);
       await tester.pumpWidget(const SizedBox());

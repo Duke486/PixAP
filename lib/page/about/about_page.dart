@@ -136,7 +136,7 @@ class AboutContent extends StatelessWidget {
                 _repository,
                 mode: LaunchMode.externalApplication,
               ),
-              icon: const Icon(Icons.open_in_new),
+              icon: const Icon(Apple.CupertinoIcons.arrow_up_right_square),
               label: const Text('GitHub · Duke486/PixAP'),
             ),
           ),
@@ -149,14 +149,14 @@ class AboutContent extends StatelessWidget {
           child: OutlinedButton.icon(
             onPressed: () =>
                 launchUrl(_upstream, mode: LaunchMode.externalApplication),
-            icon: const Icon(Icons.open_in_new),
+            icon: const Icon(Apple.CupertinoIcons.arrow_up_right_square),
             label: Text(strings.about_original_project),
           ),
         ),
         if (onCheckUpdates != null)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.update),
+            leading: const Icon(Apple.CupertinoIcons.arrow_2_circlepath),
             title: Text(strings.check_for_updates),
             trailing: newVersion ? NewVersionChip() : null,
             onTap: onCheckUpdates,
@@ -164,7 +164,7 @@ class AboutContent extends StatelessWidget {
         const Divider(),
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.description_outlined),
+          leading: const Icon(Apple.CupertinoIcons.doc_text),
           title: Text(strings.about_open_source_licenses),
           subtitle: const Text('GNU GPL v3'),
           trailing: const Icon(Apple.CupertinoIcons.chevron_right),
@@ -175,7 +175,7 @@ class AboutContent extends StatelessWidget {
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.verified_outlined),
+          leading: const Icon(Apple.CupertinoIcons.checkmark_seal),
           title: Text(strings.about_signing_certificate),
           subtitle: Text(strings.about_signing_certificate_summary),
         ),
@@ -183,7 +183,7 @@ class AboutContent extends StatelessWidget {
           builder: (context) {
             return ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.share_outlined),
+              leading: const Icon(Apple.CupertinoIcons.share),
               title: Text(strings.share),
               onTap: () {
                 final box = context.findRenderObject() as RenderBox;

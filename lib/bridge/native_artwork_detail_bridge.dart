@@ -12,13 +12,13 @@ import 'package:pixez/models/ban_illust_id.dart';
 import 'package:pixez/models/comment_response.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/recommend.dart';
+import 'package:pixez/models/user_detail.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/page/picture/illust_store.dart';
 import 'package:pixez/page/report/report_items_page.dart';
 import 'package:pixez/page/search/result_page.dart';
-import 'package:pixez/page/user/users_page.dart';
 
 /// Handles all method-channel calls from Phase 4's native
 /// `ArtworkDetailViewController` & `ArtworkZoomViewController` over
@@ -83,6 +83,18 @@ class NativeArtworkDetailBridge {
       case 'submitReport':
         return true;
 
+      case 'fetchUserProfile':
+        final args = call.arguments;
+        if (args is Map) {
+          final id = args['id'];
+          final workType = args['workType'] is String ? args['workType'] as String : 'illust';
+          final restrict = args['restrict'] is String ? args['restrict'] as String : 'public';
+          if (id is int) {
+            return _fetchUserProfile(id, workType: workType, restrict: restrict);
+          }
+        }
+        return null;
+
       case 'fetchDetail':
         final id = call.arguments;
         if (id is int) return _fetchDetail(id);
@@ -129,10 +141,14 @@ class NativeArtworkDetailBridge {
         if (args is Map) {
           final authorId = args['id'];
           final follow = args['follow'] == true;
+          final isPrivate = args['private'] == true;
           if (authorId is int) {
             try {
               if (follow) {
-                await apiClient.postFollowUser(authorId, 'public');
+                await apiClient.postFollowUser(
+                  authorId,
+                  isPrivate ? 'private' : 'public',
+                );
               } else {
                 await apiClient.postUnFollowUser(authorId);
               }
@@ -143,11 +159,9 @@ class NativeArtworkDetailBridge {
 
       case 'openAuthor':
         final authorId = call.arguments;
-        final ctx = _activeContext;
-        if (authorId is int && ctx != null && ctx.mounted) {
-          Navigator.of(ctx, rootNavigator: true).push(
-            CupertinoPageRoute<void>(builder: (_) => UsersPage(id: authorId)),
-          );
+        if (authorId is int) {
+          await const MethodChannel('pixez/rootShell')
+              .invokeMethod<void>('openUserProfile', authorId);
         }
         return null;
 
@@ -204,6 +218,61 @@ class NativeArtworkDetailBridge {
     try {
       final response = await apiClient.getIllustDetail(id);
       return Illusts.fromJson(response.data['illust']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, Object?>?> _fetchUserProfile(
+    int id, {
+    required String workType,
+    required String restrict,
+  }) async {
+    try {
+      final userResp = await apiClient.getUser(id);
+      final detail = UserDetail.fromJson(userResp.data);
+      List<Illusts> works = [];
+      List<Illusts> bookmarks = [];
+      try {
+        final worksResp = await apiClient.getUserIllusts(id, workType);
+        works = Recommend.fromJson(worksResp.data).illusts;
+      } catch (_) {}
+      try {
+        final bookResp = await apiClient.getBookmarksIllust(id, restrict, null);
+        bookmarks = Recommend.fromJson(bookResp.data).illusts;
+      } catch (_) {}
+
+      final avatarUrl = detail.user.profileImageUrls.medium;
+      final bannerUrl = detail.profile.background_image_url ??
+          (works.isNotEmpty ? works.first.cardPreviewUrl : '');
+      final isMe = accountStore.now?.userId == id.toString();
+      final isPad = _activeContext != null &&
+          MediaQuery.sizeOf(_activeContext!).shortestSide >= 600;
+      final cols = isPad
+          ? userSetting.hCrossCount
+          : userSetting.crossCount;
+
+      return {
+        'id': detail.user.id,
+        'name': detail.user.name,
+        'account': detail.user.account,
+        'avatarPath': _localDemoAsset(avatarUrl),
+        'avatarUrl': avatarUrl,
+        'bannerPath': _localDemoAsset(bannerUrl),
+        'bannerUrl': bannerUrl.isEmpty ? null : bannerUrl,
+        'isFollowed': detail.user.isFollowed ?? false,
+        'isMe': isMe,
+        'comment': detail.user.comment ?? '',
+        'totalFollowUsers': detail.profile.total_follow_users,
+        'totalIllusts': detail.profile.total_illusts,
+        'totalManga': detail.profile.total_manga,
+        'webpage': detail.profile.webpage,
+        'twitterUrl': detail.profile.twitter_url,
+        'region': detail.profile.region,
+        'config': NativeFeedBridge.displayConfig(columns: cols),
+        'works': [for (final w in works) NativeFeedBridge.serializeArtwork(w)],
+        'bookmarks': [for (final b in bookmarks) NativeFeedBridge.serializeArtwork(b)],
+      };
     } catch (_) {
       return null;
     }

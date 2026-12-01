@@ -62,33 +62,43 @@ class _TokenPageState extends State<TokenPage> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Token'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextFormField(
-            maxLines: 1,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Pixiv token'),
-            controller: userNameController,
-            autofillHints: [AutofillHints.username],
-            onFieldSubmitted: (_) => _submit(),
-          ),
-          Visibility(
-            visible: errorMessage.isNotEmpty,
-            child: _buildErrorMessage(context),
-          ),
-        ],
-      ),
-      actions: [
-        GlassActionButton(
-          onPressed: () => Navigator.of(context).pop(),
-          label: I18n.of(context).cancel,
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Token', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
+            TextFormField(
+              maxLines: 1,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: 'Pixiv token'),
+              controller: userNameController,
+              autofillHints: [AutofillHints.username],
+              onFieldSubmitted: (_) => _submit(),
+            ),
+            Visibility(
+              visible: errorMessage.isNotEmpty,
+              child: _buildErrorMessage(context),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                GlassActionButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  label: I18n.of(context).cancel,
+                ),
+                const SizedBox(width: 8),
+                GlassActionButton(prominent: true, onPressed: _submit, label: I18n.of(context).submit),
+              ],
+            ),
+          ],
         ),
-        GlassActionButton(prominent: true, onPressed: _submit, label: I18n.of(context).submit),
-      ],
+      ),
     );
   }
 

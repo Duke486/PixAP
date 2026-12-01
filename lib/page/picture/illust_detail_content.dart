@@ -166,7 +166,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
             mainAxisAlignment: MainAxisAlignment.start,
             children: <Widget>[
               Icon(
-                Icons.remove_red_eye,
+                Apple.CupertinoIcons.eye,
                 color: Theme.of(context).colorScheme.onSurface,
                 size: 12,
               ),
@@ -198,7 +198,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
                 width: 4.0,
               ),
               Icon(
-                Icons.timelapse_rounded,
+                Apple.CupertinoIcons.timer,
                 color: Theme.of(context).colorScheme.onSurface,
                 size: 12.0,
               ),
@@ -310,7 +310,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
         margin: EdgeInsets.only(top: 4),
         child: Container(
           child: Center(
-            child: InkWell(
+            child: GestureDetector(behavior: HitTestBehavior.opaque, 
                 onTap: () {
                   _illustStore?.fetch();
                 },
@@ -383,7 +383,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
     return Center(
       child: Padding(
         padding: EdgeInsets.only(left: 16.0, right: 16.0),
-        child: InkWell(
+        child: GestureDetector(behavior: HitTestBehavior.opaque, 
           onTap: () {
             Leader.push(context, CommentPage(id: data.id));
           },
@@ -395,7 +395,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.comment,
+                      Apple.CupertinoIcons.chat_bubble_text,
                       size: 16,
                       color: Theme.of(context).colorScheme.primary,
                     ),
@@ -418,7 +418,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
     switch (await showDialog(
         context: context,
         builder: (BuildContext context) {
-          return GlassChoiceDialog(
+          return AppleChoiceModal(
             title: RichText(
               text: TextSpan(children: [
                 TextSpan(
@@ -546,7 +546,7 @@ class _IllustDetailContentState extends State<IllustDetailContent> {
     if (userStore == null)
       userStore = UserStore(illust.user.id, null, illust.user);
     return Observer(builder: (_) {
-      return InkWell(
+      return GestureDetector(behavior: HitTestBehavior.opaque, 
         onTap: () async {
           await _push2UserPage(context, illust);
         },

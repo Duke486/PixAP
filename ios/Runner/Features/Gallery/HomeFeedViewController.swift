@@ -325,7 +325,12 @@ final class HomeFeedViewController: UIViewController,
         ) as! RecommendedUserStripCell
         cell.configure(users: users, title: recommendTitle)
         cell.onSelectUser = { [weak self] user in
-            self?.channel.invokeMethod("openUser", arguments: user.id)
+            guard let self else { return }
+            let profileVC = UserProfileViewController(userId: user.id, messenger: self.messenger)
+            let nav = UINavigationController(rootViewController: profileVC)
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.modalPresentationStyle = .fullScreen
+            self.present(nav, animated: true)
         }
         return cell
     }

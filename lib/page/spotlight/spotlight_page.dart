@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/page/hello/hello_page.dart';
 /*
@@ -69,7 +70,7 @@ class _SpotLightPageState extends State<SpotLightPage> {
       forceMaterialTransparency: tablet,
       actions: [
         IconButton(
-          icon: const Icon(Icons.arrow_upward),
+          icon: const Icon(Apple.CupertinoIcons.arrow_up),
           onPressed: () {
             if (_controller.hasClients) {
               _controller.animateTo(

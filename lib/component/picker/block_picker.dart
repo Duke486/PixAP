@@ -2,6 +2,7 @@
 
 library block_colorpicker;
 
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:material_ui/material_ui.dart';
 import 'utils.dart';
 
@@ -65,13 +66,12 @@ Widget _defaultItemBuilder(Color color, bool isCurrentColor, void Function() cha
     ),
     child: Material(
       color: Colors.transparent,
-      child: InkWell(
+      child: GestureDetector(behavior: HitTestBehavior.opaque, 
         onTap: changeColor,
-        borderRadius: BorderRadius.circular(50),
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 210),
           opacity: isCurrentColor ? 1 : 0,
-          child: Icon(Icons.done, color: useWhiteForeground(color) ? Colors.white : Colors.black),
+          child: Icon(Apple.CupertinoIcons.check_mark, color: useWhiteForeground(color) ? Colors.white : Colors.black),
         ),
       ),
     ),

@@ -57,7 +57,7 @@ class _UgoiraLoaderState extends State<UgoiraLoader> {
                 (widget.illusts.height.toDouble() /
                     widget.illusts.width.toDouble());
             if (_store.status == UgoiraStatus.play) {
-              return InkWell(
+              return GestureDetector(behavior: HitTestBehavior.opaque, 
                 onLongPress: () async {
                   HapticUtil.heavy();
                   final result = await showGlassSheet(

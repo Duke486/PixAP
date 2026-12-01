@@ -96,13 +96,13 @@ class _ShieldPageState extends State<ShieldPage> {
                   child: Column(
                     children: [
                       ListTile(
-                        leading: Icon(Icons.smart_toy_outlined),
+                        leading: Icon(Apple.CupertinoIcons.sparkles),
                         title: Text(I18n.of(context).ai_work_display_settings),
                         trailing: Icon(Apple.CupertinoIcons.chevron_right),
                         onTap: () => _openAI(context),
                       ),
                       glassSwitchTile(SwitchListTile(
-                        secondary: Icon(Icons.visibility_off_outlined),
+                        secondary: Icon(Apple.CupertinoIcons.eye_slash),
                         title: Text(
                           I18n.of(
                             context,
@@ -120,7 +120,7 @@ class _ShieldPageState extends State<ShieldPage> {
                 _buildBanSection(
                   context,
                   title: I18n.of(context).tag,
-                  icon: Icons.label_outline,
+                  icon: Apple.CupertinoIcons.tag,
                   onAdd: () => _showBanTagAddDialog(context),
                   children: sortedBanTags
                       .map(
@@ -156,7 +156,7 @@ class _ShieldPageState extends State<ShieldPage> {
                 _buildBanSection(
                   context,
                   title: I18n.of(context).illust,
-                  icon: Icons.image_outlined,
+                  icon: Apple.CupertinoIcons.photo,
                   children: muteStore.banillusts
                       .map(
                         (f) => ActionChip(
@@ -211,7 +211,7 @@ class _ShieldPageState extends State<ShieldPage> {
             title: Text(title),
             trailing: onAdd == null
                 ? null
-                : IconButton(onPressed: onAdd, icon: Icon(Icons.add)),
+                : IconButton(onPressed: onAdd, icon: Icon(Apple.CupertinoIcons.add)),
           ),
           if (children.isNotEmpty)
             Padding(

@@ -62,7 +62,7 @@ class _StarIconState extends State<StarIcon> {
     switch (state) {
       case 0:
         return Icon(
-          Icons.favorite_border,
+          Apple.CupertinoIcons.heart,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         );
       case 1:

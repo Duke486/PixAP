@@ -10,6 +10,7 @@ import UIKit
 final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate {
 
     let artworkID: Int
+    private let messenger: FlutterBinaryMessenger
     private let channel: FlutterMethodChannel
     private var detail: ArtworkDetailPayload
     private let onDismiss: () -> Void
@@ -72,6 +73,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     init(
         card: ArtworkCardItem,
         nsfwMode: String,
+        messenger: FlutterBinaryMessenger,
         channel: FlutterMethodChannel,
         onDismiss: @escaping () -> Void,
         onDismissToHome: @escaping () -> Void,
@@ -80,6 +82,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     ) {
         self.artworkID = card.id
         self.detail = ArtworkDetailPayload.fromCard(card, nsfwMode: nsfwMode)
+        self.messenger = messenger
         self.channel = channel
         self.onDismiss = onDismiss
         self.onDismissToHome = onDismissToHome
@@ -523,17 +526,18 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             } else if let token = NativeArtworkImageLoader.shared.loadImage(
                 path: page.previewPath,
                 url: page.previewUrl,
-                blurred: needsBlur
-            ) { [weak imageView] image in
-                guard let imageView, let image else { return }
-                UIView.transition(
-                    with: imageView,
-                    duration: 0.24,
-                    options: [.transitionCrossDissolve, .allowUserInteraction],
-                    animations: { imageView.image = image },
-                    completion: nil
-                )
-            } {
+                blurred: needsBlur,
+                completion: { [weak imageView] image in
+                    guard let imageView, let image else { return }
+                    UIView.transition(
+                        with: imageView,
+                        duration: 0.24,
+                        options: [.transitionCrossDissolve, .allowUserInteraction],
+                        animations: { imageView.image = image },
+                        completion: nil
+                    )
+                }
+            ) {
                 imageTokens.append(token)
             }
         }
@@ -548,10 +552,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let group = DispatchGroup()
         for (i, frame) in frames.enumerated() {
             group.enter()
-            if let token = NativeArtworkImageLoader.shared.loadImage(path: frame.path, url: frame.url) { image in
-                loaded[i] = image
-                group.leave()
-            } {
+            if let token = NativeArtworkImageLoader.shared.loadImage(
+                path: frame.path,
+                url: frame.url,
+                completion: { image in
+                    loaded[i] = image
+                    group.leave()
+                }
+            ) {
                 imageTokens.append(token)
             }
         }
@@ -711,17 +719,18 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
         if let token = NativeArtworkImageLoader.shared.loadImage(
             path: detail.authorAvatarPath,
-            url: detail.authorAvatarUrl
-        ) { [weak self] image in
-            guard let self, let image else { return }
-            UIView.transition(
-                with: self.authorAvatar,
-                duration: 0.22,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: { self.authorAvatar.image = image },
-                completion: nil
-            )
-        } {
+            url: detail.authorAvatarUrl,
+            completion: { [weak self] image in
+                guard let self, let image else { return }
+                UIView.transition(
+                    with: self.authorAvatar,
+                    duration: 0.22,
+                    options: [.transitionCrossDissolve, .allowUserInteraction],
+                    animations: { self.authorAvatar.image = image },
+                    completion: nil
+                )
+            }
+        ) {
             imageTokens.append(token)
         }
 
@@ -844,12 +853,17 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             iv.isHidden = true
         } else if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl, blurred: needsBlur) {
             iv.image = cached
-        } else if let token = NativeArtworkImageLoader.shared.loadImage(path: item.imagePath, url: item.imageUrl, blurred: needsBlur) { [weak iv] image in
-            guard let iv, let image else { return }
-            UIView.transition(with: iv, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-                iv.image = image
+        } else if let token = NativeArtworkImageLoader.shared.loadImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur,
+            completion: { [weak iv] image in
+                guard let iv, let image else { return }
+                UIView.transition(with: iv, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                    iv.image = image
+                }
             }
-        } {
+        ) {
             imageTokens.append(token)
         }
         return card
@@ -1016,11 +1030,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     @objc private func handleOpenAuthor() {
-        let authorId = detail.authorId
-        let channel = self.channel
-        presentingViewController?.dismiss(animated: true) {
-            channel.invokeMethod("openAuthor", arguments: authorId)
-        }
+        let profileVC = UserProfileViewController(userId: detail.authorId, messenger: messenger)
+        let nav = UINavigationController(rootViewController: profileVC)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
     }
 
     @objc private func handleToggleFollow() {

@@ -240,7 +240,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
             else
               _novelStore.bookPosition(_controller!.offset);
           },
-          icon: Icon(Icons.history),
+          icon: Icon(Apple.CupertinoIcons.clock),
           color: Theme.of(context).textTheme.bodyLarge!.color!.withAlpha(
             _novelStore.positionBooked ? 225 : 120,
           ),
@@ -481,7 +481,7 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
         : await showDialog<int>(
       context: context,
       builder: (BuildContext context) {
-        return GlassChoiceDialog(
+        return AppleChoiceModal(
           title: Text(f.name),
           children: <Widget>[
             SimpleDialogOption(

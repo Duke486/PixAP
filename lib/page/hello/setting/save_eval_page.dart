@@ -141,7 +141,7 @@ function eval(illust, index, mime) {
               ),
             ),
             ListTile(
-              leading: Icon(Icons.read_more),
+              leading: Icon(Apple.CupertinoIcons.ellipsis_circle),
               title: Text(I18n.of(context).script_paste),
               onTap: () {
                 Clipboard.getData("text/plain").then((value) {

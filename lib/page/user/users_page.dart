@@ -23,7 +23,6 @@ import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 import 'dart:io';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -234,11 +233,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                       child: SizedBox(width: 56, height: 44, child: CommonBackArea()),
                     ),
                   Center(
-                    child: apple
-                        ? const Apple.CupertinoActivityIndicator()
-                        : CircularProgressIndicator(
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
+                    child: const Apple.CupertinoActivityIndicator(),
                   ),
                 ],
               ),
@@ -672,7 +667,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
-            InkWell(
+            GestureDetector(behavior: HitTestBehavior.opaque, 
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -757,41 +752,15 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
                 child: PainterAvatar(
                   url: userStore.user!.profileImageUrls.medium,
                   size: Size(80, 80),
-                  onTap: () {
-                    showDialog(
-                      context: context,
-                      builder: (context) {
-                        return AlertDialog(
-                          title: Text(I18n.of(context).save_painter_avatar),
-                          content: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: CachedNetworkImage(
-                              imageUrl: userStore.user!.profileImageUrls.medium,
-                              fit: BoxFit.cover,
-                              cacheManager: pixivCacheManager,
-                              httpHeaders: Hoster.header(
-                                url: userStore.user!.profileImageUrls.medium,
-                              ),
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () async {
-                                Navigator.of(context).pop();
-                              },
-                              child: Text(I18n.of(context).cancel),
-                            ),
-                            TextButton(
-                              onPressed: () async {
-                                Navigator.of(context).pop();
-                                await _saveUserC();
-                              },
-                              child: Text(I18n.of(context).ok),
-                            ),
-                          ],
-                        );
-                      },
+                  onTap: () async {
+                    final confirmed = await confirmAction(
+                      context,
+                      title: I18n.of(context).save_painter_avatar,
+                      action: I18n.of(context).ok,
                     );
+                    if (confirmed) {
+                      await _saveUserC();
+                    }
                   },
                   id: userStore.user!.id,
                 ),
@@ -801,9 +770,7 @@ class _UsersPageState extends State<UsersPage> with TickerProviderStateMixin {
               child: userStore.userDetail == null
                   ? Container(
                       padding: const EdgeInsets.only(right: 16.0, bottom: 4.0),
-                      child: CircularProgressIndicator(
-                        color: Theme.of(context).colorScheme.secondary,
-                      ),
+                      child: const Apple.CupertinoActivityIndicator(),
                     )
                   : Padding(
                       padding: const EdgeInsets.only(right: 16.0, bottom: 4.0),

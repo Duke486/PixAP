@@ -122,7 +122,7 @@ javascript:(function() {
         title: Text(I18n.of(context).login),
         actions: <Widget>[
           IconButton(
-            tooltip: I18n.of(context).open_link, icon: Icon(Icons.open_in_browser),
+            tooltip: I18n.of(context).open_link, icon: Icon(Apple.CupertinoIcons.compass),
             onPressed: openLink,
           ),
           IconButton(

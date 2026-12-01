@@ -224,7 +224,8 @@ class SettingPageState extends State<SettingPage> {
             if (v == 'toggleEmail') {
               setState(() => hideEmail = !hideEmail);
             } else {
-              _open(context, UsersPage(id: int.parse(account.userId)));
+              const MethodChannel('pixez/rootShell')
+                  .invokeMethod<void>('openUserProfile', int.parse(account.userId));
             }
           }),
         SettingsRow('accounts', s.account_change, symbol: 'arrow.left.arrow.right', change: (_) async {
@@ -434,7 +435,7 @@ class SettingPageState extends State<SettingPage> {
   Widget _nativeCopyTextForm(BuildContext context) {
     final s = I18n.of(context);
     const defaultFormat = 'title:{title}\npainter:{user_name}\nillust id:{illust_id}';
-    final currentText = userSetting.copyInfoText ?? defaultFormat;
+    final currentText = userSetting.copyInfoText;
     const tokens = [
       '{title}',
       '{illust_id}',
@@ -502,9 +503,8 @@ class SettingPageState extends State<SettingPage> {
                           Padding(
                             padding: const EdgeInsets.all(8.0),
                             child: IPadSurface(glassFillOpacity: .16, child: Material(
-                              type: MaterialType.transparency,
-                              borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias,
-                              child: InkWell(
+                              type: MaterialType.transparency, clipBehavior: Clip.antiAlias,
+                              child: GestureDetector(behavior: HitTestBehavior.opaque, 
                               onTap: () {
                                 _open(context, UsersPage(id: int.parse(accountStore.now!.userId)));
                               },
@@ -659,7 +659,7 @@ class SettingPageState extends State<SettingPage> {
                     ),
                     if (_needBoardSection)
                       ListTile(
-                        leading: Icon(Icons.article),
+                        leading: Icon(Apple.CupertinoIcons.doc_text),
                         title: Text(I18n.of(context).bulletin_board),
                         onTap: () => _open(context,
                             BoardPage(

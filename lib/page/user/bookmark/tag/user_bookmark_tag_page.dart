@@ -140,7 +140,7 @@ class _UserBookmarkTagPageState extends State<UserBookmarkTagPage>
                                 _tagController.clear();
                               });
                             },
-                            icon: Icon(Icons.clear),
+                            icon: Icon(Apple.CupertinoIcons.xmark),
                           ),
                         IconButton(
                           icon: Icon(Apple.CupertinoIcons.check_mark),
