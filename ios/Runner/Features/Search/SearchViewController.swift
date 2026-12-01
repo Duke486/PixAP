@@ -1127,6 +1127,7 @@ private final class TrendTagCell: UICollectionViewCell {
 
         if !crossfadeInPlace {
             artworkView.image = nil
+            artworkView.alpha = 0
         }
 
         imageToken = NativeArtworkImageLoader.shared.loadImage(
@@ -1139,13 +1140,7 @@ private final class TrendTagCell: UICollectionViewCell {
                   let image else {
                 return
             }
-            UIView.transition(
-                with: self.artworkView,
-                duration: 0.26,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: { self.artworkView.image = image },
-                completion: nil
-            )
+            self.artworkView.setArtworkImage(image, animated: true, duration: 0.24)
         }
     }
 

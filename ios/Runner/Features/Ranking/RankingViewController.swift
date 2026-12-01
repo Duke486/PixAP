@@ -26,6 +26,9 @@ final class RankingViewController: UIViewController,
         let selectedIndex: Int
         let dateMenuTitle: String
         let editModesMenuTitle: String
+        let allModeKeys: [String]?
+        let allModeTitles: [String]?
+        let activeModeKeys: [String]?
         let artworks: [ArtworkCardItem]
         let config: FeedDisplayConfig
     }
@@ -46,6 +49,10 @@ final class RankingViewController: UIViewController,
 
     private var items: [ArtworkCardItem] = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var allModeKeys: [String] = []
+    private var allModeTitles: [String] = []
+    private var activeModeKeys: [String] = []
+    private var editModesTitle = "重选榜单"
     private var loadMoreArmed = true
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
@@ -147,7 +154,7 @@ final class RankingViewController: UIViewController,
             self?.channel.invokeMethod("pickDate", arguments: nil)
         }
         headerBar.onEditModes = { [weak self] in
-            self?.channel.invokeMethod("editModes", arguments: nil)
+            self?.presentModeEditor()
         }
 
         view.addSubview(headerBar)
@@ -188,6 +195,14 @@ final class RankingViewController: UIViewController,
     private func apply(_ payload: FeedPayload) {
         items = payload.artworks
         config = payload.config
+        if let keys = payload.allModeKeys, let labels = payload.allModeTitles, keys.count == labels.count {
+            allModeKeys = keys
+            allModeTitles = labels
+        }
+        if let active = payload.activeModeKeys {
+            activeModeKeys = active
+        }
+        editModesTitle = payload.editModesMenuTitle
         loadMoreArmed = true
 
         headerBar.configure(
@@ -340,5 +355,274 @@ final class RankingViewController: UIViewController,
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
         max(1, config.columns)
+    }
+
+    private func presentModeEditor() {
+        guard !allModeKeys.isEmpty, allModeKeys.count == allModeTitles.count else {
+            channel.invokeMethod("editModes", arguments: nil)
+            return
+        }
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let usePopover = isPad && headerBar.menuAnchorView.window != nil
+        let editor = RankModeSelectionController(
+            title: editModesTitle,
+            modeKeys: allModeKeys,
+            modeTitles: allModeTitles,
+            selectedKeys: Set(activeModeKeys),
+            isPopover: usePopover
+        ) { [weak self] chosen in
+            guard let self, !chosen.isEmpty else { return }
+            self.activeModeKeys = chosen
+            self.channel.invokeMethod("saveModes", arguments: chosen)
+        }
+        if usePopover, let pop = editor.popoverPresentationController {
+            pop.sourceView = headerBar.menuAnchorView
+            pop.sourceRect = headerBar.menuAnchorView.bounds
+            pop.permittedArrowDirections = [.up, .any]
+        }
+        present(editor, animated: true)
+    }
+}
+
+// MARK: - Liquid Glass Ranking Mode Reselection Sheet
+
+private final class RankModeSelectionController: UIViewController {
+    private let headerTitle: String
+    private let modeKeys: [String]
+    private let modeTitles: [String]
+    private var selected: Set<String>
+    private let isPopoverMode: Bool
+    private let onSave: ([String]) -> Void
+
+    private let backdropView = UIView()
+    private let glassCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private var pillButtons: [UIButton] = []
+
+    init(
+        title: String,
+        modeKeys: [String],
+        modeTitles: [String],
+        selectedKeys: Set<String>,
+        isPopover: Bool,
+        onSave: @escaping ([String]) -> Void
+    ) {
+        self.headerTitle = title.isEmpty ? "选择排行分类" : title
+        self.modeKeys = modeKeys
+        self.modeTitles = modeTitles
+        self.selected = selectedKeys
+        self.isPopoverMode = isPopover
+        self.onSave = onSave
+        super.init(nibName: nil, bundle: nil)
+        if isPopover {
+            modalPresentationStyle = .popover
+            preferredContentSize = CGSize(width: 360, height: 340)
+        } else {
+            modalPresentationStyle = .overFullScreen
+            modalTransitionStyle = .crossDissolve
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+
+        if isPopoverMode {
+            buildContent(in: view, inset: 16)
+            return
+        }
+
+        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.24)
+        backdropView.alpha = 0
+        backdropView.frame = view.bounds
+        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdropView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleCancel)))
+        view.addSubview(backdropView)
+
+        glassCard.cornerConfiguration = .corners(radius: 28)
+        glassCard.layer.shadowColor = UIColor.black.cgColor
+        glassCard.layer.shadowOpacity = 0.22
+        glassCard.layer.shadowRadius = 26
+        glassCard.layer.shadowOffset = CGSize(width: 0, height: 10)
+        glassCard.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(glassCard)
+
+        buildContent(in: glassCard.contentView, inset: 18)
+
+        let safe = view.safeAreaLayoutGuide
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            NSLayoutConstraint.activate([
+                glassCard.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                glassCard.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+                glassCard.widthAnchor.constraint(equalToConstant: 380),
+            ])
+            glassCard.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+            glassCard.alpha = 0
+        } else {
+            NSLayoutConstraint.activate([
+                glassCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+                glassCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+                glassCard.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
+            ])
+            glassCard.transform = CGAffineTransform(translationX: 0, y: 80)
+            glassCard.alpha = 0
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !isPopoverMode else { return }
+        UIView.animate(springDuration: 0.34, bounce: 0.14) {
+            self.backdropView.alpha = 1
+            self.glassCard.alpha = 1
+            self.glassCard.transform = .identity
+        }
+    }
+
+    private func buildContent(in host: UIView, inset: CGFloat) {
+        let topRow = UIView()
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancelBtn = UIButton(type: .system)
+        cancelBtn.setTitle("取消", for: .normal)
+        cancelBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        cancelBtn.setTitleColor(.secondaryLabel, for: .normal)
+        cancelBtn.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
+        cancelBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = UILabel()
+        titleLbl.text = headerTitle
+        titleLbl.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLbl.textColor = .label
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveBtn = UIButton(type: .system)
+        var saveCfg = UIButton.Configuration.prominentGlass()
+        saveCfg.cornerStyle = .capsule
+        saveCfg.baseBackgroundColor = .systemBlue
+        saveCfg.baseForegroundColor = .white
+        saveCfg.title = "完成"
+        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        saveBtn.configuration = saveCfg
+        saveBtn.addTarget(self, action: #selector(handleSave), for: .touchUpInside)
+        saveBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        topRow.addSubview(cancelBtn)
+        topRow.addSubview(titleLbl)
+        topRow.addSubview(saveBtn)
+
+        let gridStack = UIStackView()
+        gridStack.axis = .vertical
+        gridStack.spacing = 10
+        gridStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let cols = 3
+        var idx = 0
+        while idx < modeKeys.count {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.distribution = .fillEqually
+            row.spacing = 8
+            for offset in 0..<cols {
+                let i = idx + offset
+                if i < modeKeys.count {
+                    let btn = UIButton(type: .system)
+                    btn.tag = i
+                    btn.addTarget(self, action: #selector(toggleMode(_:)), for: .touchUpInside)
+                    pillButtons.append(btn)
+                    row.addArrangedSubview(btn)
+                } else {
+                    row.addArrangedSubview(UIView())
+                }
+            }
+            gridStack.addArrangedSubview(row)
+            idx += cols
+        }
+        refreshPillStyles()
+
+        host.addSubview(topRow)
+        host.addSubview(gridStack)
+
+        NSLayoutConstraint.activate([
+            topRow.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
+            topRow.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
+            topRow.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
+            topRow.heightAnchor.constraint(equalToConstant: 36),
+
+            cancelBtn.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
+            cancelBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            titleLbl.centerXAnchor.constraint(equalTo: topRow.centerXAnchor),
+            titleLbl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            saveBtn.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+            saveBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+
+            gridStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 16),
+            gridStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
+            gridStack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
+            gridStack.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
+        ])
+    }
+
+    private func refreshPillStyles() {
+        for btn in pillButtons {
+            let key = modeKeys[btn.tag]
+            let isOn = selected.contains(key)
+            var cfg = UIButton.Configuration.filled()
+            cfg.cornerStyle = .capsule
+            cfg.baseBackgroundColor = isOn ? .systemBlue : .secondarySystemFill
+            cfg.baseForegroundColor = isOn ? .white : .label
+            cfg.title = modeTitles[btn.tag]
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 6, bottom: 10, trailing: 6)
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 13.5, weight: isOn ? .semibold : .medium)
+                return out
+            }
+            btn.configuration = cfg
+        }
+    }
+
+    @objc private func toggleMode(_ sender: UIButton) {
+        let key = modeKeys[sender.tag]
+        if selected.contains(key) {
+            guard selected.count > 1 else { return }
+            selected.remove(key)
+        } else {
+            selected.insert(key)
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+        refreshPillStyles()
+    }
+
+    @objc private func handleCancel() {
+        dismissAnimated(completion: nil)
+    }
+
+    @objc private func handleSave() {
+        let ordered = modeKeys.filter { selected.contains($0) }
+        dismissAnimated { [onSave] in
+            onSave(ordered)
+        }
+    }
+
+    private func dismissAnimated(completion: (() -> Void)?) {
+        if isPopoverMode {
+            dismiss(animated: true, completion: completion)
+        } else {
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            UIView.animate(springDuration: 0.24, bounce: 0) {
+                self.backdropView.alpha = 0
+                self.glassCard.alpha = 0
+                self.glassCard.transform = isPad
+                    ? CGAffineTransform(scaleX: 0.94, y: 0.94)
+                    : CGAffineTransform(translationX: 0, y: 80)
+            } completion: { _ in
+                self.dismiss(animated: false, completion: completion)
+            }
+        }
     }
 }

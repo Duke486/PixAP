@@ -58,6 +58,8 @@
 		A40100022700000500000001 /* ArtworkCommentsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000500000001 /* ArtworkCommentsSheetController.swift */; };
 		A50100022700000100000001 /* UserProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000100000001 /* UserProfileViewController.swift */; };
 		A50100022700000200000001 /* QuickViewTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewTopBar.swift */; };
+		A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
+		A60100022700000200000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -156,6 +158,8 @@
 		A40100012700000500000001 /* ArtworkCommentsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ArtworkCommentsSheetController.swift; path = Features/Comments/ArtworkCommentsSheetController.swift; sourceTree = "<group>"; };
 		A50100012700000100000001 /* UserProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UserProfileViewController.swift; path = Features/UserProfile/UserProfileViewController.swift; sourceTree = "<group>"; };
 		A50100012700000200000001 /* QuickViewTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuickViewTopBar.swift; path = Features/QuickView/QuickViewTopBar.swift; sourceTree = "<group>"; };
+		A60100012700000100000001 /* SpotlightArticleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpotlightArticleViewController.swift; path = Features/Spotlight/SpotlightArticleViewController.swift; sourceTree = "<group>"; };
+		A60100012700000200000001 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryViewController.swift; path = Features/History/HistoryViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -264,6 +268,8 @@
 				A40100012700000500000001 /* ArtworkCommentsSheetController.swift */,
 				A50100012700000100000001 /* UserProfileViewController.swift */,
 				A50100012700000200000001 /* QuickViewTopBar.swift */,
+				A60100012700000100000001 /* SpotlightArticleViewController.swift */,
+				A60100012700000200000001 /* HistoryViewController.swift */,
 				762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */,
 				22F90E48621696C9AA6FAF14 /* RankingViewController.swift */,
 				13358C1D42F7287285A321BC /* SearchViewController.swift */,
@@ -473,6 +479,8 @@
 				A40100022700000500000001 /* ArtworkCommentsSheetController.swift in Sources */,
 				A50100022700000100000001 /* UserProfileViewController.swift in Sources */,
 				A50100022700000200000001 /* QuickViewTopBar.swift in Sources */,
+				A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */,
+				A60100022700000200000001 /* HistoryViewController.swift in Sources */,
 				B981D8D1474AACAC39223C4D /* RankingHeaderBar.swift in Sources */,
 				19C640D165685AFEE980E77E /* RankingViewController.swift in Sources */,
 				DCB2564D5884866FBA2621A0 /* SearchViewController.swift in Sources */,

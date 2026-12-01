@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:pixez/exts.dart';
@@ -7,16 +8,43 @@ import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/trend_tags.dart';
 import 'package:pixez/models/user_preview.dart';
 
-/// Shared Dart ↔ Native feed bridge for iOS Phase 3 native `UICollectionView`
-/// screens (`HomeFeedViewController`, `RankingViewController`,
-/// `SearchViewController`).
+/// Shared Dart ↔ Native feed bridge for iOS native `UICollectionView` screens
+/// (`HomeFeedViewController`, `RankingViewController`, `SearchViewController`,
+/// `ArtworkDetailViewController`, `SpotlightArticleViewController`, and
+/// `HistoryViewController`).
 class NativeFeedBridge {
   static const homeChannel = MethodChannel('pixez/homeFeed');
   static const rankingChannel = MethodChannel('pixez/rankingFeed');
   static const searchChannel = MethodChannel('pixez/searchFeed');
   static final _demoImagePattern = RegExp(r'^http://127\.0\.0\.1:\d+/demo/(\d{1,2})\.png$');
 
+  static final LinkedHashMap<int, Illusts> _illustCache = LinkedHashMap<int, Illusts>();
+  static final LinkedHashMap<int, SpotlightArticle> _spotlightCache =
+      LinkedHashMap<int, SpotlightArticle>();
+
   static bool get supported => Platform.isIOS;
+
+  static void cacheIllust(Illusts illust) {
+    _illustCache.remove(illust.id);
+    _illustCache[illust.id] = illust;
+    while (_illustCache.length > 800) {
+      _illustCache.remove(_illustCache.keys.first);
+    }
+  }
+
+  static Illusts? cachedIllust(int id) => _illustCache[id];
+
+  static void cacheSpotlight(SpotlightArticle article) {
+    _spotlightCache.remove(article.id);
+    _spotlightCache[article.id] = article;
+    while (_spotlightCache.length > 200) {
+      _spotlightCache.remove(_spotlightCache.keys.first);
+    }
+  }
+
+  static SpotlightArticle? cachedSpotlight(int id) => _spotlightCache[id];
+
+  static String? localPathForUrl(String? url) => _localPath(url);
 
   static String? _localPath(String? url) {
     if (url == null || url.isEmpty) return null;
@@ -27,6 +55,7 @@ class NativeFeedBridge {
   }
 
   static Map<String, Object?> serializeArtwork(Illusts illust, {bool? isBookmarked}) {
+    cacheIllust(illust);
     final preview = illust.cardPreviewUrl;
     final local = _localPath(preview);
     return {
@@ -49,10 +78,16 @@ class NativeFeedBridge {
   }
 
   static Map<String, Object?> serializeSpotlight(SpotlightArticle article) {
+    cacheSpotlight(article);
     final local = _localPath(article.thumbnail);
+    final dt = article.publishDate.toLocal();
+    final pub =
+        '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     return {
       'id': article.id,
       'title': article.pureTitle,
+      'pureTitle': article.pureTitle,
+      'publishDate': pub,
       if (local != null) 'thumbnailPath': local,
       if (local == null && article.thumbnail.isNotEmpty) 'thumbnailUrl': article.thumbnail,
       'articleUrl': article.articleUrl,

@@ -4,12 +4,34 @@ import UIKit
 /// Full detail payload sent from Flutter (`pixez/artworkDetail`) for a single artwork.
 struct ArtworkDetailPayload: Codable, Hashable {
     struct PageImage: Codable, Hashable {
+        let lowPreviewPath: String?
+        let lowPreviewUrl: String?
         let previewPath: String?
         let previewUrl: String?
         let originalPath: String?
         let originalUrl: String?
         let width: Int
         let height: Int
+
+        init(
+            lowPreviewPath: String? = nil,
+            lowPreviewUrl: String? = nil,
+            previewPath: String?,
+            previewUrl: String?,
+            originalPath: String?,
+            originalUrl: String?,
+            width: Int,
+            height: Int
+        ) {
+            self.lowPreviewPath = lowPreviewPath
+            self.lowPreviewUrl = lowPreviewUrl
+            self.previewPath = previewPath
+            self.previewUrl = previewUrl
+            self.originalPath = originalPath
+            self.originalUrl = originalUrl
+            self.width = width
+            self.height = height
+        }
     }
 
     struct TagItem: Codable, Hashable {
@@ -34,6 +56,7 @@ struct ArtworkDetailPayload: Codable, Hashable {
     var isBookmarked: Bool
     var totalBookmarks: Int
     let totalView: Int
+    var totalComments: Int?
     let createDate: String
     let width: Int
     let height: Int
@@ -41,10 +64,11 @@ struct ArtworkDetailPayload: Codable, Hashable {
     let isUgoira: Bool
     let isNsfw: Bool
     let nsfwMode: String
+    let zoomIsOriginal: Bool?
     let pages: [PageImage]
     let tags: [TagItem]
     let ugoiraFrames: [UgoiraFrame]?
-    let related: [ArtworkCardItem]?
+    var related: [ArtworkCardItem]?
 
     /// Lightweight initial placeholder constructed directly from a feed card so
     /// the detail screen can render frame 0 immediately without waiting on Dart.
@@ -61,6 +85,7 @@ struct ArtworkDetailPayload: Codable, Hashable {
             isBookmarked: card.isBookmarked,
             totalBookmarks: 0,
             totalView: 0,
+            totalComments: nil,
             createDate: "",
             width: card.width,
             height: card.height,
@@ -68,8 +93,11 @@ struct ArtworkDetailPayload: Codable, Hashable {
             isUgoira: card.isUgoira,
             isNsfw: card.nsfw,
             nsfwMode: nsfwMode,
+            zoomIsOriginal: nil,
             pages: [
                 PageImage(
+                    lowPreviewPath: card.imagePath,
+                    lowPreviewUrl: card.imageUrl,
                     previewPath: card.imagePath,
                     previewUrl: card.imageUrl,
                     originalPath: card.imagePath,

@@ -5,9 +5,11 @@ import UIKit
 final class ArtworkGridCell: UICollectionViewCell {
     static let reuseIdentifier = "ArtworkGridCell"
 
+    private let artworkPlaceholder = UIView()
     private let artworkView = UIImageView()
     private let nsfwOverlay = NsfwStarMaskView()
     private let infoContainer = UIView()
+    private let footerGlowView = UIImageView()
     private let textStack = UIStackView()
     private let titleLabel = UILabel()
     private let authorLabel = UILabel()
@@ -45,7 +47,9 @@ final class ArtworkGridCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         artworkView.image = nil
+        artworkView.alpha = 1
         artworkView.isHidden = false
+        footerGlowView.image = nil
         nsfwOverlay.reset()
         representedID = nil
         onToggleBookmark = nil
@@ -64,6 +68,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     private func updateCardElevation() {
         let dark = traitCollection.userInterfaceStyle == .dark
         layer.shadowOpacity = dark ? 0.30 : 0.09
+        footerGlowView.alpha = dark ? 0.28 : 0.21
         contentView.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.05)).cgColor
     }
 
@@ -125,6 +130,7 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         guard !replacesArtwork else {
             artworkView.image = nil
+            footerGlowView.image = nil
             return
         }
 
@@ -133,11 +139,14 @@ final class ArtworkGridCell: UICollectionViewCell {
             url: item.imageUrl,
             blurred: needsBlur
         ) {
-            artworkView.image = cached
+            artworkView.setArtworkImage(cached, animated: false)
+            applyFooterGlow(from: cached, item: item, generation: generation, animated: false)
             return
         }
 
         artworkView.image = nil
+        artworkView.alpha = 0
+        footerGlowView.image = nil
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
             url: item.imageUrl,
@@ -145,13 +154,33 @@ final class ArtworkGridCell: UICollectionViewCell {
         ) { [weak self] image in
             guard let self, self.loadGeneration == generation, self.representedID == item.id else { return }
             guard let image else { return }
-            UIView.transition(
-                with: self.artworkView,
-                duration: 0.24,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: { self.artworkView.image = image },
-                completion: nil
-            )
+            self.artworkView.setArtworkImage(image, animated: true)
+            self.applyFooterGlow(from: image, item: item, generation: generation, animated: true)
+        }
+    }
+
+    private func applyFooterGlow(from image: UIImage, item: ArtworkCardItem, generation: Int, animated: Bool) {
+        guard !infoContainer.isHidden else { return }
+        if let cachedGlow = NativeArtworkImageLoader.shared.cachedFooterGlow(path: item.imagePath, url: item.imageUrl) {
+            footerGlowView.image = cachedGlow
+            return
+        }
+        NativeArtworkImageLoader.shared.loadAmbientFooterGlow(
+            from: image,
+            path: item.imagePath,
+            url: item.imageUrl
+        ) { [weak self] glow in
+            guard let self, self.loadGeneration == generation, self.representedID == item.id, let glow else { return }
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                let targetAlpha = self.traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.21
+                self.footerGlowView.alpha = 0
+                self.footerGlowView.image = glow
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                    self.footerGlowView.alpha = targetAlpha
+                }
+            } else {
+                self.footerGlowView.image = glow
+            }
         }
     }
 
@@ -216,39 +245,52 @@ final class ArtworkGridCell: UICollectionViewCell {
         contentView.clipsToBounds = true
         updateCardElevation()
 
+        artworkPlaceholder.backgroundColor = .tertiarySystemFill
+        artworkPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(artworkPlaceholder)
+
         artworkView.contentMode = .scaleAspectFill
         artworkView.clipsToBounds = true
-        artworkView.backgroundColor = .tertiarySystemFill
+        artworkView.backgroundColor = .clear
         artworkView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(artworkView)
 
         nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(nsfwOverlay)
 
-        infoContainer.backgroundColor = .clear
+        infoContainer.backgroundColor = .secondarySystemGroupedBackground
         infoContainer.clipsToBounds = true
         infoContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(infoContainer)
 
+        footerGlowView.contentMode = .scaleToFill
+        footerGlowView.isUserInteractionEnabled = false
+        footerGlowView.translatesAutoresizingMaskIntoConstraints = false
+        infoContainer.addSubview(footerGlowView)
+
         textStack.axis = .vertical
         textStack.alignment = .fill
+        textStack.distribution = .fill
         textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
-        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         titleLabel.font = Self.titleFont
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         authorLabel.font = .preferredFont(forTextStyle: .caption1)
         authorLabel.adjustsFontForContentSizeCategory = true
         authorLabel.textColor = .secondaryLabel
         authorLabel.numberOfLines = 1
         authorLabel.lineBreakMode = .byTruncatingTail
+        authorLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         authorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        authorLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(authorLabel)
@@ -256,6 +298,7 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
         bookmarkButton.tintColor = .secondaryLabel
+        bookmarkButton.setContentHuggingPriority(.required, for: .horizontal)
         bookmarkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         bookmarkButton.addTarget(self, action: #selector(toggleBookmark), for: .touchUpInside)
         infoContainer.addSubview(bookmarkButton)
@@ -265,6 +308,11 @@ final class ArtworkGridCell: UICollectionViewCell {
 
         infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: 54)
         NSLayoutConstraint.activate([
+            artworkPlaceholder.topAnchor.constraint(equalTo: contentView.topAnchor),
+            artworkPlaceholder.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            artworkPlaceholder.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            artworkPlaceholder.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
+
             artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
             artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -280,14 +328,19 @@ final class ArtworkGridCell: UICollectionViewCell {
             infoContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             infoHeightConstraint,
 
+            footerGlowView.topAnchor.constraint(equalTo: infoContainer.topAnchor),
+            footerGlowView.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor),
+            footerGlowView.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor),
+            footerGlowView.bottomAnchor.constraint(equalTo: infoContainer.bottomAnchor),
+
             textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 10),
             textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: bookmarkButton.leadingAnchor, constant: -6),
+            textStack.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -2),
 
             bookmarkButton.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -4),
             bookmarkButton.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
-            bookmarkButton.widthAnchor.constraint(equalToConstant: 44),
-            bookmarkButton.heightAnchor.constraint(equalToConstant: 44),
+            bookmarkButton.widthAnchor.constraint(equalToConstant: 38),
+            bookmarkButton.heightAnchor.constraint(equalToConstant: 40),
 
             badgeEffectView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             badgeEffectView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8)

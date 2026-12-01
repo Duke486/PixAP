@@ -3,11 +3,13 @@ import UIKit
 
 /// Native Apple-first Artist Profile screen (`UsersPage` replacement).
 ///
-/// Uses a single `UICollectionView` with `WaterfallLayout`, real `UIGlassEffect` +
-/// `UISegmentedControl` bars (`作品 | 收藏 | 详情` and `插画 | 漫画`), shared
-/// `ArtworkGridCell` cards, and native `UIViewController.Transition.zoom` into
-/// `ArtworkPagerViewController` — eliminating all Flutter transition flashes and
-/// giving segmented controls full iOS 26/27 Liquid Glass refraction + bubble feedback.
+/// - Renders `ProfileHeaderCell` immediately on Frame 0 (`0ms`) using initial
+///   metadata passed from the caller so opening an artist profile NEVER stalls
+///   on a blank screen (#13).
+/// - Fetches user profile + artworks in parallel and lazy-loads bookmarks only
+///   when the user switches to the `收藏` tab.
+/// - On iPad, constrains the cover banner, artist header, and bio card to a
+///   centered `maxWidth = 720pt` column (#17), matching the pre-refactor layout.
 final class UserProfileViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
@@ -33,7 +35,7 @@ final class UserProfileViewController: UIViewController,
         let region: String?
         let config: FeedDisplayConfig
         let works: [ArtworkCardItem]
-        let bookmarks: [ArtworkCardItem]
+        let bookmarks: [ArtworkCardItem]?
     }
 
     private enum Section: Int, CaseIterable {
@@ -58,24 +60,61 @@ final class UserProfileViewController: UIViewController,
     private let pinnedSegmentContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let pinnedSegmented = UISegmentedControl(items: ["作品", "收藏", "详情"])
 
-    private var profile: ProfilePayload?
+    private var profile: ProfilePayload
     private var primaryTab = 0 // 0: works, 1: bookmarks, 2: bio
     private var workTypeIndex = 0 // 0: illust, 1: manga
     private var bookmarkRestrictIndex = 0 // 0: public, 1: private
     private var worksItems: [ArtworkCardItem] = []
     private var bookmarkItems: [ArtworkCardItem] = []
-    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true, nsfwMode: "mask")
-    private var loadingMore = false
+    private var bookmarksLoaded = false
+    private var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
 
     private var activeArtworks: [ArtworkCardItem] {
         primaryTab == 0 ? worksItems : (primaryTab == 1 ? bookmarkItems : [])
     }
 
-    init(userId: Int, messenger: FlutterBinaryMessenger) {
+    init(
+        userId: Int,
+        messenger: FlutterBinaryMessenger,
+        initialName: String? = nil,
+        initialAvatarPath: String? = nil,
+        initialAvatarUrl: String? = nil,
+        initialFollowed: Bool? = nil
+    ) {
         self.userId = userId
         self.messenger = messenger
         self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let initialConfig = FeedDisplayConfig(
+            columns: isPad ? 3 : 2,
+            pureImageMode: false,
+            showAIBadge: true,
+            nsfwMode: "mask"
+        )
+        self.config = initialConfig
+        let displayName = (initialName?.isEmpty == false) ? initialName! : "画师 #\(userId)"
+        self.profile = ProfilePayload(
+            id: userId,
+            name: displayName,
+            account: "",
+            avatarPath: initialAvatarPath,
+            avatarUrl: initialAvatarUrl,
+            bannerPath: nil,
+            bannerUrl: nil,
+            isFollowed: initialFollowed ?? false,
+            isMe: false,
+            comment: "",
+            totalFollowUsers: 0,
+            totalIllusts: 0,
+            totalManga: 0,
+            webpage: nil,
+            twitterUrl: nil,
+            region: nil,
+            config: initialConfig,
+            works: [],
+            bookmarks: nil
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -204,7 +243,7 @@ final class UserProfileViewController: UIViewController,
         }
         let copyInfo = UIAction(title: "复制画师信息", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             guard let self else { return }
-            let name = self.profile?.name ?? ""
+            let name = self.profile.name
             UIPasteboard.general.string = "\(name) (https://www.pixiv.net/users/\(self.userId))"
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
@@ -217,18 +256,23 @@ final class UserProfileViewController: UIViewController,
         moreButton.menu = UIMenu(title: "", children: [privateFollow, copyInfo, danger])
     }
 
-    // MARK: - Networking
+    // MARK: - Parallel & Lazy Networking (#13)
 
     private func fetchProfile() {
         let workType = workTypeIndex == 0 ? "illust" : "manga"
         let restrict = bookmarkRestrictIndex == 0 ? "public" : "private"
+        let includeBookmarks = primaryTab == 1
         channel.invokeMethod(
             "fetchUserProfile",
-            arguments: ["id": userId, "workType": workType, "restrict": restrict]
+            arguments: [
+                "id": userId,
+                "workType": workType,
+                "restrict": restrict,
+                "includeBookmarks": includeBookmarks,
+            ]
         ) { [weak self] raw in
             guard let self else { return }
             self.refreshControl.endRefreshing()
-            self.loadingMore = false
             guard let dict = raw as? [String: Any],
                   JSONSerialization.isValidJSONObject(dict),
                   let data = try? JSONSerialization.data(withJSONObject: dict),
@@ -238,7 +282,10 @@ final class UserProfileViewController: UIViewController,
             self.profile = decoded
             self.config = decoded.config
             self.worksItems = decoded.works
-            self.bookmarkItems = decoded.bookmarks
+            if let books = decoded.bookmarks {
+                self.bookmarkItems = books
+                self.bookmarksLoaded = true
+            }
             self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
@@ -246,7 +293,34 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
+    private func fetchBookmarksIfNeeded(force: Bool = false) {
+        guard force || !bookmarksLoaded else { return }
+        bookmarksLoaded = true
+        let restrict = bookmarkRestrictIndex == 0 ? "public" : "private"
+        channel.invokeMethod(
+            "fetchUserBookmarks",
+            arguments: ["id": userId, "restrict": restrict]
+        ) { [weak self] raw in
+            guard let self,
+                  let list = raw as? [[String: Any]],
+                  JSONSerialization.isValidJSONObject(list),
+                  let data = try? JSONSerialization.data(withJSONObject: list),
+                  let decoded = try? JSONDecoder().decode([ArtworkCardItem].self, from: data) else {
+                return
+            }
+            self.bookmarkItems = decoded
+            if self.primaryTab == 1 {
+                self.waterfallLayout.invalidateLayout()
+                self.collectionView.reloadData()
+                self.activePager?.updateItems(self.activeArtworks)
+            }
+        }
+    }
+
     @objc private func handleRefresh() {
+        if primaryTab == 1 {
+            bookmarksLoaded = false
+        }
         fetchProfile()
     }
 
@@ -260,7 +334,7 @@ final class UserProfileViewController: UIViewController,
 
     @objc private func handleShare() {
         let url = URL(string: "https://www.pixiv.net/users/\(userId)")!
-        let vc = UIActivityViewController(activityItems: [profile?.name ?? "", url], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [profile.name, url], applicationActivities: nil)
         if let pop = vc.popoverPresentationController {
             pop.sourceView = shareButton
             pop.sourceRect = shareButton.bounds
@@ -269,23 +343,28 @@ final class UserProfileViewController: UIViewController,
     }
 
     @objc private func handlePinnedSegmentChanged() {
-        let next = pinnedSegmented.selectedSegmentIndex
-        guard next != primaryTab else { return }
-        primaryTab = next
+        switchPrimaryTab(to: pinnedSegmented.selectedSegmentIndex)
+    }
+
+    private func switchPrimaryTab(to idx: Int) {
+        guard idx != primaryTab else { return }
+        primaryTab = idx
+        pinnedSegmented.selectedSegmentIndex = idx
         UISelectionFeedbackGenerator().selectionChanged()
+        if idx == 1 {
+            fetchBookmarksIfNeeded()
+        }
         waterfallLayout.invalidateLayout()
         collectionView.reloadData()
     }
 
     private func toggleFollow(isPrivate: Bool = false) {
-        guard var current = profile else { return }
-        current.isFollowed.toggle()
-        profile = current
+        profile.isFollowed.toggle()
         UISelectionFeedbackGenerator().selectionChanged()
         collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
         channel.invokeMethod("followAuthor", arguments: [
             "id": userId,
-            "follow": current.isFollowed,
+            "follow": profile.isFollowed,
             "private": isPrivate,
         ])
     }
@@ -300,9 +379,9 @@ final class UserProfileViewController: UIViewController,
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
         case .header:
-            return profile == nil ? 0 : 1
+            return 1
         case .content:
-            if primaryTab == 2 { return profile == nil ? 0 : 1 }
+            if primaryTab == 2 { return 1 }
             return activeArtworks.count
         }
     }
@@ -315,35 +394,29 @@ final class UserProfileViewController: UIViewController,
                 withReuseIdentifier: ProfileHeaderCell.reuseIdentifier,
                 for: indexPath
             ) as! ProfileHeaderCell
-            if let profile {
-                cell.configure(
-                    profile: profile,
-                    primaryTab: primaryTab,
-                    workTypeIndex: workTypeIndex,
-                    bookmarkRestrictIndex: bookmarkRestrictIndex,
-                    onSelectPrimary: { [weak self] idx in
-                        guard let self, self.primaryTab != idx else { return }
-                        self.primaryTab = idx
-                        self.pinnedSegmented.selectedSegmentIndex = idx
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        self.waterfallLayout.invalidateLayout()
-                        self.collectionView.reloadData()
-                    },
-                    onSelectSubFilter: { [weak self] subIdx in
-                        guard let self else { return }
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        if self.primaryTab == 0 {
-                            self.workTypeIndex = subIdx
-                        } else if self.primaryTab == 1 {
-                            self.bookmarkRestrictIndex = subIdx
-                        }
+            cell.configure(
+                profile: profile,
+                primaryTab: primaryTab,
+                workTypeIndex: workTypeIndex,
+                bookmarkRestrictIndex: bookmarkRestrictIndex,
+                onSelectPrimary: { [weak self] idx in
+                    self?.switchPrimaryTab(to: idx)
+                },
+                onSelectSubFilter: { [weak self] subIdx in
+                    guard let self else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    if self.primaryTab == 0 {
+                        self.workTypeIndex = subIdx
                         self.fetchProfile()
-                    },
-                    onToggleFollow: { [weak self] in
-                        self?.toggleFollow()
+                    } else if self.primaryTab == 1 {
+                        self.bookmarkRestrictIndex = subIdx
+                        self.fetchBookmarksIfNeeded(force: true)
                     }
-                )
-            }
+                },
+                onToggleFollow: { [weak self] in
+                    self?.toggleFollow()
+                }
+            )
             return cell
 
         case .content:
@@ -352,7 +425,7 @@ final class UserProfileViewController: UIViewController,
                     withReuseIdentifier: ProfileBioCell.reuseIdentifier,
                     for: indexPath
                 ) as! ProfileBioCell
-                if let profile { cell.configure(profile: profile) }
+                cell.configure(profile: profile)
                 return cell
             }
             let cell = collectionView.dequeueReusableCell(
@@ -418,12 +491,11 @@ final class UserProfileViewController: UIViewController,
         guard let sec = Section(rawValue: indexPath.section) else { return 200 }
         switch sec {
         case .header:
-            guard let profile else { return 280 }
             let showsSub = primaryTab == 0 || (primaryTab == 1 && profile.isMe)
             return ProfileHeaderCell.preferredHeight(showsSubFilter: showsSub)
         case .content:
             if primaryTab == 2 {
-                return ProfileBioCell.preferredHeight(profile: profile, width: width)
+                return ProfileBioCell.preferredHeight(profile: profile, width: min(width, 720))
             }
             let items = activeArtworks
             guard items.indices.contains(indexPath.item) else { return width }
@@ -448,15 +520,18 @@ final class UserProfileViewController: UIViewController,
     func requestMoreArtworksForPager() {}
 }
 
-// MARK: - Profile Header Cell
+// MARK: - Profile Header Cell (Centered maxWidth = 720pt on iPad — #17)
 
 private final class ProfileHeaderCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileHeaderCell"
 
     static func preferredHeight(showsSubFilter: Bool) -> CGFloat {
-        showsSubFilter ? 344 : 296
+        let padExtra: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 20 : 0
+        return (showsSubFilter ? 348 : 300) + padExtra
     }
 
+    private let centeredColumn = UIView()
+    private let bannerPlaceholder = UIView()
     private let bannerImageView = UIImageView()
     private let avatarContainer = UIView()
     private let avatarImageView = UIImageView()
@@ -508,13 +583,32 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         self.onToggleFollow = onToggleFollow
 
         nameLabel.text = profile.name
-        statsLabel.text = "ID \(profile.id)  ·  关注 \(profile.totalFollowUsers)  ·  作品 \(profile.totalIllusts + profile.totalManga)"
+        let totalWorks = profile.totalIllusts + profile.totalManga
+        if totalWorks > 0 || profile.totalFollowUsers > 0 {
+            statsLabel.text = "ID \(profile.id)  ·  关注 \(profile.totalFollowUsers)  ·  作品 \(totalWorks)"
+        } else {
+            statsLabel.text = "ID \(profile.id)"
+        }
 
         followButton.isHidden = profile.isMe
-        var followCfg = followButton.configuration
-        followCfg?.title = profile.isFollowed ? "已关注" : "关注"
-        followCfg?.baseBackgroundColor = profile.isFollowed ? .tertiarySystemFill : .tintColor
-        followCfg?.baseForegroundColor = profile.isFollowed ? .label : .white
+        var followCfg: UIButton.Configuration
+        if profile.isFollowed {
+            followCfg = UIButton.Configuration.glass()
+            followCfg.baseForegroundColor = .secondaryLabel
+            followCfg.title = "已关注"
+        } else {
+            followCfg = UIButton.Configuration.prominentGlass()
+            followCfg.baseBackgroundColor = .systemBlue
+            followCfg.baseForegroundColor = .white
+            followCfg.title = "关注"
+        }
+        followCfg.cornerStyle = .capsule
+        followCfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+        followCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            return out
+        }
         followButton.configuration = followCfg
 
         primaryControl.selectedSegmentIndex = primaryTab
@@ -534,45 +628,64 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             subGlass.isHidden = true
         }
 
+        NativeArtworkImageLoader.shared.cancel(bannerToken)
+        bannerToken = nil
         if let cachedBanner = NativeArtworkImageLoader.shared.cachedImage(path: profile.bannerPath, url: profile.bannerUrl) {
-            bannerImageView.image = cachedBanner
+            bannerImageView.setArtworkImage(cachedBanner, animated: false)
         } else {
             bannerImageView.image = nil
-            bannerToken = NativeArtworkImageLoader.shared.loadImage(path: profile.bannerPath, url: profile.bannerUrl) { [weak self] img in
+            bannerImageView.alpha = 0
+            bannerToken = NativeArtworkImageLoader.shared.loadImage(
+                path: profile.bannerPath,
+                url: profile.bannerUrl,
+                priority: true
+            ) { [weak self] img in
                 guard let self, let img else { return }
-                UIView.transition(with: self.bannerImageView, duration: 0.24, options: .transitionCrossDissolve) {
-                    self.bannerImageView.image = img
-                }
+                self.bannerImageView.setArtworkImage(img, animated: true)
             }
         }
 
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        avatarToken = nil
         if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(path: profile.avatarPath, url: profile.avatarUrl) {
-            avatarImageView.image = cachedAvatar
+            avatarImageView.setArtworkImage(cachedAvatar, animated: false)
         } else {
-            avatarToken = NativeArtworkImageLoader.shared.loadImage(path: profile.avatarPath, url: profile.avatarUrl) { [weak self] img in
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(
+                path: profile.avatarPath,
+                url: profile.avatarUrl,
+                priority: true
+            ) { [weak self] img in
                 guard let self, let img else { return }
-                UIView.transition(with: self.avatarImageView, duration: 0.22, options: .transitionCrossDissolve) {
-                    self.avatarImageView.image = img
-                }
+                self.avatarImageView.setArtworkImage(img, animated: true)
             }
         }
     }
 
     private func buildView() {
         contentView.backgroundColor = .clear
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+
+        centeredColumn.backgroundColor = .clear
+        centeredColumn.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(centeredColumn)
+
+        bannerPlaceholder.backgroundColor = .tertiarySystemFill
+        bannerPlaceholder.layer.cornerRadius = isPad ? 22 : 18
+        bannerPlaceholder.layer.cornerCurve = .continuous
+        bannerPlaceholder.clipsToBounds = true
+        bannerPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        centeredColumn.addSubview(bannerPlaceholder)
 
         bannerImageView.translatesAutoresizingMaskIntoConstraints = false
         bannerImageView.contentMode = .scaleAspectFill
         bannerImageView.clipsToBounds = true
-        bannerImageView.backgroundColor = .tertiarySystemFill
-        bannerImageView.layer.cornerRadius = 18
-        bannerImageView.layer.cornerCurve = .continuous
-        contentView.addSubview(bannerImageView)
+        bannerImageView.backgroundColor = .clear
+        bannerPlaceholder.addSubview(bannerImageView)
 
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
         avatarContainer.backgroundColor = .systemGroupedBackground
         avatarContainer.layer.cornerRadius = 39
-        contentView.addSubview(avatarContainer)
+        centeredColumn.addSubview(avatarContainer)
 
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
         avatarImageView.contentMode = .scaleAspectFill
@@ -587,28 +700,24 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         nameLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
         nameLabel.textColor = .label
         nameLabel.numberOfLines = 1
-        contentView.addSubview(nameLabel)
+        centeredColumn.addSubview(nameLabel)
 
         statsLabel.translatesAutoresizingMaskIntoConstraints = false
         statsLabel.font = .preferredFont(forTextStyle: .caption1)
         statsLabel.textColor = .secondaryLabel
         statsLabel.numberOfLines = 1
-        contentView.addSubview(statsLabel)
+        centeredColumn.addSubview(statsLabel)
 
-        var followCfg = UIButton.Configuration.filled()
-        followCfg.cornerStyle = .capsule
-        followCfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
-        followButton.configuration = followCfg
         followButton.translatesAutoresizingMaskIntoConstraints = false
         followButton.addTarget(self, action: #selector(tapFollow), for: .touchUpInside)
-        contentView.addSubview(followButton)
+        centeredColumn.addSubview(followButton)
 
         primaryGlass.translatesAutoresizingMaskIntoConstraints = false
         primaryGlass.cornerConfiguration = .capsule()
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(changedPrimary), for: .valueChanged)
         primaryGlass.contentView.addSubview(primaryControl)
-        contentView.addSubview(primaryGlass)
+        centeredColumn.addSubview(primaryGlass)
 
         subGlass.translatesAutoresizingMaskIntoConstraints = false
         subGlass.cornerConfiguration = .capsule()
@@ -616,16 +725,30 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         subControl.apportionsSegmentWidthsByContent = true
         subControl.addTarget(self, action: #selector(changedSub), for: .valueChanged)
         subGlass.contentView.addSubview(subControl)
-        contentView.addSubview(subGlass)
+        centeredColumn.addSubview(subGlass)
+
+        let stretchWidth = centeredColumn.widthAnchor.constraint(equalTo: contentView.widthAnchor)
+        stretchWidth.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
-            bannerImageView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            bannerImageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            bannerImageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            bannerImageView.heightAnchor.constraint(equalToConstant: 152),
+            centeredColumn.topAnchor.constraint(equalTo: contentView.topAnchor),
+            centeredColumn.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            centeredColumn.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            centeredColumn.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            stretchWidth,
 
-            avatarContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            avatarContainer.centerYAnchor.constraint(equalTo: bannerImageView.bottomAnchor),
+            bannerPlaceholder.topAnchor.constraint(equalTo: centeredColumn.topAnchor, constant: 8),
+            bannerPlaceholder.leadingAnchor.constraint(equalTo: centeredColumn.leadingAnchor),
+            bannerPlaceholder.trailingAnchor.constraint(equalTo: centeredColumn.trailingAnchor),
+            bannerPlaceholder.heightAnchor.constraint(equalToConstant: isPad ? 172 : 154),
+
+            bannerImageView.topAnchor.constraint(equalTo: bannerPlaceholder.topAnchor),
+            bannerImageView.leadingAnchor.constraint(equalTo: bannerPlaceholder.leadingAnchor),
+            bannerImageView.trailingAnchor.constraint(equalTo: bannerPlaceholder.trailingAnchor),
+            bannerImageView.bottomAnchor.constraint(equalTo: bannerPlaceholder.bottomAnchor),
+
+            avatarContainer.leadingAnchor.constraint(equalTo: centeredColumn.leadingAnchor, constant: 12),
+            avatarContainer.centerYAnchor.constraint(equalTo: bannerPlaceholder.bottomAnchor),
             avatarContainer.widthAnchor.constraint(equalToConstant: 78),
             avatarContainer.heightAnchor.constraint(equalToConstant: 78),
 
@@ -634,20 +757,20 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             avatarImageView.widthAnchor.constraint(equalToConstant: 70),
             avatarImageView.heightAnchor.constraint(equalToConstant: 70),
 
-            followButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
-            followButton.topAnchor.constraint(equalTo: bannerImageView.bottomAnchor, constant: 10),
+            followButton.trailingAnchor.constraint(equalTo: centeredColumn.trailingAnchor, constant: -4),
+            followButton.topAnchor.constraint(equalTo: bannerPlaceholder.bottomAnchor, constant: 10),
 
             nameLabel.topAnchor.constraint(equalTo: avatarContainer.bottomAnchor, constant: 4),
-            nameLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
-            nameLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
+            nameLabel.leadingAnchor.constraint(equalTo: centeredColumn.leadingAnchor, constant: 4),
+            nameLabel.trailingAnchor.constraint(equalTo: centeredColumn.trailingAnchor, constant: -4),
 
             statsLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
             statsLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             statsLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
 
             primaryGlass.topAnchor.constraint(equalTo: statsLabel.bottomAnchor, constant: 12),
-            primaryGlass.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            primaryGlass.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor),
+            primaryGlass.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
+            primaryGlass.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
             primaryGlass.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
             primaryGlass.heightAnchor.constraint(equalToConstant: 38),
 
@@ -657,7 +780,7 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             primaryControl.bottomAnchor.constraint(equalTo: primaryGlass.contentView.bottomAnchor),
 
             subGlass.topAnchor.constraint(equalTo: primaryGlass.bottomAnchor, constant: 8),
-            subGlass.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            subGlass.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
             subGlass.heightAnchor.constraint(equalToConstant: 36),
 
             subControl.leadingAnchor.constraint(equalTo: subGlass.contentView.leadingAnchor),
@@ -685,8 +808,7 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 private final class ProfileBioCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileBioCell"
 
-    static func preferredHeight(profile: UserProfileViewController.ProfilePayload?, width: CGFloat) -> CGFloat {
-        guard let profile else { return 160 }
+    static func preferredHeight(profile: UserProfileViewController.ProfilePayload, width: CGFloat) -> CGFloat {
         let text = profile.comment.isEmpty ? "暂无个人简介" : profile.comment
         let rect = (text as NSString).boundingRect(
             with: CGSize(width: max(120, width - 32), height: 4000),
@@ -723,10 +845,14 @@ private final class ProfileBioCell: UICollectionViewCell {
         card.addSubview(bioLabel)
         card.addSubview(metaLabel)
 
+        let stretch = card.widthAnchor.constraint(equalTo: contentView.widthAnchor)
+        stretch.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            card.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            stretch,
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
 
             bioLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
@@ -747,7 +873,7 @@ private final class ProfileBioCell: UICollectionViewCell {
 
     func configure(profile: UserProfileViewController.ProfilePayload) {
         bioLabel.text = profile.comment.isEmpty ? "暂无个人简介" : profile.comment
-        var extra: [String] = ["账号 @\(profile.account)"]
+        var extra: [String] = profile.account.isEmpty ? ["ID \(profile.id)"] : ["账号 @\(profile.account)"]
         if let region = profile.region, !region.isEmpty { extra.append("地区：\(region)") }
         if let web = profile.webpage, !web.isEmpty { extra.append("主页：\(web)") }
         if let tw = profile.twitterUrl, !tw.isEmpty { extra.append("社交：\(tw)") }

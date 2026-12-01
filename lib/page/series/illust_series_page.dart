@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter/foundation.dart';
@@ -310,6 +312,10 @@ class _State extends ConsumerState<IllustSeriesItem> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () {
+        if (Platform.isIOS) {
+          NativeArtworkDetailBridge.openArtworkPager(illusts: [illust], initialIndex: 0);
+          return;
+        }
         Navigator.of(context).push(ArtworkHeroRoute<void>(builder: (_) => IllustLightingPage(
                 id: illust.id,
                 store: IllustStore(illust.id, illust),

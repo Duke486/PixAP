@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/settings_form.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/component/settings_navigation.dart';
@@ -234,11 +235,13 @@ class SettingPageState extends State<SettingPage> {
         }),
       ]),
       SettingsGroup(s.my, [
-        usesIPadLayout(context)
-            ? SettingsRow('history', s.history_record, symbol: 'clock', target: 'history',
-                change: (_) => _loadPadHistory(context))
-            : SettingsRow('history', s.history_record, symbol: 'clock',
-                change: (_) => _openHistory(context)),
+        Platform.isIOS
+            ? SettingsRow('history', s.history_record, symbol: 'clock', target: 'history')
+            : (usesIPadLayout(context)
+                ? SettingsRow('history', s.history_record, symbol: 'clock', target: 'history',
+                    change: (_) => _loadPadHistory(context))
+                : SettingsRow('history', s.history_record, symbol: 'clock',
+                    change: (_) => _openHistory(context))),
         usesIPadLayout(context)
             ? SettingsRow('tags', s.favorited_tag, symbol: 'bookmark', target: 'tags')
             : open('tags', s.favorited_tag, 'bookmark', () => BookTagPage()),
@@ -292,7 +295,15 @@ class SettingPageState extends State<SettingPage> {
               item.title?.isNotEmpty == true ? item.title! : '#${item.illustId}',
               detail: item.userName ?? '',
               symbol: 'photo',
-              change: (_) => _open(context, IllustLightingPage(id: item.illustId)),
+              change: (_) => Platform.isIOS
+                  ? NativeArtworkDetailBridge.openSingleArtworkById(
+                      item.illustId,
+                      title: item.title ?? '',
+                      authorName: item.userName ?? '',
+                      authorId: item.userId,
+                      previewUrl: item.pictureUrl,
+                    )
+                  : _open(context, IllustLightingPage(id: item.illustId)),
             ),
         ]),
     ]);
@@ -349,7 +360,13 @@ class SettingPageState extends State<SettingPage> {
               task.title.isEmpty ? task.fileName : task.title,
               detail: task.userName,
               symbol: task.status == 2 ? 'checkmark.circle' : (task.status == 3 ? 'exclamationmark.circle' : 'arrow.down.circle'),
-              change: (_) => _open(context, IllustLightingPage(id: task.illustId)),
+              change: (_) => Platform.isIOS
+                  ? NativeArtworkDetailBridge.openSingleArtworkById(
+                      task.illustId,
+                      title: task.title,
+                      authorName: task.userName,
+                    )
+                  : _open(context, IllustLightingPage(id: task.illustId)),
             ),
         ]),
     ]);

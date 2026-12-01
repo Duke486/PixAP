@@ -4,9 +4,9 @@ import UIKit
 /// Native Apple-first artwork detail screen.
 ///
 /// Renders frame 0 directly from the cached feed card image so the incoming
-/// zoom transition never flashes white or black, then asynchronously enriches
-/// with full metadata, multi-page images, Ugoira frames, tags, and related
-/// artworks from `pixez/artworkDetail`.
+/// zoom transition never flashes white or black, immediately resolves cached
+/// multi-page metadata at user-configured quality (`pictureQuality` /
+/// `mangaQuality`), and loads related works & comment counts non-blockingly.
 final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate {
 
     let artworkID: Int
@@ -15,7 +15,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var detail: ArtworkDetailPayload
     private let onDismiss: () -> Void
     private let onDismissToHome: () -> Void
-    private let onOpenRelated: (ArtworkCardItem) -> Void
+    private let onOpenRelated: (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void
     private let onBookmarkChanged: (Int, Bool) -> Void
 
     // Scroll containers (single-column on iPhone/compact, two-column gallery on iPad wide)
@@ -30,7 +30,15 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private let mediaStack = UIStackView()
     private let detailsStack = UIStackView()
     private var pageImageViews: [UIImageView] = []
-    private var imageTokens: [UUID] = []
+    private var relatedThumbViews: [Int: UIImageView] = [:]
+    private weak var bottomEdgeReflectionView: UIImageView?
+    private var bottomEdgeVisibleHeightConstraint: NSLayoutConstraint?
+
+    // Separated token pools so refreshing media pages NEVER cancels avatar or related thumbnails!
+    private var mediaImageTokens: [UUID] = []
+    private var relatedImageTokens: [UUID] = []
+    private var avatarImageToken: UUID?
+
     private var nsfwRevealed = false
     private var ugoiraTimer: Timer?
     private var ugoiraImages: [UIImage] = []
@@ -48,23 +56,20 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private let metaLabel = UILabel()
     private let captionLabel = UILabel()
     private let tagsContainer = TagWrapView()
-    private let commentsButton = UIButton(type: .system)
     private let relatedHeaderLabel = UILabel()
     private let relatedGridStack = UIStackView()
 
-    // Floating top bar (3 uniform 44x44 circular Liquid Glass buttons)
+    // Floating top bar (left Back + right More circular Liquid Glass buttons)
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
-    private let jumpButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
-    private var isAtDetails = false
 
-    // Centered bottom floating Liquid Glass Action Bar (ZERO FAB)
+    // Centered bottom floating Liquid Glass Action Bar
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
     private let bookmarkButton = UIButton(type: .system)
     private let saveButton = UIButton(type: .system)
-    private let commentBarButton = UIButton(type: .system)
+    private let commentBarButton = CommentCountBarButton()
     private let shareButton = UIButton(type: .system)
     private var bottomBarHidden = false
     private var lastScrollOffsetY: CGFloat = 0
@@ -77,7 +82,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         channel: FlutterMethodChannel,
         onDismiss: @escaping () -> Void,
         onDismissToHome: @escaping () -> Void,
-        onOpenRelated: @escaping (ArtworkCardItem) -> Void,
+        onOpenRelated: @escaping (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void,
         onBookmarkChanged: @escaping (Int, Bool) -> Void
     ) {
         self.artworkID = card.id
@@ -98,7 +103,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     deinit {
         stopUgoira()
-        imageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        relatedImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        NativeArtworkImageLoader.shared.cancel(avatarImageToken)
     }
 
     override func viewDidLoad() {
@@ -160,11 +167,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
         padLeftScroll.alwaysBounceVertical = true
         padLeftScroll.showsHorizontalScrollIndicator = false
+        padLeftScroll.showsVerticalScrollIndicator = false
         padLeftScroll.contentInsetAdjustmentBehavior = .never
         padLeftScroll.delegate = self
 
         padRightScroll.alwaysBounceVertical = true
         padRightScroll.showsHorizontalScrollIndicator = false
+        padRightScroll.showsVerticalScrollIndicator = false
         padRightScroll.contentInsetAdjustmentBehavior = .never
         padRightScroll.delegate = self
 
@@ -180,7 +189,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         detailsStack.alignment = .fill
         detailsStack.spacing = 16
         detailsStack.isLayoutMarginsRelativeArrangement = true
-        detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 16, bottom: 112, trailing: 16)
+        detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 112, trailing: 16)
         detailsStack.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(phoneScrollView)
@@ -209,6 +218,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private func updateResponsiveLayout(force: Bool) {
         let shouldTwoColumn = view.bounds.width >= 760
         guard force || shouldTwoColumn != isTwoColumnActive else { return }
+        let changed = shouldTwoColumn != isTwoColumnActive
         isTwoColumnActive = shouldTwoColumn
 
         mediaStack.removeFromSuperview()
@@ -218,6 +228,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if shouldTwoColumn {
             phoneScrollView.isHidden = true
             padSplitStack.isHidden = false
+            detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 16, bottom: 112, trailing: 16)
+            bottomEdgeReflectionView?.isHidden = true
+            bottomEdgeVisibleHeightConstraint?.constant = 0
             padLeftScroll.contentInset = UIEdgeInsets(top: topSafe + 60, left: 0, bottom: 100, right: 0)
             padRightScroll.contentInset = UIEdgeInsets(top: topSafe + 60, left: 0, bottom: 100, right: 0)
 
@@ -239,9 +252,15 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         } else {
             padSplitStack.isHidden = true
             phoneScrollView.isHidden = false
+            detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 112, trailing: 16)
+            bottomEdgeReflectionView?.isHidden = false
+            bottomEdgeVisibleHeightConstraint?.constant = 42
             applyLandscapeTopSafeInsetIfNeeded()
             phoneContentStack.addArrangedSubview(mediaStack)
             phoneContentStack.addArrangedSubview(detailsStack)
+        }
+        if changed && !(detail.related ?? []).isEmpty {
+            renderRelatedArtworks()
         }
     }
 
@@ -274,15 +293,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let longBack = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressBack(_:)))
         backButton.addGestureRecognizer(longBack)
 
-        configureTopCircleButton(jumpButton, symbol: "arrow.down.to.line", label: "跳至详情")
-        jumpButton.addTarget(self, action: #selector(handleJump), for: .touchUpInside)
-
         configureTopCircleButton(moreButton, symbol: "ellipsis", label: "更多")
         moreButton.showsMenuAsPrimaryAction = true
         rebuildMoreMenu()
 
         topBar.addSubview(backButton)
-        topBar.addSubview(jumpButton)
         topBar.addSubview(moreButton)
 
         let safe = view.safeAreaLayoutGuide
@@ -301,11 +316,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             moreButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
-
-            jumpButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -10),
-            jumpButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            jumpButton.widthAnchor.constraint(equalToConstant: 44),
-            jumpButton.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
@@ -377,7 +387,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         bookmarkButton.addGestureRecognizer(longBookmark)
 
         configureBottomButton(saveButton, symbol: "arrow.down.circle", label: "保存原图", action: #selector(handleSaveTap))
-        configureBottomButton(commentBarButton, symbol: "bubble.left", label: "评论", action: #selector(handleOpenComments))
+
+        commentBarButton.translatesAutoresizingMaskIntoConstraints = false
+        commentBarButton.accessibilityLabel = "评论"
+        commentBarButton.addTarget(self, action: #selector(handleOpenComments), for: .touchUpInside)
+
         configureBottomButton(shareButton, symbol: "square.and.arrow.up", label: "分享", action: #selector(handleShareTap))
 
         [bookmarkButton, saveButton, commentBarButton, shareButton].forEach { bottomStack.addArrangedSubview($0) }
@@ -414,13 +428,17 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         ])
     }
 
-    // MARK: - Media Pages & Ugoira
+    // MARK: - Media Pages, Seamless Bottom-Edge Blur & Ugoira
 
     private func renderMediaPages() {
         stopUgoira()
-        imageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
-        imageTokens.removeAll()
+        let preservedFirstImage = pageImageViews.first?.image
+
+        mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        mediaImageTokens.removeAll()
         pageImageViews.removeAll()
+        bottomEdgeReflectionView = nil
+        bottomEdgeVisibleHeightConstraint = nil
         mediaStack.arrangedSubviews.forEach {
             mediaStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -432,11 +450,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             : detail.pages
 
         for (index, page) in pages.enumerated() {
+            let isLastPage = index == pages.count - 1
             let container = UIView()
             container.backgroundColor = .tertiarySystemFill
             container.clipsToBounds = true
-            container.layer.cornerRadius = isTwoColumnActive ? 16 : 0
-            container.layer.cornerCurve = .continuous
+            // Requirement #18: Zero corner radius on both iPhone and iPad detail pages!
+            container.layer.cornerRadius = 0
+            container.translatesAutoresizingMaskIntoConstraints = false
 
             let ratio = CGFloat(max(page.height, 1)) / CGFloat(max(page.width, 1))
             let clampedRatio = min(max(ratio, 0.35), 3.0)
@@ -444,6 +464,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             let imageView = UIImageView()
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
+            imageView.backgroundColor = .clear
             imageView.isUserInteractionEnabled = true
             imageView.tag = index
             imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -511,34 +532,107 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:)))
             imageView.addGestureRecognizer(tap)
             pageImageViews.append(imageView)
-            mediaStack.addArrangedSubview(container)
+
+            // Requirement #3: On iPhone, attach a seamless blurred bottom-edge
+            // extension underneath the last artwork page, overlapping 6pt behind
+            // `container.bottomAnchor` so zero sub-pixel seam can ever appear!
+            var edgeViewForLast: UIImageView?
+            if isLastPage {
+                let wrapper = UIView()
+                wrapper.backgroundColor = .clear
+                wrapper.clipsToBounds = false
+                wrapper.translatesAutoresizingMaskIntoConstraints = false
+
+                let reflectionView = UIImageView()
+                reflectionView.contentMode = .scaleToFill
+                reflectionView.clipsToBounds = true
+                reflectionView.isUserInteractionEnabled = false
+                reflectionView.isHidden = isTwoColumnActive || effectiveNsfw == "replace"
+                reflectionView.translatesAutoresizingMaskIntoConstraints = false
+
+                wrapper.addSubview(reflectionView)
+                wrapper.addSubview(container) // `container` sits ON TOP of `reflectionView`!
+
+                let visibleHeight = wrapper.bottomAnchor.constraint(
+                    equalTo: container.bottomAnchor,
+                    constant: (isTwoColumnActive || effectiveNsfw == "replace") ? 0 : 42
+                )
+                NSLayoutConstraint.activate([
+                    container.topAnchor.constraint(equalTo: wrapper.topAnchor),
+                    container.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+                    container.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+
+                    reflectionView.topAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
+                    reflectionView.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+                    reflectionView.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+                    reflectionView.heightAnchor.constraint(equalToConstant: 48),
+
+                    visibleHeight,
+                ])
+                bottomEdgeReflectionView = reflectionView
+                bottomEdgeVisibleHeightConstraint = visibleHeight
+                edgeViewForLast = reflectionView
+                mediaStack.addArrangedSubview(wrapper)
+            } else {
+                mediaStack.addArrangedSubview(container)
+            }
 
             let needsBlur = effectiveNsfw == "mask"
+            let applyEdgeIfNeeded: (UIImage, String, Bool) -> Void = { img, tag, animated in
+                guard let edgeView = edgeViewForLast, effectiveNsfw != "replace" else { return }
+                NativeArtworkImageLoader.shared.loadBottomEdgeReflection(
+                    from: img,
+                    cacheIdentifier: "\(self.artworkID)-\(index)-\(tag)-\(needsBlur)"
+                ) { [weak edgeView] reflected in
+                    guard let edgeView, let reflected else { return }
+                    edgeView.setArtworkImage(reflected, animated: animated, duration: 0.22)
+                }
+            }
+
             if effectiveNsfw == "replace" {
                 imageView.isHidden = true
-            } else if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                continue
+            }
+
+            // 1) Check target quality image in memory cache first.
+            if let cachedTarget = NativeArtworkImageLoader.shared.cachedImage(
                 path: page.previewPath,
                 url: page.previewUrl,
                 blurred: needsBlur
             ) {
-                // Frame-0 zero-flash display!
-                imageView.image = cached
-            } else if let token = NativeArtworkImageLoader.shared.loadImage(
+                imageView.setArtworkImage(cachedTarget, animated: false)
+                applyEdgeIfNeeded(cachedTarget, "target", false)
+                continue
+            }
+
+            // 2) Keep low-res preview visible on frame 0 (zero white flash!) while
+            //    upgrading to target quality (`pictureQuality` / `mangaQuality`).
+            if let lowCached = (index == 0 ? preservedFirstImage : nil)
+                ?? NativeArtworkImageLoader.shared.cachedImage(
+                    path: page.lowPreviewPath,
+                    url: page.lowPreviewUrl,
+                    blurred: needsBlur
+                ) {
+                imageView.setArtworkImage(lowCached, animated: false)
+                applyEdgeIfNeeded(lowCached, "low", false)
+            } else {
+                imageView.image = nil
+                imageView.alpha = 0
+            }
+
+            // 3) High-priority concurrent load for all detail pages (#11 & #12).
+            if let token = NativeArtworkImageLoader.shared.loadImage(
                 path: page.previewPath,
                 url: page.previewUrl,
                 blurred: needsBlur,
+                priority: true,
                 completion: { [weak imageView] image in
                     guard let imageView, let image else { return }
-                    UIView.transition(
-                        with: imageView,
-                        duration: 0.24,
-                        options: [.transitionCrossDissolve, .allowUserInteraction],
-                        animations: { imageView.image = image },
-                        completion: nil
-                    )
+                    imageView.setArtworkImage(image, animated: true, duration: 0.22)
+                    applyEdgeIfNeeded(image, "target", true)
                 }
             ) {
-                imageTokens.append(token)
+                mediaImageTokens.append(token)
             }
         }
 
@@ -555,12 +649,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             if let token = NativeArtworkImageLoader.shared.loadImage(
                 path: frame.path,
                 url: frame.url,
+                priority: true,
                 completion: { image in
                     loaded[i] = image
                     group.leave()
                 }
             ) {
-                imageTokens.append(token)
+                mediaImageTokens.append(token)
             }
         }
         group.notify(queue: .main) { [weak self] in
@@ -607,7 +702,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     // MARK: - Details Section
 
     private func buildDetailsSection() {
-        // Author card
         authorCard.backgroundColor = .secondarySystemGroupedBackground
         authorCard.layer.cornerRadius = 16
         authorCard.layer.cornerCurve = .continuous
@@ -627,11 +721,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         authorNameLabel.textColor = .label
         authorNameLabel.numberOfLines = 1
 
-        var followCfg = UIButton.Configuration.filled()
-        followCfg.cornerStyle = .capsule
-        followCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-        followButton.configuration = followCfg
         followButton.translatesAutoresizingMaskIntoConstraints = false
+        followButton.setContentHuggingPriority(.required, for: .horizontal)
+        followButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         followButton.addTarget(self, action: #selector(handleToggleFollow), for: .touchUpInside)
 
         authorCard.addSubview(authorAvatar)
@@ -672,27 +764,16 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             }
         }
 
-        var commentCfg = UIButton.Configuration.filled()
-        commentCfg.cornerStyle = .large
-        commentCfg.baseBackgroundColor = .secondarySystemGroupedBackground
-        commentCfg.baseForegroundColor = .label
-        commentCfg.image = UIImage(systemName: "bubble.left.and.bubble.right")
-        commentCfg.imagePadding = 8
-        commentCfg.title = "查看评论"
-        commentCfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
-        commentsButton.configuration = commentCfg
-        commentsButton.addTarget(self, action: #selector(handleOpenComments), for: .touchUpInside)
-
         relatedHeaderLabel.text = "相关作品"
         relatedHeaderLabel.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: .systemFont(ofSize: 18, weight: .bold))
         relatedHeaderLabel.textColor = .label
         relatedHeaderLabel.isHidden = true
 
         relatedGridStack.axis = .vertical
-        relatedGridStack.spacing = 10
+        relatedGridStack.spacing = 8
         relatedGridStack.isHidden = true
 
-        [authorCard, titleLabel, metaLabel, captionLabel, tagsContainer, commentsButton, relatedHeaderLabel, relatedGridStack]
+        [authorCard, titleLabel, metaLabel, captionLabel, tagsContainer, relatedHeaderLabel, relatedGridStack]
             .forEach { detailsStack.addArrangedSubview($0) }
     }
 
@@ -716,28 +797,35 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
         updateFollowAppearance()
         updateBookmarkAppearance()
+        if let total = detail.totalComments {
+            commentBarButton.setCount(total)
+        }
 
-        if let token = NativeArtworkImageLoader.shared.loadImage(
+        NativeArtworkImageLoader.shared.cancel(avatarImageToken)
+        avatarImageToken = nil
+        if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
+            path: detail.authorAvatarPath,
+            url: detail.authorAvatarUrl
+        ) {
+            authorAvatar.setArtworkImage(cachedAvatar, animated: false)
+        } else if let token = NativeArtworkImageLoader.shared.loadImage(
             path: detail.authorAvatarPath,
             url: detail.authorAvatarUrl,
             completion: { [weak self] image in
                 guard let self, let image else { return }
-                UIView.transition(
-                    with: self.authorAvatar,
-                    duration: 0.22,
-                    options: [.transitionCrossDissolve, .allowUserInteraction],
-                    animations: { self.authorAvatar.image = image },
-                    completion: nil
-                )
+                self.authorAvatar.setArtworkImage(image, animated: true)
             }
         ) {
-            imageTokens.append(token)
+            avatarImageToken = token
         }
 
         renderRelatedArtworks()
     }
 
     private func renderRelatedArtworks() {
+        relatedImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        relatedImageTokens.removeAll()
+        relatedThumbViews.removeAll()
         relatedGridStack.arrangedSubviews.forEach {
             relatedGridStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -750,97 +838,107 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         relatedHeaderLabel.isHidden = false
         relatedGridStack.isHidden = false
 
-        let items = Array(related.prefix(8))
+        // Requirement #4: +1 column (3 cols on iPhone, 4 cols on iPad), borderless
+        // pure image thumbnails without title/author text.
+        let cols = isTwoColumnActive ? 4 : 3
+        let items = Array(related.prefix(12))
         var idx = 0
         while idx < items.count {
             let row = UIStackView()
             row.axis = .horizontal
             row.distribution = .fillEqually
-            row.spacing = 10
-            for offset in 0..<2 {
-                if idx + offset < items.count {
-                    row.addArrangedSubview(makeRelatedCard(items[idx + offset]))
+            row.spacing = 8
+            for offset in 0..<cols {
+                let itemIndex = idx + offset
+                if itemIndex < items.count {
+                    row.addArrangedSubview(
+                        makeRelatedCard(items[itemIndex], index: itemIndex, allItems: items)
+                    )
                 } else {
                     row.addArrangedSubview(UIView())
                 }
             }
             relatedGridStack.addArrangedSubview(row)
-            idx += 2
+            idx += cols
         }
     }
 
-    private func makeRelatedCard(_ item: ArtworkCardItem) -> UIView {
+    private func makeRelatedCard(
+        _ item: ArtworkCardItem,
+        index: Int,
+        allItems: [ArtworkCardItem]
+    ) -> UIView {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 14
+        card.backgroundColor = .tertiarySystemFill
+        card.layer.cornerRadius = 12
         card.layer.cornerCurve = .continuous
         card.layer.borderWidth = 0.5
-        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.25).cgColor
+        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         card.clipsToBounds = true
 
         let iv = UIImageView()
         iv.contentMode = .scaleAspectFill
         iv.clipsToBounds = true
         iv.isUserInteractionEnabled = false
-        iv.backgroundColor = .tertiarySystemFill
+        iv.backgroundColor = .clear
         iv.translatesAutoresizingMaskIntoConstraints = false
+        relatedThumbViews[item.id] = iv
 
         let maskView = NsfwStarMaskView()
         maskView.translatesAutoresizingMaskIntoConstraints = false
         let effectiveMode = item.nsfw ? detail.nsfwMode : "show"
         maskView.apply(mode: effectiveMode, seed: item.id)
 
-        let lbl = UILabel()
-        lbl.text = item.title.isEmpty ? "#\(item.id)" : item.title
-        lbl.font = .systemFont(ofSize: 13, weight: .semibold)
-        lbl.textColor = .label
-        lbl.numberOfLines = 1
-        lbl.lineBreakMode = .byTruncatingTail
-        lbl.isUserInteractionEnabled = false
-        lbl.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(iv)
+        card.addSubview(maskView)
 
-        let authorLbl = UILabel()
-        authorLbl.text = item.authorName
-        authorLbl.font = .preferredFont(forTextStyle: .caption2)
-        authorLbl.textColor = .secondaryLabel
-        authorLbl.numberOfLines = 1
-        authorLbl.lineBreakMode = .byTruncatingTail
-        authorLbl.isUserInteractionEnabled = false
-        authorLbl.translatesAutoresizingMaskIntoConstraints = false
+        if item.pageCount > 1 {
+            let badge = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            badge.clipsToBounds = true
+            badge.layer.cornerRadius = 9
+            let lbl = UILabel()
+            lbl.text = "\(item.pageCount)"
+            lbl.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+            lbl.textColor = .white
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            badge.contentView.addSubview(lbl)
+            card.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badge.topAnchor.constraint(equalTo: card.topAnchor, constant: 5),
+                badge.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -5),
+                lbl.leadingAnchor.constraint(equalTo: badge.contentView.leadingAnchor, constant: 6),
+                lbl.trailingAnchor.constraint(equalTo: badge.contentView.trailingAnchor, constant: -6),
+                lbl.topAnchor.constraint(equalTo: badge.contentView.topAnchor, constant: 2),
+                lbl.bottomAnchor.constraint(equalTo: badge.contentView.bottomAnchor, constant: -2),
+            ])
+        }
 
         let tapButton = UIButton(type: .custom)
         tapButton.translatesAutoresizingMaskIntoConstraints = false
         tapButton.backgroundColor = .clear
+        tapButton.accessibilityLabel = item.title.isEmpty ? "相关作品 \(item.id)" : item.title
         tapButton.addAction(UIAction { [weak self] _ in
-            self?.onOpenRelated(item)
+            guard let self else { return }
+            self.onOpenRelated(allItems, index) { [weak self] targetId in
+                self?.relatedThumbViews[targetId]
+            }
         }, for: .touchUpInside)
-
-        card.addSubview(iv)
-        card.addSubview(maskView)
-        card.addSubview(lbl)
-        card.addSubview(authorLbl)
         card.addSubview(tapButton)
 
         NSLayoutConstraint.activate([
+            card.heightAnchor.constraint(equalTo: card.widthAnchor, multiplier: 1.0),
+
             iv.topAnchor.constraint(equalTo: card.topAnchor),
             iv.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             iv.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            iv.heightAnchor.constraint(equalTo: card.widthAnchor, multiplier: 1.05),
+            iv.bottomAnchor.constraint(equalTo: card.bottomAnchor),
 
             maskView.topAnchor.constraint(equalTo: iv.topAnchor),
             maskView.leadingAnchor.constraint(equalTo: iv.leadingAnchor),
             maskView.trailingAnchor.constraint(equalTo: iv.trailingAnchor),
             maskView.bottomAnchor.constraint(equalTo: iv.bottomAnchor),
-
-            lbl.topAnchor.constraint(equalTo: iv.bottomAnchor, constant: 7),
-            lbl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 9),
-            lbl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -9),
-
-            authorLbl.topAnchor.constraint(equalTo: lbl.bottomAnchor, constant: 2),
-            authorLbl.leadingAnchor.constraint(equalTo: lbl.leadingAnchor),
-            authorLbl.trailingAnchor.constraint(equalTo: lbl.trailingAnchor),
-            authorLbl.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
 
             tapButton.topAnchor.constraint(equalTo: card.topAnchor),
             tapButton.leadingAnchor.constraint(equalTo: card.leadingAnchor),
@@ -851,29 +949,50 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let needsBlur = effectiveMode == "mask"
         if effectiveMode == "replace" {
             iv.isHidden = true
-        } else if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl, blurred: needsBlur) {
-            iv.image = cached
-        } else if let token = NativeArtworkImageLoader.shared.loadImage(
+        } else if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.imagePath,
             url: item.imageUrl,
-            blurred: needsBlur,
-            completion: { [weak iv] image in
-                guard let iv, let image else { return }
-                UIView.transition(with: iv, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-                    iv.image = image
-                }
-            }
+            blurred: needsBlur
         ) {
-            imageTokens.append(token)
+            iv.setArtworkImage(cached, animated: false)
+        } else {
+            iv.image = nil
+            iv.alpha = 0
+            if let token = NativeArtworkImageLoader.shared.loadImage(
+                path: item.imagePath,
+                url: item.imageUrl,
+                blurred: needsBlur,
+                completion: { [weak iv] image in
+                    guard let iv, let image else { return }
+                    iv.setArtworkImage(image, animated: true)
+                }
+            ) {
+                relatedImageTokens.append(token)
+            }
         }
         return card
     }
 
     private func updateFollowAppearance() {
-        var cfg = followButton.configuration
-        cfg?.title = detail.isFollowed ? "已关注" : "关注"
-        cfg?.baseBackgroundColor = detail.isFollowed ? .tertiarySystemFill : .tintColor
-        cfg?.baseForegroundColor = detail.isFollowed ? .label : .white
+        // Requirement #3: Blue Liquid Glass follow button (`prominentGlass` tinted `.systemBlue`).
+        var cfg: UIButton.Configuration
+        if detail.isFollowed {
+            cfg = UIButton.Configuration.glass()
+            cfg.baseForegroundColor = .secondaryLabel
+            cfg.title = "已关注"
+        } else {
+            cfg = UIButton.Configuration.prominentGlass()
+            cfg.baseBackgroundColor = .systemBlue
+            cfg.baseForegroundColor = .white
+            cfg.title = "关注"
+        }
+        cfg.cornerStyle = .capsule
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            return out
+        }
         followButton.configuration = cfg
     }
 
@@ -887,26 +1006,55 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         bookmarkButton.configuration = cfg
     }
 
-    // MARK: - Networking via Flutter Bridge
+    // MARK: - Instant Non-Blocking Fetch via Flutter Bridge
 
     private func fetchFullDetail() {
         guard !didFetchDetail else { return }
         didFetchDetail = true
+
+        // 1) Instant metadata + multi-page URLs (0ms from `NativeFeedBridge` memory cache!).
         channel.invokeMethod("fetchDetail", arguments: artworkID) { [weak self] raw in
             guard let self,
                   let dict = raw as? [String: Any],
                   JSONSerialization.isValidJSONObject(dict),
                   let data = try? JSONSerialization.data(withJSONObject: dict),
-                  let decoded = try? JSONDecoder().decode(ArtworkDetailPayload.self, from: data) else {
+                  var decoded = try? JSONDecoder().decode(ArtworkDetailPayload.self, from: data) else {
                 return
+            }
+            if decoded.related == nil {
+                decoded.related = self.detail.related
+            }
+            if decoded.totalComments == nil {
+                decoded.totalComments = self.detail.totalComments
             }
             let pagesChanged = decoded.pages != self.detail.pages || decoded.ugoiraFrames != self.detail.ugoiraFrames
             self.detail = decoded
             self.applyLandscapeTopSafeInsetIfNeeded()
-            self.renderDetails()
+            // Start multi-page image downloads FIRST (#11), then render metadata!
             if pagesChanged {
                 self.renderMediaPages()
             }
+            self.renderDetails()
+        }
+
+        // 2) Parallel non-blocking related works (#4 & #5).
+        channel.invokeMethod("fetchRelated", arguments: artworkID) { [weak self] raw in
+            guard let self,
+                  let list = raw as? [[String: Any]],
+                  JSONSerialization.isValidJSONObject(list),
+                  let data = try? JSONSerialization.data(withJSONObject: list),
+                  let items = try? JSONDecoder().decode([ArtworkCardItem].self, from: data) else {
+                return
+            }
+            self.detail.related = items
+            self.renderRelatedArtworks()
+        }
+
+        // 3) Parallel non-blocking approximate comment count (#6).
+        channel.invokeMethod("fetchCommentCount", arguments: artworkID) { [weak self] raw in
+            guard let self, let count = raw as? Int else { return }
+            self.detail.totalComments = count
+            self.commentBarButton.setCount(count)
         }
     }
 
@@ -920,26 +1068,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         guard gesture.state == .began else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         onDismissToHome()
-    }
-
-    @objc private func handleJump() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let scrollView = isTwoColumnActive ? padRightScroll : phoneScrollView
-        if isAtDetails {
-            scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.adjustedContentInset.top), animated: true)
-            isAtDetails = false
-        } else {
-            let targetY = isTwoColumnActive ? max(0, scrollView.contentSize.height - scrollView.bounds.height) : mediaStack.frame.maxY - 64
-            let clamped = min(max(0, targetY), max(0, scrollView.contentSize.height - scrollView.bounds.height))
-            scrollView.setContentOffset(CGPoint(x: 0, y: clamped), animated: true)
-            isAtDetails = true
-        }
-        var cfg = jumpButton.configuration
-        cfg?.image = UIImage(
-            systemName: isAtDetails ? "arrow.up.to.line" : "arrow.down.to.line",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        )
-        jumpButton.configuration = cfg
     }
 
     @objc private func handleBookmarkTap() {
@@ -1030,7 +1158,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     @objc private func handleOpenAuthor() {
-        let profileVC = UserProfileViewController(userId: detail.authorId, messenger: messenger)
+        let profileVC = UserProfileViewController(
+            userId: detail.authorId,
+            messenger: messenger,
+            initialName: detail.authorName,
+            initialAvatarPath: detail.authorAvatarPath,
+            initialAvatarUrl: detail.authorAvatarUrl,
+            initialFollowed: detail.isFollowed
+        )
         let nav = UINavigationController(rootViewController: profileVC)
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .fullScreen
@@ -1052,10 +1187,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             return
         }
         let tappedIndex = tappedImageView.tag
+        let zoomOriginal = detail.zoomIsOriginal == true
         let viewer = ArtworkZoomViewController(
             pages: detail.pages,
             initialIndex: tappedIndex,
             isBookmarked: detail.isBookmarked,
+            preferOriginal: zoomOriginal,
+            hideHDToggle: zoomOriginal,
             callbacks: .init(
                 onSavePage: { [weak self] pageIndex in
                     guard let self else { return }
@@ -1070,8 +1208,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             )
         )
         viewer.modalPresentationStyle = .fullScreen
-        // User requirement: even after swiping left/right inside Zoom Viewer,
-        // the seamless zoom return flies back to the originally tapped image.
+        // Even after swiping left/right inside Zoom Viewer, the seamless zoom
+        // return flies back to the originally tapped image.
         let zoomOptions = UIViewController.Transition.ZoomOptions()
         viewer.preferredTransition = .zoom(options: zoomOptions) { _ in
             tappedImageView
@@ -1113,6 +1251,123 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
         return replaced.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Bottom Bar Custom Comment Icon + Rounded Count Badge
+
+private final class CommentCountBarButton: UIControl {
+    private let iconView = UIImageView()
+    private let countLabel = UILabel()
+    private var iconCenterXConstraint: NSLayoutConstraint!
+
+    private static let bubbleIcon: UIImage = {
+        let size = CGSize(width: 22, height: 22)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(1.75)
+            cg.setLineJoin(.round)
+            cg.setLineCap(.round)
+
+            // Balanced rounded speech bubble with subtle bottom-left tail,
+            // leaving clean breathing room in the top-right corner for the count!
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 6.2, y: 4.0))
+            path.addLine(to: CGPoint(x: 15.8, y: 4.0))
+            path.addQuadCurve(to: CGPoint(x: 19.2, y: 7.4), controlPoint: CGPoint(x: 19.2, y: 4.0))
+            path.addLine(to: CGPoint(x: 19.2, y: 13.0))
+            path.addQuadCurve(to: CGPoint(x: 15.8, y: 16.4), controlPoint: CGPoint(x: 19.2, y: 16.4))
+            path.addLine(to: CGPoint(x: 9.2, y: 16.4))
+            path.addLine(to: CGPoint(x: 5.2, y: 19.0))
+            path.addLine(to: CGPoint(x: 5.8, y: 16.1))
+            path.addQuadCurve(to: CGPoint(x: 2.8, y: 13.0), controlPoint: CGPoint(x: 2.8, y: 15.6))
+            path.addLine(to: CGPoint(x: 2.8, y: 7.4))
+            path.addQuadCurve(to: CGPoint(x: 6.2, y: 4.0), controlPoint: CGPoint(x: 2.8, y: 4.0))
+            path.close()
+            path.stroke()
+
+            // Two subtle conversation dots inside the bubble
+            cg.setFillColor(UIColor.black.cgColor)
+            cg.fillEllipse(in: CGRect(x: 7.9, y: 9.2, width: 1.9, height: 1.9))
+            cg.fillEllipse(in: CGRect(x: 12.2, y: 9.2, width: 1.9, height: 1.9))
+        }.withRenderingMode(.alwaysTemplate)
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        iconView.image = Self.bubbleIcon
+        iconView.tintColor = .label
+        iconView.contentMode = .center
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        let baseFont = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+        if let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded) {
+            countLabel.font = UIFont(descriptor: roundedDesc, size: 10.5)
+        } else {
+            countLabel.font = baseFont
+        }
+        countLabel.textColor = .label
+        countLabel.textAlignment = .left
+        countLabel.isHidden = true
+        countLabel.isUserInteractionEnabled = false
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(countLabel)
+
+        iconCenterXConstraint = iconView.centerXAnchor.constraint(equalTo: centerXAnchor)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 52),
+            heightAnchor.constraint(equalToConstant: 44),
+
+            iconCenterXConstraint,
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
+
+            countLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: -2),
+            countLabel.topAnchor.constraint(equalTo: iconView.topAnchor, constant: -4),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            alpha = isHighlighted ? 0.55 : 1.0
+        }
+    }
+
+    func setCount(_ count: Int) {
+        guard count > 0 else {
+            countLabel.text = nil
+            countLabel.isHidden = true
+            iconCenterXConstraint.constant = 0
+            return
+        }
+        let formatted: String
+        if count <= 100 {
+            formatted = "\(count)"
+        } else if count < 1000 {
+            formatted = "\((count / 100) * 100)+"
+        } else if count < 10_000 {
+            let tenths = (count % 1000) / 100
+            formatted = tenths > 0 ? "\(count / 1000).\(tenths)k" : "\(count / 1000)k"
+        } else {
+            formatted = "\(count / 1000)k"
+        }
+        countLabel.text = formatted
+        countLabel.isHidden = false
+        iconCenterXConstraint.constant = -4
     }
 }
 
