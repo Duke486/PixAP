@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/i18n.dart';
 import 'package:easy_refresh/easy_refresh.dart';
@@ -61,7 +62,7 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
               child: _store.iStores.isEmpty
                   ? Center(
                       child: _store.refreshing
-                          ? const CircularProgressIndicator.adaptive()
+                          ? const Apple.CupertinoActivityIndicator()
                           : _store.errorMessage != null
                           ? TextButton(
                               onPressed: _store.fetch,
@@ -75,7 +76,7 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
                       itemBuilder: (context, index) {
                         final illust = _store.iStores[index].illusts;
                         return Card(
-                          child: InkWell(
+                          child: GestureDetector(behavior: HitTestBehavior.opaque, 
                             onTap: () {
                               Leader.push(
                                 context,

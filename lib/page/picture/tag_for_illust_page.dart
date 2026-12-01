@@ -44,7 +44,7 @@ class _TagForIllustPageState extends State<TagForIllustPage> {
                   I18n.of(context).bookmark),
               actions: [
                 IconButton(
-                    icon: Icon(Icons.check_box),
+                    icon: Icon(Apple.CupertinoIcons.checkmark_square_fill),
                     onPressed: () {
                       _store.checkAll();
                     }),
@@ -68,7 +68,7 @@ class _TagForIllustPageState extends State<TagForIllustPage> {
                 controller: textEditingController,
                 decoration: InputDecoration(
                     suffixIcon: IconButton(
-                  icon: Icon(Icons.add),
+                  icon: Icon(Apple.CupertinoIcons.add),
                   onPressed: () {
                     final value = textEditingController.value.text.trim();
                     if (value.isNotEmpty)
@@ -91,7 +91,7 @@ class _TagForIllustPageState extends State<TagForIllustPage> {
                         return Row(
                           children: [
                             Expanded(
-                              child: InkWell(
+                              child: GestureDetector(behavior: HitTestBehavior.opaque, 
                                 onTap: () {
                                   _store.check(index, !_store.checkList[index]);
                                 },

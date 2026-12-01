@@ -176,9 +176,7 @@ class _SoupPageState extends State<SoupPage> {
       );
     }
     AmWork amWork = _soupStore.amWorks[index - 1];
-    final card = InkWell(
-      overlayColor: usesAppleControls(context) ? const WidgetStatePropertyAll(Colors.transparent) : null,
-      splashFactory: usesAppleControls(context) ? NoSplash.splashFactory : null,
+    final card = GestureDetector(behavior: HitTestBehavior.opaque, 
       onTap: () {
         int id = int.parse(
           Uri.parse(

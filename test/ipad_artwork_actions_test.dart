@@ -128,6 +128,10 @@ void main() {
     final followButton = find.byType(UserFollowButton);
     expect(
       find.descendant(of: followButton, matching: find.byType(UiKitView)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: followButton, matching: find.byType(BackdropFilter)),
       findsOneWidget,
     );
     await tester.tap(followButton);

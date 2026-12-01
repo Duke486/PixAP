@@ -62,14 +62,22 @@ class _DirectoryPageState extends State<DirectoryPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: Apple.CupertinoButton.filled(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        borderRadius: BorderRadius.circular(24),
         onPressed: () async {
           if (directoryStore.path == '/storage/emulated/0') return;
           await directoryStore.check();
           Navigator.of(context).pop(directoryStore.path);
         },
-        label: Text(I18n.of(context).ok),
-        icon: Icon(Apple.CupertinoIcons.check_mark),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Apple.CupertinoIcons.check_mark, size: 18, color: Colors.white),
+            const SizedBox(width: 6),
+            Text(I18n.of(context).ok, style: const TextStyle(color: Colors.white)),
+          ],
+        ),
       ),
       appBar: AppBar(
         title: Text(I18n.of(context).choose_directory),
@@ -80,7 +88,7 @@ class _DirectoryPageState extends State<DirectoryPage> {
                 directoryStore.undo();
               }),
           IconButton(
-              icon: Icon(Icons.create_new_folder_outlined),
+              icon: Icon(Apple.CupertinoIcons.folder_badge_plus),
               onPressed: () async {
                 final result = await requestText(context, title: I18n.of(context).create_folder);
                 if (result != null) {
@@ -117,7 +125,7 @@ class _DirectoryPageState extends State<DirectoryPage> {
             );
           }),
           ListTile(
-            leading: Icon(Icons.arrow_upward),
+            leading: Icon(Apple.CupertinoIcons.arrow_up),
             title: Text("..."),
             onTap: () {
               directoryStore.backFolder();
@@ -140,8 +148,8 @@ class _DirectoryPageState extends State<DirectoryPage> {
                                     .startsWith(".")),
                             child: ListTile(
                               leading: fileSystemEntity is Directory
-                                  ? Icon(Icons.folder)
-                                  : Icon(Icons.attach_file),
+                                  ? Icon(Apple.CupertinoIcons.folder)
+                                  : Icon(Apple.CupertinoIcons.paperclip),
                               title:
                                   Text(fileSystemEntity.path.split("/").last),
                               onTap: () {

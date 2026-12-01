@@ -127,9 +127,9 @@ class _SettingQualityPageState extends State<SettingQualityPage>
             section(strings.more, [
               ListTile(
                 key: const ValueKey('target:network'),
-                leading: const Icon(Icons.network_check),
+                leading: const Icon(Apple.CupertinoIcons.wifi),
                 title: Text(I18n.of(context).network),
-                trailing: const Icon(Icons.arrow_right),
+                trailing: const Icon(Apple.CupertinoIcons.chevron_forward),
                 onTap: () => pushSetting(
                   context,
                   NetworkPage(automaticallyImplyLeading: true),
@@ -137,16 +137,16 @@ class _SettingQualityPageState extends State<SettingQualityPage>
               ),
               ListTile(
                 key: const ValueKey('target:copy_text'),
-                leading: const Icon(Icons.info_outline),
+                leading: const Icon(Apple.CupertinoIcons.info_circle),
                 title: Text(I18n.of(context).share_info_format),
-                trailing: const Icon(Icons.arrow_right),
+                trailing: const Icon(Apple.CupertinoIcons.chevron_forward),
                 onTap: () => pushSetting(context, CopyTextPage()),
               ),
               _buildLanguageSelect(),
             ]),
             section(strings.artwork_quality, [
               ListTile(
-                leading: const Icon(Icons.feed),
+                leading: const Icon(Apple.CupertinoIcons.square_list),
                 title: Text(I18n.of(context).feed_preview_quality),
                 trailing: SettingSelectMenu(
                   index: userSetting.feedPreviewQuality,
@@ -161,7 +161,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.photo),
+                leading: const Icon(Apple.CupertinoIcons.photo),
                 title: Text(
                   I18n.of(context).illustration_detail_page_quality,
                 ),
@@ -178,7 +178,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.photo_album),
+                leading: const Icon(Apple.CupertinoIcons.photo_on_rectangle),
                 title: Text(I18n.of(context).manga_detail_page_quality),
                 trailing: SettingSelectMenu(
                   index: userSetting.mangaQuality,
@@ -193,7 +193,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.zoom_out_map),
+                leading: const Icon(Apple.CupertinoIcons.arrow_up_left_arrow_down_right),
                 title: Text(I18n.of(context).large_preview_zoom_quality),
                 trailing: SettingSelectMenu(
                   index: userSetting.zoomQuality,
@@ -220,7 +220,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.layers_outlined),
+                leading: const Icon(Apple.CupertinoIcons.square_stack),
                 title: Text(I18n.of(context).layout_mode),
                 trailing: SettingSelectMenu(
                   index: userSetting.padMode,
@@ -231,7 +231,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.stay_primary_portrait),
+                leading: const Icon(Apple.CupertinoIcons.device_phone_portrait),
                 title: Text(I18n.of(context).crosscount),
                 trailing: SettingSelectMenu(
                   index: userSetting.crossAdapt
@@ -253,7 +253,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               if (!isIPhone) ListTile(
-                leading: const Icon(Icons.stay_primary_landscape),
+                leading: const Icon(Apple.CupertinoIcons.device_laptop),
                 title: Text(I18n.of(context).crosscount),
                 trailing: SettingSelectMenu(
                   index: userSetting.hCrossAdapt
@@ -275,7 +275,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 ),
               ),
               ListTile(
-                leading: const Icon(Icons.task),
+                leading: const Icon(Apple.CupertinoIcons.checkmark_circle),
                 title: Text(I18n.of(context).max_download_task_running_count),
                 trailing: SettingSelectMenu(
                   index: userSetting.maxRunningTask - 1,
@@ -289,7 +289,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
               ),
               if (_widgetTypeIndex != -1)
                 ListTile(
-                  leading: const Icon(Icons.widgets),
+                  leading: const Icon(Apple.CupertinoIcons.square_grid_2x2),
                   title: Text(I18n.of(context).appwidget_recommend_type),
                   trailing: SettingSelectMenu(
                     index: _widgetTypeIndex,
@@ -308,7 +308,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                   ),
                 ),
               ListTile(
-                leading: const Icon(Icons.visibility_outlined),
+                leading: const Icon(Apple.CupertinoIcons.eye),
                 title: Text(I18n.of(context).nsfw_display_mode),
                 trailing: SettingSelectMenu(
                   index: userSetting.nsfwDisplayMode.index,
@@ -542,8 +542,8 @@ class _SettingQualityPageState extends State<SettingQualityPage>
     if (menu is SettingSelectMenu) {
       final leading = tile.leading;
       final symbol = switch (leading is Icon ? leading.icon : null) {
-        Icons.stay_primary_portrait => 'rectangle.portrait',
-        Icons.stay_primary_landscape => 'rectangle',
+        Apple.CupertinoIcons.device_phone_portrait => 'rectangle.portrait',
+        Apple.CupertinoIcons.device_laptop => 'rectangle',
         _ => null,
       };
       return SettingsRow('$position:$title', title, kind: 'menu', options: menu.items,
@@ -561,7 +561,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
 
   Widget _buildLanguageSelect() {
     return ListTile(
-      leading: const Icon(Icons.translate),
+      leading: const Icon(Apple.CupertinoIcons.globe),
       title: Text(I18n.of(context).select_language),
       trailing: SettingSelectMenu(
         index: userSetting.languageNum,
@@ -628,7 +628,7 @@ class _SettingSelectMenuState extends State<SettingSelectMenu> {
       clipBehavior: Clip.antiAlias,
       elevation: 0.0,
       color: tablet ? Colors.transparent : Theme.of(context).colorScheme.secondaryContainer,
-      child: InkWell(
+      child: GestureDetector(behavior: HitTestBehavior.opaque, 
         onTap: () async {
           HapticUtil.selectionClick();
           final renderBox = context.findRenderObject() as RenderBox;
@@ -668,7 +668,7 @@ class _SettingSelectMenuState extends State<SettingSelectMenu> {
                 Row(
                   children: [SizedBox(width: 8.0), Text("${_items[_index]}")],
                 ),
-                Icon(Icons.arrow_drop_down),
+                Icon(Apple.CupertinoIcons.chevron_down),
               ],
             ),
             constraints: BoxConstraints(minWidth: 90),

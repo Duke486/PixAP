@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/component/settings_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
@@ -67,7 +68,7 @@ class _BoardPageState extends State<BoardPage> {
           children: [
             if (_boardList.isEmpty)
               Padding(padding: const EdgeInsets.all(24), child: Center(child: _loading
-                ? const CircularProgressIndicator.adaptive()
+                ? const Apple.CupertinoActivityIndicator()
                 : _failed ? TextButton(onPressed: () { setState(() { _failed = false; _loading = true; }); fetchBoard(refresh: true); },
                     child: Text(I18n.of(context).loading_failed_retry_message))
                   : Text(I18n.of(context).empty_notice))),

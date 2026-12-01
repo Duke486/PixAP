@@ -16,7 +16,9 @@
 
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/sort_group.dart';
@@ -55,14 +57,57 @@ class _NewPageState extends State<NewPage>
   final _filterIndices = [0, 0, 0, 0];
   static const _activityRestrictions = ['all', 'public', 'private'];
   static const _visibilityRestrictions = ['public', 'private'];
+  static const _quickBarChannel = MethodChannel('pixez/quickViewBar');
+  bool _nativeBarActive = false;
+  String? _lastBarSignature;
   late StreamSubscription<String> subscription;
 
   @override
   void initState() {
     _tabController = TabController(length: 4, vsync: this);
     super.initState();
+    if (Platform.isIOS) {
+      _quickBarChannel.setMethodCallHandler((call) async {
+        if (!mounted) return null;
+        if (call.method == 'selectTab' && call.arguments is int) {
+          final i = call.arguments as int;
+          if (_tabController.index == i) topStore.setTop(_scrollTargets[i]);
+          _tabController.animateTo(i);
+          setState(() {});
+        } else if (call.method == 'selectFilter' && call.arguments is int) {
+          final idx = call.arguments as int;
+          setState(() => _filterIndices[_tabController.index] = idx);
+        }
+        return null;
+      });
+    }
     subscription = topStore.topStream.listen((event) {
       if (event == '300') topStore.setTop(_scrollTargets[_tabController.index]);
+    });
+  }
+
+  void _syncNativeQuickBar(List<String> tabs, List<String> filters) {
+    if (!Platform.isIOS) return;
+    final tab = _tabController.index;
+    final filterIdx = _filterIndices[tab];
+    final sig = '${tabs.join("|")}#$tab#${filters.join("|")}#$filterIdx';
+    if (_lastBarSignature == sig) return;
+    _lastBarSignature = sig;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        final ok = await _quickBarChannel.invokeMethod<bool>('update', {
+          'tabs': tabs,
+          'tabIndex': _tabController.index,
+          'filters': filters,
+          'filterIndex': _filterIndices[_tabController.index],
+        });
+        if (ok == true && !_nativeBarActive && mounted) {
+          setState(() => _nativeBarActive = true);
+        }
+      } on MissingPluginException {
+        // Widget tests run without the native iOS shell.
+      }
     });
   }
 
@@ -163,6 +208,13 @@ class _NewPageState extends State<NewPage>
                               final filterLabels = tab == _activityTab
                                   ? [I18n.of(context).all, ...visibilityLabels]
                                   : visibilityLabels;
+                              _syncNativeQuickBar(
+                                labels,
+                                tab == _watchlistTab ? const <String>[] : filterLabels,
+                              );
+                              if (_nativeBarActive) {
+                                return const SizedBox.shrink();
+                              }
                               final filterWidth = tab == _activityTab && compact
                                   ? (bounds.maxWidth * .47)
                                       .clamp(156.0, 184.0)

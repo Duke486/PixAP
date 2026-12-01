@@ -83,10 +83,14 @@ class _NovelRailState extends State<NovelRail> {
           _preTime != null &&
               DateTime.now().difference(_preTime!) <= Duration(seconds: 2),
       child: Scaffold(
-        floatingActionButton: usesAppleControls(context)
-            ? SizedBox.square(dimension: 48, child: IconButton(tooltip: I18n.of(context).illust_page,
-                icon: const Icon(CupertinoIcons.photo), onPressed: _openArtworks))
-            : FloatingActionButton(onPressed: _openArtworks, child: const Icon(Icons.picture_in_picture)),
+        floatingActionButton: SizedBox.square(
+          dimension: 48,
+          child: IconButton(
+            tooltip: I18n.of(context).illust_page,
+            icon: const Icon(CupertinoIcons.photo),
+            onPressed: _openArtworks,
+          ),
+        ),
         extendBody: usesCompactAppleLayout(context),
         bottomNavigationBar: usesAppleControls(context) && !usesIPadLayout(context)
             ? SizedBox(height: 62 + MediaQuery.viewPaddingOf(context).bottom, child: _appleNavigation(context, compact: true))

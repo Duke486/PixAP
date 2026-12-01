@@ -532,7 +532,7 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
   Widget build(BuildContext context) {
     final shown = _shown;
     final controls = Row(children: [
-      IconButton(icon: Icon(_playing ? Icons.pause : Apple.CupertinoIcons.play_fill), onPressed: () {
+      IconButton(icon: Icon(_playing ? Apple.CupertinoIcons.pause : Apple.CupertinoIcons.play_fill), onPressed: () {
         setState(() => _playing = !_playing);
         if (_playing) { _ensureTicking(); } else { _stopTicker(); }
         widget.onPosition?.call((_index, _speed, _playing));
@@ -545,7 +545,7 @@ class _UgoiraWidgetState extends State<UgoiraWidget>
         widget.onPosition?.call((_index, _speed, _playing));
       }, itemBuilder: (_) => [for (final speed in [.5, 1.0, 1.5, 2.0]) PopupMenuItem(value: speed, child: Text('${speed}×'))],
         child: Padding(padding: const EdgeInsets.all(8), child: Text('${_speed}×'))),
-      IconButton(icon: Icon(widget.fullScreen ? Icons.fullscreen_exit : Icons.fullscreen), onPressed: _expand),
+      IconButton(icon: Icon(widget.fullScreen ? Apple.CupertinoIcons.fullscreen_exit : Apple.CupertinoIcons.fullscreen), onPressed: _expand),
     ]);
     return Column(mainAxisSize: MainAxisSize.min, children: [
       SizedBox.fromSize(size: widget.size, child: shown == null ? null : RawImage(

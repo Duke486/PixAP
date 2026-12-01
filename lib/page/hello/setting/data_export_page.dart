@@ -99,7 +99,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        (title: I18n.of(context).bookmark_tag, icon: Icons.star_outline, onExport: () async {
+        (title: I18n.of(context).bookmark_tag, icon: Apple.CupertinoIcons.star, onExport: () async {
             try {
               await bookTagStore.exportData(context);
             } catch (e) {
@@ -115,7 +115,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        (title: I18n.of(context).illust_history, icon: Icons.photo_library_outlined, onExport: () async {
+        (title: I18n.of(context).illust_history, icon: Apple.CupertinoIcons.photo_on_rectangle, onExport: () async {
             try {
               await ref.read(historyProvider.notifier).fetch();
               await ref.read(historyProvider.notifier).exportData(context);
@@ -133,7 +133,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        (title: I18n.of(context).novel_history, icon: Icons.menu_book_outlined, onExport: () async {
+        (title: I18n.of(context).novel_history, icon: Apple.CupertinoIcons.book, onExport: () async {
             try {
               await novelHistoryStore.fetch();
               await novelHistoryStore.exportData(context);
@@ -151,7 +151,7 @@ class DataExportPage extends HookConsumerWidget {
             }
           },
         ),
-        (title: I18n.of(context).mute_data, icon: Icons.block, onExport: () async {
+        (title: I18n.of(context).mute_data, icon: Apple.CupertinoIcons.nosign, onExport: () async {
             try {
               await muteStore.export(context);
             } catch (e) {

@@ -1,5 +1,3 @@
-import 'dart:io';
-import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/services.dart';
 
 class NativeFeedback {
@@ -10,31 +8,27 @@ class NativeFeedback {
     String kind = 'info',
     List<String> actions = const [],
   }) async {
-    if (Platform.isIOS) {
-      return channel.invokeMethod<int>('hud', {
+    try {
+      return await channel.invokeMethod<int>('hud', {
         'text': text,
         'kind': kind,
         'actions': actions,
       });
+    } on MissingPluginException {
+      return null;
     }
-    BotToast.showText(text: text);
-    return null;
   }
 
   static Future<void> showLoading() async {
-    if (Platform.isIOS) {
+    try {
       await channel.invokeMethod<void>('loading', true);
-    } else {
-      BotToast.showLoading();
-    }
+    } on MissingPluginException {}
   }
 
   static Future<void> closeAllLoading() async {
-    if (Platform.isIOS) {
+    try {
       await channel.invokeMethod<void>('loading', false);
-    } else {
-      BotToast.closeAllLoading();
-    }
+    } on MissingPluginException {}
   }
 
   static Future<int?> choose(String title, List<String> labels) =>

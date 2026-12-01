@@ -205,7 +205,7 @@ class _UserDetailPageState extends State<UserDetailPage> {
       slivers: [
         if (detail != null && detail.user.id.toString() == accountStore.now?.userId)
           SliverToBoxAdapter(child: ListTile(
-            leading: const Icon(Icons.manage_accounts_outlined),
+            leading: const Icon(Apple.CupertinoIcons.person_2),
             title: Text(I18n.of(context).account_message),
             onTap: () => pushSetting(context, AccountEditPage()),
           )),

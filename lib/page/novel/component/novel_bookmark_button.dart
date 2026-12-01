@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -45,9 +46,9 @@ class _NovelBookmarkButtonState extends State<NovelBookmarkButton> {
         isSelected: widget.novel.isBookmarked,
         tooltip: widget.novel.isBookmarked ? I18n.of(context).remove_bookmark : I18n.of(context).bookmark,
         icon: widget.novel.isBookmarked
-            ? Icon(Icons.bookmark,
+            ? Icon(Apple.CupertinoIcons.bookmark_fill,
                 color: Theme.of(context).textTheme.bodySmall!.color)
-            : Icon(Icons.bookmark_border,
+            : Icon(Apple.CupertinoIcons.bookmark,
                 color: Theme.of(context).textTheme.bodySmall!.color),
         onPressed: _toggle,
       ),

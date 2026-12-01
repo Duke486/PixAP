@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -31,7 +32,7 @@ class InitPage extends StatelessWidget {
       builder: (context) => ListView(
         padding: const EdgeInsets.fromLTRB(18, 24, 18, 16),
         children: [
-          Icon(Icons.translate_rounded, color: colors.primary, size: 30),
+          Icon(Apple.CupertinoIcons.globe, color: colors.primary, size: 30),
           const SizedBox(height: 12),
           Text(
             I18n.of(context).select_language,
@@ -53,7 +54,7 @@ class InitPage extends StatelessWidget {
                   alpha: .72,
                 ),
                 trailing: userSetting.languageNum == index
-                    ? const Icon(Icons.check_circle_rounded)
+                    ? const Icon(Apple.CupertinoIcons.checkmark_circle_fill)
                     : null,
                 onTap: () => userSetting.setLanguageNum(index),
               ),

@@ -413,9 +413,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
     if (data == null)
       return Container(
         child: Center(
-          child: CircularProgressIndicator(
-            color: Theme.of(context).colorScheme.secondary,
-          ),
+          child: const Apple.CupertinoActivityIndicator(),
         ),
       );
     if (userStore == null) userStore = UserStore(data.user.id, null, data.user);
@@ -463,7 +461,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
               var list = _aboutStore.illusts
                   .map((element) => IllustStore(element.id, element))
                   .toList();
-              return InkWell(
+              return GestureDetector(behavior: HitTestBehavior.opaque, 
                 onTap: () {
                   HapticUtil.selectionClick();
                   Leader.push(
@@ -539,7 +537,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                   }
                   final previewUrl = widget.heroString == null ? data.imageUrls.medium : data.cardPreviewUrl;
                   final placeWidget = SizedBox(height: height);
-                  return _scrollingArtwork(data, InkWell(
+                  return _scrollingArtwork(data, GestureDetector(behavior: HitTestBehavior.opaque, 
                     onLongPress: () {
                       _pressSave(data, 0);
                     },
@@ -586,7 +584,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                   BuildContext context,
                   int index,
                 ) {
-                  final picture = InkWell(
+                  final picture = GestureDetector(behavior: HitTestBehavior.opaque, 
                     onLongPress: () {
                       _pressSave(data, index);
                     },
@@ -690,7 +688,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
     switch (await showDialog(
       context: context,
       builder: (BuildContext context) {
-        return GlassChoiceDialog(
+        return AppleChoiceModal(
           title: RichText(
             text: TextSpan(
               children: [
@@ -906,7 +904,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                           return Container(
                             child: Padding(
                               padding: const EdgeInsets.all(8.0),
-                              child: InkWell(
+                              child: GestureDetector(behavior: HitTestBehavior.opaque, 
                                 onTap: () {
                                   setDialogState(() {
                                     indexs[index] = !indexs[index];
@@ -960,7 +958,7 @@ class _IllustVerticalPageState extends State<IllustVerticalPage>
                     ListTile(
                       leading: Icon(
                         !allOn
-                            ? Icons.check_circle_outline
+                            ? Apple.CupertinoIcons.checkmark_circle
                             : Apple.CupertinoIcons.check_mark_circled_solid,
                       ),
                       title: Text(I18n.of(context).all),

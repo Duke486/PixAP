@@ -1,6 +1,6 @@
 import 'package:pixez/bridge/pixez_data_bridge.dart';
 import 'dart:math' as math;
-import 'package:flutter/services.dart';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/cupertino.dart' show CupertinoColors;
 import 'package:material_ui/material_ui.dart';
@@ -50,6 +50,7 @@ class IPadSurface extends StatelessWidget {
     }
     final colors = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(glass ? 24 : 19);
+    final wrappedChild = Material(type: MaterialType.transparency, child: child);
     Widget content = DecoratedBox(
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow.withValues(alpha: glass ? glassFillOpacity ?? .67 : 1),
@@ -59,20 +60,29 @@ class IPadSurface extends StatelessWidget {
           color: colors.outlineVariant.withValues(alpha: 0.45),
         ),
       ),
-      child: child,
+      child: wrappedChild,
     );
     if (glass) {
-      content = Stack(
-        children: [
-          Positioned.fill(
-            child: ExcludeSemantics(
-              child: IgnorePointer(
-                child: UiKitView(viewType: 'pixez/glassSurface', creationParams: {'dark': darkGlass, 'circular': circular, if (tint != null || glassFillOpacity != null) 'tint': (tint ?? colors.surface.withValues(alpha: glassFillOpacity!)).toARGB32()}, creationParamsCodec: const StandardMessageCodec()),
+      final dark = darkGlass || Theme.of(context).brightness == Brightness.dark;
+      final fillAlpha = glassFillOpacity ?? (dark ? 0.34 : 0.62);
+      final baseFill = tint ?? (dark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF));
+      content = ClipRRect(
+        borderRadius: circular ? BorderRadius.circular(999) : radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: baseFill.withValues(alpha: fillAlpha),
+              shape: circular ? BoxShape.circle : BoxShape.rectangle,
+              borderRadius: circular ? null : radius,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: dark ? 0.16 : 0.64),
+                width: 0.6,
               ),
             ),
+            child: wrappedChild,
           ),
-          child,
-        ],
+        ),
       );
     }
     return Align(
@@ -329,8 +339,17 @@ class GalleryFavoriteButton extends StatelessWidget {
   final VoidCallback onPressed;
   @override
   Widget build(BuildContext context) {
-    if (!usesAppleControls(context)) return FloatingActionButton(heroTag: heroTag, backgroundColor: backgroundColor, onPressed: onPressed, child: child);
-    return Hero(tag: heroTag, child: IPadSurface(circular: true, child: SizedBox.square(dimension: 56,
-      child: IconButton(iconSize: 27, onPressed: onPressed, icon: child))));
+    return Hero(
+      tag: heroTag,
+      child: IPadSurface(
+        circular: true,
+        includeIPhone: true,
+        tint: backgroundColor,
+        child: SizedBox.square(
+          dimension: 56,
+          child: IconButton(iconSize: 27, onPressed: onPressed, icon: child),
+        ),
+      ),
+    );
   }
 }

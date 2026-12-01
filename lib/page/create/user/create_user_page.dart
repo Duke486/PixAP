@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -57,7 +58,7 @@ class _CreateUserPageState extends State<CreateUserPage> {
                 TextFormField(
                   maxLines: 1,
                   decoration: InputDecoration(
-                    icon: Icon(Icons.supervised_user_circle),
+                    icon: Icon(Apple.CupertinoIcons.person_2_fill),
                     hintText: I18n.of(context).nickname,
                     labelText: '${I18n.of(context).nickname} *',
                   ),

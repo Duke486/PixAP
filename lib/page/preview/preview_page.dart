@@ -269,7 +269,7 @@ class _PreviewPageState extends State<PreviewPage>
                     int index,
                   ) {
                     final illust = items[index].illusts!;
-                    return InkWell(
+                    return GestureDetector(behavior: HitTestBehavior.opaque, 
                       onTap: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(

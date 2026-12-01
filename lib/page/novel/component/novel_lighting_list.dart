@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' as Apple;
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -174,7 +175,7 @@ class _NovelLightingListState extends State<NovelLightingList> {
                                       child: Row(
                                         children: [
                                           Icon(
-                                            Icons.article,
+                                            Apple.CupertinoIcons.doc_text,
                                             size: 12,
                                             color: Theme.of(context)
                                                 .textTheme

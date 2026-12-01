@@ -72,7 +72,7 @@ class _NovelResultListState extends State<NovelResultList> {
                     _buildDateRangeButton(),
                     _buildStar(),
                     IconButton(
-                        icon: Icon(Icons.filter_alt_outlined),
+                        icon: Icon(Apple.CupertinoIcons.slider_horizontal_3),
                         onPressed: () {
                           _buildShowBottomSheet(context);
                           // _showMaterialBottom();

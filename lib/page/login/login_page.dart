@@ -71,7 +71,7 @@ class _LoginPageState extends State<LoginPage> {
               onPressed: () => Leader.push(context, SettingQualityPage()),
             ),
             IconButton(
-              icon: const Icon(Icons.info_outline),
+              icon: const Icon(Apple.CupertinoIcons.info_circle),
               onPressed: () => Leader.push(context, AboutPage()),
             ),
           ],

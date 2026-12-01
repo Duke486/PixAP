@@ -145,14 +145,14 @@ void main() {
         ),
       );
       expect(find.text('3/5'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.tap(find.byIcon(Apple.CupertinoIcons.fullscreen));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('3/5'), findsOneWidget);
       expect(find.text('1.5×'), findsOneWidget);
       tester.widget<Slider>(find.byType(Slider)).onChanged!(3);
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.fullscreen_exit));
+      await tester.tap(find.byIcon(Apple.CupertinoIcons.fullscreen_exit));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('4/5'), findsOneWidget);

@@ -96,7 +96,9 @@ class _UpdatePageState extends State<UpdatePage> {
                 ),
               ],
             ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: Apple.CupertinoButton.filled(
+        padding: const EdgeInsets.all(14),
+        borderRadius: BorderRadius.circular(28),
         onPressed: () {
           setState(() {
             error = null;
@@ -104,7 +106,7 @@ class _UpdatePageState extends State<UpdatePage> {
           });
           initData();
         },
-        child: Icon(Apple.CupertinoIcons.refresh),
+        child: const Icon(Apple.CupertinoIcons.refresh, color: Colors.white),
       ),
     );
   }

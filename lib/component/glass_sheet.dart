@@ -88,14 +88,12 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
-class GlassChoiceDialog extends StatelessWidget {
-  const GlassChoiceDialog({super.key, this.title, required this.children});
+class AppleChoiceModal extends StatelessWidget {
+  const AppleChoiceModal({super.key, this.title, required this.children});
   final Widget? title;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
-    if (!usesAppleControls(context))
-      return SimpleDialog(title: title, children: children);
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,

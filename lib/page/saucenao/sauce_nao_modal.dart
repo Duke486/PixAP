@@ -513,7 +513,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.image_search,
+              Apple.CupertinoIcons.camera_viewfinder,
               size: 64,
               color: Theme.of(context).colorScheme.primary,
             ),
@@ -591,7 +591,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.error_outline,
+              Apple.CupertinoIcons.exclamationmark_circle,
               size: 48,
               color: Theme.of(context).colorScheme.error,
             ),
@@ -664,7 +664,7 @@ class _SauceNaoModalState extends State<SauceNaoModal> {
               ),
               if (_failedDetails.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Row(children: [
-                  const Icon(Icons.broken_image_outlined, size: 16),
+                  const Icon(Apple.CupertinoIcons.photo, size: 16),
                   Text(' ${_failedDetails.length}'),
                 ])),
               Builder(

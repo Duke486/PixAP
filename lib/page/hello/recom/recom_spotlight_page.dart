@@ -589,7 +589,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
                     tag: "spotlight_image_${spotlight.hashCode}",
                     child: Material(
                       color: Colors.transparent,
-                      child: InkWell(
+                      child: GestureDetector(behavior: HitTestBehavior.opaque, 
                         onTap: () {
                           Navigator.of(context).push(MaterialPageRoute(
                               builder: (BuildContext context) {

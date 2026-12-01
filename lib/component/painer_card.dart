@@ -1,7 +1,7 @@
-import 'package:pixez/main.dart';
-import 'package:pixez/store/user_setting.dart';
+import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
+import 'package:flutter/services.dart';
 import 'package:pixez/component/nsfw_artwork.dart';
-import 'package:pixez/component/card_reflection.dart';
 import 'package:pixez/component/ipad_surface.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -23,7 +23,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/component/pixiv_image.dart';
-import 'package:pixez/exts.dart';
 import 'package:pixez/models/user_preview.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/novel/user/novel_users_page.dart';
@@ -54,10 +53,17 @@ class _PainterCardState extends State<PainterCard> {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () async {
+        if (!isNovel && Platform.isIOS) {
+          await const MethodChannel('pixez/rootShell')
+              .invokeMethod<void>('openUserProfile', _user.user.id);
+          if (mounted) setState(() {});
+          return;
+        }
         await Navigator.of(context, rootNavigator: true)
-            .push(MaterialPageRoute(builder: (BuildContext context) {
+            .push(CupertinoPageRoute(builder: (BuildContext context) {
           if (isNovel) {
             return NovelUsersPage(
               id: _user.user.id,
@@ -68,20 +74,10 @@ class _PainterCardState extends State<PainterCard> {
             userStore: UserStore(_user.user.id, null, _user.user),
           );
         }));
-        setState(() {});
+        if (mounted) setState(() {});
       },
       child: usesAppleControls(context)
-        ? IPadGalleryCard(scrolling: true, child: Column(children: [_buildPreviewSlivers(context), Stack(children: [
-            Positioned.fill(child: Observer(builder: (_) {
-              final urls = isNovel ? _user.novels.take(3).map((n) => n.imageUrls.squareMedium)
-                : _user.illusts.take(3).map((i) => (i.isNsfw && userSetting.nsfwDisplayMode == NsfwDisplayMode.replace) ? null : i.imageUrls.squareMedium);
-              return CardReflection(style: artistReflection, images: [
-                for (final url in urls) url == null ? null : PixivProvider.url(url),
-                ...List<ImageProvider?>.filled(3 - urls.length, null),
-              ]);
-            })),
-            buildPadding(context),
-          ])]))
+        ? IPadGalleryCard(scrolling: true, child: Column(children: [_buildPreviewSlivers(context), buildPadding(context)]))
         : Card(clipBehavior: Clip.antiAlias,
             child: Column(children: [_buildPreviewSlivers(context), buildPadding(context)])),
     );
