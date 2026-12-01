@@ -91,8 +91,8 @@ final class ArtworkPagerViewController: UIViewController,
             onDismissToHome: { [weak self] in
                 self?.presentingViewController?.dismiss(animated: true)
             },
-            onOpenRelated: { [weak self] relatedItem in
-                self?.presentRelated(relatedItem)
+            onOpenRelated: { [weak self] relatedItems, selectedIndex, sourceProvider in
+                self?.presentRelated(relatedItems: relatedItems, initialIndex: selectedIndex, sourceProvider: sourceProvider)
             },
             onBookmarkChanged: { [weak self] id, bookmarked in
                 guard let self, let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
@@ -118,15 +118,24 @@ final class ArtworkPagerViewController: UIViewController,
         )
     }
 
-    private func presentRelated(_ item: ArtworkCardItem) {
+    private func presentRelated(
+        relatedItems: [ArtworkCardItem],
+        initialIndex: Int,
+        sourceProvider: @escaping (Int) -> UIView?
+    ) {
         let pager = ArtworkPagerViewController(
-            items: [item],
-            initialIndex: 0,
+            items: relatedItems,
+            initialIndex: initialIndex,
             nsfwMode: nsfwMode,
             messenger: messenger,
             zoomSource: nil
         )
         pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak pager] _ in
+            guard let pager else { return nil }
+            return sourceProvider(pager.currentArtworkID)
+        }
         present(pager, animated: true)
     }
 

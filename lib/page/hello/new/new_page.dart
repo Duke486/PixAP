@@ -55,6 +55,7 @@ class _NewPageState extends State<NewPage>
   static const _followingTab = 3;
   static const _scrollTargets = ['302', '301', '303', '304'];
   final _filterIndices = [0, 0, 0, 0];
+  final Set<int> _mountedTabs = {0};
   static const _activityRestrictions = ['all', 'public', 'private'];
   static const _visibilityRestrictions = ['public', 'private'];
   static const _quickBarChannel = MethodChannel('pixez/quickViewBar');
@@ -70,9 +71,10 @@ class _NewPageState extends State<NewPage>
       _quickBarChannel.setMethodCallHandler((call) async {
         if (!mounted) return null;
         if (call.method == 'selectTab' && call.arguments is int) {
-          final i = call.arguments as int;
+          final i = (call.arguments as int).clamp(0, 3);
           if (_tabController.index == i) topStore.setTop(_scrollTargets[i]);
-          _tabController.animateTo(i);
+          _mountedTabs.add(i);
+          _tabController.index = i;
           setState(() {});
         } else if (call.method == 'selectFilter' && call.arguments is int) {
           final idx = call.arguments as int;
@@ -138,8 +140,12 @@ class _NewPageState extends State<NewPage>
           ];
           void select(int i) {
             HapticUtil.selectionClick();
-            if (_tabController.index == i) topStore.setTop(_scrollTargets[i]);
-            _tabController.animateTo(i);
+            final target = i.clamp(0, 3);
+            if (_tabController.index == target) topStore.setTop(_scrollTargets[target]);
+            setState(() {
+              _mountedTabs.add(target);
+              _tabController.index = target;
+            });
           }
 
           final topInset = glassToolbar ? top : 0.0;
@@ -149,32 +155,44 @@ class _NewPageState extends State<NewPage>
               _activityRestrictions[_filterIndices[_activityTab]];
           final followRestriction =
               _visibilityRestrictions[_filterIndices[_followingTab]];
-          final pages = TabBarView(
-            controller: _tabController,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [
-              BookmarkPage(
-                key: ValueKey((id, bookRestriction)),
-                id: id,
-                restrict: bookRestriction,
-                topInset: topInset,
-                showFilter: !glassToolbar,
-              ),
-              NewIllustPage(
-                key: ValueKey((id, activityRestriction)),
-                restrict: activityRestriction,
-                topInset: topInset,
-                showFilter: !glassToolbar,
-              ),
-              WatchlistPage(topInset: topInset),
-              FollowList(
-                key: ValueKey((id, followRestriction)),
-                id: id,
-                restrict: followRestriction,
-                topInset: topInset,
-                showFilter: !glassToolbar,
-              ),
-            ],
+          Widget buildSubTab(int idx) => switch (idx) {
+                0 => BookmarkPage(
+                    key: ValueKey((id, bookRestriction)),
+                    id: id,
+                    restrict: bookRestriction,
+                    topInset: topInset,
+                    showFilter: !glassToolbar,
+                  ),
+                1 => NewIllustPage(
+                    key: ValueKey((id, activityRestriction)),
+                    restrict: activityRestriction,
+                    topInset: topInset,
+                    showFilter: !glassToolbar,
+                  ),
+                2 => WatchlistPage(topInset: topInset),
+                _ => FollowList(
+                    key: ValueKey((id, followRestriction)),
+                    id: id,
+                    restrict: followRestriction,
+                    topInset: topInset,
+                    showFilter: !glassToolbar,
+                  ),
+              };
+          final pages = AnimatedBuilder(
+            animation: _tabController,
+            builder: (context, _) {
+              final currentTab = _tabController.index;
+              _mountedTabs.add(currentTab);
+              return IndexedStack(
+                index: currentTab,
+                children: [
+                  for (var idx = 0; idx < 4; idx++)
+                    _mountedTabs.contains(idx)
+                        ? buildSubTab(idx)
+                        : const SizedBox.shrink(),
+                ],
+              );
+            },
           );
           if (glassToolbar) {
             final visibilityLabels = [

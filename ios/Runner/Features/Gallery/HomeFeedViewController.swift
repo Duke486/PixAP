@@ -311,10 +311,23 @@ final class HomeFeedViewController: UIViewController,
             ) as! SpotlightCarouselCell
             cell.configure(spotlights: spotlights, title: spotlightTitle, moreTitle: moreTitle)
             cell.onOpenMore = { [weak self] in
-                self?.channel.invokeMethod("openSpotlightList", arguments: nil)
+                guard let self else { return }
+                let listVC = SpotlightListViewController(initialArticles: self.spotlights, messenger: self.messenger)
+                let nav = UINavigationController(rootViewController: listVC)
+                nav.modalPresentationStyle = .pageSheet
+                self.present(nav, animated: true)
             }
-            cell.onSelectSpotlight = { [weak self] spotlight in
-                self?.channel.invokeMethod("openSpotlight", arguments: spotlight.id)
+            cell.onSelectSpotlight = { [weak self] spotlight, sourceView in
+                guard let self else { return }
+                let reader = SpotlightArticleViewController(spotlight: spotlight, messenger: self.messenger)
+                reader.modalPresentationStyle = .fullScreen
+                if let sourceView {
+                    let options = UIViewController.Transition.ZoomOptions()
+                    reader.preferredTransition = .zoom(options: options) { [weak sourceView] _ in
+                        sourceView
+                    }
+                }
+                self.present(reader, animated: true)
             }
             return cell
         }
@@ -326,7 +339,13 @@ final class HomeFeedViewController: UIViewController,
         cell.configure(users: users, title: recommendTitle)
         cell.onSelectUser = { [weak self] user in
             guard let self else { return }
-            let profileVC = UserProfileViewController(userId: user.id, messenger: self.messenger)
+            let profileVC = UserProfileViewController(
+                userId: user.id,
+                messenger: self.messenger,
+                initialName: user.name,
+                initialAvatarPath: user.avatarPath,
+                initialAvatarUrl: user.avatarUrl
+            )
             let nav = UINavigationController(rootViewController: profileVC)
             nav.setNavigationBarHidden(true, animated: false)
             nav.modalPresentationStyle = .fullScreen
@@ -489,7 +508,7 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     }
 
     var onOpenMore: (() -> Void)?
-    var onSelectSpotlight: ((SpotlightItem) -> Void)?
+    var onSelectSpotlight: ((SpotlightItem, UIView?) -> Void)?
 
     private let titleLabel = UILabel()
     private let moreButton = UIButton(type: .system)
@@ -627,7 +646,8 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard spotlights.indices.contains(indexPath.item) else { return }
-        onSelectSpotlight?(spotlights[indexPath.item])
+        let sourceView = collectionView.cellForItem(at: indexPath)?.contentView
+        onSelectSpotlight?(spotlights[indexPath.item], sourceView)
     }
 }
 
@@ -696,22 +716,17 @@ private final class SpotlightCardCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.thumbnailPath, url: item.thumbnailUrl) {
-            imageView.image = cached
+            imageView.setArtworkImage(cached, animated: false)
             return
         }
         imageView.image = nil
+        imageView.alpha = 0
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.thumbnailPath,
             url: item.thumbnailUrl
         ) { [weak self] image in
             guard let self, self.representedItem == item, let image else { return }
-            UIView.transition(
-                with: self.imageView,
-                duration: 0.24,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: { self.imageView.image = image },
-                completion: nil
-            )
+            self.imageView.setArtworkImage(image, animated: true)
         }
     }
 

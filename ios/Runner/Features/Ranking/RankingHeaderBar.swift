@@ -30,6 +30,9 @@ final class RankingHeaderBar: UIView {
     var onPickDate: (() -> Void)?
     var onEditModes: (() -> Void)?
 
+    static weak var activeMenuAnchor: UIView?
+    var menuAnchorView: UIView { menuButton }
+
     private let scrollView = UIScrollView()
     private let segmentGlassContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let segmentedControl = UISegmentedControl()
@@ -182,12 +185,14 @@ final class RankingHeaderBar: UIView {
 
     private func rebuildMenu() {
         let dateAction = UIAction(title: dateMenuTitle, image: UIImage(systemName: "calendar")) { [weak self] _ in
+            Self.activeMenuAnchor = self?.menuButton
             self?.onPickDate?()
         }
         let modesAction = UIAction(
             title: editModesMenuTitle,
             image: UIImage(systemName: "slider.horizontal.3")
         ) { [weak self] _ in
+            Self.activeMenuAnchor = self?.menuButton
             self?.onEditModes?()
         }
         menuButton.menu = UIMenu(children: [dateAction, modesAction])

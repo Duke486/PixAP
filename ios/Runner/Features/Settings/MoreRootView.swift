@@ -184,8 +184,8 @@ struct MoreRootView: View {
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
                     NavigationStack {
-                        list(model.selected ?? "quality")
-                            .navigationDestination(for: String.self) { list($0) }
+                        destinationView(model.selected ?? "quality")
+                            .navigationDestination(for: String.self) { destinationView($0) }
                     }
                     .id(model.selected ?? "quality")
                 }
@@ -193,8 +193,18 @@ struct MoreRootView: View {
             }
         } else {
             NavigationStack(path: $model.path) {
-                list("more").navigationDestination(for: String.self) { list($0) }
+                list("more").navigationDestination(for: String.self) { destinationView($0) }
             }
+        }
+    }
+    @ViewBuilder private func destinationView(_ key: String) -> some View {
+        if key == "history" {
+            NativeHistoryContainerView(
+                messenger: model.messenger,
+                title: model.pages["history"]?.title ?? "历史记录"
+            )
+        } else {
+            list(key)
         }
     }
     private func list(_ key: String, split: Bool = false, leadingInset: CGFloat = 0) -> some View {

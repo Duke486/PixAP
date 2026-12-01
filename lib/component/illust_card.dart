@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
@@ -272,6 +274,22 @@ class _IllustCardState extends State<IllustCard> {
 
   Future<void> _buildInkTap(BuildContext context, String heroTag) async {
     HapticUtil.selectionClick();
+    if (Platform.isIOS) {
+      final list = iStores?.map((s) => s.illusts).whereType<Illusts>().toList();
+      if (list != null && list.isNotEmpty) {
+        final idx = list.indexWhere((e) => e.id == store.illusts?.id);
+        await NativeArtworkDetailBridge.openArtworkPager(
+          illusts: list,
+          initialIndex: idx < 0 ? 0 : idx,
+        );
+      } else if (store.illusts != null) {
+        await NativeArtworkDetailBridge.openArtworkPager(
+          illusts: [store.illusts!],
+          initialIndex: 0,
+        );
+      }
+      return;
+    }
     await Navigator.of(context, rootNavigator: true).push(
       ArtworkHeroRoute<void>(
         builder: (_) {

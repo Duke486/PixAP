@@ -64,7 +64,7 @@ class PixivImage extends StatefulWidget {
     this.url, {
     this.placeWidget,
     this.fade = true,
-    this.fadeProcessedImage = false,
+    this.fadeProcessedImage = true,
     this.fit,
     this.enableMemoryCache,
     this.height,

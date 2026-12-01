@@ -24,6 +24,7 @@ final class ArtworkZoomViewController: UIViewController,
     private let pages: [ArtworkDetailPayload.PageImage]
     private var currentIndex: Int
     private var preferOriginal: Bool
+    private let hideHDToggle: Bool
     private var isBookmarked: Bool
     private let callbacks: Callbacks
 
@@ -50,12 +51,14 @@ final class ArtworkZoomViewController: UIViewController,
         initialIndex: Int,
         isBookmarked: Bool,
         preferOriginal: Bool = false,
+        hideHDToggle: Bool = false,
         callbacks: Callbacks
     ) {
         self.pages = pages
         self.currentIndex = min(max(0, initialIndex), max(0, pages.count - 1))
         self.isBookmarked = isBookmarked
-        self.preferOriginal = preferOriginal
+        self.preferOriginal = preferOriginal || hideHDToggle
+        self.hideHDToggle = hideHDToggle
         self.callbacks = callbacks
         self.pageVC = UIPageViewController(
             transitionStyle: .scroll,
@@ -219,6 +222,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func updateHDAppearance() {
+        hdButton.isHidden = hideHDToggle
         var config = hdButton.configuration
         config?.baseForegroundColor = preferOriginal ? .systemYellow : .white.withAlphaComponent(0.85)
         hdButton.configuration = config
@@ -412,7 +416,8 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         imageToken = nil
 
         // Frame-0 cached preview immediately so there is never a black flash.
-        if let preview = NativeArtworkImageLoader.shared.cachedImage(path: page.previewPath, url: page.previewUrl) {
+        if let preview = NativeArtworkImageLoader.shared.cachedImage(path: page.previewPath, url: page.previewUrl)
+            ?? NativeArtworkImageLoader.shared.cachedImage(path: page.lowPreviewPath, url: page.lowPreviewUrl) {
             imageView.image = preview
             layoutImageToFit()
         }
@@ -430,21 +435,18 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         if imageView.image == nil || preferOriginal {
             spinner.startAnimating()
         }
-        imageToken = NativeArtworkImageLoader.shared.loadImage(path: targetPath, url: targetUrl) { [weak self] image in
+        imageToken = NativeArtworkImageLoader.shared.loadImage(
+            path: targetPath,
+            url: targetUrl,
+            priority: true
+        ) { [weak self] image in
             guard let self else { return }
             self.spinner.stopAnimating()
             guard let image else { return }
-            UIView.transition(
-                with: self.imageView,
-                duration: 0.22,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: { self.imageView.image = image },
-                completion: { _ in
-                    if self.scrollView.zoomScale == 1.0 {
-                        self.layoutImageToFit()
-                    }
-                }
-            )
+            self.imageView.setArtworkImage(image, animated: true)
+            if self.scrollView.zoomScale == 1.0 {
+                self.layoutImageToFit()
+            }
         }
     }
 

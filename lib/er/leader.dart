@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
@@ -87,13 +89,7 @@ class Leader {
         link.pathSegments.last.split(".").first.split("_").first,
       );
       if (id != null) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) {
-              return IllustLightingPage(id: id);
-            },
-          ),
-        );
+        await Leader.push(context, IllustLightingPage(id: id));
         return true;
       }
     }
@@ -180,26 +176,14 @@ class Leader {
       var idSource = link.pathSegments.last;
       try {
         int id = int.parse(idSource);
-        Navigator.of(context, rootNavigator: true).push(
-          MaterialPageRoute(
-            builder: (context) {
-              return IllustLightingPage(id: id);
-            },
-          ),
-        );
+        Leader.push(context, IllustLightingPage(id: id));
       } catch (e) {}
       return true;
     } else if (link.host.contains('user')) {
       var idSource = link.pathSegments.last;
       try {
         int id = int.parse(idSource);
-        Navigator.of(context, rootNavigator: true).push(
-          MaterialPageRoute(
-            builder: (context) {
-              return UsersPage(id: id);
-            },
-          ),
-        );
+        Leader.push(context, UsersPage(id: id));
       } catch (e) {}
       return true;
     } else if (link.host.contains("novel")) {
@@ -223,13 +207,7 @@ class Leader {
         if (index != -1) {
           try {
             int id = int.parse(paths[index + 1]);
-            Navigator.of(context, rootNavigator: true).push(
-              MaterialPageRoute(
-                builder: (context) {
-                  return IllustLightingPage(id: id);
-                },
-              ),
-            );
+            Leader.push(context, IllustLightingPage(id: id));
             return true;
           } catch (e) {
             LPrinter.d(e);
@@ -242,10 +220,7 @@ class Leader {
         if (index != -1) {
           try {
             int id = int.parse(paths[index + 1]);
-            Navigator.of(
-              context,
-              rootNavigator: true,
-            ).push(MaterialPageRoute(builder: (context) => UsersPage(id: id)));
+            Leader.push(context, UsersPage(id: id));
             return true;
           } catch (e) {
             print(e);
@@ -276,13 +251,7 @@ class Leader {
         try {
           var id = link.queryParameters['id'];
           if (!link.path.contains("novel"))
-            Navigator.of(context, rootNavigator: true).push(
-              MaterialPageRoute(
-                builder: (context) {
-                  return UsersPage(id: int.parse(id!));
-                },
-              ),
-            );
+            Leader.push(context, UsersPage(id: int.parse(id!)));
           else
             Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute(
@@ -305,13 +274,7 @@ class Leader {
         } else if (i == "u") {
           try {
             int id = int.parse(link.pathSegments[link.pathSegments.length - 1]);
-            Navigator.of(context, rootNavigator: true).push(
-              MaterialPageRoute(
-                builder: (context) {
-                  return UsersPage(id: id);
-                },
-              ),
-            );
+            Leader.push(context, UsersPage(id: id));
             return true;
           } catch (e) {}
         } else if (i == "tags") {
@@ -356,6 +319,41 @@ class Leader {
     bool forceSkipWrap = false,
   }) {
     if (Platform.isIOS) {
+      if (widget is IllustLightingPage) {
+        final illust = widget.store?.illusts;
+        if (illust != null) {
+          return NativeArtworkDetailBridge.openArtworkPager(
+            illusts: [illust],
+            initialIndex: 0,
+          );
+        }
+        return NativeArtworkDetailBridge.openSingleArtworkById(widget.id);
+      }
+      if (widget is UsersPage) {
+        return const MethodChannel('pixez/rootShell')
+            .invokeMethod<void>('openUserProfile', widget.id);
+      }
+      if (widget is SoupPage) {
+        if (widget.spotlight != null) {
+          return NativeArtworkDetailBridge.openSpotlightArticle(widget.spotlight!);
+        }
+        final parsedId = int.tryParse(
+              Uri.tryParse(widget.url)?.pathSegments.lastWhere(
+                        (s) => s.isNotEmpty,
+                        orElse: () => '',
+                      ) ??
+                  '',
+            ) ??
+            0;
+        return const MethodChannel('pixez/rootShell').invokeMethod<void>(
+          'openSpotlight',
+          {
+            'id': parsedId,
+            'title': parsedId > 0 ? 'Pixivision #$parsedId' : 'Pixivision',
+            'articleUrl': widget.url,
+          },
+        );
+      }
       return Navigator.of(context).push(
         CupertinoPageRoute(builder: (context) => widget),
       );

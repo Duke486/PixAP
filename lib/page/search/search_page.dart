@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart' hide SearchBar;
 import 'package:flutter/services.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:mobx/mobx.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/leader.dart';
@@ -303,18 +304,38 @@ class SearchPageState extends State<SearchPage>
         if (id == null) return null;
         switch (arguments['kind']) {
           case 'artwork':
-            _pushNativeRoute(IllustLightingPage(id: id));
+            if (Platform.isIOS) {
+              await NativeArtworkDetailBridge.openSingleArtworkById(id);
+            } else {
+              _pushNativeRoute(IllustLightingPage(id: id));
+            }
             break;
           case 'artist':
-            _pushNativeRoute(UsersPage(id: id));
+            if (Platform.isIOS) {
+              await const MethodChannel('pixez/rootShell')
+                  .invokeMethod<void>('openUserProfile', id);
+            } else {
+              _pushNativeRoute(UsersPage(id: id));
+            }
             break;
           case 'pixivision':
-            _pushNativeRoute(
-              SoupPage(
-                url: 'https://www.pixivision.net/zh/a/$id',
-                spotlight: null,
-              ),
-            );
+            if (Platform.isIOS) {
+              await const MethodChannel('pixez/rootShell').invokeMethod<void>(
+                'openSpotlight',
+                {
+                  'id': id,
+                  'title': 'Pixivision #$id',
+                  'articleUrl': 'https://www.pixivision.net/zh/a/$id',
+                },
+              );
+            } else {
+              _pushNativeRoute(
+                SoupPage(
+                  url: 'https://www.pixivision.net/zh/a/$id',
+                  spotlight: null,
+                ),
+              );
+            }
             break;
         }
         break;

@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart' as Apple;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/i18n.dart';
 import 'article_reader.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
@@ -83,7 +85,7 @@ class _SoupPageState extends State<SoupPage> {
                       const BackButton(),
                       Expanded(child: Text(item?.pureTitle ?? '', textAlign: TextAlign.center,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium)),
-                      if (item != null) IconButton(icon: const Icon(Apple.CupertinoIcons.share), onPressed: () => launchUrlString(item.articleUrl)),
+                      if (item != null) IconButton(icon: const Icon(Apple.CupertinoIcons.compass), onPressed: () => launchUrlString(item.articleUrl)),
                     ])),
                   ])),
                 cover: item == null ? const SizedBox.shrink() : ClipRRect(borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)), child: SizedBox(height: 160 + coverOverlap,
@@ -183,6 +185,15 @@ class _SoupPageState extends State<SoupPage> {
             amWork.arworkLink!,
           ).pathSegments[Uri.parse(amWork.arworkLink!).pathSegments.length - 1],
         );
+        if (Platform.isIOS) {
+          NativeArtworkDetailBridge.openSingleArtworkById(
+            id,
+            title: amWork.title ?? '',
+            authorName: amWork.user ?? '',
+            previewUrl: amWork.showImage,
+          );
+          return;
+        }
         Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute(
             builder: (BuildContext context) {

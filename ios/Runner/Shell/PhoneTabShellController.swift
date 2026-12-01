@@ -174,7 +174,53 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     let nav = UINavigationController(rootViewController: profileVC)
                     nav.setNavigationBarHidden(true, animated: false)
                     nav.modalPresentationStyle = .fullScreen
-                    self.present(nav, animated: true)
+                    self.topMostPresenter().present(nav, animated: true)
+                } else if let dict = call.arguments as? [String: Any],
+                          let userId = dict["id"] as? Int {
+                    let profileVC = UserProfileViewController(
+                        userId: userId,
+                        messenger: self.flutter.binaryMessenger,
+                        initialName: dict["name"] as? String,
+                        initialAvatarPath: dict["avatarPath"] as? String,
+                        initialAvatarUrl: dict["avatarUrl"] as? String
+                    )
+                    let nav = UINavigationController(rootViewController: profileVC)
+                    nav.setNavigationBarHidden(true, animated: false)
+                    nav.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(nav, animated: true)
+                }
+                result(nil)
+            case "openArtworkPager":
+                if let dict = call.arguments as? [String: Any],
+                   let rawItems = dict["items"],
+                   JSONSerialization.isValidJSONObject(rawItems),
+                   let data = try? JSONSerialization.data(withJSONObject: rawItems),
+                   let items = try? JSONDecoder().decode([ArtworkCardItem].self, from: data),
+                   !items.isEmpty {
+                    let initialIndex = dict["initialIndex"] as? Int ?? 0
+                    let nsfwMode = dict["nsfwMode"] as? String ?? "mask"
+                    let pager = ArtworkPagerViewController(
+                        items: items,
+                        initialIndex: initialIndex,
+                        nsfwMode: nsfwMode,
+                        messenger: self.flutter.binaryMessenger,
+                        zoomSource: nil
+                    )
+                    pager.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(pager, animated: true)
+                }
+                result(nil)
+            case "openSpotlight":
+                if let dict = call.arguments as? [String: Any],
+                   JSONSerialization.isValidJSONObject(dict),
+                   let data = try? JSONSerialization.data(withJSONObject: dict),
+                   let item = try? JSONDecoder().decode(SpotlightItem.self, from: data) {
+                    let reader = SpotlightArticleViewController(
+                        spotlight: item,
+                        messenger: self.flutter.binaryMessenger
+                    )
+                    reader.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(reader, animated: true)
                 }
                 result(nil)
             case "scroll":
@@ -193,6 +239,14 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func updateAccount(_ args: [String: Any]) {}
+
+    private func topMostPresenter() -> UIViewController {
+        var top: UIViewController = self
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
 
     private func setChromeVisible(_ visible: Bool) {
         guard visible != chromeVisible else { return }

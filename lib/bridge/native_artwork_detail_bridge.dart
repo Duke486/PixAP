@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
@@ -11,20 +12,26 @@ import 'package:pixez/main.dart';
 import 'package:pixez/models/ban_illust_id.dart';
 import 'package:pixez/models/comment_response.dart';
 import 'package:pixez/models/illust.dart';
+import 'package:pixez/models/illust_persist.dart';
 import 'package:pixez/models/recommend.dart';
+import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/user_detail.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
+import 'package:pixez/page/history/history_store.dart';
 import 'package:pixez/page/picture/illust_store.dart';
 import 'package:pixez/page/report/report_items_page.dart';
 import 'package:pixez/page/search/result_page.dart';
+import 'package:pixez/page/soup/soup_store.dart';
 
-/// Handles all method-channel calls from Phase 4's native
-/// `ArtworkDetailViewController` & `ArtworkZoomViewController` over
+/// Handles all method-channel calls for native `ArtworkDetailViewController`,
+/// `ArtworkZoomViewController`, `UserProfileViewController`,
+/// `SpotlightArticleViewController`, and `HistoryViewController` over
 /// `pixez/artworkDetail`.
 class NativeArtworkDetailBridge {
   static const MethodChannel _channel = MethodChannel('pixez/artworkDetail');
+  static const MethodChannel _rootShellChannel = MethodChannel('pixez/rootShell');
   static BuildContext? _activeContext;
   static bool _installed = false;
 
@@ -33,6 +40,73 @@ class NativeArtworkDetailBridge {
     if (!Platform.isIOS || _installed) return;
     _installed = true;
     _channel.setMethodCallHandler(_handleCall);
+  }
+
+  /// Opens the native `ArtworkPagerViewController` directly from any Flutter
+  /// card or list (Quick View, Search Results, Bookmarks, Novel/Series links,
+  /// etc.), eliminating all legacy Flutter `IllustLightingPage` routes on iOS.
+  static Future<void> openArtworkPager({
+    required List<Illusts> illusts,
+    required int initialIndex,
+  }) async {
+    if (!Platform.isIOS || illusts.isEmpty) return;
+    final items = [
+      for (final item in illusts) NativeFeedBridge.serializeArtwork(item),
+    ];
+    final clampedIndex = initialIndex.clamp(0, items.length - 1);
+    await _rootShellChannel.invokeMethod<void>('openArtworkPager', {
+      'items': items,
+      'initialIndex': clampedIndex,
+      'nsfwMode': userSetting.nsfwDisplayMode.name,
+    });
+  }
+
+  static Future<void> openSingleArtworkById(
+    int id, {
+    String title = '',
+    String authorName = '',
+    int authorId = 0,
+    String? previewUrl,
+  }) async {
+    if (!Platform.isIOS) return;
+    final cached = NativeFeedBridge.cachedIllust(id);
+    if (cached != null) {
+      await openArtworkPager(illusts: [cached], initialIndex: 0);
+      return;
+    }
+    final local = previewUrl == null ? null : _localDemoAsset(previewUrl);
+    await _rootShellChannel.invokeMethod<void>('openArtworkPager', {
+      'items': [
+        {
+          'id': id,
+          'title': title,
+          'authorName': authorName,
+          'authorId': authorId,
+          if (local != null) 'imagePath': local,
+          if (local == null && previewUrl != null && previewUrl.isNotEmpty)
+            'imageUrl': previewUrl,
+          'width': 1000,
+          'height': 1000,
+          'pageCount': 1,
+          'isBookmarked': false,
+          'isAI': false,
+          'isUgoira': false,
+          'isMuted': false,
+          'isNsfw': false,
+          'tags': const <String>[],
+        },
+      ],
+      'initialIndex': 0,
+      'nsfwMode': userSetting.nsfwDisplayMode.name,
+    });
+  }
+
+  static Future<void> openSpotlightArticle(SpotlightArticle article) async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>(
+      'openSpotlight',
+      NativeFeedBridge.serializeSpotlight(article),
+    );
   }
 
   static Future<dynamic> _handleCall(MethodCall call) async {
@@ -59,12 +133,18 @@ class NativeArtworkDetailBridge {
         if (id is int) return _fetchComments(id);
         return const <Map<String, Object?>>[];
 
+      case 'fetchCommentCount':
+        final id = call.arguments;
+        if (id is int) return _fetchCommentCount(id);
+        return 0;
+
       case 'postComment':
         final args = call.arguments;
         if (args is Map) {
           final id = args['id'];
           final comment = args['comment'];
-          final parentId = args['parentCommentId'] is int ? args['parentCommentId'] as int : null;
+          final parentId =
+              args['parentCommentId'] is int ? args['parentCommentId'] as int : null;
           if (id is int && comment is String && comment.isNotEmpty) {
             try {
               await apiClient.postIllustComment(
@@ -87,18 +167,77 @@ class NativeArtworkDetailBridge {
         final args = call.arguments;
         if (args is Map) {
           final id = args['id'];
-          final workType = args['workType'] is String ? args['workType'] as String : 'illust';
-          final restrict = args['restrict'] is String ? args['restrict'] as String : 'public';
+          final workType =
+              args['workType'] is String ? args['workType'] as String : 'illust';
+          final restrict =
+              args['restrict'] is String ? args['restrict'] as String : 'public';
+          final includeBookmarks = args['includeBookmarks'] == true;
           if (id is int) {
-            return _fetchUserProfile(id, workType: workType, restrict: restrict);
+            return _fetchUserProfile(
+              id,
+              workType: workType,
+              restrict: restrict,
+              includeBookmarks: includeBookmarks,
+            );
           }
         }
         return null;
+
+      case 'fetchUserBookmarks':
+        final args = call.arguments;
+        if (args is Map) {
+          final id = args['id'];
+          final restrict =
+              args['restrict'] is String ? args['restrict'] as String : 'public';
+          if (id is int) {
+            return _fetchUserBookmarks(id, restrict: restrict);
+          }
+        }
+        return const <Map<String, Object?>>[];
 
       case 'fetchDetail':
         final id = call.arguments;
         if (id is int) return _fetchDetail(id);
         return null;
+
+      case 'fetchRelated':
+        final id = call.arguments;
+        if (id is int) return _fetchRelated(id);
+        return const <Map<String, Object?>>[];
+
+      case 'fetchSpotlightArticle':
+        final args = call.arguments;
+        if (args is Map) {
+          final url = args['url'] is String ? args['url'] as String : '';
+          if (url.isNotEmpty) {
+            return _fetchSpotlightArticle(url);
+          }
+        }
+        return null;
+
+      case 'fetchSpotlightList':
+        final offsetUrl = call.arguments is String ? call.arguments as String : null;
+        return _fetchSpotlightList(nextUrl: offsetUrl);
+
+      case 'fetchHistory':
+        final word = call.arguments is String ? (call.arguments as String).trim() : '';
+        return _fetchHistory(word: word);
+
+      case 'deleteHistoryItem':
+        final id = call.arguments;
+        if (id is int) {
+          final provider = IllustPersistProvider();
+          await provider.open();
+          await provider.delete(id);
+          return true;
+        }
+        return false;
+
+      case 'clearHistory':
+        final provider = IllustPersistProvider();
+        await provider.open();
+        await provider.deleteAll();
+        return true;
 
       case 'bookmark':
         final args = call.arguments;
@@ -106,7 +245,8 @@ class NativeArtworkDetailBridge {
           final id = args['id'];
           final isPrivate = args['private'] == true;
           if (id is int) {
-            final store = IllustStore(id, null);
+            final cached = NativeFeedBridge.cachedIllust(id);
+            final store = IllustStore(id, cached);
             await store.star(restrict: isPrivate ? 'private' : 'public');
           }
         }
@@ -160,8 +300,7 @@ class NativeArtworkDetailBridge {
       case 'openAuthor':
         final authorId = call.arguments;
         if (authorId is int) {
-          await const MethodChannel('pixez/rootShell')
-              .invokeMethod<void>('openUserProfile', authorId);
+          await _rootShellChannel.invokeMethod<void>('openUserProfile', authorId);
         }
         return null;
 
@@ -215,9 +354,13 @@ class NativeArtworkDetailBridge {
   }
 
   static Future<Illusts?> _resolveIllust(int id) async {
+    final cached = NativeFeedBridge.cachedIllust(id);
+    if (cached != null) return cached;
     try {
       final response = await apiClient.getIllustDetail(id);
-      return Illusts.fromJson(response.data['illust']);
+      final parsed = Illusts.fromJson(response.data['illust']);
+      NativeFeedBridge.cacheIllust(parsed);
+      return parsed;
     } catch (_) {
       return null;
     }
@@ -227,20 +370,45 @@ class NativeArtworkDetailBridge {
     int id, {
     required String workType,
     required String restrict,
+    required bool includeBookmarks,
   }) async {
     try {
-      final userResp = await apiClient.getUser(id);
+      // Run user metadata + works in parallel instead of sequentially so
+      // Artist Profile opens in less than half the time; lazy-load bookmarks
+      // only when the user actually switches to the Bookmarks tab!
+      Future<dynamic> safeCall(Future<dynamic> Function() fn) async {
+        try {
+          return await fn();
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final futures = <Future<dynamic>>[
+        apiClient.getUser(id),
+        safeCall(() => apiClient.getUserIllusts(id, workType)),
+        if (includeBookmarks)
+          safeCall(() => apiClient.getBookmarksIllust(id, restrict, null)),
+      ];
+      final results = await Future.wait(futures);
+      final userResp = results[0];
       final detail = UserDetail.fromJson(userResp.data);
+
       List<Illusts> works = [];
-      List<Illusts> bookmarks = [];
-      try {
-        final worksResp = await apiClient.getUserIllusts(id, workType);
-        works = Recommend.fromJson(worksResp.data).illusts;
-      } catch (_) {}
-      try {
-        final bookResp = await apiClient.getBookmarksIllust(id, restrict, null);
-        bookmarks = Recommend.fromJson(bookResp.data).illusts;
-      } catch (_) {}
+      if (results[1] != null) {
+        try {
+          works = Recommend.fromJson(results[1].data).illusts;
+        } catch (_) {}
+      }
+
+      List<Illusts>? bookmarks;
+      if (includeBookmarks && results.length > 2 && results[2] != null) {
+        try {
+          bookmarks = Recommend.fromJson(results[2].data).illusts;
+        } catch (_) {
+          bookmarks = const [];
+        }
+      }
 
       final avatarUrl = detail.user.profileImageUrls.medium;
       final bannerUrl = detail.profile.background_image_url ??
@@ -248,9 +416,7 @@ class NativeArtworkDetailBridge {
       final isMe = accountStore.now?.userId == id.toString();
       final isPad = _activeContext != null &&
           MediaQuery.sizeOf(_activeContext!).shortestSide >= 600;
-      final cols = isPad
-          ? userSetting.hCrossCount
-          : userSetting.crossCount;
+      final cols = isPad ? userSetting.hCrossCount : userSetting.crossCount;
 
       return {
         'id': detail.user.id,
@@ -271,10 +437,40 @@ class NativeArtworkDetailBridge {
         'region': detail.profile.region,
         'config': NativeFeedBridge.displayConfig(columns: cols),
         'works': [for (final w in works) NativeFeedBridge.serializeArtwork(w)],
-        'bookmarks': [for (final b in bookmarks) NativeFeedBridge.serializeArtwork(b)],
+        if (bookmarks != null)
+          'bookmarks': [
+            for (final b in bookmarks) NativeFeedBridge.serializeArtwork(b),
+          ],
       };
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<List<Map<String, Object?>>> _fetchUserBookmarks(
+    int id, {
+    required String restrict,
+  }) async {
+    try {
+      final resp = await apiClient.getBookmarksIllust(id, restrict, null);
+      final list = Recommend.fromJson(resp.data).illusts;
+      return [for (final b in list) NativeFeedBridge.serializeArtwork(b)];
+    } catch (_) {
+      return const <Map<String, Object?>>[];
+    }
+  }
+
+  static Future<int> _fetchCommentCount(int id) async {
+    final cached = NativeFeedBridge.cachedIllust(id);
+    if (cached?.totalComments != null) {
+      return cached!.totalComments!;
+    }
+    try {
+      final response = await apiClient.getIllustComments(id);
+      final parsed = CommentResponse.fromJson(response.data);
+      return parsed.totalComments ?? parsed.comments.length;
+    } catch (_) {
+      return 0;
     }
   }
 
@@ -305,22 +501,32 @@ class NativeArtworkDetailBridge {
 
   static Future<Map<String, Object?>?> _fetchDetail(int id) async {
     try {
-      final response = await apiClient.getIllustDetail(id);
-      final illust = Illusts.fromJson(response.data['illust']);
-      List<Illusts> relatedIllusts = [];
-      try {
-        final relatedResp = await apiClient.getIllustRelated(id);
-        relatedIllusts = Recommend.fromJson(relatedResp.data).illusts;
-      } catch (_) {}
+      Illusts? illust = NativeFeedBridge.cachedIllust(id);
+      if (illust == null) {
+        final response = await apiClient.getIllustDetail(id);
+        illust = Illusts.fromJson(response.data['illust']);
+        NativeFeedBridge.cacheIllust(illust);
+      }
 
+      // Record browsing history non-blockingly so SQLite history stays 100% live.
+      unawaited(History.insertIllust(illust).catchError((_) {}));
+
+      final isManga = illust.type == 'manga';
       final pages = <Map<String, Object?>>[];
       if (illust.metaPages.isNotEmpty) {
-        for (final page in illust.metaPages) {
-          final previewUrl = page.imageUrls?.large ?? page.imageUrls?.medium ?? '';
-          final origUrl = page.imageUrls?.original ?? previewUrl;
+        for (var i = 0; i < illust.metaPages.length; i++) {
+          final page = illust.metaPages[i];
+          final detailUrl = isManga
+              ? illust.managaDetailImageUrl(i)
+              : illust.illustDetailImageUrl(i);
+          final lowPreviewUrl =
+              i == 0 ? illust.cardPreviewUrl : (page.imageUrls?.medium ?? detailUrl);
+          final origUrl = page.imageUrls?.original ?? detailUrl;
           pages.add({
-            'previewPath': _localDemoAsset(previewUrl),
-            'previewUrl': previewUrl,
+            'lowPreviewPath': _localDemoAsset(lowPreviewUrl),
+            'lowPreviewUrl': lowPreviewUrl,
+            'previewPath': _localDemoAsset(detailUrl),
+            'previewUrl': detailUrl,
             'originalPath': _localDemoAsset(origUrl),
             'originalUrl': origUrl,
             'width': illust.width,
@@ -328,13 +534,15 @@ class NativeArtworkDetailBridge {
           });
         }
       } else {
-        final previewUrl = illust.imageUrls.large.isNotEmpty
-            ? illust.imageUrls.large
-            : illust.imageUrls.medium;
-        final origUrl = illust.metaSinglePage?.originalImageUrl ?? previewUrl;
+        final detailUrl =
+            isManga ? illust.managaDetailUrl : illust.illustDetailUrl;
+        final lowPreviewUrl = illust.cardPreviewUrl;
+        final origUrl = illust.metaSinglePage?.originalImageUrl ?? detailUrl;
         pages.add({
-          'previewPath': _localDemoAsset(previewUrl),
-          'previewUrl': previewUrl,
+          'lowPreviewPath': _localDemoAsset(lowPreviewUrl),
+          'lowPreviewUrl': lowPreviewUrl,
+          'previewPath': _localDemoAsset(detailUrl),
+          'previewUrl': detailUrl,
           'originalPath': _localDemoAsset(origUrl),
           'originalUrl': origUrl,
           'width': illust.width,
@@ -367,6 +575,7 @@ class NativeArtworkDetailBridge {
         'isBookmarked': illust.isBookmarked,
         'totalBookmarks': illust.totalBookmarks,
         'totalView': illust.totalView,
+        'totalComments': illust.totalComments,
         'createDate': illust.createDate.length >= 10
             ? illust.createDate.substring(0, 10)
             : illust.createDate,
@@ -376,6 +585,7 @@ class NativeArtworkDetailBridge {
         'isUgoira': illust.type == 'ugoira',
         'isNsfw': illust.isNsfw,
         'nsfwMode': userSetting.nsfwDisplayMode.name,
+        'zoomIsOriginal': userSetting.zoomQuality == 1,
         'pages': pages,
         'tags': [
           for (final tag in illust.tags)
@@ -385,14 +595,117 @@ class NativeArtworkDetailBridge {
             },
         ],
         if (ugoiraFrames != null) 'ugoiraFrames': ugoiraFrames,
-        'related': [
-          for (final rel in relatedIllusts.take(8))
-            NativeFeedBridge.serializeArtwork(rel),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<Map<String, Object?>>> _fetchRelated(int id) async {
+    try {
+      final relatedResp = await apiClient.getIllustRelated(id);
+      final relatedIllusts = Recommend.fromJson(relatedResp.data).illusts;
+      return [
+        for (final rel in relatedIllusts.take(12))
+          if (!rel.hateByUser()) NativeFeedBridge.serializeArtwork(rel),
+      ];
+    } catch (_) {
+      return const <Map<String, Object?>>[];
+    }
+  }
+
+  static Future<Map<String, Object?>?> _fetchSpotlightArticle(String url) async {
+    try {
+      final store = SoupStore();
+      await store.fetch(url);
+      final works = <Map<String, Object?>>[];
+      for (final am in store.amWorks) {
+        final link = am.arworkLink ?? '';
+        final userLink = am.userLink ?? '';
+        final artId = int.tryParse(
+              Uri.tryParse(link)?.pathSegments.lastWhere(
+                        (s) => s.isNotEmpty,
+                        orElse: () => '',
+                      ) ??
+                  '',
+            ) ??
+            0;
+        final userId = int.tryParse(
+              Uri.tryParse(userLink)?.pathSegments.lastWhere(
+                        (s) => s.isNotEmpty,
+                        orElse: () => '',
+                      ) ??
+                  '',
+            ) ??
+            0;
+        if (artId <= 0) continue;
+        final imgUrl = am.showImage ?? '';
+        final avatarUrl = am.userImage ?? '';
+        works.add({
+          'id': artId,
+          'title': am.title ?? '',
+          'authorName': am.user ?? '',
+          'authorId': userId,
+          'imagePath': _localDemoAsset(imgUrl),
+          'imageUrl': imgUrl,
+          'avatarPath': _localDemoAsset(avatarUrl),
+          'avatarUrl': avatarUrl,
+        });
+      }
+      return {
+        'description': (store.description ?? '').trim(),
+        'loadFailed': store.loadFailed,
+        'nsfwMode': userSetting.nsfwDisplayMode.name,
+        'works': works,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, Object?>?> _fetchSpotlightList({String? nextUrl}) async {
+    try {
+      final resp = nextUrl == null || nextUrl.isEmpty
+          ? await apiClient.getSpotlightArticles('all')
+          : await apiClient.getNext(nextUrl);
+      final parsed = SpotlightResponse.fromJson(resp.data);
+      return {
+        'nextUrl': parsed.nextUrl,
+        'articles': [
+          for (final a in parsed.spotlightArticles)
+            NativeFeedBridge.serializeSpotlight(a),
         ],
       };
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<Map<String, Object?>> _fetchHistory({required String word}) async {
+    final provider = IllustPersistProvider();
+    await provider.open();
+    final raw = word.isEmpty
+        ? await provider.getAllAccount()
+        : await provider.getLikeIllusts(word);
+    final reversed = raw.reversed.toList();
+    final isPad = _activeContext != null &&
+        MediaQuery.sizeOf(_activeContext!).shortestSide >= 600;
+    final cols = isPad ? 4 : 2;
+    return {
+      'config': NativeFeedBridge.displayConfig(columns: cols),
+      'items': [
+        for (final entry in reversed)
+          {
+            'id': entry.illustId,
+            'title': entry.title ?? '',
+            'authorName': entry.userName ?? '',
+            'authorId': entry.userId,
+            'imagePath': _localDemoAsset(entry.pictureUrl),
+            'imageUrl': entry.pictureUrl,
+            'visitedAtMs': entry.time,
+          },
+      ],
+    };
   }
 
   static final _demoImagePattern = RegExp(r'^http://127\.0\.0\.1:\d+/demo/(\d{1,2})\.png$');

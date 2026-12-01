@@ -571,11 +571,24 @@ class _RankPageState extends State<RankPage>
             isBookmarked: item.state > 0,
           ),
     ];
+    final allLabels = [
+      for (final (i, mode) in modeList.indexed)
+        switch (mode) {
+          'day_r18_ai' => '🆁18 AI',
+          'day_r18' => '🆁18',
+          'week_r18' => '🆁18 ${strings.rank_weekly}',
+          'week_r18g' => '🆁18 ${strings.rank_grotesque}',
+          _ => strings.mode_list.split(' ')[i],
+        },
+    ];
     final payload = <String, Object?>{
       'titles': titles,
       'selectedIndex': index,
       'dateMenuTitle': strings.date_duration,
       'editModesMenuTitle': strings.rank_reselect,
+      'allModeKeys': modeList,
+      'allModeTitles': allLabels,
+      'activeModeKeys': modes,
       'artworks': artworks,
       'config': NativeFeedBridge.displayConfig(
         columns: _nativeColumns(context),
@@ -722,6 +735,28 @@ class _RankPageState extends State<RankPage>
       case 'editModes':
         {
           rankStore.setInChoice(true);
+          break;
+        }
+      case 'saveModes':
+        {
+          final raw = call.arguments;
+          if (raw is List) {
+            final selectedKeys = raw.whereType<String>().toSet();
+            if (selectedKeys.isNotEmpty) {
+              final map = <int, bool>{
+                for (final (i, mode) in modeList.indexed)
+                  i: selectedKeys.contains(mode),
+              };
+              await rankStore.saveChange(map);
+              _activeIndex = 0;
+              _nativeLastSignature = null;
+              final updatedModes = rankStore.modeList;
+              if (updatedModes.isNotEmpty) {
+                _activateNativeStore(updatedModes.first, dateTime);
+              }
+              if (mounted) setState(() {});
+            }
+          }
           break;
         }
       case 'refresh':

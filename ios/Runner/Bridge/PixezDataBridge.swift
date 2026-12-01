@@ -200,20 +200,26 @@ final class PixezDataBridge {
             let foregroundWindow = UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
                 .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow
+            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let anchorView = RankingHeaderBar.activeMenuAnchor
+            let usePopover = isPad && anchorView?.window != nil
             guard let args = call.arguments as? [String: Any],
-                  let presenter = foregroundWindow?.rootViewController ?? AppRootCoordinator.visibleViewController(),
+                  var presenter = foregroundWindow?.rootViewController ?? AppRootCoordinator.visibleViewController(),
                   presenter.viewIfLoaded?.window != nil,
-                  presenter.presentedViewController == nil,
-                  let picker = RankDatePickerController(arguments: args, result: result) else {
+                  let picker = RankDatePickerController(arguments: args, isPopover: usePopover, result: result) else {
                 result(FlutterError(code: "picker_unavailable", message: nil, details: nil))
                 return
             }
-            let navigation = UINavigationController(rootViewController: picker)
-            navigation.overrideUserInterfaceStyle = (args["dark"] as? Bool ?? false) ? .dark : .light
-            navigation.modalPresentationStyle = .formSheet
-            navigation.preferredContentSize = CGSize(width: 420, height: 300)
-            navigation.presentationController?.delegate = picker
-            presenter.present(navigation, animated: true)
+            while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            if usePopover, let pop = picker.popoverPresentationController, let anchor = anchorView {
+                pop.sourceView = anchor
+                pop.sourceRect = anchor.bounds
+                pop.permittedArrowDirections = [.up, .any]
+                pop.delegate = picker
+            }
+            presenter.present(picker, animated: true)
         }
     }
 
