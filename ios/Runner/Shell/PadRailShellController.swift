@@ -15,26 +15,36 @@ private struct PadRail: View {
     @ObservedObject var items: RailItems
     @Namespace private var highlight
     @State private var dragged: Int?
+    @State private var pressed: Int?
     private let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
     var body: some View {
-        VStack(spacing: 8) {
-            GlassEffectContainer(spacing: 8) {
+        GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 8) {
                 VStack(spacing: 0) {
                     ForEach(symbols.indices, id: \.self) { index in
+                        let active = items.selection == index
+                        let pressing = pressed == index || dragged == index
                         Button { items.choose(index) } label: {
                             Image(systemName: symbols[index])
-                                .symbolVariant(items.selection == index ? .fill : .none)
+                                .symbolVariant(active ? .fill : .none)
+                                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                                .scaleEffect(pressing ? 1.14 : 1.0)
                                 .frame(width: 50, height: 48)
                                 .background {
-                                    if items.selection == index {
-                                        Capsule().fill(Color.accentColor.opacity(0.18))
-                                            .matchedGeometryEffect(id: "selection", in: highlight)
+                                    if active {
+                                        Capsule()
+                                            .fill(Color.accentColor.opacity(0.14))
+                                            .glassEffect(.regular.interactive(), in: Capsule())
+                                            .glassEffectID("selection", in: highlight)
                                     }
                                 }
                         }
                         .buttonStyle(.plain)
+                        .simultaneousGesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in if pressed != index { pressed = index } }
+                            .onEnded { _ in if pressed == index { pressed = nil } })
                         .accessibilityLabel(items.titles[index])
-                        .accessibilityAddTraits(items.selection == index ? .isSelected : [])
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(4)
@@ -46,19 +56,21 @@ private struct PadRail: View {
                             dragged = index
                             if items.selection != index { items.choose(index) }
                         }
-                    }.onEnded { _ in dragged = nil })
+                    }.onEnded { _ in dragged = nil; pressed = nil })
                 .railGlass(in: Capsule())
+                if let account = items.account {
+                    Button(action: items.profile) {
+                        Group {
+                            if let avatar = items.avatar {
+                                Image(uiImage: avatar).resizable().scaledToFill().frame(width: 38, height: 38).clipShape(Circle())
+                            } else { Image(systemName: "person.crop.circle") }
+                        }.frame(width: 48, height: 48)
+                    }.buttonStyle(.plain).railGlass(in: Circle()).accessibilityLabel(account)
+                }
             }
-            if let account = items.account {
-                Button(action: items.profile) {
-                    Group {
-                        if let avatar = items.avatar {
-                            Image(uiImage: avatar).resizable().scaledToFill().frame(width: 38, height: 38).clipShape(Circle())
-                        } else { Image(systemName: "person.crop.circle") }
-                    }.frame(width: 48, height: 48)
-                }.buttonStyle(.plain).railGlass(in: Circle()).accessibilityLabel(account)
-            }
-        }.animation(.spring(duration: 0.32, bounce: 0.25), value: items.selection)
+        }
+        .animation(.spring(duration: 0.32, bounce: 0.25), value: items.selection)
+        .animation(.spring(duration: 0.22, bounce: 0.30), value: pressed)
     }
 }
 

@@ -164,10 +164,15 @@ class SettingPageState extends State<SettingPage> {
         SettingsRow(id, title, symbol: symbol, change: (_) => _open(context, page()));
     return SettingsForm('more', s.more, [
       if (account != null) SettingsGroup('', [
-        open('profile', account.name, 'person.crop.circle', () => UsersPage(id: int.parse(account.userId))),
-        if (account.mailAddress.isNotEmpty) SettingsRow('email', hideEmail ? account.hiddenEmail() : account.mailAddress,
-          symbol: hideEmail ? 'eye' : 'eye.slash', detail: hideEmail ? s.reveal : s.hide,
-          change: (_) => setState(() => hideEmail = !hideEmail)),
+        SettingsRow('profile', account.name, kind: 'profile',
+          detail: account.mailAddress.isEmpty ? null : (hideEmail ? account.hiddenEmail() : account.mailAddress),
+          value: hideEmail, change: (v) {
+            if (v == 'toggleEmail') {
+              setState(() => hideEmail = !hideEmail);
+            } else {
+              _open(context, UsersPage(id: int.parse(account.userId)));
+            }
+          }),
         SettingsRow('accounts', s.account_change, symbol: 'arrow.left.arrow.right', change: (_) async {
           await AccountSelectPage.show(context);
           if (mounted) setState(() => hideEmail = true);

@@ -19,6 +19,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/sort_group.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
 import 'package:pixez/i18n.dart';
@@ -156,31 +157,36 @@ class _NewPageState extends State<NewPage>
                             animation: _tabController,
                             builder: (context, _) {
                               final tab = _tabController.index;
-                              final filterWidth = (bounds.maxWidth * .41)
-                                  .clamp(0.0, 146.0)
-                                  .toDouble();
+                              final compact = usesCompactAppleLayout(context);
+                              final filterLabels = tab == _activityTab
+                                  ? [I18n.of(context).all, ...visibilityLabels]
+                                  : visibilityLabels;
+                              final filterWidth = tab == _activityTab && compact
+                                  ? (bounds.maxWidth * .47)
+                                      .clamp(156.0, 184.0)
+                                      .toDouble()
+                                  : (bounds.maxWidth * .41)
+                                      .clamp(0.0, 146.0)
+                                      .toDouble();
+                              final pickerMaxWidth = compact
+                                  ? bounds.maxWidth - filterWidth - 8
+                                  : bounds.maxWidth * .54;
                               final filter = SortGroup(
                                 key: ValueKey(tab),
                                 compact: true,
                                 initIndex: _filterIndices[tab],
-                                children: tab == _activityTab
-                                    ? [
-                                        I18n.of(context).all,
-                                        ...visibilityLabels,
-                                      ]
-                                    : visibilityLabels,
-                                onChange: (int index) =>
-                                    setState(() => _filterIndices[tab] = index),
+                                children: filterLabels,
+                                onChange: (int index) => setState(
+                                  () => _filterIndices[tab] = index,
+                                ),
                               );
                               return Row(
                                 textDirection: TextDirection.ltr,
                                 children: [
-                                  if (!usesCompactAppleLayout(context)) const Spacer(),
+                                  if (!compact) const Spacer(),
                                   GlassSegmentPicker(
                                     compact: true,
-                                    maxWidth: usesCompactAppleLayout(context)
-                                        ? bounds.maxWidth - filterWidth - 12
-                                        : bounds.maxWidth * .54,
+                                    maxWidth: pickerMaxWidth,
                                     labels: labels,
                                     index: tab,
                                     onSelect: select,
@@ -193,11 +199,12 @@ class _NewPageState extends State<NewPage>
                                             child: Padding(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                    horizontal: 6,
+                                                    horizontal: 4,
                                                   ),
-                                              child: usesCompactAppleLayout(context)
+                                              child: compact
                                                   ? SizedBox(
                                                       width: filterWidth,
+                                                      height: 44,
                                                       child: filter,
                                                     )
                                                   : filter,

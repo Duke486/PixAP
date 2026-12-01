@@ -22,6 +22,44 @@ class DemoCatalog extends Interceptor {
     '树影之间',
     '旅途片段',
     '黄昏时分',
+    '清晨的植物观察 · Morning Botanical Notes',
+    '沿着海岸线的速写 · Sketching Along the Coastline',
+    '窗边与远山的季节记录 · Seasonal Notes from the Window',
+    '雨後の午後 · Afternoon Walk Along the Quiet Lakeside Path & Botanical Garden Sketchbook',
+  ];
+  static const themes = [
+    '日常',
+    '风景',
+    '插画',
+    '水彩',
+    '素描',
+    '速写',
+    '旅行',
+    '散步',
+    '海边',
+    '湖畔',
+    '山间',
+    '森林',
+    '花园',
+    '街道',
+    '黄昏',
+    '清晨',
+    '雨后的天空',
+    '窗边的光',
+    '远山与云',
+    '安静的午后',
+    '植物观察',
+    '城市漫步',
+    '季节记录',
+    '手帐插画',
+    '野花与草地',
+    '湖畔散步',
+  ];
+  static const longTitles = [
+    '雨後の午後 · Afternoon Walk Along the Quiet Lakeside Path & Botanical Garden Sketchbook',
+    '花と光の記録 · A Field Notebook of Wildflowers, Morning Mist and Distant Hills',
+    '海辺の手紙 · Letters from the Shore, Wind over the Tide Pools and a Slow Sunset',
+    '森の呼吸 · Breathing with the Forest: Sketches of Moss, Ferns and Filtered Light',
   ];
   static const date = '2026-04-18T09:30:00+09:00';
   final ids = List.generate(72, (i) => i + 1);
@@ -34,8 +72,10 @@ class DemoCatalog extends Interceptor {
   final comments = <String, List<Json>>{};
   String photo(int id, int w, int h) => DemoMode.image(id % 32);
   String avatar(int id) => DemoMode.image(32 + (id - 1) % 4);
-  String title(int id) =>
-      '${subjects[id % subjects.length]} · ${(id - 1) ~/ subjects.length + 1}';
+  String title(int id) {
+    if (id % 6 == 4) return longTitles[(id ~/ 6) % longTitles.length];
+    return '${subjects[id % subjects.length]} · ${(id - 1) ~/ subjects.length + 1}';
+  }
   int author(int id) => (id - 1) % names.length + 1;
   Json user(int id) => {
     'id': id,
@@ -70,14 +110,35 @@ class DemoCatalog extends Interceptor {
     'is_mail_authorized': 0,
     'x_restrict': 0,
   });
+  static (int, int) _illustSize(int id) => switch (id % 8) {
+    0 => (1200, 720), // 横图，瀑布流按宽度裁切
+    1 => (800, 1160), // 竖图
+    2 => (900, 900), // 方图
+    3 => (800, 2600), // 超长条图，触发卡片方形裁切
+    4 => (1200, 800), // 4:3 横图
+    5 => (960, 1200), // 4:5 竖图
+    6 => (1080, 1080), // 大尺寸方图
+    _ => (1000, 700), // 10:7 横图
+  };
   Json work(int id, {bool novel = false}) {
-    final height = novel ? 1080 : [720, 1000, 640][id % 3];
-    final image = photo(id, 800, height);
+    final multiPage = !novel && id % 5 == 0;
+    final pageCount = multiPage ? (id % 10 == 0 ? 4 : 3) : 1;
+    final ai = !novel && !multiPage && id % 7 == 0;
+    final ugoira = !novel && !multiPage && id % 11 == 0;
+    final (width, height) = novel
+        ? (800, 1080)
+        : multiPage
+            ? (800, 1160)
+            : _illustSize(id);
+    final image = photo(id, width, height);
+    final subject = subjects[id % subjects.length];
+    final primaryTag = themes[id % themes.length];
+    final secondaryTag = themes[(id + 7) % themes.length];
     return {
       'id': id,
       'title': title(id),
-      'caption': '这一篇记录的是${subjects[id % subjects.length]}。',
-      'type': 'illust',
+      'caption': '这一篇记录的是$subject。',
+      'type': ugoira ? 'ugoira' : 'illust',
       'user': user(author(id)),
       'image_urls': {
         'square_medium': photo(id, 400, 400),
@@ -86,28 +147,52 @@ class DemoCatalog extends Interceptor {
       },
       'tags': [
         {
-          'name': subjects[id % subjects.length],
+          'name': primaryTag,
           'translated_name': '日常',
           'added_by_uploaded_user': true,
+        },
+        {
+          'name': subject,
+          'translated_name': '风景',
+          'added_by_uploaded_user': false,
+        },
+        {
+          'name': secondaryTag,
+          'translated_name': '插画',
+          'added_by_uploaded_user': false,
         },
       ],
       'tools': ['相机'],
       'create_date': date,
-      'page_count': 1,
-      'width': 800,
+      'page_count': pageCount,
+      'width': width,
       'height': height,
       'restrict': 0,
       'x_restrict': 0,
       'sanity_level': 2,
-      'meta_single_page': {'original_image_url': image},
-      'meta_pages': [],
+      'meta_single_page': multiPage
+          ? <String, dynamic>{}
+          : {'original_image_url': image},
+      'meta_pages': multiPage
+          ? [
+              for (var page = 0; page < pageCount; page++)
+                {
+                  'image_urls': {
+                    'square_medium': photo(id + page, 400, 400),
+                    'medium': photo(id + page, width, height),
+                    'large': photo(id + page, width, height),
+                    'original': photo(id + page, width, height),
+                  },
+                },
+            ]
+          : <Json>[],
       'total_view': 300 + id,
       'total_bookmarks': 42,
       'total_comments': 4,
       'visible': true,
       'is_bookmarked': (novel ? novelBookmarks : bookmarks).contains(id),
       'is_muted': false,
-      'illust_ai_type': 1,
+      'illust_ai_type': ai ? 2 : 1,
       if (novel) ...{
         'series': {'id': author(id), 'title': '四季手记'},
         'is_original': true,
@@ -203,19 +288,31 @@ class DemoCatalog extends Interceptor {
       };
     }
     final collection = novel ? 'novels' : 'illusts';
-    final tagList = [
-      for (final name in subjects) {'name': name, 'translated_name': '日常'},
-    ];
-    if (path.endsWith('/autocomplete')) return {'tags': tagList};
+    if (path.endsWith('/autocomplete')) {
+      final word = params['word']?.toString().trim().toLowerCase() ?? '';
+      final matched = word.isEmpty
+          ? themes
+          : [
+              ...themes.where((tag) => tag.toLowerCase().contains(word)),
+              ...subjects.where((tag) => tag.toLowerCase().contains(word)),
+            ];
+      final suggestions = matched.isEmpty ? themes.take(10) : matched;
+      return {
+        'tags': [
+          for (final name in suggestions.take(12))
+            {'name': name, 'translated_name': '主题'},
+        ],
+      };
+    }
     if (path.contains('trending-tags'))
       return {
         'trend_tags': [
-          for (final i in ids.take(30))
+          for (var i = 0; i < themes.length; i++)
             {
-              'tag': title(i),
-              'translated_name': '风景',
-              'illust': work(i),
-              'novel': work(i, novel: true),
+              'tag': themes[i],
+              'translated_name': '主题',
+              'illust': work(ids[i % ids.length]),
+              'novel': work(ids[i % ids.length], novel: true),
             },
         ],
       };
@@ -414,24 +511,57 @@ class DemoCatalog extends Interceptor {
       };
     }
     final query = params['word']?.toString().trim() ?? '';
+    final lowerQuery = query.toLowerCase();
+    bool matchesQuery(int i) {
+      if (!path.contains('/search/') || lowerQuery.isEmpty) return true;
+      final searchable = [
+        title(i),
+        subjects[i % subjects.length],
+        themes[i % themes.length],
+        themes[(i + 7) % themes.length],
+      ];
+      return searchable.any(
+        (text) => text.toLowerCase().contains(lowerQuery),
+      );
+    }
+
     final items = ids.where(
       (i) =>
-          (!path.contains('/search/') ||
-              title(i).contains(query) ||
-              query == '日常') &&
+          matchesQuery(i) &&
           (!path.contains('/bookmarks/') || saved.contains(i)) &&
           (!path.contains('/user/illusts') && !path.contains('/user/novels') ||
               author(i) == uid),
     );
+    // 排行榜按分类与历史日期稳定轮换，任何 mode/date 都返回非空列表。
+    final mode = params['mode']?.toString() ?? '';
+    final rankSeed = _stableSeed('$mode/${params['date'] ?? ''}');
+    final rankedPool = mode.contains('ai')
+        ? [
+            ...ids.where((i) => i % 7 == 0 && i % 5 != 0),
+            ...ids.where((i) => !(i % 7 == 0 && i % 5 != 0)),
+          ]
+        : ids;
+    final rankedIds = [
+      for (var i = 0; i < 12; i++)
+        rankedPool[(rankSeed + i) % rankedPool.length],
+    ];
     return {
       collection: [for (final i in items) work(i, novel: novel)],
-      'ranking_illusts': novel ? [] : [for (final i in ids.take(12)) work(i)],
+      'ranking_illusts': novel ? [] : [for (final i in rankedIds) work(i)],
       'ranking_novels': novel
-          ? [for (final i in ids.take(12)) work(i, novel: true)]
+          ? [for (final i in rankedIds) work(i, novel: true)]
           : [],
       'contest_exists': false,
       'privacy_policy': {},
       'next_url': null,
     };
+  }
+
+  static int _stableSeed(String text) {
+    var seed = 17;
+    for (final unit in text.codeUnits) {
+      seed = (seed * 31 + unit) & 0x1fffffff;
+    }
+    return seed;
   }
 }

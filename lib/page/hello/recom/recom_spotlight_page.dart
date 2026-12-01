@@ -18,13 +18,16 @@ import 'package:pixez/component/cover_blur.dart';
 
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:easy_refresh/easy_refresh.dart';
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:mobx/mobx.dart' show runInAction;
+import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/component/illust_card.dart';
 import 'package:pixez/component/pixez_default_header.dart';
 import 'package:pixez/component/pixiv_image.dart';
@@ -33,6 +36,8 @@ import 'package:pixez/exts.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/models/ban_illust_id.dart';
+import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/recommend.dart';
 import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/user_preview.dart';
@@ -42,8 +47,13 @@ import 'package:pixez/page/hello/recom/recom_user_road.dart';
 import 'package:pixez/page/hello/recom/recom_user_store.dart';
 import 'package:pixez/page/hello/recom/spotlight_store.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
+import 'package:pixez/page/picture/artwork_edge_back.dart';
+import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/page/picture/illust_store.dart';
+import 'package:pixez/page/picture/picture_list_page.dart';
 import 'package:pixez/page/soup/soup_page.dart';
 import 'package:pixez/page/spotlight/spotlight_page.dart';
+import 'package:pixez/page/user/users_page.dart';
 import 'package:waterfall_flow/waterfall_flow.dart';
 
 class RecomSpolightPage extends StatefulWidget {
@@ -72,8 +82,20 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
   late ScrollController _scrollController;
   late HomeFeedRefresh<_HomeRecommendations> _homeRefresh;
 
+  /// Signature of the JSON payload last handed to the native home feed, used
+  /// to skip redundant `update` calls.
+  String? _lastNativeSignature;
+  Map<String, Object?>? _pendingNativePayload;
+  String? _pendingNativeSignature;
+  bool _nativeUpdateScheduled = false;
+
   @override
   void dispose() {
+    if (NativeFeedBridge.supported) {
+      NativeFeedBridge.homeChannel.setMethodCallHandler(null);
+    }
+    _pendingNativePayload = null;
+    _pendingNativeSignature = null;
     _homeRefresh.dispose();
     subscription.cancel();
     _scrollController.dispose();
@@ -105,11 +127,246 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_homeRefresh.refresh(manual: false));
     });
+    if (NativeFeedBridge.supported) {
+      NativeFeedBridge.homeChannel.setMethodCallHandler(_handleNativeCall);
+    }
     subscription = topStore.topStream.listen((event) {
-      if (event == "100" && _scrollController.hasClients) {
-        _scrollController.jumpTo(0);
+      if (event == "100") {
+        if (_scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+        if (NativeFeedBridge.supported) {
+          _invokeNative('scrollToTop');
+        }
       }
     });
+  }
+
+  // MARK: - Native home feed bridge
+
+  void _invokeNative(String method, [Object? arguments]) {
+    if (!NativeFeedBridge.supported) return;
+    unawaited(
+      NativeFeedBridge.homeChannel
+          .invokeMethod<void>(method, arguments)
+          .catchError((Object _) {}),
+    );
+  }
+
+  int? _intArgument(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  IllustStore? _storeForId(int id) {
+    for (final store in _lightingStore.iStores) {
+      if (store.id == id || store.illusts?.id == id) return store;
+    }
+    return null;
+  }
+
+  String _translatedTagName(String name) {
+    for (final store in _lightingStore.iStores) {
+      final illust = store.illusts;
+      if (illust == null) continue;
+      for (final tag in illust.tags) {
+        if (tag.name == name && (tag.translatedName?.isNotEmpty ?? false)) {
+          return tag.translatedName!;
+        }
+      }
+    }
+    return '';
+  }
+
+  void _pushPage(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  Future<void> _pushArtworkPage(Widget page) {
+    return Navigator.of(context, rootNavigator: true)
+        .push(ArtworkHeroRoute<void>(builder: (_) => page));
+  }
+
+  /// Pushes the latest home feed snapshot to the native `UICollectionView`.
+  ///
+  /// Called from the waterfall `Observer` build, so it never invokes the
+  /// platform channel synchronously: the payload is coalesced, deduplicated by
+  /// its JSON signature and delivered on the next frame.
+  void _syncNativeFeed(BuildContext context, int columns, {bool force = false}) {
+    if (!NativeFeedBridge.supported) return;
+    if (!force &&
+        _lightingStore.iStores.isEmpty &&
+        spotlightStore.articles.isEmpty) {
+      return;
+    }
+    final payload = <String, Object?>{
+      'spotlights': [
+        for (final article in spotlightStore.articles)
+          NativeFeedBridge.serializeSpotlight(article),
+      ],
+      'users': [
+        for (final user in _recomUserStore.users)
+          NativeFeedBridge.serializeUser(user),
+      ],
+      'artworks': [
+        for (final store in _lightingStore.iStores)
+          if (store.illusts != null)
+            NativeFeedBridge.serializeArtwork(
+              store.illusts!,
+              isBookmarked: store.state > 0,
+            ),
+      ],
+      'config': NativeFeedBridge.displayConfig(columns: columns),
+      'spotlightTitle': I18n.of(context).spotlight,
+      'moreTitle': I18n.of(context).more,
+      'recommendTitle': I18n.of(context).recommend_for_you,
+    };
+    final signature = jsonEncode(payload);
+    if (signature == _lastNativeSignature) return;
+    _pendingNativePayload = payload;
+    _pendingNativeSignature = signature;
+    if (_nativeUpdateScheduled) return;
+    _nativeUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _nativeUpdateScheduled = false;
+      final pending = _pendingNativePayload;
+      final pendingSignature = _pendingNativeSignature;
+      _pendingNativePayload = null;
+      _pendingNativeSignature = null;
+      if (!mounted || pending == null || pendingSignature == null) return;
+      if (pendingSignature == _lastNativeSignature) return;
+      _lastNativeSignature = pendingSignature;
+      _invokeNative('update', pending);
+    });
+  }
+
+  Future<void> _handleNativeCall(MethodCall call) async {
+    if (!mounted) return;
+    switch (call.method) {
+      case 'refresh':
+        {
+          // Always re-send the snapshot so the native refresh control finishes
+          // even when the feed content is unchanged.
+          _lastNativeSignature = null;
+          await _homeRefresh.refresh(manual: true);
+          if (!mounted) return;
+          _syncNativeFeed(
+            context,
+            _columnCount(context, MediaQuery.of(context).orientation),
+            force: _lightingStore.iStores.isEmpty &&
+                spotlightStore.articles.isEmpty,
+          );
+          break;
+        }
+      case 'loadMore':
+        {
+          await _lightingStore.fetchNext();
+          break;
+        }
+      case 'openArtwork':
+        {
+          final id = _intArgument(call.arguments);
+          if (id == null || !mounted) return;
+          final target = _storeForId(id);
+          if (target == null) {
+            await _pushArtworkPage(IllustLightingPage(id: id));
+          } else {
+            await _pushArtworkPage(PictureListPage(
+              lightingStore: _lightingStore,
+              store: target,
+              iStores: _lightingStore.iStores,
+            ));
+          }
+          break;
+        }
+      case 'openSpotlight':
+        {
+          final id = _intArgument(call.arguments);
+          if (id == null || !mounted) return;
+          SpotlightArticle? target;
+          for (final article in spotlightStore.articles) {
+            if (article.id == id) {
+              target = article;
+              break;
+            }
+          }
+          if (target == null) return;
+          _pushPage(SoupPage(url: target.articleUrl, spotlight: target));
+          break;
+        }
+      case 'openSpotlightList':
+        {
+          if (!mounted) return;
+          _pushPage(SpotLightPage());
+          break;
+        }
+      case 'openUser':
+        {
+          final id = _intArgument(call.arguments);
+          if (id == null || !mounted) return;
+          _pushPage(UsersPage(id: id));
+          break;
+        }
+      case 'bookmark':
+        {
+          final arguments = call.arguments;
+          if (arguments is! Map) return;
+          final id = _intArgument(arguments['id']);
+          if (id == null) return;
+          final store = _storeForId(id);
+          if (store == null) return;
+          final isPrivate = arguments['private'] == true;
+          await store.star(restrict: isPrivate ? 'private' : 'public');
+          break;
+        }
+      case 'save':
+        {
+          final id = _intArgument(call.arguments);
+          if (id == null) return;
+          final illust = _storeForId(id)?.illusts;
+          if (illust == null) return;
+          saveStore.saveImage(illust);
+          break;
+        }
+      case 'muteWork':
+        {
+          final id = _intArgument(call.arguments);
+          if (id == null) return;
+          final illust = _storeForId(id)?.illusts;
+          if (illust == null) return;
+          await muteStore.insertBanIllusts(BanIllustIdPersist(
+            illustId: illust.id.toString(),
+            name: illust.title,
+          ));
+          break;
+        }
+      case 'muteAuthor':
+        {
+          final authorId = _intArgument(call.arguments);
+          if (authorId == null) return;
+          var name = '';
+          for (final store in _lightingStore.iStores) {
+            final illust = store.illusts;
+            if (illust != null && illust.user.id == authorId) {
+              name = illust.user.name;
+              break;
+            }
+          }
+          await muteStore.insertBanUserId(authorId.toString(), name);
+          break;
+        }
+      case 'muteTag':
+        {
+          final tag = call.arguments;
+          if (tag is! String || tag.isEmpty) return;
+          await muteStore.insertBanTag(
+            BanTagPersist(name: tag, translateName: _translatedTagName(tag)),
+          );
+          break;
+        }
+    }
   }
 
   Future<HomeFeedResult<_HomeRecommendations>> _fetchHome(_HomeRecommendations? previous) async {
@@ -194,6 +451,10 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
   Widget _buildWaterFall(BuildContext context, ScrollPhysics physics) {
     _lightingStore.iStores
         .removeWhere((element) => element.illusts!.hateByUser());
+    _syncNativeFeed(
+      context,
+      _columnCount(context, MediaQuery.of(context).orientation),
+    );
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification notification) {
         ScrollMetrics metrics = notification.metrics;
@@ -228,6 +489,17 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
     );
   }
 
+  int _columnCount(BuildContext context, Orientation orientation) {
+    if (orientation == Orientation.portrait
+        ? userSetting.crossAdapt
+        : userSetting.hCrossAdapt) {
+      return _buildSliderValue(context, orientation);
+    }
+    return (orientation == Orientation.portrait)
+        ? userSetting.crossCount
+        : userSetting.hCrossCount;
+  }
+
   int _buildSliderValue(BuildContext context, Orientation orientation) {
     final currentValue = (orientation == Orientation.portrait
             ? userSetting.crossAdapterWidth
@@ -240,16 +512,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
   }
 
   Widget _buildWaterfall(BuildContext context, Orientation orientation) {
-    var count = 2;
-    if (orientation == Orientation.portrait
-        ? userSetting.crossAdapt
-        : userSetting.hCrossAdapt) {
-      count = _buildSliderValue(context, orientation);
-    } else {
-      count = (orientation == Orientation.portrait)
-          ? userSetting.crossCount
-          : userSetting.hCrossCount;
-    }
+    var count = _columnCount(context, orientation);
     return _lightingStore.iStores.isNotEmpty
         ? SliverWaterfallFlow(
             gridDelegate: SliverWaterfallFlowDelegateWithFixedCrossAxisCount(

@@ -23,6 +23,13 @@
 		C4C98496C67BEA93B8D953E1 /* PadRailShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */; };
 		6B52ED3C5E6CCDC08A7E9EE5 /* RankDatePickerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */; };
 		A89F9990804FA74CB964DD01 /* SauceNaoSourcePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */; };
+		B02811349FF87872041DCEDB /* ArtworkFeedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */; };
+		72DE08FED8C44ECDD996DC33 /* WaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */; };
+		11145381D9932DCB9FD037AC /* ArtworkGridCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */; };
+		637D56D4C38C5722A7353D4F /* HomeFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E29FEF26C79E0ADA0B5573D /* HomeFeedViewController.swift */; };
+		B981D8D1474AACAC39223C4D /* RankingHeaderBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */; };
+		19C640D165685AFEE980E77E /* RankingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F90E48621696C9AA6FAF14 /* RankingViewController.swift */; };
+		DCB2564D5884866FBA2621A0 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13358C1D42F7287285A321BC /* SearchViewController.swift */; };
 		B5F1526D2DB3F421E01B3F8C /* AppRootCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */; };
 		078555F47A05F28B0F3AC14E /* PixezDataBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 627870AB9132F890AF3520C5 /* PixezDataBridge.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -89,6 +96,13 @@
 		0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/PadRailShellController.swift; sourceTree = "<group>"; };
 		77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Ranking/RankDatePickerController.swift; sourceTree = "<group>"; };
 		E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Search/SauceNaoSourcePopover.swift; sourceTree = "<group>"; };
+		69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/ArtworkFeedModels.swift; sourceTree = "<group>"; };
+		B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/WaterfallLayout.swift; sourceTree = "<group>"; };
+		1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/ArtworkGridCell.swift; sourceTree = "<group>"; };
+		1E29FEF26C79E0ADA0B5573D /* HomeFeedViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/HomeFeedViewController.swift; sourceTree = "<group>"; };
+		762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Ranking/RankingHeaderBar.swift; sourceTree = "<group>"; };
+		22F90E48621696C9AA6FAF14 /* RankingViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Ranking/RankingViewController.swift; sourceTree = "<group>"; };
+		13358C1D42F7287285A321BC /* SearchViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Search/SearchViewController.swift; sourceTree = "<group>"; };
 		5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/AppRootCoordinator.swift; sourceTree = "<group>"; };
 		627870AB9132F890AF3520C5 /* PixezDataBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Bridge/PixezDataBridge.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
@@ -225,6 +239,13 @@
 				0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */,
 				77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */,
 				E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */,
+				69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */,
+				B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */,
+				1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */,
+				1E29FEF26C79E0ADA0B5573D /* HomeFeedViewController.swift */,
+				762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */,
+				22F90E48621696C9AA6FAF14 /* RankingViewController.swift */,
+				13358C1D42F7287285A321BC /* SearchViewController.swift */,
 				5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */,
 				627870AB9132F890AF3520C5 /* PixezDataBridge.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -420,6 +441,13 @@
 				C4C98496C67BEA93B8D953E1 /* PadRailShellController.swift in Sources */,
 				6B52ED3C5E6CCDC08A7E9EE5 /* RankDatePickerController.swift in Sources */,
 				A89F9990804FA74CB964DD01 /* SauceNaoSourcePopover.swift in Sources */,
+				B02811349FF87872041DCEDB /* ArtworkFeedModels.swift in Sources */,
+				72DE08FED8C44ECDD996DC33 /* WaterfallLayout.swift in Sources */,
+				11145381D9932DCB9FD037AC /* ArtworkGridCell.swift in Sources */,
+				637D56D4C38C5722A7353D4F /* HomeFeedViewController.swift in Sources */,
+				B981D8D1474AACAC39223C4D /* RankingHeaderBar.swift in Sources */,
+				19C640D165685AFEE980E77E /* RankingViewController.swift in Sources */,
+				DCB2564D5884866FBA2621A0 /* SearchViewController.swift in Sources */,
 				B5F1526D2DB3F421E01B3F8C /* AppRootCoordinator.swift in Sources */,
 				078555F47A05F28B0F3AC14E /* PixezDataBridge.swift in Sources */,
 				CF725E382ACE7C7600615536 /* DeepLinkPlugin.swift in Sources */,

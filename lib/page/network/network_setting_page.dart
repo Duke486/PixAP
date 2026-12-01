@@ -5,9 +5,12 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/pixiv_image.dart';
+import 'package:pixez/component/settings_navigation.dart';
 import 'package:pixez/er/hoster.dart';
 import 'package:pixez/er/pixiv_image_source.dart';
+import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/network/network_mode.dart';
@@ -33,6 +36,12 @@ class _NetworkSettingPageState extends State<NetworkSettingPage> {
       host = editingController.text.toString();
     });
     initNetCheck();
+  }
+
+  @override
+  void dispose() {
+    editingController.dispose();
+    super.dispose();
   }
 
   initNetCheck() async {
@@ -93,30 +102,83 @@ class _NetworkSettingPageState extends State<NetworkSettingPage> {
     }
   }
 
+  Color? _groupedBackground(BuildContext context) => Platform.isIOS
+      ? Apple.CupertinoColors.systemGroupedBackground.resolveFrom(context)
+      : null;
+
+  void _apply() {
+    host = editingController.text;
+    _imgCheck();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final background = _groupedBackground(context);
     return Scaffold(
+      backgroundColor: background,
+      appBar: AppBar(
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: background,
+        forceMaterialTransparency: inSettingsNavigation(context),
+        leading: settingsBackButton(context),
+        title: Text(I18n.of(context).network),
+      ),
       body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          ListTile(
-            title: Text("app-api.pixiv.net"),
-            subtitle: Text("Host:" + ApiClient.BASE_API_URL_HOST),
-            trailing: _buildCheckIcon(apiStatus),
+          SettingsSection(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(
+                title: Text("app-api.pixiv.net"),
+                subtitle: Text("Host:" + ApiClient.BASE_API_URL_HOST),
+                trailing: _buildCheckIcon(apiStatus),
+              ),
+              const Divider(height: 0.5, indent: 16),
+              ListTile(
+                title: Text(ImageHost),
+                subtitle: Text("Host:" + splashStore.host),
+                trailing: _buildCheckIcon(imgStatus),
+              ),
+            ]),
           ),
-          ListTile(
-            title: Text(ImageHost),
-            subtitle: Text("Host:" + splashStore.host),
-            trailing: _buildCheckIcon(imgStatus),
+          SettingsSection(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Apple.CupertinoTextField(
+                controller: editingController,
+                placeholder: "Host",
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Apple.CupertinoColors.tertiarySystemFill.resolveFrom(context),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                onSubmitted: (_) => _apply(),
+              ),
+            ),
           ),
-          TextField(controller: editingController),
-          TextButton(
-            onPressed: () {
-              host = editingController.text;
-              _imgCheck();
-            },
-            child: Text("apply"),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Center(
+              child: GlassActionButton(
+                prominent: true,
+                label: "apply",
+                onPressed: _apply,
+              ),
+            ),
           ),
-          Text(message),
+          if (message.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Apple.CupertinoColors.systemRed.resolveFrom(context),
+                    ),
+              ),
+            ),
         ],
       ),
     );
@@ -126,9 +188,15 @@ class _NetworkSettingPageState extends State<NetworkSettingPage> {
     if (status == 0) {
       return Apple.CupertinoActivityIndicator();
     } else if (status == 1) {
-      return Icon(Apple.CupertinoIcons.check_mark);
+      return Icon(
+        Apple.CupertinoIcons.check_mark,
+        color: Apple.CupertinoColors.systemGreen.resolveFrom(context),
+      );
     } else {
-      return Icon(Icons.error);
+      return Icon(
+        Apple.CupertinoIcons.exclamationmark_circle,
+        color: Apple.CupertinoColors.systemRed.resolveFrom(context),
+      );
     }
   }
 }

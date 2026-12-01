@@ -9,6 +9,14 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     let channel: FlutterMethodChannel
     private let moreModel: MoreSettingsModel
     private lazy var more = UIHostingController(rootView: MoreRootView(model: moreModel, pad: UIDevice.current.userInterfaceIdiom == .pad))
+    private let homeFeed: HomeFeedViewController
+    private let rankingFeed: RankingViewController
+    private let searchFeed: SearchViewController
+    private lazy var searchNav: UINavigationController = {
+        let nav = UINavigationController(rootViewController: searchFeed)
+        nav.navigationBar.prefersLargeTitles = true
+        return nav
+    }()
     private var destinations: [UITab] = []
     private var hosts: [FlutterContentViewController] = []
     private var routeID: Int?
@@ -22,8 +30,14 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     init(flutter: FlutterViewController) {
         self.flutter = flutter
         moreModel = MoreSettingsModel(flutter.binaryMessenger)
+        homeFeed = HomeFeedViewController(messenger: flutter.binaryMessenger)
+        rankingFeed = RankingViewController(messenger: flutter.binaryMessenger)
+        searchFeed = SearchViewController(messenger: flutter.binaryMessenger)
         channel = FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: flutter.binaryMessenger)
         super.init(nibName: nil, bundle: nil)
+        homeFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
+        rankingFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
+        searchFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         delegate = self
         mode = .tabBar
         tabBarMinimizeBehavior = .automatic
@@ -116,7 +130,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 self.setChromeVisible(args["visible"] as? Bool == true)
                 self.updateAccount(args)
                 if self.moreModel.avatar != args["avatar"] as? String { self.moreModel.avatar = args["avatar"] as? String }
-                self.updateMore()
+                self.updateNativeTabs()
                 #if targetEnvironment(simulator)
                 if !self.reportedStartup, self.chromeVisible, self.view.window?.rootViewController === self,
                    self.flutter.parent === self.hosts[index] {
@@ -165,7 +179,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private func setChromeVisible(_ visible: Bool) {
         guard visible != chromeVisible else { return }
         chromeVisible = visible
-        updateMore()
+        updateNativeTabs()
         refreshNavigation(animated: view.window != nil)
     }
 
@@ -180,29 +194,41 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             host.railInset = width
         }
         if moreModel.wide != usesFloatingRail { moreModel.wide = usesFloatingRail }
+        if moreModel.railInset != width { moreModel.railInset = width }
+        if homeFeed.railInset != width { homeFeed.railInset = width }
+        if rankingFeed.railInset != width { rankingFeed.railInset = width }
+        if searchFeed.railInset != width { searchFeed.railInset = width }
     }
 
-    private func updateMore() {
-        let host = hosts[4]
-        let visible = chromeVisible && selectedTab === destinations[4]
-        if visible && more.parent == nil {
-            host.addChild(more)
-            more.view.frame = host.contentFrame
-            more.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            host.view.addSubview(more.view)
-            more.didMove(toParent: host)
+    private func mountNativeTab(_ child: UIViewController, in host: FlutterContentViewController, visible: Bool) {
+        if visible && child.parent == nil {
+            host.addChild(child)
+            host.fullBleedChild = child
+            child.view.frame = host.view.bounds
+            child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.view.addSubview(child.view)
+            child.didMove(toParent: host)
         }
-        if more.parent != nil {
-            more.view.isHidden = !visible
-            if visible { host.view.bringSubviewToFront(more.view) }
+        if child.parent != nil {
+            let changed = child.view.isHidden == visible
+            child.view.isHidden = !visible
+            if visible { host.view.bringSubviewToFront(child.view) }
+            if changed { setNeedsStatusBarAppearanceUpdate() }
         }
+    }
+
+    private func updateNativeTabs() {
+        mountNativeTab(homeFeed, in: hosts[0], visible: chromeVisible && selectedTab === destinations[0] && homeFeed.hasContent)
+        mountNativeTab(rankingFeed, in: hosts[1], visible: chromeVisible && selectedTab === destinations[1] && rankingFeed.hasContent)
+        mountNativeTab(searchNav, in: hosts[3], visible: chromeVisible && selectedTab === destinations[3] && searchFeed.hasContent)
+        mountNativeTab(more, in: hosts[4], visible: chromeVisible && selectedTab === destinations[4])
     }
 
     func select(_ index: Int) {
         let tab = destinations[index]
         if selectedTab !== tab { selectedTab = tab }
         hosts[index].attach(flutter)
-        updateMore()
+        updateNativeTabs()
     }
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
@@ -218,7 +244,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
         guard let index = destinations.firstIndex(of: selectedTab) else { return }
         hosts[index].attach(flutter)
-        updateMore()
+        updateNativeTabs()
         channel.invokeMethod("select", arguments: index)
     }
 }
@@ -233,9 +259,11 @@ final class FlutterContentViewController: UIViewController {
     var contentFrame: CGRect {
         view.bounds.inset(by: UIEdgeInsets(top: 0, left: min(railInset, view.bounds.width), bottom: 0, right: 0))
     }
+    weak var fullBleedChild: UIViewController?
     private func layoutContent() {
         for child in children where child.viewIfLoaded?.superview === view {
-            if child.view.frame != contentFrame { child.view.frame = contentFrame }
+            let target = (child === fullBleedChild) ? view.bounds : contentFrame
+            if child.view.frame != target { child.view.frame = target }
         }
     }
 
@@ -271,6 +299,10 @@ final class FlutterContentViewController: UIViewController {
         content.didMove(toParent: self)
     }
 
-    override var childForStatusBarHidden: UIViewController? { children.first }
-    override var childForStatusBarStyle: UIViewController? { children.first }
+    private var showingNativeChild: Bool {
+        fullBleedChild?.viewIfLoaded?.isHidden == false
+    }
+
+    override var childForStatusBarHidden: UIViewController? { showingNativeChild ? nil : children.first }
+    override var childForStatusBarStyle: UIViewController? { showingNativeChild ? nil : children.first }
 }
