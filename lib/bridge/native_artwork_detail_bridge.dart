@@ -10,24 +10,35 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/hoster.dart';
+import 'package:pixez/er/prefer.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/models/account.dart';
 import 'package:pixez/models/ban_illust_id.dart';
+import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/comment_response.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/illust_persist.dart';
+import 'package:pixez/models/illust_series_with_id_model.dart';
 import 'package:pixez/models/recommend.dart';
 import 'package:pixez/models/spotlight_response.dart';
+import 'package:pixez/models/tags.dart';
 import 'package:pixez/models/user_detail.dart';
+import 'package:pixez/models/user_preview.dart';
+import 'package:pixez/models/watchlist_manga_model.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/network/demo_catalog.dart';
+import 'package:pixez/network/network_mode.dart';
+import 'package:pixez/network/oauth_client.dart';
 import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/page/history/history_store.dart';
 import 'package:pixez/page/picture/illust_store.dart';
 import 'package:pixez/page/report/report_items_page.dart';
+import 'package:pixez/page/search/estimated_popularity.dart';
 import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/soup/soup_store.dart';
+import 'package:pixez/utils/webview.dart';
 
 /// Handles all method-channel calls for native `ArtworkDetailViewController`,
 /// `ArtworkZoomViewController`, `UserProfileViewController`,
@@ -254,6 +265,45 @@ class NativeArtworkDetailBridge {
       'openSpotlight',
       NativeFeedBridge.serializeSpotlight(article),
     );
+  }
+
+  static Future<void> openSearchResult({
+    required String word,
+    String translatedName = '',
+  }) async {
+    if (!Platform.isIOS) return;
+    final trimmed = word.trim();
+    if (trimmed.isEmpty) return;
+    await tagHistoryStore.insert(
+      TagsPersist(name: trimmed, translatedName: translatedName),
+    );
+    await _rootShellChannel.invokeMethod<void>('openSearchResult', {
+      'word': trimmed,
+      if (translatedName.isNotEmpty) 'translatedName': translatedName,
+    });
+  }
+
+  static Future<void> openLogin() async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openLogin');
+  }
+
+  static Future<void> openOOBE() async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openOOBE');
+  }
+
+  static Future<void> openWebView({
+    required String url,
+    String? title,
+    bool isAuth = false,
+  }) async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openWebView', {
+      'url': url,
+      if (title != null && title.isNotEmpty) 'title': title,
+      'isAuth': isAuth,
+    });
   }
 
   static Future<dynamic> _handleCall(MethodCall call) async {
@@ -488,13 +538,152 @@ class NativeArtworkDetailBridge {
 
       case 'openTag':
         final tag = call.arguments;
-        final ctx = _activeContext;
-        if (tag is String && tag.isNotEmpty && ctx != null && ctx.mounted) {
-          Navigator.of(ctx, rootNavigator: true).push(
-            CupertinoPageRoute<void>(builder: (_) => ResultPage(word: tag)),
-          );
+        if (tag is String && tag.isNotEmpty) {
+          await openSearchResult(word: tag);
         }
         return null;
+
+      case 'muteTag':
+        final args = call.arguments;
+        if (args is String && args.isNotEmpty) {
+          await muteStore.insertBanTag(BanTagPersist(name: args, translateName: args));
+        } else if (args is Map) {
+          final name = args['name']?.toString() ?? '';
+          final translated = args['translatedName']?.toString() ?? name;
+          if (name.isNotEmpty) {
+            await muteStore.insertBanTag(BanTagPersist(name: name, translateName: translated));
+          }
+        }
+        return true;
+
+      case 'searchFilterInit':
+        return _searchFilterInit();
+
+      case 'searchIllusts':
+        if (call.arguments is Map) {
+          return _searchIllusts(Map<Object?, Object?>.from(call.arguments as Map));
+        }
+        return null;
+
+      case 'searchUsers':
+        if (call.arguments is Map) {
+          return _searchUsers(Map<Object?, Object?>.from(call.arguments as Map));
+        }
+        return null;
+
+      case 'fetchQuickView':
+        if (call.arguments is Map) {
+          return _fetchQuickView(Map<Object?, Object?>.from(call.arguments as Map));
+        }
+        return null;
+
+      case 'fetchQuickViewBookmarkTags':
+        if (call.arguments is Map) {
+          final restrict = call.arguments['restrict']?.toString() ?? 'public';
+          return _fetchQuickViewBookmarkTags(restrict: restrict);
+        }
+        return const {'tags': <Map<String, Object?>>[]};
+
+      case 'fetchSeriesIllusts':
+        if (call.arguments is Map) {
+          return _fetchSeriesIllusts(Map<Object?, Object?>.from(call.arguments as Map));
+        }
+        return null;
+
+      case 'toggleWatchlist':
+        if (call.arguments is Map) {
+          final seriesId = int.tryParse('${call.arguments['seriesId']}') ?? 0;
+          final add = call.arguments['add'] == true;
+          if (seriesId > 0) {
+            try {
+              if (add) {
+                await apiClient.watchListMangaAdd(seriesId);
+              } else {
+                await apiClient.watchListMangaDelete(seriesId);
+              }
+              return true;
+            } catch (_) {
+              return false;
+            }
+          }
+        }
+        return false;
+
+      case 'authGetOOBEState':
+        return {
+          'languageNum': userSetting.languageNum,
+          'networkMode': userSetting.networkMode.code,
+          'oauthNetworkMode': userSetting.oauthNetworkMode.code,
+          'guideCompleted': Prefer.getBool('guide_enable') == false,
+          'loggedIn': accountStore.now != null,
+        };
+
+      case 'authSetLanguage':
+        final idx = call.arguments is int
+            ? call.arguments as int
+            : (call.arguments is Map ? call.arguments['index'] as int? : null);
+        if (idx != null) {
+          await userSetting.setLanguageNum(idx);
+          return true;
+        }
+        return false;
+
+      case 'authSetNetworkMode':
+        final code = call.arguments is String
+            ? call.arguments as String
+            : (call.arguments is Map ? call.arguments['mode']?.toString() : null);
+        if (code != null) {
+          final mode = NetworkMode.fromCode(code);
+          await userSetting.setNetworkMode(mode);
+          return true;
+        }
+        return false;
+
+      case 'authCompleteOOBE':
+        await userSetting.setLanguageNum(userSetting.languageNum);
+        await Prefer.setBool('guide_enable', false);
+        return true;
+
+      case 'authGenerateLoginUrl':
+        final create = call.arguments is Map && call.arguments['create'] == true;
+        try {
+          final url = await OAuthClient.generateWebviewUrl(create: create);
+          return {
+            'url': url,
+            'usesCompatibleConnection':
+                userSetting.oauthNetworkMode.usesCompatibleConnection,
+          };
+        } catch (e) {
+          return {'error': e.toString()};
+        }
+
+      case 'authCompleteOAuth':
+        final rawUrl = call.arguments is String
+            ? call.arguments as String
+            : (call.arguments is Map ? call.arguments['url']?.toString() : null);
+        if (rawUrl != null && rawUrl.isNotEmpty) {
+          return _completeNativeOAuth(rawUrl);
+        }
+        return {'ok': false, 'error': 'Invalid callback URL'};
+
+      case 'authLoginWithToken':
+        final token = call.arguments is String
+            ? call.arguments as String
+            : (call.arguments is Map ? call.arguments['token']?.toString() : null);
+        if (token != null && token.trim().isNotEmpty) {
+          return _loginWithRefreshToken(token.trim());
+        }
+        return {'ok': false, 'error': 'Empty token'};
+
+      case 'authAccountState':
+        final now = accountStore.now;
+        return {
+          'loggedIn': now != null,
+          if (now != null) 'userId': now.userId,
+          if (now != null) 'name': now.name,
+          if (now != null) 'account': now.account,
+          if (now != null) 'isPremium': now.isPremium == 1,
+        };
 
       case 'muteWork':
         final id = call.arguments;
@@ -1340,5 +1529,475 @@ class NativeArtworkDetailBridge {
       return 'assets/demo/landscape-${landscape.group(1)}.png';
     }
     return null;
+  }
+
+  // MARK: - P1 Native Search / QuickView / Auth RPCs
+
+  static const _searchFilterPrefix = 'illust_search_result_';
+  static const _searchRememberKey =
+      'illust_search_result_record_remember_current_selection';
+  static final Map<String, EstimatedPopularity> _estimatedSessions = {};
+
+  static Map<String, Object?> _currentFeedConfig() {
+    final ctx = _activeContext;
+    final media = ctx != null ? MediaQuery.maybeOf(ctx) : null;
+    final isPad = (media?.size.shortestSide ?? 390) >= 600;
+    final cols = isPad ? userSetting.hCrossCount : userSetting.crossCount;
+    return NativeFeedBridge.displayConfig(columns: cols);
+  }
+
+  static bool _isIllustMuted(Illusts illust) {
+    if (illust.isMuted) return true;
+    for (final b in muteStore.banillusts) {
+      if (b.illustId == illust.id.toString()) return true;
+    }
+    for (final b in muteStore.banUserIds) {
+      if (b.userId == illust.user.id.toString()) return true;
+    }
+    for (final tag in illust.tags) {
+      for (final b in muteStore.banTags) {
+        if (b.name == tag.name) return true;
+      }
+    }
+    return false;
+  }
+
+  static Map<String, Object?> _serializeUserPreview(UserPreviews preview) {
+    final avatarUrl = preview.user.profileImageUrls.medium;
+    final avatarLocal = NativeFeedBridge.localPathForUrl(avatarUrl);
+    return {
+      'id': preview.user.id,
+      'name': preview.user.name,
+      'account': preview.user.account,
+      if (avatarLocal != null) 'avatarPath': avatarLocal,
+      if (avatarLocal == null && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
+      'isFollowed': preview.user.isFollowed ?? false,
+      'illusts': [
+        for (final illust in preview.illusts.take(3))
+          NativeFeedBridge.serializeArtwork(illust),
+      ],
+    };
+  }
+
+  static Map<String, Object?> _searchFilterInit() {
+    final remember = Prefer.getBool(_searchRememberKey) ?? false;
+    return {
+      'isPremium': accountStore.now?.isPremium == 1,
+      'rememberSelection': remember,
+      'sort': remember
+          ? (Prefer.getString('${_searchFilterPrefix}_search_sort') ?? 'date_desc')
+          : 'date_desc',
+      'searchTarget': remember
+          ? (Prefer.getString('${_searchFilterPrefix}_search_target') ??
+              'partial_match_for_tags')
+          : 'partial_match_for_tags',
+      'ugoiraFilter': remember
+          ? (Prefer.getInt('${_searchFilterPrefix}_ugoira_filter') ?? 0)
+          : 0,
+      'searchAIType': remember
+          ? (Prefer.getInt('${_searchFilterPrefix}_search_ai_type') ?? 0)
+          : 0,
+    };
+  }
+
+  static Future<Map<String, Object?>> _searchIllusts(
+    Map<Object?, Object?> args,
+  ) async {
+    final rawWord = args['word']?.toString().trim() ?? '';
+    if (rawWord.isEmpty) {
+      return {
+        'artworks': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+        'isPremium': accountStore.now?.isPremium == 1,
+      };
+    }
+
+    final sort = args['sort']?.toString() ?? 'date_desc';
+    final searchTarget =
+        args['searchTarget']?.toString() ?? 'partial_match_for_tags';
+    final ugoiraFilter = args['ugoiraFilter'] is int
+        ? args['ugoiraFilter'] as int
+        : 0;
+    final starValue = args['starValue'] is int ? args['starValue'] as int : 0;
+    final searchAIType = args['searchAIType'] is int
+        ? args['searchAIType'] as int
+        : 0;
+    final popularPreview = args['popularPreview'] == true;
+    final force = args['force'] == true;
+    final nextUrl = args['nextUrl'] is String && (args['nextUrl'] as String).isNotEmpty
+        ? args['nextUrl'] as String
+        : null;
+    final sessionKey = args['sessionKey']?.toString() ?? rawWord;
+
+    if (args['persistPreferences'] == true) {
+      final remember = args['rememberSelection'] == true;
+      await Prefer.setBool(_searchRememberKey, remember);
+      if (remember) {
+        await Prefer.setString('${_searchFilterPrefix}_search_target', searchTarget);
+        await Prefer.setString('${_searchFilterPrefix}_search_sort', sort);
+        await Prefer.setInt('${_searchFilterPrefix}_search_ai_type', searchAIType);
+        await Prefer.setInt('${_searchFilterPrefix}_ugoira_filter', ugoiraFilter);
+      }
+    }
+
+    DateTime? startDate;
+    DateTime? endDate;
+    final startMs = args['startDateMs'];
+    final endMs = args['endDateMs'];
+    if (startMs is int && endMs is int) {
+      final s = DateTime.fromMillisecondsSinceEpoch(startMs);
+      final e = DateTime.fromMillisecondsSinceEpoch(endMs);
+      startDate = s.isAfter(e) ? e : s;
+      endDate = s.isAfter(e) ? s : e;
+    }
+
+    try {
+      final queryWord = starValue > 0 ? '$rawWord ${starValue}users入り' : rawWord;
+      final Response response;
+      if (popularPreview) {
+        response = await apiClient.getPopularPreview(rawWord);
+      } else if (sort == 'estimated') {
+        Future<Response> fetchFirst(bool f) => apiClient.getSearchIllust(
+              queryWord,
+              search_target: searchTarget,
+              sort: 'date_desc',
+              start_date: startDate,
+              end_date: endDate,
+              bookmark_num: const <int>[],
+              search_ai_type: searchAIType,
+              force: f,
+            );
+        if (nextUrl == null) {
+          final est = EstimatedPopularity(
+            fetchFirst: fetchFirst,
+            fetchNext: apiClient.getNext,
+          );
+          _estimatedSessions[sessionKey] = est;
+          if (_estimatedSessions.length > 8) {
+            _estimatedSessions.remove(_estimatedSessions.keys.first);
+          }
+          response = await est.refresh(force);
+        } else {
+          final est = _estimatedSessions[sessionKey] ??
+              EstimatedPopularity(
+                fetchFirst: fetchFirst,
+                fetchNext: apiClient.getNext,
+              );
+          response = await est.page(nextUrl);
+        }
+      } else if (nextUrl != null) {
+        response = await apiClient.getNext(nextUrl);
+      } else {
+        response = await apiClient.getSearchIllust(
+          queryWord,
+          search_target: searchTarget,
+          sort: sort,
+          start_date: startDate,
+          end_date: endDate,
+          bookmark_num: const <int>[],
+          search_ai_type: searchAIType,
+          force: force,
+        );
+      }
+
+      final parsed = Recommend.fromJson(response.data);
+      final artworks = <Map<String, Object?>>[];
+      for (final illust in parsed.illusts) {
+        if (_isIllustMuted(illust)) continue;
+        if (ugoiraFilter == 1 && illust.type != 'ugoira') continue;
+        if (ugoiraFilter == 2 && illust.type == 'ugoira') continue;
+        artworks.add(NativeFeedBridge.serializeArtwork(illust));
+      }
+      return {
+        'artworks': artworks,
+        if (parsed.nextUrl != null && parsed.nextUrl!.isNotEmpty)
+          'nextUrl': parsed.nextUrl,
+        'config': _currentFeedConfig(),
+        'isPremium': accountStore.now?.isPremium == 1,
+      };
+    } catch (e) {
+      return {
+        'error': e.toString(),
+        'artworks': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+        'isPremium': accountStore.now?.isPremium == 1,
+      };
+    }
+  }
+
+  static Future<Map<String, Object?>> _searchUsers(
+    Map<Object?, Object?> args,
+  ) async {
+    final word = args['word']?.toString().trim() ?? '';
+    final nextUrl = args['nextUrl'] is String && (args['nextUrl'] as String).isNotEmpty
+        ? args['nextUrl'] as String
+        : null;
+    if (word.isEmpty && nextUrl == null) {
+      return {
+        'users': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+      };
+    }
+    try {
+      final response = nextUrl != null
+          ? await apiClient.getNext(nextUrl)
+          : await apiClient.getSearchUser(word);
+      final parsed = UserPreviewsResponse.fromJson(response.data);
+      return {
+        'users': [
+          for (final preview in parsed.user_previews)
+            if (!preview.is_muted) _serializeUserPreview(preview),
+        ],
+        if (parsed.next_url != null && parsed.next_url!.isNotEmpty)
+          'nextUrl': parsed.next_url,
+        'config': _currentFeedConfig(),
+      };
+    } catch (e) {
+      return {
+        'error': e.toString(),
+        'users': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+      };
+    }
+  }
+
+  static Future<Map<String, Object?>> _fetchQuickView(
+    Map<Object?, Object?> args,
+  ) async {
+    final account = accountStore.now;
+    if (account == null) {
+      return {
+        'loggedIn': false,
+        'config': _currentFeedConfig(),
+      };
+    }
+    final uid = int.tryParse(account.userId) ?? 0;
+    final tab = args['tab']?.toString() ?? 'bookmark';
+    final restrict = args['restrict']?.toString() ?? 'public';
+    final tag = args['tag'] is String && (args['tag'] as String).isNotEmpty
+        ? args['tag'] as String
+        : null;
+    final nextUrl = args['nextUrl'] is String && (args['nextUrl'] as String).isNotEmpty
+        ? args['nextUrl'] as String
+        : null;
+    final force = args['force'] == true;
+
+    try {
+      if (tab == 'bookmark' || tab == 'activity') {
+        final Response response;
+        if (nextUrl != null) {
+          response = await apiClient.getNext(nextUrl);
+        } else if (tab == 'bookmark') {
+          response = await apiClient.getBookmarksIllust(uid, restrict, tag);
+        } else {
+          response = await apiClient.getFollowIllusts(restrict, force: force);
+        }
+        final parsed = Recommend.fromJson(response.data);
+        final artworks = <Map<String, Object?>>[];
+        for (final illust in parsed.illusts) {
+          if (tab == 'activity' && _isIllustMuted(illust)) continue;
+          artworks.add(NativeFeedBridge.serializeArtwork(illust));
+        }
+        return {
+          'loggedIn': true,
+          'artworks': artworks,
+          if (parsed.nextUrl != null && parsed.nextUrl!.isNotEmpty)
+            'nextUrl': parsed.nextUrl,
+          'config': _currentFeedConfig(),
+        };
+      } else if (tab == 'watchlist') {
+        final response = nextUrl != null
+            ? await apiClient.getNext(nextUrl)
+            : await apiClient.watchListManga();
+        final parsed = WatchlistMangaModel.fromJson(response.data);
+        final seriesList = <Map<String, Object?>>[];
+        for (final s in parsed.series) {
+          final coverUrl = s.url ?? '';
+          final coverLocal = NativeFeedBridge.localPathForUrl(coverUrl);
+          final avatarUrl = s.user?.profileImageUrls?.medium ?? '';
+          final avatarLocal = NativeFeedBridge.localPathForUrl(avatarUrl);
+          seriesList.add({
+            'id': s.id,
+            'title': s.title,
+            'latestContentId': s.latestContentId,
+            'count': s.publishedContentCount,
+            'updatedAt': s.lastPublishedContentDatetime ?? '',
+            'userId': s.user?.id ?? 0,
+            'authorName': s.user?.name ?? '',
+            if (coverLocal != null) 'coverPath': coverLocal,
+            if (coverLocal == null && coverUrl.isNotEmpty) 'coverUrl': coverUrl,
+            if (avatarLocal != null) 'avatarPath': avatarLocal,
+            if (avatarLocal == null && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
+          });
+        }
+        return {
+          'loggedIn': true,
+          'series': seriesList,
+          if (parsed.nextUrl != null && parsed.nextUrl!.isNotEmpty)
+            'nextUrl': parsed.nextUrl,
+          'config': _currentFeedConfig(),
+        };
+      } else {
+        // following artists
+        final response = nextUrl != null
+            ? await apiClient.getNext(nextUrl)
+            : await apiClient.getUserFollowing(uid, restrict);
+        final parsed = UserPreviewsResponse.fromJson(response.data);
+        return {
+          'loggedIn': true,
+          'users': [
+            for (final preview in parsed.user_previews)
+              if (!preview.is_muted) _serializeUserPreview(preview),
+          ],
+          if (parsed.next_url != null && parsed.next_url!.isNotEmpty)
+            'nextUrl': parsed.next_url,
+          'config': _currentFeedConfig(),
+        };
+      }
+    } catch (e) {
+      return {
+        'loggedIn': true,
+        'error': e.toString(),
+        'artworks': const <Map<String, Object?>>[],
+        'users': const <Map<String, Object?>>[],
+        'series': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+      };
+    }
+  }
+
+  static Future<Map<String, Object?>> _fetchQuickViewBookmarkTags({
+    required String restrict,
+  }) async {
+    final account = accountStore.now;
+    if (account == null) return const {'tags': <Map<String, Object?>>[]};
+    final uid = int.tryParse(account.userId) ?? 0;
+    try {
+      final resp = await apiClient.getUserBookmarkTagsIllust(uid, restrict: restrict);
+      return {
+        'tags': [
+          for (final t in resp.bookmarkTags)
+            {
+              'name': t.name,
+              'count': t.count,
+            },
+        ],
+      };
+    } catch (_) {
+      return const {'tags': <Map<String, Object?>>[]};
+    }
+  }
+
+  static Future<Map<String, Object?>> _fetchSeriesIllusts(
+    Map<Object?, Object?> args,
+  ) async {
+    final seriesId = int.tryParse('${args['seriesId']}') ?? 0;
+    final nextUrl = args['nextUrl'] is String && (args['nextUrl'] as String).isNotEmpty
+        ? args['nextUrl'] as String
+        : null;
+    if (seriesId <= 0 && nextUrl == null) {
+      return {'artworks': const <Map<String, Object?>>[], 'config': _currentFeedConfig()};
+    }
+    try {
+      final response = nextUrl != null
+          ? await apiClient.getNext(nextUrl)
+          : await apiClient.illustSeries(seriesId);
+      final parsed = IllustSeriesWithIdModel.fromJson(response.data);
+      final detail = parsed.illustSeriesDetail;
+      return {
+        'title': detail?.title ?? '',
+        'caption': detail?.caption ?? '',
+        'watchlistAdded': detail?.watchlistAdded ?? false,
+        'authorId': detail?.user?.id ?? 0,
+        'authorName': detail?.user?.name ?? '',
+        'artworks': [
+          for (final illust in parsed.illusts ?? const <Illusts>[])
+            NativeFeedBridge.serializeArtwork(illust),
+        ],
+        if (parsed.nextUrl != null && parsed.nextUrl!.isNotEmpty)
+          'nextUrl': parsed.nextUrl,
+        'config': _currentFeedConfig(),
+      };
+    } catch (e) {
+      return {
+        'error': e.toString(),
+        'artworks': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+      };
+    }
+  }
+
+  static Future<Map<String, Object?>> _completeNativeOAuth(String rawUrl) async {
+    try {
+      final parsed = Uri.parse(rawUrl);
+      final target = pixivLoginRedirect(parsed) ?? parsed;
+      final code = target.queryParameters['code'];
+      if (code == null || code.isEmpty) {
+        return {'ok': false, 'error': 'Missing OAuth authorization code'};
+      }
+      final response = await oAuthClient.code2Token(code);
+      final accountResponse = Account.fromJson(response.data).response;
+      final user = accountResponse.user;
+      final accountProvider = AccountProvider();
+      await accountProvider.open();
+      await accountProvider.deleteByUserId(user.id);
+      final persist = AccountPersist(
+        userId: user.id,
+        userImage: user.profileImageUrls.px170x170,
+        accessToken: accountResponse.accessToken,
+        refreshToken: accountResponse.refreshToken,
+        deviceToken: '',
+        passWord: 'no more',
+        name: user.name,
+        account: user.account,
+        mailAddress: user.mailAddress,
+        isPremium: user.isPremium ? 1 : 0,
+        xRestrict: user.xRestrict,
+        isMailAuthorized: user.isMailAuthorized ? 1 : 0,
+      );
+      await accountProvider.insert(persist);
+      await accountStore.fetch();
+      return {
+        'ok': true,
+        'userId': user.id,
+        'name': user.name,
+      };
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
+  static Future<Map<String, Object?>> _loginWithRefreshToken(String token) async {
+    try {
+      final response = await oAuthClient.postRefreshAuthToken(refreshToken: token);
+      final accountResponse = Account.fromJson(response.data).response;
+      final user = accountResponse.user;
+      final accountProvider = AccountProvider();
+      await accountProvider.open();
+      await accountProvider.deleteByUserId(user.id);
+      final persist = AccountPersist(
+        userId: user.id,
+        userImage: user.profileImageUrls.px170x170,
+        accessToken: accountResponse.accessToken,
+        refreshToken: accountResponse.refreshToken,
+        deviceToken: '',
+        passWord: 'no more',
+        name: user.name,
+        account: user.account,
+        mailAddress: user.mailAddress,
+        isPremium: user.isPremium ? 1 : 0,
+        xRestrict: user.xRestrict,
+        isMailAuthorized: user.isMailAuthorized ? 1 : 0,
+      );
+      await accountProvider.insert(persist);
+      await accountStore.fetch();
+      return {
+        'ok': true,
+        'userId': user.id,
+        'name': user.name,
+      };
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
   }
 }

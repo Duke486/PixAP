@@ -129,6 +129,10 @@ class _HelloPageState extends State<HelloPage> {
   Future<void> initPlatformState() async {
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
       if (mounted && !DemoMode.active && Prefer.getInt('language_num') == null) {
+        if (Platform.isIOS) {
+          NativeArtworkDetailBridge.openOOBE();
+          return;
+        }
         Navigator.of(
           context,
         ).pushReplacement(MaterialPageRoute(builder: (context) => GuidePage()));

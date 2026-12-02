@@ -16,8 +16,10 @@ import 'package:pixez/component/apple_controls.dart';
  */
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
@@ -118,7 +120,13 @@ class _LoginButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ConstrainedBox(constraints: const BoxConstraints(minWidth: 112, minHeight: 48),
       child: GlassActionButton(prominent: true, label: I18n.of(context).login,
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LoginPage()))));
+        onPressed: () {
+          if (Platform.isIOS) {
+            NativeArtworkDetailBridge.openLogin();
+            return;
+          }
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => LoginPage()));
+        }));
 
   }
 }

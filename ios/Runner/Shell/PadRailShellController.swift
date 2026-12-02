@@ -390,9 +390,6 @@ final class PadRailShellController: PhoneTabShellController {
         }
         refreshNavigation(animated: view.window != nil)
         view.bringSubviewToFront(railView)
-        if searchResultChrome.isChromeActive && searchResultChrome.superview === view {
-            view.bringSubviewToFront(searchResultChrome)
-        }
     }
 
     override func select(_ index: Int) {

@@ -5,3 +5,8 @@
 ## 支持平台与发布
 
 PixAP 仅面向 iPhone、iPad 和 Mac，维护者署名为 Duke486。每次 Release 在 Duke486 的 Mac 上打包，再上传到 GitHub。
+
+## 模拟器约定
+
+- iPhone 模拟器统一使用 **iPhone Air**。
+- iPad 模拟器统一使用 **iPad Pro (12.9-inch) (6th generation)**。
