@@ -603,6 +603,8 @@ class DemoCatalog extends Interceptor {
       final searchable = [
         title(i),
         subjects[i % subjects.length],
+        demoForeignTags[i % demoForeignTags.length],
+        demoForeignTags[(i + 5) % demoForeignTags.length],
         themes[i % themes.length],
         themes[(i + 7) % themes.length],
       ];

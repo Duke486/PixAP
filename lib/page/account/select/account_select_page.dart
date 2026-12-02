@@ -21,6 +21,7 @@ import 'package:flutter/cupertino.dart'
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/component/apple_controls.dart';
 import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/i18n.dart';
@@ -65,9 +66,7 @@ class AccountSelectPage extends StatefulWidget {
           await accountStore.deleteSingle(accounts[index].id!);
         }
       } else if (action == 'login') {
-        Navigator.of(context, rootNavigator: true).push(
-          MaterialPageRoute(builder: (_) => LoginPage()),
-        );
+        await NativeArtworkDetailBridge.openLogin();
       }
       return;
     }

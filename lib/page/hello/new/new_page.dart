@@ -123,6 +123,9 @@ class _NewPageState extends State<NewPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (Platform.isIOS) {
+      return const SizedBox.shrink();
+    }
     return Observer(
       builder: (context) {
         if (accountStore.now != null) {

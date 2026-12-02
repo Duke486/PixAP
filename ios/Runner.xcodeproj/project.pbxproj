@@ -23,7 +23,7 @@
 		C4C98496C67BEA93B8D953E1 /* PadRailShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */; };
 		6B52ED3C5E6CCDC08A7E9EE5 /* RankDatePickerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */; };
 		A89F9990804FA74CB964DD01 /* SauceNaoSourcePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */; };
-		A60100022700000300000001 /* SearchResultChromeOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000300000001 /* SearchResultChromeOverlay.swift */; };
+		A60100022700000300000001 /* SearchResultViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000300000001 /* SearchResultViewController.swift */; };
 		B02811349FF87872041DCEDB /* ArtworkFeedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */; };
 		72DE08FED8C44ECDD996DC33 /* WaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */; };
 		11145381D9932DCB9FD037AC /* ArtworkGridCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */; };
@@ -58,7 +58,7 @@
 		A40100022700000400000001 /* ArtworkZoomViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000400000001 /* ArtworkZoomViewController.swift */; };
 		A40100022700000500000001 /* ArtworkCommentsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000500000001 /* ArtworkCommentsSheetController.swift */; };
 		A50100022700000100000001 /* UserProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000100000001 /* UserProfileViewController.swift */; };
-		A50100022700000200000001 /* QuickViewTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewTopBar.swift */; };
+		A50100022700000200000001 /* QuickViewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewViewController.swift */; };
 		A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
 		A60100022700000200000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
 		A70100022700000100000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
@@ -71,6 +71,7 @@
 		A70100022700000800000001 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000800000001 /* TranslationService.swift */; };
 		A70100022700000900000001 /* TranslationRevealAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000900000001 /* TranslationRevealAnimator.swift */; };
 		A70100022700001000000001 /* AITranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001000000001 /* AITranslationSettingsView.swift */; };
+		A80100022700000100000001 /* NativeAuthFlowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80100012700000100000001 /* NativeAuthFlowController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -116,7 +117,7 @@
 		0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/PadRailShellController.swift; sourceTree = "<group>"; };
 		77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Ranking/RankDatePickerController.swift; sourceTree = "<group>"; };
 		E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Search/SauceNaoSourcePopover.swift; sourceTree = "<group>"; };
-		A60100012700000300000001 /* SearchResultChromeOverlay.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Search/SearchResultChromeOverlay.swift; sourceTree = "<group>"; };
+		A60100012700000300000001 /* SearchResultViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Search/SearchResultViewController.swift; sourceTree = "<group>"; };
 		69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/ArtworkFeedModels.swift; sourceTree = "<group>"; };
 		B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/WaterfallLayout.swift; sourceTree = "<group>"; };
 		1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Gallery/ArtworkGridCell.swift; sourceTree = "<group>"; };
@@ -169,7 +170,7 @@
 		A40100012700000400000001 /* ArtworkZoomViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ArtworkZoomViewController.swift; path = Features/PhotoViewer/ArtworkZoomViewController.swift; sourceTree = "<group>"; };
 		A40100012700000500000001 /* ArtworkCommentsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ArtworkCommentsSheetController.swift; path = Features/Comments/ArtworkCommentsSheetController.swift; sourceTree = "<group>"; };
 		A50100012700000100000001 /* UserProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UserProfileViewController.swift; path = Features/UserProfile/UserProfileViewController.swift; sourceTree = "<group>"; };
-		A50100012700000200000001 /* QuickViewTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuickViewTopBar.swift; path = Features/QuickView/QuickViewTopBar.swift; sourceTree = "<group>"; };
+		A50100012700000200000001 /* QuickViewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuickViewViewController.swift; path = Features/QuickView/QuickViewViewController.swift; sourceTree = "<group>"; };
 		A60100012700000100000001 /* SpotlightArticleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpotlightArticleViewController.swift; path = Features/Spotlight/SpotlightArticleViewController.swift; sourceTree = "<group>"; };
 		A60100012700000200000001 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryViewController.swift; path = Features/History/HistoryViewController.swift; sourceTree = "<group>"; };
 		A70100012700000100000001 /* TranslationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationModels.swift; path = Features/Translation/TranslationModels.swift; sourceTree = "<group>"; };
@@ -182,6 +183,7 @@
 		A70100012700000800000001 /* TranslationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationService.swift; path = Features/Translation/TranslationService.swift; sourceTree = "<group>"; };
 		A70100012700000900000001 /* TranslationRevealAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationRevealAnimator.swift; path = Features/Translation/TranslationRevealAnimator.swift; sourceTree = "<group>"; };
 		A70100012700001000000001 /* AITranslationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AITranslationSettingsView.swift; path = Features/Translation/AITranslationSettingsView.swift; sourceTree = "<group>"; };
+		A80100012700000100000001 /* NativeAuthFlowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeAuthFlowController.swift; path = Features/Auth/NativeAuthFlowController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -279,7 +281,7 @@
 				0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */,
 				77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */,
 				E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */,
-				A60100012700000300000001 /* SearchResultChromeOverlay.swift */,
+				A60100012700000300000001 /* SearchResultViewController.swift */,
 				69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */,
 				B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */,
 				1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */,
@@ -290,7 +292,7 @@
 				A40100012700000400000001 /* ArtworkZoomViewController.swift */,
 				A40100012700000500000001 /* ArtworkCommentsSheetController.swift */,
 				A50100012700000100000001 /* UserProfileViewController.swift */,
-				A50100012700000200000001 /* QuickViewTopBar.swift */,
+				A50100012700000200000001 /* QuickViewViewController.swift */,
 				A60100012700000100000001 /* SpotlightArticleViewController.swift */,
 				A60100012700000200000001 /* HistoryViewController.swift */,
 				A70100012700000100000001 /* TranslationModels.swift */,
@@ -303,6 +305,7 @@
 				A70100012700000800000001 /* TranslationService.swift */,
 				A70100012700000900000001 /* TranslationRevealAnimator.swift */,
 				A70100012700001000000001 /* AITranslationSettingsView.swift */,
+				A80100012700000100000001 /* NativeAuthFlowController.swift */,
 				762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */,
 				22F90E48621696C9AA6FAF14 /* RankingViewController.swift */,
 				13358C1D42F7287285A321BC /* SearchViewController.swift */,
@@ -501,7 +504,7 @@
 				C4C98496C67BEA93B8D953E1 /* PadRailShellController.swift in Sources */,
 				6B52ED3C5E6CCDC08A7E9EE5 /* RankDatePickerController.swift in Sources */,
 				A89F9990804FA74CB964DD01 /* SauceNaoSourcePopover.swift in Sources */,
-				A60100022700000300000001 /* SearchResultChromeOverlay.swift in Sources */,
+				A60100022700000300000001 /* SearchResultViewController.swift in Sources */,
 				B02811349FF87872041DCEDB /* ArtworkFeedModels.swift in Sources */,
 				72DE08FED8C44ECDD996DC33 /* WaterfallLayout.swift in Sources */,
 				11145381D9932DCB9FD037AC /* ArtworkGridCell.swift in Sources */,
@@ -512,7 +515,7 @@
 				A40100022700000400000001 /* ArtworkZoomViewController.swift in Sources */,
 				A40100022700000500000001 /* ArtworkCommentsSheetController.swift in Sources */,
 				A50100022700000100000001 /* UserProfileViewController.swift in Sources */,
-				A50100022700000200000001 /* QuickViewTopBar.swift in Sources */,
+				A50100022700000200000001 /* QuickViewViewController.swift in Sources */,
 				A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */,
 				A60100022700000200000001 /* HistoryViewController.swift in Sources */,
 				A70100022700000100000001 /* TranslationModels.swift in Sources */,
@@ -525,6 +528,7 @@
 				A70100022700000800000001 /* TranslationService.swift in Sources */,
 				A70100022700000900000001 /* TranslationRevealAnimator.swift in Sources */,
 				A70100022700001000000001 /* AITranslationSettingsView.swift in Sources */,
+				A80100022700000100000001 /* NativeAuthFlowController.swift in Sources */,
 				B981D8D1474AACAC39223C4D /* RankingHeaderBar.swift in Sources */,
 				19C640D165685AFEE980E77E /* RankingViewController.swift in Sources */,
 				DCB2564D5884866FBA2621A0 /* SearchViewController.swift in Sources */,

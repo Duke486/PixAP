@@ -171,6 +171,19 @@ class SettingPageState extends State<SettingPage> {
   }
 
   Future<void> _open(BuildContext context, Widget page) async {
+    if (Platform.isIOS) {
+      if (page is ResultPage) {
+        await NativeArtworkDetailBridge.openSearchResult(
+          word: page.word,
+          translatedName: page.translatedName,
+        );
+        return;
+      }
+      if (page is LoginPage) {
+        await NativeArtworkDetailBridge.openLogin();
+        return;
+      }
+    }
     if (_detail.currentState == null) {
       await pushSetting(context, page);
     } else {

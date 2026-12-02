@@ -27,6 +27,7 @@ import 'package:pixez/models/account.dart';
 import 'package:pixez/network/oauth_client.dart';
 import 'package:pixez/page/hello/hello_page.dart';
 import 'package:pixez/page/hello/setting/save_eval_page.dart';
+import 'package:pixez/page/login/login_page.dart';
 import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
 import 'package:pixez/page/picture/illust_lighting_page.dart';
@@ -34,6 +35,8 @@ import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/series/illust_series_page.dart';
 import 'package:pixez/page/soup/soup_page.dart';
 import 'package:pixez/page/user/users_page.dart';
+import 'package:pixez/page/webview/account_deletion_webview_page.dart';
+import 'package:pixez/page/webview/webview_page.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -280,6 +283,10 @@ class Leader {
         } else if (i == "tags") {
           try {
             String tag = link.pathSegments[link.pathSegments.length - 1];
+            if (Platform.isIOS) {
+              NativeArtworkDetailBridge.openSearchResult(word: tag);
+              return true;
+            }
             Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute(
                 builder: (context) {
@@ -328,6 +335,26 @@ class Leader {
           );
         }
         return NativeArtworkDetailBridge.openSingleArtworkById(widget.id);
+      }
+      if (widget is ResultPage) {
+        return NativeArtworkDetailBridge.openSearchResult(
+          word: widget.word,
+          translatedName: widget.translatedName,
+        );
+      }
+      if (widget is LoginPage) {
+        return NativeArtworkDetailBridge.openLogin();
+      }
+      if (widget is WebViewPage) {
+        return NativeArtworkDetailBridge.openWebView(
+          url: widget.url,
+          isAuth: true,
+        );
+      }
+      if (widget is AccountDeletionPage) {
+        return NativeArtworkDetailBridge.openWebView(
+          url: 'https://www.pixiv.net/leave_pixiv.php',
+        );
       }
       if (widget is UsersPage) {
         return const MethodChannel('pixez/rootShell')

@@ -11,9 +11,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private lazy var more = UIHostingController(rootView: MoreRootView(model: moreModel, pad: UIDevice.current.userInterfaceIdiom == .pad))
     private let homeFeed: HomeFeedViewController
     private let rankingFeed: RankingViewController
-    private let quickViewBar: QuickViewTopBar
+    private let quickViewFeed: QuickViewViewController
     private let searchFeed: SearchViewController
-    let searchResultChrome: SearchResultChromeOverlay
+    private var lastAccountKey: String?
     private lazy var searchNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: searchFeed)
         nav.navigationBar.prefersLargeTitles = true
@@ -36,29 +36,15 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         moreModel = MoreSettingsModel(flutter.binaryMessenger)
         homeFeed = HomeFeedViewController(messenger: flutter.binaryMessenger)
         rankingFeed = RankingViewController(messenger: flutter.binaryMessenger)
-        quickViewBar = QuickViewTopBar(messenger: flutter.binaryMessenger)
+        quickViewFeed = QuickViewViewController(messenger: flutter.binaryMessenger)
         searchFeed = SearchViewController(messenger: flutter.binaryMessenger)
-        searchResultChrome = SearchResultChromeOverlay(messenger: flutter.binaryMessenger)
         channel = FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: flutter.binaryMessenger)
         super.init(nibName: nil, bundle: nil)
         homeFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         rankingFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
-        quickViewBar.onConfigured = { [weak self] in self?.updateNativeTabs() }
         searchFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
-        searchResultChrome.onVisibilityChanged = { [weak self] visible in
-            guard let self else { return }
-            self.attachSearchResultChromeIfNeeded()
-            if visible {
-                self.view.bringSubviewToFront(self.searchResultChrome)
-            }
-        }
-        searchResultChrome.onEditQuery = { [weak self] word in
-            guard let self else { return }
-            // Switch/stay on the native Search tab and focus its Liquid Glass search capsule with `word`.
-            self.selectedTab = self.destinations[3]
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                self?.searchFeed.activateSearch(prefill: word)
-            }
+        quickViewFeed.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
         }
         delegate = self
         mode = .tabBar
@@ -151,6 +137,11 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 self.select(index)
                 self.setChromeVisible(args["visible"] as? Bool == true)
                 self.updateAccount(args)
+                let nextAccountKey = args["account"] as? String ?? ""
+                if self.lastAccountKey != nil && self.lastAccountKey != nextAccountKey {
+                    self.quickViewFeed.refreshForAccountChange()
+                }
+                self.lastAccountKey = nextAccountKey
                 if self.moreModel.avatar != args["avatar"] as? String { self.moreModel.avatar = args["avatar"] as? String }
                 self.updateNativeTabs()
                 #if targetEnvironment(simulator)
@@ -280,6 +271,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                                 self.moreModel.path = ["history"]
                                 self.select(4)
                                 self.channel.invokeMethod("select", arguments: 4)
+                            } else if preview == "search_result" {
+                                self.presentSearchResult(word: "風景", fromSearchTab: false)
+                            } else if preview == "login" {
+                                self.presentNativeLogin()
+                            } else if preview == "oobe" {
+                                self.presentNativeOOBE()
                             }
                             if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",
                                let limits = self.view.window?.windowScene?.sizeRestrictions {
@@ -391,6 +388,35 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     self.topMostPresenter().present(reader, animated: true)
                 }
                 result(nil)
+            case "openSearchResult":
+                let word: String?
+                if let str = call.arguments as? String {
+                    word = str
+                } else if let dict = call.arguments as? [String: Any] {
+                    word = dict["word"] as? String
+                } else {
+                    word = nil
+                }
+                if let word, !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let fromSearchTab = (self.selectedTab === self.destinations[3]) && (self.presentedViewController == nil)
+                    self.presentSearchResult(word: word, fromSearchTab: fromSearchTab)
+                }
+                result(nil)
+            case "openLogin":
+                self.presentNativeLogin()
+                result(nil)
+            case "openOOBE":
+                self.presentNativeOOBE()
+                result(nil)
+            case "openWebView":
+                if let dict = call.arguments as? [String: Any],
+                   let urlString = dict["url"] as? String,
+                   let url = URL(string: urlString) {
+                    let title = dict["title"] as? String
+                    let isAuth = dict["isAuth"] as? Bool == true
+                    self.presentNativeWebView(url: url, title: title, isAuth: isAuth)
+                }
+                result(nil)
             case "openImageSearch":
                 let sourceArg = call.arguments as? String
                 let initialSource: ReverseImageSearchViewController.InitialSource
@@ -430,16 +456,59 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         flutter.view.isOpaque = false
         flutter.view.backgroundColor = .clear
         hosts[0].attach(flutter)
-        attachSearchResultChromeIfNeeded()
     }
 
-    private func attachSearchResultChromeIfNeeded() {
-        guard isViewLoaded else { return }
-        if searchResultChrome.superview !== view {
-            searchResultChrome.frame = view.bounds
-            searchResultChrome.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.addSubview(searchResultChrome)
+    private func presentSearchResult(word: String, fromSearchTab: Bool) {
+        let vc = SearchResultViewController(word: word, messenger: flutter.binaryMessenger)
+        if fromSearchTab {
+            vc.onEditQuery = { [weak self] currentWord in
+                guard let self else { return }
+                self.selectedTab = self.destinations[3]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.searchFeed.activateSearch(prefill: currentWord)
+                }
+            }
         }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        topMostPresenter().present(nav, animated: true)
+    }
+
+    private func presentNativeLogin() {
+        let presenter = topMostPresenter()
+        let vc = NativeLoginViewController(messenger: flutter.binaryMessenger) { [weak self, weak presenter] in
+            presenter?.dismiss(animated: true)
+            self?.quickViewFeed.refreshForAccountChange()
+        }
+        presenter.present(vc, animated: true)
+    }
+
+    private func presentNativeOOBE() {
+        let presenter = topMostPresenter()
+        let vc = NativeOOBEViewController(messenger: flutter.binaryMessenger) { [weak presenter] in
+            presenter?.dismiss(animated: true)
+        }
+        presenter.present(vc, animated: true)
+    }
+
+    private func presentNativeWebView(url: URL, title: String?, isAuth: Bool) {
+        let presenter = topMostPresenter()
+        let detailChannel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: flutter.binaryMessenger)
+        let webVC = NativeWebViewController(
+            url: url,
+            title: title,
+            isAuthFlow: isAuth,
+            usesCompatibleConnection: false,
+            onAuthCallback: isAuth ? { [weak self] callbackUrl in
+                detailChannel.invokeMethod("authCompleteOAuth", arguments: ["url": callbackUrl]) { _ in
+                    self?.quickViewFeed.refreshForAccountChange()
+                }
+            } : nil
+        )
+        let nav = UINavigationController(rootViewController: webVC)
+        nav.modalPresentationStyle = .pageSheet
+        presenter.present(nav, animated: true)
     }
 
     func updateAccount(_ args: [String: Any]) {}
@@ -470,7 +539,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         if moreModel.railInset != width { moreModel.railInset = width }
         if homeFeed.railInset != width { homeFeed.railInset = width }
         if rankingFeed.railInset != width { rankingFeed.railInset = width }
-        if quickViewBar.railInset != width { quickViewBar.railInset = width }
+        if quickViewFeed.railInset != width { quickViewFeed.railInset = width }
         if searchFeed.railInset != width { searchFeed.railInset = width }
     }
 
@@ -520,6 +589,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             interactive: chromeVisible
         )
         mountNativeTab(
+            quickViewFeed,
+            in: hosts[2],
+            active: selectedTab === destinations[2],
+            interactive: chromeVisible
+        )
+        mountNativeTab(
             searchNav,
             in: hosts[3],
             active: selectedTab === destinations[3] && searchFeed.hasContent,
@@ -531,23 +606,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             active: selectedTab === destinations[4],
             interactive: chromeVisible
         )
-        let quickHost = hosts[2]
-        let showQuickBar = selectedTab === destinations[2] && chromeVisible && quickViewBar.hasConfigured
-        if showQuickBar && quickViewBar.superview !== quickHost.view {
-            quickViewBar.frame = quickHost.view.bounds
-            quickViewBar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            quickHost.view.addSubview(quickViewBar)
-        }
-        if quickViewBar.superview === quickHost.view {
-            quickViewBar.isHidden = !showQuickBar
-            if showQuickBar {
-                quickHost.view.bringSubviewToFront(quickViewBar)
-            }
-        }
     }
 
     func select(_ index: Int) {
         let tab = destinations[index]
+        if selectedTab === tab && index == 2 {
+            quickViewFeed.scrollToTop()
+        }
         if selectedTab !== tab { selectedTab = tab }
         hosts[index].attach(flutter)
         updateNativeTabs()

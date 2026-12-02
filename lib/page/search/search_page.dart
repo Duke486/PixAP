@@ -244,11 +244,7 @@ class SearchPageState extends State<SearchPage>
         if (raw is! String) return null;
         final word = raw.trim();
         if (word.isEmpty) return null;
-        await tagHistoryStore.insert(
-          TagsPersist(name: word, translatedName: ''),
-        );
-        if (!mounted) return null;
-        _pushNativeRoute(ResultPage(word: word));
+        await NativeArtworkDetailBridge.openSearchResult(word: word);
         break;
       case 'muteTag':
         final raw = call.arguments;
