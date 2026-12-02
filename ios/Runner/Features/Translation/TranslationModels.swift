@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Maps PixAP's persisted `flutter.language_num` index to a translation target policy.
-/// Index order matches `PixezGlass/lib/page/about/languages.dart`:
+/// Index order matches `lib/page/about/languages.dart`:
 ///   0: en-US, 1: zh-CN, 2: zh-TW, 3: ja, 4: ko
 enum AppLanguagePolicy: Int, CaseIterable, Sendable {
     case enUS = 0

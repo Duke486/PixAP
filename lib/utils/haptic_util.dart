@@ -16,7 +16,6 @@
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:pixez/main.dart';
 
@@ -26,7 +25,6 @@ class HapticUtil {
 
   /// 是否支持触感反馈且用户设置开启
   static bool get _isEnabled {
-    if (kIsWeb) return false;
     if (!Platform.isIOS) return false;
     try {
       return userSetting.hapticFeedback;
