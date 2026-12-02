@@ -6,6 +6,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     static let reuseIdentifier = "ArtworkGridCell"
 
     private let artworkPlaceholder = UIView()
+    private let artworkMediaContainer = UIView()
     private let artworkView = UIImageView()
     private let nsfwOverlay = NsfwStarMaskView()
     private let infoContainer = UIView()
@@ -23,13 +24,16 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     private var infoHeightConstraint: NSLayoutConstraint!
     private var imageToken: UUID?
+    private var titleTranslationHandle: TranslationHandle?
     private var loadGeneration = 0
     private var representedID: Int?
     private var bookmarked = false
     var onToggleBookmark: (() -> Void)?
 
     /// Exposed for Phase 4's native zoom transition source view provider.
-    var transitionImageView: UIImageView { artworkView }
+    /// Wraps both `artworkView` and `nsfwOverlay` so masked NSFW cards retain
+    /// their starry privacy mask seamlessly on frame 0 when dismissing back.
+    var transitionImageView: UIView { artworkMediaContainer }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -44,6 +48,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         loadGeneration += 1
+        cancelTranslation()
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         artworkView.image = nil
@@ -56,6 +61,12 @@ final class ArtworkGridCell: UICollectionViewCell {
         titleLabel.text = nil
         authorLabel.text = nil
         bookmarkButton.transform = .identity
+    }
+
+    func cancelTranslation() {
+        titleTranslationHandle?.cancel()
+        titleTranslationHandle = nil
+        TranslationRevealAnimator.cancelAnimations(on: titleLabel)
     }
 
     override func layoutSubviews() {
@@ -75,6 +86,8 @@ final class ArtworkGridCell: UICollectionViewCell {
     func configure(
         with item: ArtworkCardItem,
         config: FeedDisplayConfig,
+        translationPriority: TranslationPriority = .normal,
+        translationDebounceMs: Int = 200,
         onToggleBookmark: (() -> Void)? = nil
     ) {
         configure(
@@ -82,6 +95,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             pureImageMode: config.pureImageMode,
             showAIBadge: config.showAIBadge,
             nsfwMode: config.effectiveNsfwMode,
+            translationPriority: translationPriority,
+            translationDebounceMs: translationDebounceMs,
             onToggleBookmark: onToggleBookmark
         )
     }
@@ -91,6 +106,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         pureImageMode: Bool,
         showAIBadge: Bool,
         nsfwMode: String = "mask",
+        translationPriority: TranslationPriority = .normal,
+        translationDebounceMs: Int = 200,
         onToggleBookmark: (() -> Void)? = nil
     ) {
         representedID = item.id
@@ -105,7 +122,36 @@ final class ArtworkGridCell: UICollectionViewCell {
         updateBookmarkAppearance()
 
         infoContainer.isHidden = pureImageMode
-        infoHeightConstraint.constant = pureImageMode ? 0 : 54
+        let cardW = bounds.width > 20 ? bounds.width : 175
+        infoHeightConstraint.constant = Self.footerHeight(for: item.title, cardWidth: cardW, pureImageMode: pureImageMode)
+
+        cancelTranslation()
+        if !pureImageMode && !item.title.isEmpty && TranslationService.shared.canTranslate {
+            let expectedID = item.id
+            let originalTitle = item.title
+            let ctx = TranslationContext(artworkTitle: nil, knownTags: item.tags, isR18: item.isNsfw ?? false)
+            titleTranslationHandle = TranslationService.shared.translate(
+                text: originalTitle,
+                priority: translationPriority,
+                context: ctx,
+                debounceMs: translationDebounceMs
+            ) { [weak self] result in
+                guard let self, self.representedID == expectedID else { return }
+                if case .translated(let translated, let fromCache) = result, translated != originalTitle {
+                    let w = self.bounds.width > 20 ? self.bounds.width : 175
+                    self.infoHeightConstraint.constant = Self.footerHeight(
+                        for: translated,
+                        cardWidth: w,
+                        pureImageMode: self.infoContainer.isHidden
+                    )
+                    TranslationRevealAnimator.applyMagicSweep(
+                        to: self.titleLabel,
+                        newText: translated,
+                        animated: !fromCache
+                    )
+                }
+            }
+        }
 
         let showsPages = item.pageCount > 1
         pageLabel.text = "\(item.pageCount)"
@@ -184,11 +230,20 @@ final class ArtworkGridCell: UICollectionViewCell {
         }
     }
 
+    static func footerHeight(for title: String, cardWidth: CGFloat, pureImageMode: Bool) -> CGFloat {
+        guard !pureImageMode else { return 0 }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 54 }
+        let textWidth = max(60, cardWidth - 54)
+        let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: Self.titleFont]).width)
+        return singleLineWidth > textWidth ? 72 : 54
+    }
+
     static func preferredHeight(for item: ArtworkCardItem, width: CGFloat, pureImageMode: Bool) -> CGFloat {
         let safeWidth = max(width, 1)
         let ratio = CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1))
         let cappedRatio = min(ratio, 3)
-        return safeWidth * cappedRatio + (pureImageMode ? 0 : 54)
+        return safeWidth * cappedRatio + footerHeight(for: item.title, cardWidth: safeWidth, pureImageMode: pureImageMode)
     }
 
     static func contextMenuConfiguration(
@@ -249,14 +304,19 @@ final class ArtworkGridCell: UICollectionViewCell {
         artworkPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(artworkPlaceholder)
 
+        artworkMediaContainer.backgroundColor = .clear
+        artworkMediaContainer.clipsToBounds = true
+        artworkMediaContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(artworkMediaContainer)
+
         artworkView.contentMode = .scaleAspectFill
         artworkView.clipsToBounds = true
         artworkView.backgroundColor = .clear
         artworkView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(artworkView)
+        artworkMediaContainer.addSubview(artworkView)
 
         nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(nsfwOverlay)
+        artworkMediaContainer.addSubview(nsfwOverlay)
 
         infoContainer.backgroundColor = .secondarySystemGroupedBackground
         infoContainer.clipsToBounds = true
@@ -277,7 +337,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         titleLabel.font = Self.titleFont
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
-        titleLabel.numberOfLines = 1
+        titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -313,15 +373,20 @@ final class ArtworkGridCell: UICollectionViewCell {
             artworkPlaceholder.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             artworkPlaceholder.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
 
-            artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            artworkView.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
+            artworkMediaContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            artworkMediaContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            artworkMediaContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            artworkMediaContainer.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
 
-            nsfwOverlay.topAnchor.constraint(equalTo: artworkView.topAnchor),
-            nsfwOverlay.leadingAnchor.constraint(equalTo: artworkView.leadingAnchor),
-            nsfwOverlay.trailingAnchor.constraint(equalTo: artworkView.trailingAnchor),
-            nsfwOverlay.bottomAnchor.constraint(equalTo: artworkView.bottomAnchor),
+            artworkView.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
+            artworkView.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            artworkView.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            artworkView.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
+
+            nsfwOverlay.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
+            nsfwOverlay.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            nsfwOverlay.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            nsfwOverlay.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
 
             infoContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             infoContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -445,121 +510,71 @@ final class ArtworkGridCell: UICollectionViewCell {
     }
 }
 
-// MARK: - NSFW mask (1:1 port of `lib/component/nsfw_artwork.dart`)
+// MARK: - NSFW mask (GPU-composited tileable starry dust matching `lib/component/nsfw_artwork.dart`)
 
-/// Shared 30fps clock driving visible `NsfwDustCanvasView` instances with zero
-/// overhead when no masked artwork is on screen.
-private final class NsfwDustClock {
-    static let shared = NsfwDustClock()
-    private let subscribers = NSHashTable<NsfwDustCanvasView>.weakObjects()
-    private var displayLink: CADisplayLink?
+/// Pre-bakes seamless periodic Voronoi-ridge starry dust textures once per app
+/// session so every visible `NsfwStarMaskView` shares the exact same GPU
+/// texture via `CAReplicatorLayer` with zero `CADisplayLink`, zero `draw(_:)`,
+/// and zero main-thread CPU cost per frame.
+private final class NsfwStarTileLibrary {
+    static let shared = NsfwStarTileLibrary()
 
-    func add(_ view: NsfwDustCanvasView) {
-        subscribers.add(view)
-        updateLink()
+    struct TilePair {
+        let near: CGImage
+        let far: CGImage
     }
 
-    func remove(_ view: NsfwDustCanvasView) {
-        subscribers.remove(view)
-        updateLink()
-    }
+    /// Periodic tile side in points (9 × 27.555pt = 248pt for seamless toroidal Voronoi wrap).
+    static let tileSide: CGFloat = 248
+    private static let gridCount = 9
+    private static let tileScale: CGFloat = 2.0
 
-    private func updateLink() {
-        let hasActive = subscribers.allObjects.contains { $0.window != nil && !$0.isHidden }
-        if hasActive && displayLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(tick))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
-            link.add(to: .main, forMode: .common)
-            displayLink = link
-        } else if !hasActive, let link = displayLink {
-            link.invalidate()
-            displayLink = nil
+    private let lock = NSLock()
+    private var variants: [TilePair] = []
+
+    func tilePair(forSeed seed: Int) -> TilePair {
+        lock.lock()
+        if !variants.isEmpty {
+            let idx = abs(seed) % variants.count
+            let pair = variants[idx]
+            lock.unlock()
+            return pair
         }
-    }
+        lock.unlock()
 
-    @objc private func tick() {
-        let active = subscribers.allObjects.filter { $0.window != nil && !$0.isHidden }
-        if active.isEmpty {
-            updateLink()
-            return
+        // Generate the primary seamless pair synchronously once (~2ms with 3x3
+        // periodic neighborhood lookup) so frame 0 on first presentation / zoom
+        // dismiss renders the starry mask with zero delay, then prewarm variant 2
+        // in the background.
+        let primary = Self.renderTilePair(seed: 1337)
+        lock.lock()
+        if variants.isEmpty {
+            variants.append(primary)
         }
-        for view in active {
-            view.setNeedsDisplay()
-        }
-    }
-}
+        let result = variants[0]
+        lock.unlock()
 
-/// Exact CoreGraphics port of `_DustPainter` from `lib/component/nsfw_artwork.dart`.
-private final class NsfwDustCanvasView: UIView {
-    private struct Grain {
-        let px: Double
-        let py: Double
-        let tx: Double
-        let ty: Double
-        let phase: Double
-        let tone: Double
-        let band: Int
-    }
-
-    private static let density = 0.023
-    private static let dotSize = 1.638
-    private static let spacing = 27.511
-    private static let ridgeWidth = 4.230
-    private static let scatter = 0.045
-    private static let bend = 1.000
-    private static let drift = 2.631
-    private static let opacityScale = 1.240
-    private static let pulse = 38.569
-    private static let period = 7.191
-
-    var seed: Int = 0 {
-        didSet {
-            guard seed != oldValue else { return }
-            layoutSize = .zero
-            setNeedsDisplay()
-        }
-    }
-
-    private var layoutSize: CGSize = .zero
-    private var grains: [Grain] = []
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        backgroundColor = .clear
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isHidden: Bool {
-        didSet {
-            if isHidden {
-                NsfwDustClock.shared.remove(self)
-            } else if window != nil {
-                NsfwDustClock.shared.add(self)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let secondary = Self.renderTilePair(seed: 7919)
+            guard let self else { return }
+            self.lock.lock()
+            if self.variants.count < 2 {
+                self.variants.append(secondary)
             }
+            self.lock.unlock()
         }
+        return result
     }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil && !isHidden {
-            NsfwDustClock.shared.add(self)
-            setNeedsDisplay()
-        } else {
-            NsfwDustClock.shared.remove(self)
-        }
-    }
-
-    private func rebuildGrains(for size: CGSize) {
-        layoutSize = size
-        grains.removeAll(keepingCapacity: true)
-        guard size.width > 4, size.height > 4 else { return }
+    private static func renderTilePair(seed: Int) -> TilePair {
+        let side = Double(tileSide)
+        let cellCount = gridCount
+        let spacing = side / Double(cellCount)
+        let ridgeWidth = 4.230
+        let widthSq = ridgeWidth * ridgeWidth
+        let scatter = 0.045
+        let dotSize = 1.638
+        let opacityScale = 1.240
 
         var state = UInt64(bitPattern: Int64(seed &* 2654435761 &+ 1013904223))
         if state == 0 { state = 0x9E3779B97F4A7C15 }
@@ -571,107 +586,338 @@ private final class NsfwDustCanvasView: UIView {
             return Double(val >> 11) / Double(1 << 53)
         }
 
-        let w = Double(size.width)
-        let h = Double(size.height)
-        let maxCols = Int(floor(w / Self.spacing)) + 2
-        let maxRows = Int(floor(h / Self.spacing)) + 2
-        var centers: [(Double, Double)] = []
-        centers.reserveCapacity((maxCols + 5) * (maxRows + 5))
-        for y in -2...maxRows {
-            for x in -2...maxCols {
-                centers.append((
-                    (Double(x) + nextDouble()) * Self.spacing,
-                    (Double(y) + nextDouble()) * Self.spacing
-                ))
+        // One Voronoi center per grid cell, wrapped toroidally across [0, side).
+        var centersX = [Double](repeating: 0, count: cellCount * cellCount)
+        var centersY = [Double](repeating: 0, count: cellCount * cellCount)
+        for gy in 0..<cellCount {
+            for gx in 0..<cellCount {
+                let i = gy * cellCount + gx
+                centersX[i] = (Double(gx) + nextDouble()) * spacing
+                centersY[i] = (Double(gy) + nextDouble()) * spacing
             }
         }
 
-        let count = min(3200, max(0, Int((w * h * Self.density).rounded())))
-        grains.reserveCapacity(count)
-        let maxAttempts = max(count * 12, 200)
-        var attempts = 0
-        let widthSq = Self.ridgeWidth * Self.ridgeWidth
+        struct BakedGrain {
+            let x: Double
+            let y: Double
+            let diameter: Double
+            let alpha: Double
+            let isNear: Bool
+        }
 
-        while grains.count < count && attempts < maxAttempts {
+        // Match Flutter density (~0.023 grains / pt^2 -> ~1415 grains per 248x248 tile).
+        let targetCount = 1380
+        var grains: [BakedGrain] = []
+        grains.reserveCapacity(targetCount)
+
+        let maxAttempts = targetCount * 8
+        var attempts = 0
+        let twoPiOverSide = (2.0 * Double.pi) / side
+
+        while grains.count < targetCount && attempts < maxAttempts {
             attempts += 1
-            let px = nextDouble() * (w + 16.0) - 8.0
-            let py = nextDouble() * (h + 16.0) - 8.0
-            let sx = px + 6.0 * sin(py / 18.0) * Self.bend
-            let sy = py + 7.0 * sin(px / 24.0) * Self.bend
+            let px = nextDouble() * side
+            let py = nextDouble() * side
+            // Periodic sinusoidal bend so ridge curvature wraps seamlessly at tile boundaries.
+            var sx = px + 6.0 * sin(py * twoPiOverSide * 2.0)
+            var sy = py + 7.0 * sin(px * twoPiOverSide * 2.0)
+            if sx < 0 { sx += side } else if sx >= side { sx -= side }
+            if sy < 0 { sy += side } else if sy >= side { sy -= side }
+
+            let baseGX = min(cellCount - 1, max(0, Int(sx / spacing)))
+            let baseGY = min(cellCount - 1, max(0, Int(sy / spacing)))
 
             var first = Double.greatestFiniteMagnitude
             var second = Double.greatestFiniteMagnitude
-            var nearX = 0.0, nearY = 0.0
-            var nextX = 0.0, nextY = 0.0
+            var nearDX = 0.0, nearDY = 0.0
+            var nextDX = 0.0, nextDY = 0.0
 
-            for (cx, cy) in centers {
-                let dx = sx - cx
-                let dy = sy - cy
-                let distSq = dx * dx + dy * dy
-                if distSq < first {
-                    second = first
-                    nextX = nearX
-                    nextY = nearY
-                    first = distSq
-                    nearX = cx
-                    nearY = cy
-                } else if distSq < second {
-                    second = distSq
-                    nextX = cx
-                    nextY = cy
+            // 3x3 periodic neighborhood search: exact nearest two centers in O(9).
+            for oy in -1...1 {
+                var nyCell = baseGY + oy
+                var wrapY = 0.0
+                if nyCell < 0 { nyCell += cellCount; wrapY = -side }
+                else if nyCell >= cellCount { nyCell -= cellCount; wrapY = side }
+
+                for ox in -1...1 {
+                    var nxCell = baseGX + ox
+                    var wrapX = 0.0
+                    if nxCell < 0 { nxCell += cellCount; wrapX = -side }
+                    else if nxCell >= cellCount { nxCell -= cellCount; wrapX = side }
+
+                    let idx = nyCell * cellCount + nxCell
+                    let dx = (centersX[idx] + wrapX) - sx
+                    let dy = (centersY[idx] + wrapY) - sy
+                    let distSq = dx * dx + dy * dy
+                    if distSq < first {
+                        second = first
+                        nextDX = nearDX
+                        nextDY = nearDY
+                        first = distSq
+                        nearDX = dx
+                        nearDY = dy
+                    } else if distSq < second {
+                        second = distSq
+                        nextDX = dx
+                        nextDY = dy
+                    }
                 }
             }
 
-            let nx = nextX - nearX
-            let ny = nextY - nearY
+            let nx = nextDX - nearDX
+            let ny = nextDY - nearDY
             let length = sqrt(nx * nx + ny * ny)
             guard length > 0.0001 else { continue }
             let edge = (second - first) / (2.0 * length)
-            let accept = Self.scatter + (1.0 - Self.scatter) * exp(-(edge * edge) / widthSq)
+            let accept = scatter + (1.0 - scatter) * exp(-(edge * edge) / widthSq)
             if nextDouble() > accept { continue }
 
             let tone = nextDouble()
             let band = min(7, max(0, Int(floor(tone * 8.0))))
-            grains.append(Grain(
-                px: px,
-                py: py,
-                tx: -ny / length,
-                ty: nx / length,
-                phase: nextDouble() * 2.0 * .pi,
-                tone: tone,
-                band: band
-            ))
+            let rawAlpha = (58.0 + Double(band) * 20.0) * opacityScale
+            let alpha = min(255.0, max(0.0, rawAlpha)) / 255.0
+            let diameter = (0.56 + Double(band) * 0.066) * dotSize
+            grains.append(BakedGrain(x: px, y: py, diameter: diameter, alpha: alpha, isNear: band >= 4))
         }
-        grains.sort { $0.tone < $1.tone }
+
+        func renderPlane(isNear: Bool) -> CGImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = tileScale
+            format.opaque = false
+            let img = UIGraphicsImageRenderer(size: CGSize(width: tileSide, height: tileSide), format: format).image { ctx in
+                let cg = ctx.cgContext
+                for g in grains where g.isNear == isNear {
+                    cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(g.alpha)).cgColor)
+                    let r = g.diameter * 0.5
+                    let rect = CGRect(x: g.x - r, y: g.y - r, width: g.diameter, height: g.diameter)
+                    cg.fillEllipse(in: rect)
+                    // Wrap edge grains across opposite tile borders for 100% seamless tiling.
+                    if g.x - r < 0 {
+                        cg.fillEllipse(in: rect.offsetBy(dx: side, dy: 0))
+                    } else if g.x + r > side {
+                        cg.fillEllipse(in: rect.offsetBy(dx: -side, dy: 0))
+                    }
+                    if g.y - r < 0 {
+                        cg.fillEllipse(in: rect.offsetBy(dx: 0, dy: side))
+                    } else if g.y + r > side {
+                        cg.fillEllipse(in: rect.offsetBy(dx: 0, dy: -side))
+                    }
+                }
+            }
+            return img.cgImage!
+        }
+
+        return TilePair(near: renderPlane(isNear: true), far: renderPlane(isNear: false))
+    }
+}
+
+/// Pure-GPU tiled starry dust overlay driven entirely by CoreAnimation render-server
+/// animations on shared `CAReplicatorLayer` instances (zero main-thread CPU per frame).
+private final class NsfwDustCanvasView: UIView {
+    private let nearPlane = TiledStarPlaneLayer()
+    private let farPlane = TiledStarPlaneLayer()
+    private var appliedSeed: Int = Int.min
+    private var lastLayoutSize: CGSize = .zero
+    private var animationsActive = false
+
+    var seed: Int = 0 {
+        didSet {
+            guard seed != oldValue else { return }
+            applySeedTexturesAndOffsets()
+        }
     }
 
-    override func draw(_ rect: CGRect) {
-        guard let cg = UIGraphicsGetCurrentContext() else { return }
-        if abs(layoutSize.width - bounds.width) > 0.5 || abs(layoutSize.height - bounds.height) > 0.5 {
-            rebuildGrains(for: bounds.size)
-        }
-        guard !grains.isEmpty else { return }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        layer.addSublayer(farPlane)
+        layer.addSublayer(nearPlane)
+        applySeedTexturesAndOffsets()
+    }
 
-        let animDisabled = UIAccessibility.isReduceMotionEnabled
-        let progress = animDisabled ? 0.25 : fmod(CACurrentMediaTime(), Self.period) / Self.period
-        let angle = progress * 2.0 * .pi
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
-        var currentBand = -1
-        for grain in grains {
-            if grain.band != currentBand {
-                currentBand = grain.band
-                let rawAlpha = (55.0 + Double(currentBand) * 19.0 + Self.pulse * sin(angle + Double(currentBand))) * Self.opacityScale
-                let clampedAlpha = min(255.0, max(0.0, rawAlpha.rounded())) / 255.0
-                cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(clampedAlpha)).cgColor)
-            }
-            let flow = angle + grain.px / 36.0 + grain.py / 57.0
-            let slide = 4.8 * sin(flow) + 1.4 * sin(angle + grain.phase)
-            let x = grain.px + Self.drift * (grain.tx * slide + 2.8 * sin(angle + grain.py / 30.0))
-            let y = grain.py + Self.drift * (grain.ty * slide + 2.8 * cos(angle + grain.px / 34.0))
-            let diameter = (0.54 + Double(currentBand) * 0.064) * Self.dotSize
-            let r = diameter * 0.5
-            cg.fillEllipse(in: CGRect(x: x - r, y: y - r, width: diameter, height: diameter))
+    override var isHidden: Bool {
+        didSet {
+            updateAnimationState()
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateAnimationState()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width > 1, size.height > 1 else { return }
+        if abs(size.width - lastLayoutSize.width) > 0.5 || abs(size.height - lastLayoutSize.height) > 0.5 {
+            lastLayoutSize = size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let pad = NsfwStarTileLibrary.tileSide
+            let expanded = CGRect(x: -pad, y: -pad, width: size.width + pad * 2, height: size.height + pad * 2)
+            nearPlane.configureLayout(bounds: expanded)
+            farPlane.configureLayout(bounds: expanded)
+            applyPlaneBasePositions()
+            CATransaction.commit()
+        }
+        updateAnimationState()
+    }
+
+    private func applySeedTexturesAndOffsets() {
+        appliedSeed = seed
+        let pair = NsfwStarTileLibrary.shared.tilePair(forSeed: seed)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        nearPlane.setTileImage(pair.near)
+        farPlane.setTileImage(pair.far)
+        applyPlaneBasePositions()
+        CATransaction.commit()
+    }
+
+    private func applyPlaneBasePositions() {
+        let side = NsfwStarTileLibrary.tileSide
+        let u = abs(seed &* 2654435761)
+        let offX1 = CGFloat(u % 199) / 199.0 * (side * 0.72)
+        let offY1 = CGFloat((u / 199) % 197) / 197.0 * (side * 0.72)
+        let offX2 = CGFloat((u / 39203) % 193) / 193.0 * (side * 0.72)
+        let offY2 = CGFloat((u / 7) % 191) / 191.0 * (side * 0.72)
+        nearPlane.frame.origin = CGPoint(x: -side + offX1, y: -side + offY1)
+        farPlane.frame.origin = CGPoint(x: -side + offX2, y: -side + offY2)
+    }
+
+    private func updateAnimationState() {
+        let shouldAnimate = window != nil && !isHidden && !UIAccessibility.isReduceMotionEnabled && bounds.width > 1
+        if shouldAnimate {
+            guard !animationsActive else { return }
+            animationsActive = true
+            let phase = Double(abs(seed) % 37) * 0.19
+
+            nearPlane.startDrift(
+                dx: 8.5,
+                dy: 6.2,
+                driftDuration: 7.2,
+                minOpacity: 0.74,
+                maxOpacity: 1.0,
+                pulseDuration: 3.6,
+                phaseOffset: phase
+            )
+            farPlane.startDrift(
+                dx: -6.4,
+                dy: 7.4,
+                driftDuration: 9.6,
+                minOpacity: 0.48,
+                maxOpacity: 0.86,
+                pulseDuration: 4.8,
+                phaseOffset: phase + 1.4
+            )
+        } else if animationsActive {
+            animationsActive = false
+            nearPlane.stopDrift()
+            farPlane.stopDrift()
+        }
+    }
+}
+
+/// Nested horizontal + vertical `CAReplicatorLayer` tiling a single shared
+/// 248×248pt `CGImage` on the GPU with zero per-cell bitmap allocation.
+private final class TiledStarPlaneLayer: CALayer {
+    private let colReplicator = CAReplicatorLayer()
+    private let rowReplicator = CAReplicatorLayer()
+    private let tileLayer = CALayer()
+
+    override init() {
+        super.init()
+        let side = NsfwStarTileLibrary.tileSide
+        tileLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        tileLayer.anchorPoint = .zero
+        tileLayer.position = .zero
+        tileLayer.contentsScale = 2.0
+        tileLayer.contentsGravity = .resize
+
+        rowReplicator.anchorPoint = .zero
+        rowReplicator.position = .zero
+        rowReplicator.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
+        rowReplicator.addSublayer(tileLayer)
+
+        colReplicator.anchorPoint = .zero
+        colReplicator.position = .zero
+        colReplicator.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
+        colReplicator.addSublayer(rowReplicator)
+
+        addSublayer(colReplicator)
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setTileImage(_ image: CGImage) {
+        tileLayer.contents = image
+    }
+
+    func configureLayout(bounds expanded: CGRect) {
+        let side = NsfwStarTileLibrary.tileSide
+        self.bounds = CGRect(origin: .zero, size: expanded.size)
+        let cols = max(1, Int(ceil(expanded.width / side)))
+        let rows = max(1, Int(ceil(expanded.height / side)))
+        rowReplicator.instanceCount = cols
+        colReplicator.instanceCount = rows
+    }
+
+    func startDrift(
+        dx: CGFloat,
+        dy: CGFloat,
+        driftDuration: CFTimeInterval,
+        minOpacity: Float,
+        maxOpacity: Float,
+        pulseDuration: CFTimeInterval,
+        phaseOffset: CFTimeInterval
+    ) {
+        let pathAnim = CAKeyframeAnimation(keyPath: "transform.translation")
+        pathAnim.values = [
+            NSValue(cgSize: CGSize(width: 0, height: 0)),
+            NSValue(cgSize: CGSize(width: dx, height: dy * 0.45)),
+            NSValue(cgSize: CGSize(width: dx * 0.3, height: dy)),
+            NSValue(cgSize: CGSize(width: -dx * 0.75, height: dy * 0.4)),
+            NSValue(cgSize: CGSize(width: -dx * 0.4, height: -dy * 0.8)),
+            NSValue(cgSize: CGSize(width: 0, height: 0))
+        ]
+        pathAnim.calculationMode = .cubicPaced
+        pathAnim.duration = driftDuration
+        pathAnim.timeOffset = phaseOffset
+        pathAnim.repeatCount = .infinity
+        pathAnim.isRemovedOnCompletion = false
+        add(pathAnim, forKey: "nsfwStarDrift")
+
+        let pulseAnim = CABasicAnimation(keyPath: "opacity")
+        pulseAnim.fromValue = minOpacity
+        pulseAnim.toValue = maxOpacity
+        pulseAnim.duration = pulseDuration
+        pulseAnim.timeOffset = phaseOffset
+        pulseAnim.autoreverses = true
+        pulseAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulseAnim.repeatCount = .infinity
+        pulseAnim.isRemovedOnCompletion = false
+        add(pulseAnim, forKey: "nsfwStarPulse")
+    }
+
+    func stopDrift() {
+        removeAnimation(forKey: "nsfwStarDrift")
+        removeAnimation(forKey: "nsfwStarPulse")
     }
 }
 

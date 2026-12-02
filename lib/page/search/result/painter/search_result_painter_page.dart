@@ -20,8 +20,13 @@ import 'package:pixez/page/painter/painter_list.dart';
 
 class SearchResultPainterPage extends StatefulWidget {
   final String word;
+  final double topInset;
 
-  SearchResultPainterPage({Key? key,required this.word}) : super(key: key);
+  const SearchResultPainterPage({
+    Key? key,
+    required this.word,
+    this.topInset = 0,
+  }) : super(key: key);
 
   @override
   _SearchResultPainterPageState createState() =>
@@ -29,9 +34,11 @@ class SearchResultPainterPage extends StatefulWidget {
 }
 
 class _SearchResultPainterPageState extends State<SearchResultPainterPage> {
-
   @override
   Widget build(BuildContext context) {
-    return PainterList(futureGet: () => apiClient.getSearchUser(widget.word),);
+    return PainterList(
+      futureGet: () => apiClient.getSearchUser(widget.word),
+      header: widget.topInset > 0 ? SizedBox(height: widget.topInset) : null,
+    );
   }
 }

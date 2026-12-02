@@ -109,6 +109,7 @@ final class MoreSettingsModel: ObservableObject {
 
 struct MoreRootView: View {
     @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
     let pad: Bool
     @State private var accountDragOffset: CGFloat = 0
 
@@ -121,15 +122,16 @@ struct MoreRootView: View {
                     .onTapGesture { dismissPadAccounts(sheet, outcome: nil) }
                     .transition(.opacity)
 
-                NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+                // Requirement #14: True translucent Liquid Glass sheet anchored flush near
+                // the bottom edge of the iPad screen (no opaque NavigationStack/List background).
+                PadLiquidGlassAccountSheet(sheet: sheet) { outcome in
                     dismissPadAccounts(sheet, outcome: outcome)
                 }
-                .frame(maxWidth: 460, maxHeight: 420)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 18)
+                .frame(maxWidth: 460)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .shadow(color: .black.opacity(0.20), radius: 26, y: 8)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
                 .offset(y: max(0, accountDragOffset))
                 .gesture(
                     DragGesture(minimumDistance: 6)
@@ -149,7 +151,16 @@ struct MoreRootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .ignoresSafeArea(edges: pad && model.accountsSheet != nil ? .bottom : [])
         .animation(.spring(duration: 0.32, bounce: 0.14), value: model.accountsSheet?.id)
+        .onChange(of: translationSettings.isFeatureAvailable) { _, available in
+            if !available {
+                model.path.removeAll { $0 == "translation" }
+                if model.selected == "translation" {
+                    model.selected = "quality"
+                }
+            }
+        }
         .sheet(
             item: Binding(
                 get: { pad ? nil : model.accountsSheet },
@@ -203,6 +214,8 @@ struct MoreRootView: View {
                 messenger: model.messenger,
                 title: model.pages["history"]?.title ?? "历史记录"
             )
+        } else if key == "translation" && translationSettings.isFeatureAvailable {
+            AITranslationSettingsView()
         } else {
             list(key)
         }
@@ -217,7 +230,19 @@ struct MoreRootView: View {
                             .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
                             .accessibilityIdentifier("settings-" + key + "-" + row.id)
                     }
+                    if key == "more" && index == 1 && translationSettings.isFeatureAvailable {
+                        aiTranslationRow(split: split)
+                            .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                            .accessibilityIdentifier("settings-more-ai-translation")
+                    }
                 } header: { if !group.title.isEmpty { Text(group.title) } }
+            }
+            if key == "more" && (page?.groups.count ?? 0) <= 1 && translationSettings.isFeatureAvailable {
+                Section {
+                    aiTranslationRow(split: split)
+                        .listRowBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                        .accessibilityIdentifier("settings-more-ai-translation")
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -227,6 +252,39 @@ struct MoreRootView: View {
         .accessibilityIdentifier("settings-page-" + key)
         .navigationTitle(page?.title ?? "")
         .navigationBarTitleDisplayMode(key == "more" ? .large : .inline)
+    }
+
+    @ViewBuilder private func aiTranslationRow(split: Bool) -> some View {
+        let rowContent = HStack {
+            Image(systemName: "translate")
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+            Text("AI 翻译")
+            Spacer()
+        }
+
+        if split {
+            Button {
+                model.selected = "translation"
+            } label: {
+                HStack {
+                    rowContent
+                        .fontWeight(model.selected == "translation" ? .semibold : .regular)
+                        .foregroundStyle(model.selected == "translation" ? Color.accentColor : .primary)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(model.selected == "translation" ? .isSelected : [])
+        } else {
+            NavigationLink(value: "translation") {
+                rowContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
     }
     @ViewBuilder private func label(_ row: SettingEntry) -> some View {
         HStack {
@@ -412,6 +470,143 @@ struct MoreRootView: View {
                     .contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
+    }
+}
+
+/// Pure translucent Liquid Glass account switcher for iPad (Requirement #14).
+/// Avoids opaque `NavigationStack`/`List` backgrounds so the `.glassEffect(.regular)`
+/// refraction & translucency shine cleanly through, and anchors flush near the bottom edge.
+private struct PadLiquidGlassAccountSheet: View {
+    let sheet: AccountsSheetModel
+    let complete: (Any?) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.primary.opacity(0.22))
+                .frame(width: 38, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+
+            HStack {
+                Button(sheet.cancelTitle) {
+                    complete(nil)
+                }
+                .font(.body.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+
+                Spacer()
+
+                Text(sheet.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Button {
+                    complete(["action": "login"])
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.35)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    if !sheet.accounts.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(sheet.accounts.enumerated()), id: \.element.id) { idx, account in
+                                if idx > 0 {
+                                    Divider().padding(.leading, 56).opacity(0.30)
+                                }
+                                HStack(spacing: 12) {
+                                    Button {
+                                        complete(["action": "select", "index": account.id])
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "person.crop.circle.fill")
+                                                .font(.title2)
+                                                .foregroundStyle(Color.accentColor)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(account.name)
+                                                    .font(.body.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                if !account.email.isEmpty {
+                                                    Text(account.email)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer()
+                                            if account.active {
+                                                Image(systemName: "checkmark")
+                                                    .foregroundStyle(Color.accentColor)
+                                                    .fontWeight(.semibold)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if !account.active {
+                                        Button(role: .destructive) {
+                                            complete(["action": "delete", "id": account.id])
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.subheadline)
+                                                .foregroundStyle(.red)
+                                                .frame(width: 32, height: 32)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                            }
+                        }
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+
+                    Button {
+                        complete(["action": "login"])
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.badge.plus")
+                                .foregroundStyle(Color.accentColor)
+                            Text(sheet.loginTitle)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
+            }
+            .frame(maxHeight: 360)
+        }
+        .background(Color.clear)
     }
 }
 

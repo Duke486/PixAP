@@ -61,9 +61,11 @@ class _NewIllustPageState extends State<NewIllustPage> {
   }
 
   void _setSource(String restrict) {
+    final uid = accountStore.now?.userId ?? '0';
     futureGet = ApiForceSource(
       futureGet: (force) => apiClient.getFollowIllusts(restrict, force: force),
       glanceKey: 'follow_illust',
+      cacheKey: 'follow_illust.$uid.$restrict',
     );
   }
 

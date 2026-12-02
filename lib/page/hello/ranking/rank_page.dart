@@ -645,6 +645,7 @@ class _RankPageState extends State<RankPage>
         futureGet: (force) =>
             apiClient.getIllustRanking(mode, date, force: force),
         glanceKey: 'rank',
+        cacheKey: 'rank.$mode.${date ?? 'latest'}',
       ),
     );
     _nativeStore = store;

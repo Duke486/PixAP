@@ -342,13 +342,23 @@ class _HelloPageState extends State<HelloPage> {
     if (!home.isCurrent) {
       home.navigator?.popUntil((route) => identical(route, home) || route.isFirst);
     }
-    if (!_pageController.hasClients) return;
     if (index == destination) {
       if (destination == 4 && Platform.isIOS) {
         const MethodChannel('pixez/settings').invokeMethod<void>('popToRoot');
       }
       topStore.setTop("${destination + 1}00");
     } else {
+      if (Platform.isIOS) {
+        // Requirement #10: Instant tab switch on iOS via IndexedStack so entering
+        // Quick View / 动态 / 排行 / 搜索 NEVER plays a horizontal slide animation
+        // and all tabs stay warm with cached snapshots!
+        _destination = null;
+        if (destination == 3) _searchKey.currentState?.refreshGrid();
+        setState(() => index = destination);
+        _scrollRange = null;
+        return;
+      }
+      if (!_pageController.hasClients) return;
       _destination = destination;
       _pageController.animateToPage(destination, duration: const Duration(milliseconds: 360),
         curve: Curves.easeOutCubic).whenComplete(() {
@@ -409,7 +419,37 @@ class _HelloPageState extends State<HelloPage> {
     );
   }
 
-  PageView _buildPageView(BuildContext context) {
+  Widget _buildPageView(BuildContext context) {
+    if (Platform.isIOS) {
+      return IndexedStack(
+        index: index,
+        children: [
+          for (var page = 0; page < _lists.length; page++)
+            NotificationListener<Notification>(
+              onNotification: (event) {
+                if (page != index || !nativeShell.atHome) return false;
+                final metrics = switch (event) {
+                  ScrollMetricsNotification n => n.metrics,
+                  ScrollStartNotification n => n.metrics,
+                  _ => null,
+                };
+                if (metrics == null ||
+                    metrics.axis != Axis.vertical ||
+                    !metrics.maxScrollExtent.isFinite) {
+                  return false;
+                }
+                final range = metrics.maxScrollExtent - metrics.minScrollExtent;
+                if (range != _scrollRange) {
+                  _scrollRange = range;
+                  NativeShellNavigation.channel.invokeMethod<void>('scroll', range);
+                }
+                return false;
+              },
+              child: _lists[page],
+            ),
+        ],
+      );
+    }
     return PageView.builder(
       itemCount: 5,
       controller: _pageController,
@@ -421,24 +461,7 @@ class _HelloPageState extends State<HelloPage> {
         });
         _scrollRange = null;
       },
-      itemBuilder: (_, page) {
-        if (!Platform.isIOS) return _lists[page];
-        return NotificationListener<Notification>(onNotification: (event) {
-          if (page != index || !nativeShell.atHome) return false;
-          final metrics = switch (event) {
-            ScrollMetricsNotification n => n.metrics,
-            ScrollStartNotification n => n.metrics,
-            _ => null,
-          };
-          if (metrics == null || metrics.axis != Axis.vertical || !metrics.maxScrollExtent.isFinite) return false;
-          final range = metrics.maxScrollExtent - metrics.minScrollExtent;
-          if (range != _scrollRange) {
-            _scrollRange = range;
-            NativeShellNavigation.channel.invokeMethod<void>('scroll', range);
-          }
-          return false;
-        }, child: _lists[page]);
-      },
+      itemBuilder: (_, page) => _lists[page],
     );
   }
 }

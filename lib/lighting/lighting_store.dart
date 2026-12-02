@@ -15,6 +15,7 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -25,6 +26,7 @@ import 'package:pixez/app_widget_plugin.dart';
 import 'package:pixez/er/hoster.dart';
 import 'package:pixez/er/image_cache_manager.dart';
 import 'package:pixez/er/lprinter.dart';
+import 'package:pixez/er/prefer.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/store/user_setting.dart';
@@ -44,6 +46,7 @@ typedef Future<Response> FutureRefreshGet(bool force);
 
 abstract class LightSource {
   String? glanceKey;
+  String? cacheKey;
 }
 
 class ApiSource extends LightSource {
@@ -51,7 +54,9 @@ class ApiSource extends LightSource {
 
   String? g;
 
-  ApiSource({required this.futureGet}) : super();
+  ApiSource({required this.futureGet, String? cacheKey}) : super() {
+    this.cacheKey = cacheKey;
+  }
 
   Future<Response> fetch() {
     return futureGet();
@@ -63,9 +68,14 @@ class ApiForceSource extends LightSource {
 
   final Future<Response> Function(String)? nextPage;
 
-  ApiForceSource({required this.futureGet, this.nextPage, String? glanceKey = null})
-    : super() {
+  ApiForceSource({
+    required this.futureGet,
+    this.nextPage,
+    String? glanceKey = null,
+    String? cacheKey = null,
+  }) : super() {
     this.glanceKey = glanceKey;
+    this.cacheKey = cacheKey;
   }
 
   Future<Response> fetch(bool force) {
@@ -97,7 +107,41 @@ abstract class _LightingStoreBase with Store {
   @observable
   String? errorMessage;
 
-  _LightingStoreBase(this.source);
+  int snapshotVersion = 0;
+
+  _LightingStoreBase(this.source) {
+    restoreCacheIfAvailable();
+  }
+
+  String? _resolvedCacheKey() {
+    final key = source.cacheKey;
+    if (key == null || key.isEmpty) return null;
+    final prefix = DemoMode.active ? 'demo' : 'live';
+    return 'lighting_cache_v1.$prefix.$key';
+  }
+
+  void restoreCacheIfAvailable() {
+    final fullKey = _resolvedCacheKey();
+    if (fullKey == null) return;
+    final raw = Prefer.getString(fullKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final recommend = Recommend.fromJson(map);
+      if (recommend.illusts.isNotEmpty) {
+        replaceRecommendations(recommend, publishWidget: false);
+      }
+    } catch (_) {}
+  }
+
+  void _saveCacheIfNeeded(dynamic rawData) {
+    final fullKey = _resolvedCacheKey();
+    if (fullKey == null || rawData == null) return;
+    try {
+      final encoded = rawData is String ? rawData : jsonEncode(rawData);
+      unawaited(Prefer.setString(fullKey, encoded));
+    } catch (_) {}
+  }
 
   bool okForUser(Illusts illust) {
     // if (userSetting.hIsNotAllow)
@@ -125,11 +169,18 @@ abstract class _LightingStoreBase with Store {
 
   void replaceRecommendations(Recommend? recommend, {bool publishWidget = false}) {
     _feedGeneration++;
+    final oldHeadId = iStores.isNotEmpty ? iStores.first.id : null;
+    final newHeadId = (recommend != null && recommend.illusts.isNotEmpty)
+        ? recommend.illusts.first.id
+        : null;
     runInAction(() {
       nextUrl = recommend?.nextUrl;
       iStores.clear();
       if (recommend != null) {
         iStores.addAll(recommend.illusts.map((illust) => IllustStore(illust.id, illust)));
+      }
+      if (oldHeadId != null && newHeadId != null && oldHeadId != newHeadId) {
+        snapshotVersion++;
       }
     });
     final glanceKey = source.glanceKey;
@@ -143,7 +194,6 @@ abstract class _LightingStoreBase with Store {
   Future<bool> fetch({String? url, bool force = false}) async {
     if (_lock) return false;
     _lock = true;
-    nextUrl = null;
     errorMessage = null;
     refreshing = true;
     try {
@@ -155,13 +205,17 @@ abstract class _LightingStoreBase with Store {
       }
 
       Recommend recommend = Recommend.fromJson(result!.data);
+      _saveCacheIfNeeded(result.data);
       replaceRecommendations(recommend, publishWidget: true);
       refreshing = false;
       easyRefreshController?.finishRefresh(IndicatorResult.success);
       return true;
     } catch (e) {
       refreshing = false;
-      errorMessage = e.toString();
+      // Preserve cached items if network fails so user isn't kicked to an error screen!
+      if (iStores.isEmpty) {
+        errorMessage = e.toString();
+      }
       easyRefreshController?.finishRefresh(IndicatorResult.fail);
       return false;
     } finally {
@@ -220,6 +274,7 @@ abstract class _LightingStoreBase with Store {
   @action
   update(LightSource futureGet) async {
     source = futureGet;
+    restoreCacheIfAvailable();
     await fetch();
   }
 

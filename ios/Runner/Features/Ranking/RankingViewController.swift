@@ -93,6 +93,7 @@ final class RankingViewController: UIViewController,
             }
             handle(call, result: result)
         }
+        restoreSnapshotIfAvailable()
     }
 
     @available(*, unavailable)
@@ -102,12 +103,61 @@ final class RankingViewController: UIViewController,
 
     // MARK: - Lifecycle
 
+    private var pendingTranslationReload = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         view.accessibilityIdentifier = "ranking-feed"
         buildCollectionView()
         buildHeaderBar()
+        if let pending = cachedInitialPayload {
+            cachedInitialPayload = nil
+            apply(pending, fromCache: true)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if pendingTranslationReload {
+            pendingTranslationReload = false
+            collectionView.reloadData()
+        }
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            collectionView.reloadData()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    private var cachedInitialPayload: FeedPayload?
+
+    private func restoreSnapshotIfAvailable() {
+        guard let data = NativeFeedDiskCache.loadData(slot: "ranking"),
+              let payload = try? JSONDecoder().decode(FeedPayload.self, from: data),
+              !payload.artworks.isEmpty else {
+            return
+        }
+        items = payload.artworks
+        config = payload.config
+        hasContent = true
+        cachedInitialPayload = payload
     }
 
     private func buildCollectionView() {
@@ -182,7 +232,10 @@ final class RankingViewController: UIViewController,
                 ))
                 return
             }
-            apply(payload)
+            if !payload.artworks.isEmpty {
+                NativeFeedDiskCache.saveJSONObject(arguments, slot: "ranking")
+            }
+            apply(payload, fromCache: false)
             result(nil)
         case "scrollToTop":
             scrollToTop()
@@ -192,7 +245,10 @@ final class RankingViewController: UIViewController,
         }
     }
 
-    private func apply(_ payload: FeedPayload) {
+    private func apply(_ payload: FeedPayload, fromCache: Bool) {
+        let oldIDs = items.map(\.id)
+        let hadPrevious = !oldIDs.isEmpty
+
         items = payload.artworks
         config = payload.config
         if let keys = payload.allModeKeys, let labels = payload.allModeTitles, keys.count == labels.count {
@@ -205,6 +261,15 @@ final class RankingViewController: UIViewController,
         editModesTitle = payload.editModesMenuTitle
         loadMoreArmed = true
 
+        guard isViewLoaded else {
+            cachedInitialPayload = payload
+            if !hasContent && !items.isEmpty {
+                hasContent = true
+                onContentReady?()
+            }
+            return
+        }
+
         headerBar.configure(
             titles: payload.titles,
             selectedIndex: payload.selectedIndex,
@@ -212,11 +277,24 @@ final class RankingViewController: UIViewController,
             editModesMenuTitle: payload.editModesMenuTitle
         )
 
+        let newIDs = items.map(\.id)
+        let isAppend = hadPrevious && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+
         waterfallLayout.defaultColumns = max(1, payload.config.columns)
         collectionView.collectionViewLayout.invalidateLayout()
-        collectionView.reloadData()
+        if !fromCache && hadPrevious && !isAppend && newIDs != oldIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(
+                with: collectionView,
+                duration: 0.25,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                self.collectionView.reloadData()
+            }
+        } else {
+            collectionView.reloadData()
+        }
         refreshControl.endRefreshing()
-        if !hasContent {
+        if !hasContent && !items.isEmpty {
             hasContent = true
             onContentReady?()
         }
@@ -277,6 +355,14 @@ final class RankingViewController: UIViewController,
         }
         activePager = pager
         present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
     }
 
     // MARK: - ArtworkZoomSourceProviding
@@ -357,45 +443,54 @@ final class RankingViewController: UIViewController,
         max(1, config.columns)
     }
 
+    private func presentWhenMenuCleared(_ vc: UIViewController, attemptsLeft: Int = 18) {
+        var presenter: UIViewController = self
+        while let p = presenter.presentedViewController {
+            let typeName = String(describing: type(of: p))
+            if p.isBeingDismissed || typeName.hasPrefix("_UIContextMenu") || typeName.contains("ContextMenu") {
+                if attemptsLeft > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                        self?.presentWhenMenuCleared(vc, attemptsLeft: attemptsLeft - 1)
+                    }
+                }
+                return
+            }
+            presenter = p
+        }
+        presenter.present(vc, animated: true)
+    }
+
     private func presentModeEditor() {
         guard !allModeKeys.isEmpty, allModeKeys.count == allModeTitles.count else {
             channel.invokeMethod("editModes", arguments: nil)
             return
         }
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        let usePopover = isPad && headerBar.menuAnchorView.window != nil
+        // Requirement #16: Present as a rock-solid native formSheet/pageSheet modal
+        // once `UIMenu` finishes dismissing so it never collides with context-menu dismissal!
         let editor = RankModeSelectionController(
             title: editModesTitle,
             modeKeys: allModeKeys,
             modeTitles: allModeTitles,
-            selectedKeys: Set(activeModeKeys),
-            isPopover: usePopover
+            selectedKeys: Set(activeModeKeys)
         ) { [weak self] chosen in
             guard let self, !chosen.isEmpty else { return }
             self.activeModeKeys = chosen
             self.channel.invokeMethod("saveModes", arguments: chosen)
         }
-        if usePopover, let pop = editor.popoverPresentationController {
-            pop.sourceView = headerBar.menuAnchorView
-            pop.sourceRect = headerBar.menuAnchorView.bounds
-            pop.permittedArrowDirections = [.up, .any]
-        }
-        present(editor, animated: true)
+        editor.configureSheetIfNeeded()
+        presentWhenMenuCleared(editor)
     }
 }
 
-// MARK: - Liquid Glass Ranking Mode Reselection Sheet
+// MARK: - Native Sheet Ranking Mode Reselection
 
 private final class RankModeSelectionController: UIViewController {
     private let headerTitle: String
     private let modeKeys: [String]
     private let modeTitles: [String]
     private var selected: Set<String>
-    private let isPopoverMode: Bool
     private let onSave: ([String]) -> Void
 
-    private let backdropView = UIView()
-    private let glassCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private var pillButtons: [UIButton] = []
 
     init(
@@ -403,22 +498,22 @@ private final class RankModeSelectionController: UIViewController {
         modeKeys: [String],
         modeTitles: [String],
         selectedKeys: Set<String>,
-        isPopover: Bool,
         onSave: @escaping ([String]) -> Void
     ) {
         self.headerTitle = title.isEmpty ? "选择排行分类" : title
         self.modeKeys = modeKeys
         self.modeTitles = modeTitles
         self.selected = selectedKeys
-        self.isPopoverMode = isPopover
         self.onSave = onSave
         super.init(nibName: nil, bundle: nil)
-        if isPopover {
-            modalPresentationStyle = .popover
-            preferredContentSize = CGSize(width: 360, height: 340)
+        let rowCount = max(1, (modeKeys.count + 2) / 3)
+        let targetH = CGFloat(92 + rowCount * 52)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            modalPresentationStyle = .formSheet
+            preferredContentSize = CGSize(width: 460, height: targetH)
         } else {
-            modalPresentationStyle = .overFullScreen
-            modalTransitionStyle = .crossDissolve
+            modalPresentationStyle = .pageSheet
+            preferredContentSize = CGSize(width: 392, height: targetH + 16)
         }
     }
 
@@ -427,60 +522,22 @@ private final class RankModeSelectionController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-
-        if isPopoverMode {
-            buildContent(in: view, inset: 16)
-            return
-        }
-
-        backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.24)
-        backdropView.alpha = 0
-        backdropView.frame = view.bounds
-        backdropView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        backdropView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleCancel)))
-        view.addSubview(backdropView)
-
-        glassCard.cornerConfiguration = .corners(radius: 28)
-        glassCard.layer.shadowColor = UIColor.black.cgColor
-        glassCard.layer.shadowOpacity = 0.22
-        glassCard.layer.shadowRadius = 26
-        glassCard.layer.shadowOffset = CGSize(width: 0, height: 10)
-        glassCard.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(glassCard)
-
-        buildContent(in: glassCard.contentView, inset: 18)
-
-        let safe = view.safeAreaLayoutGuide
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            NSLayoutConstraint.activate([
-                glassCard.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                glassCard.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-                glassCard.widthAnchor.constraint(equalToConstant: 380),
-            ])
-            glassCard.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
-            glassCard.alpha = 0
-        } else {
-            NSLayoutConstraint.activate([
-                glassCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
-                glassCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-                glassCard.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
-            ])
-            glassCard.transform = CGAffineTransform(translationX: 0, y: 80)
-            glassCard.alpha = 0
+    func configureSheetIfNeeded() {
+        let rowCount = max(1, (modeKeys.count + 2) / 3)
+        let targetH = CGFloat(108 + rowCount * 52)
+        if let sheet = sheetPresentationController {
+            sheet.detents = [
+                .custom(identifier: .init("rankModesDetent")) { _ in targetH }
+            ]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 28
         }
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard !isPopoverMode else { return }
-        UIView.animate(springDuration: 0.34, bounce: 0.14) {
-            self.backdropView.alpha = 1
-            self.glassCard.alpha = 1
-            self.glassCard.transform = .identity
-        }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        buildContent(in: view, inset: 20)
     }
 
     private func buildContent(in host: UIView, inset: CGFloat) {
@@ -496,7 +553,7 @@ private final class RankModeSelectionController: UIViewController {
 
         let titleLbl = UILabel()
         titleLbl.text = headerTitle
-        titleLbl.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLbl.textColor = .label
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
 
@@ -506,7 +563,7 @@ private final class RankModeSelectionController: UIViewController {
         saveCfg.baseBackgroundColor = .systemBlue
         saveCfg.baseForegroundColor = .white
         saveCfg.title = "完成"
-        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
         saveBtn.configuration = saveCfg
         saveBtn.addTarget(self, action: #selector(handleSave), for: .touchUpInside)
         saveBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -526,7 +583,10 @@ private final class RankModeSelectionController: UIViewController {
             let row = UIStackView()
             row.axis = .horizontal
             row.distribution = .fillEqually
-            row.spacing = 8
+            row.spacing = 10
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 42).isActive = true
+
             for offset in 0..<cols {
                 let i = idx + offset
                 if i < modeKeys.count {
@@ -547,11 +607,12 @@ private final class RankModeSelectionController: UIViewController {
         host.addSubview(topRow)
         host.addSubview(gridStack)
 
+        let safe = host.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            topRow.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
-            topRow.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
-            topRow.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
-            topRow.heightAnchor.constraint(equalToConstant: 36),
+            topRow.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
+            topRow.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inset),
+            topRow.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -inset),
+            topRow.heightAnchor.constraint(equalToConstant: 38),
 
             cancelBtn.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
             cancelBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
@@ -560,10 +621,10 @@ private final class RankModeSelectionController: UIViewController {
             saveBtn.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
             saveBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
 
-            gridStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 16),
-            gridStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
-            gridStack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
-            gridStack.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
+            gridStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 18),
+            gridStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inset),
+            gridStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -inset),
+            gridStack.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -inset),
         ])
     }
 
@@ -573,13 +634,14 @@ private final class RankModeSelectionController: UIViewController {
             let isOn = selected.contains(key)
             var cfg = UIButton.Configuration.filled()
             cfg.cornerStyle = .capsule
-            cfg.baseBackgroundColor = isOn ? .systemBlue : .secondarySystemFill
+            cfg.baseBackgroundColor = isOn ? .systemBlue : UIColor.secondarySystemFill.withAlphaComponent(0.85)
             cfg.baseForegroundColor = isOn ? .white : .label
             cfg.title = modeTitles[btn.tag]
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 6, bottom: 10, trailing: 6)
+            cfg.titleLineBreakMode = .byTruncatingTail
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
-                out.font = .systemFont(ofSize: 13.5, weight: isOn ? .semibold : .medium)
+                out.font = .systemFont(ofSize: 14, weight: isOn ? .semibold : .medium)
                 return out
             }
             btn.configuration = cfg
@@ -610,19 +672,6 @@ private final class RankModeSelectionController: UIViewController {
     }
 
     private func dismissAnimated(completion: (() -> Void)?) {
-        if isPopoverMode {
-            dismiss(animated: true, completion: completion)
-        } else {
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad
-            UIView.animate(springDuration: 0.24, bounce: 0) {
-                self.backdropView.alpha = 0
-                self.glassCard.alpha = 0
-                self.glassCard.transform = isPad
-                    ? CGAffineTransform(scaleX: 0.94, y: 0.94)
-                    : CGAffineTransform(translationX: 0, y: 80)
-            } completion: { _ in
-                self.dismiss(animated: false, completion: completion)
-            }
-        }
+        dismiss(animated: true, completion: completion)
     }
 }

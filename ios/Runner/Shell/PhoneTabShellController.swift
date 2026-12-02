@@ -13,6 +13,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private let rankingFeed: RankingViewController
     private let quickViewBar: QuickViewTopBar
     private let searchFeed: SearchViewController
+    let searchResultChrome: SearchResultChromeOverlay
     private lazy var searchNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: searchFeed)
         nav.navigationBar.prefersLargeTitles = true
@@ -37,12 +38,28 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         rankingFeed = RankingViewController(messenger: flutter.binaryMessenger)
         quickViewBar = QuickViewTopBar(messenger: flutter.binaryMessenger)
         searchFeed = SearchViewController(messenger: flutter.binaryMessenger)
+        searchResultChrome = SearchResultChromeOverlay(messenger: flutter.binaryMessenger)
         channel = FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: flutter.binaryMessenger)
         super.init(nibName: nil, bundle: nil)
         homeFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         rankingFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
         quickViewBar.onConfigured = { [weak self] in self?.updateNativeTabs() }
         searchFeed.onContentReady = { [weak self] in self?.updateNativeTabs() }
+        searchResultChrome.onVisibilityChanged = { [weak self] visible in
+            guard let self else { return }
+            self.attachSearchResultChromeIfNeeded()
+            if visible {
+                self.view.bringSubviewToFront(self.searchResultChrome)
+            }
+        }
+        searchResultChrome.onEditQuery = { [weak self] word in
+            guard let self else { return }
+            // Switch/stay on the native Search tab and focus its Liquid Glass search capsule with `word`.
+            self.selectedTab = self.destinations[3]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                self?.searchFeed.activateSearch(prefill: word)
+            }
+        }
         delegate = self
         mode = .tabBar
         tabBarMinimizeBehavior = .automatic
@@ -141,15 +158,129 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                    self.flutter.parent === self.hosts[index] {
                     self.reportedStartup = true
                     if UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled"),
-                       let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"],
-                       ["home", "ranking", "more", "quality", "theme", "shield", "data", "about"].contains(preview) {
+                       let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] {
                         DispatchQueue.main.async {
-                            let index = preview == "home" ? 0 : preview == "ranking" ? 1 : 4
-                            if index == 4 && preview != "more" {
-                                self.moreModel.selected = preview
-                                self.moreModel.path = [preview]
+                            if ["home", "ranking", "quick", "search", "more", "quality", "theme", "shield", "data", "about"].contains(preview) {
+                                let targetIndex: Int
+                                switch preview {
+                                case "home": targetIndex = 0
+                                case "ranking": targetIndex = 1
+                                case "quick": targetIndex = 2
+                                case "search": targetIndex = 3
+                                default: targetIndex = 4
+                                }
+                                if targetIndex == 4 && preview != "more" {
+                                    self.moreModel.selected = preview
+                                    self.moreModel.path = [preview]
+                                }
+                                self.select(targetIndex)
+                                self.channel.invokeMethod("select", arguments: targetIndex)
+                                if preview == "search", ProcessInfo.processInfo.environment["PIXAP_DEMO_FOCUS"] == "1" {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                                        self.searchFeed.perform(NSSelectorFromString("handleEditingDidBegin"))
+                                    }
+                                }
+                            } else if preview == "spotlight" {
+                                let item = SpotlightItem(
+                                    id: 1,
+                                    title: "小心大灰狼！ - 小红帽插画特辑 -",
+                                    pureTitle: "小红帽插画特辑",
+                                    publishDate: "2026-12-01",
+                                    category: "spotlight",
+                                    subcategoryLabel: "插画特辑",
+                                    thumbnailPath: "assets/demo/landscape-1.png",
+                                    thumbnailUrl: nil,
+                                    articleUrl: "https://www.pixivision.net/zh/a/1"
+                                )
+                                let reader = SpotlightArticleViewController(
+                                    spotlight: item,
+                                    messenger: self.flutter.binaryMessenger
+                                )
+                                reader.modalPresentationStyle = .fullScreen
+                                self.topMostPresenter().present(reader, animated: false)
+                            } else if preview == "detail" || preview == "detail_tall" {
+                                let isTall = preview == "detail_tall"
+                                let card = ArtworkCardItem(
+                                    id: isTall ? 3 : 2,
+                                    title: isTall ? "山间散步 · 1" : "海岸日记 · 1",
+                                    authorName: isTall ? "山野手记" : "小舟",
+                                    authorId: isTall ? 3 : 2,
+                                    imagePath: isTall ? "assets/demo/landscape-3.png" : "assets/demo/landscape-2.png",
+                                    imageUrl: nil,
+                                    width: isTall ? 800 : 900,
+                                    height: isTall ? 2600 : 900,
+                                    pageCount: isTall ? 3 : 1,
+                                    isBookmarked: false,
+                                    isAI: false,
+                                    isUgoira: false,
+                                    isMuted: false,
+                                    isNsfw: false,
+                                    tags: ["日常", "风景", "插画"]
+                                )
+                                let pager = ArtworkPagerViewController(
+                                    items: [card],
+                                    initialIndex: 0,
+                                    nsfwMode: "show",
+                                    messenger: self.flutter.binaryMessenger,
+                                    zoomSource: nil
+                                )
+                                pager.modalPresentationStyle = .fullScreen
+                                self.topMostPresenter().present(pager, animated: false)
+                                if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                                   let scrollY = Double(scrollYStr) {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                                        if let detailVC = (pager.children.first as? UIPageViewController)?.viewControllers?.first {
+                                            for sub in detailVC.view.subviews {
+                                                if let sv = sub as? UIScrollView, !sv.isHidden {
+                                                    sv.setContentOffset(CGPoint(x: 0, y: scrollY), animated: false)
+                                                    detailVC.view.setNeedsLayout()
+                                                    detailVC.view.layoutIfNeeded()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if preview == "datepicker" {
+                                self.select(1)
+                                self.channel.invokeMethod("select", arguments: 1)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                                    self.rankingFeed.channel.invokeMethod("pickDate", arguments: nil)
+                                }
+                            } else if preview == "search_detail" {
+                                let ch = FlutterMethodChannel(name: "pixez/searchFeed", binaryMessenger: self.flutter.binaryMessenger)
+                                self.select(3)
+                                self.channel.invokeMethod("select", arguments: 3)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    ch.invokeMethod("selectTag", arguments: "日常")
+                                }
+                            } else if preview == "reverse_search" || preview == "reverse_search_results" {
+                                let vc = ReverseImageSearchViewController(
+                                    messenger: self.flutter.binaryMessenger,
+                                    initialSource: .none
+                                )
+                                let nav = UINavigationController(rootViewController: vc)
+                                if UIDevice.current.userInterfaceIdiom == .pad {
+                                    nav.modalPresentationStyle = .formSheet
+                                    nav.preferredContentSize = CGSize(width: 860, height: 680)
+                                } else {
+                                    nav.modalPresentationStyle = .pageSheet
+                                    if let sheet = nav.sheetPresentationController {
+                                        sheet.detents = [.large()]
+                                        sheet.prefersGrabberVisible = true
+                                    }
+                                }
+                                self.topMostPresenter().present(nav, animated: false)
+                                if preview == "reverse_search_results" {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                        vc.triggerDemoPreviewSearch()
+                                    }
+                                }
+                            } else if preview == "history" {
+                                self.moreModel.selected = "history"
+                                self.moreModel.path = ["history"]
+                                self.select(4)
+                                self.channel.invokeMethod("select", arguments: 4)
                             }
-                            self.channel.invokeMethod("select", arguments: index)
                             if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",
                                let limits = self.view.window?.windowScene?.sizeRestrictions {
                                 limits.minimumSize = CGSize(width: 320, height: 480)
@@ -173,7 +304,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     let profileVC = UserProfileViewController(userId: userId, messenger: self.flutter.binaryMessenger)
                     let nav = UINavigationController(rootViewController: profileVC)
                     nav.setNavigationBarHidden(true, animated: false)
-                    nav.modalPresentationStyle = .fullScreen
+                    nav.modalPresentationStyle = .overFullScreen
+                    nav.modalPresentationCapturesStatusBarAppearance = true
                     self.topMostPresenter().present(nav, animated: true)
                 } else if let dict = call.arguments as? [String: Any],
                           let userId = dict["id"] as? Int {
@@ -186,7 +318,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     )
                     let nav = UINavigationController(rootViewController: profileVC)
                     nav.setNavigationBarHidden(true, animated: false)
-                    nav.modalPresentationStyle = .fullScreen
+                    nav.modalPresentationStyle = .overFullScreen
+                    nav.modalPresentationCapturesStatusBarAppearance = true
                     self.topMostPresenter().present(nav, animated: true)
                 }
                 result(nil)
@@ -197,7 +330,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                    let data = try? JSONSerialization.data(withJSONObject: rawItems),
                    let items = try? JSONDecoder().decode([ArtworkCardItem].self, from: data),
                    !items.isEmpty {
-                    let initialIndex = dict["initialIndex"] as? Int ?? 0
+                    let initialIndex = min(max(0, dict["initialIndex"] as? Int ?? 0), items.count - 1)
                     let nsfwMode = dict["nsfwMode"] as? String ?? "mask"
                     let pager = ArtworkPagerViewController(
                         items: items,
@@ -207,7 +340,42 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                         zoomSource: nil
                     )
                     pager.modalPresentationStyle = .fullScreen
-                    self.topMostPresenter().present(pager, animated: true)
+
+                    let presenter = self.topMostPresenter()
+                    if presenter === self,
+                       self.flutter.view.window != nil,
+                       let rawRects = dict["sourceRects"] as? [String: [String: Any]] {
+                        var parsedRects: [Int: CGRect] = [:]
+                        for (idKey, rectDict) in rawRects {
+                            guard let id = Int(idKey),
+                                  let x = (rectDict["x"] as? NSNumber)?.doubleValue,
+                                  let y = (rectDict["y"] as? NSNumber)?.doubleValue,
+                                  let w = (rectDict["w"] as? NSNumber)?.doubleValue,
+                                  let h = (rectDict["h"] as? NSNumber)?.doubleValue,
+                                  w >= 8, h >= 8 else { continue }
+                            parsedRects[id] = CGRect(x: x, y: y, width: w, height: h)
+                        }
+                        let initialID = items[initialIndex].id
+                        if parsedRects[initialID] != nil {
+                            let radius = CGFloat((dict["sourceCornerRadius"] as? NSNumber)?.doubleValue ?? 22.0)
+                            let coordinator = FlutterZoomAnchorCoordinator(
+                                hostView: self.flutter.view,
+                                initialID: initialID,
+                                items: items,
+                                sourceRects: parsedRects,
+                                cornerRadius: radius,
+                                nsfwMode: nsfwMode
+                            )
+                            let options = UIViewController.Transition.ZoomOptions()
+                            pager.preferredTransition = .zoom(options: options) { [weak pager] _ in
+                                guard let pager else { return nil }
+                                return coordinator.sourceView(for: pager.currentArtworkID)
+                            }
+                            pager.zoomAnchorCoordinator = coordinator
+                        }
+                    }
+
+                    presenter.present(pager, animated: true)
                 }
                 result(nil)
             case "openSpotlight":
@@ -223,6 +391,32 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     self.topMostPresenter().present(reader, animated: true)
                 }
                 result(nil)
+            case "openImageSearch":
+                let sourceArg = call.arguments as? String
+                let initialSource: ReverseImageSearchViewController.InitialSource
+                switch sourceArg {
+                case "photos": initialSource = .photos
+                case "files": initialSource = .files
+                case "pasteboard": initialSource = .pasteboard
+                default: initialSource = .none
+                }
+                let vc = ReverseImageSearchViewController(
+                    messenger: self.flutter.binaryMessenger,
+                    initialSource: initialSource
+                )
+                let nav = UINavigationController(rootViewController: vc)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    nav.modalPresentationStyle = .formSheet
+                    nav.preferredContentSize = CGSize(width: 860, height: 680)
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                    if let sheet = nav.sheetPresentationController {
+                        sheet.detents = [.large()]
+                        sheet.prefersGrabberVisible = true
+                    }
+                }
+                self.topMostPresenter().present(nav, animated: true)
+                result(nil)
             case "scroll":
                 result(nil)
             default: result(FlutterMethodNotImplemented)
@@ -236,6 +430,16 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         flutter.view.isOpaque = false
         flutter.view.backgroundColor = .clear
         hosts[0].attach(flutter)
+        attachSearchResultChromeIfNeeded()
+    }
+
+    private func attachSearchResultChromeIfNeeded() {
+        guard isViewLoaded else { return }
+        if searchResultChrome.superview !== view {
+            searchResultChrome.frame = view.bounds
+            searchResultChrome.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(searchResultChrome)
+        }
     }
 
     func updateAccount(_ args: [String: Any]) {}
