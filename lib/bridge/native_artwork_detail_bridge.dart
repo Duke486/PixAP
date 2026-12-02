@@ -36,9 +36,7 @@ import 'package:pixez/page/history/history_store.dart';
 import 'package:pixez/page/picture/illust_store.dart';
 import 'package:pixez/page/report/report_items_page.dart';
 import 'package:pixez/page/search/estimated_popularity.dart';
-import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/soup/soup_store.dart';
-import 'package:pixez/utils/webview.dart';
 
 /// Handles all method-channel calls for native `ArtworkDetailViewController`,
 /// `ArtworkZoomViewController`, `UserProfileViewController`,
@@ -265,6 +263,32 @@ class NativeArtworkDetailBridge {
       'openSpotlight',
       NativeFeedBridge.serializeSpotlight(article),
     );
+  }
+
+  static Future<void> openSpotlightByUrl(String url, {SpotlightArticle? spotlight}) async {
+    if (!Platform.isIOS) return;
+    if (spotlight != null) {
+      await openSpotlightArticle(spotlight);
+      return;
+    }
+    final parsedId = int.tryParse(
+          Uri.tryParse(url)?.pathSegments.lastWhere(
+                    (s) => s.isNotEmpty,
+                    orElse: () => '',
+                  ) ??
+              '',
+        ) ??
+        0;
+    await _rootShellChannel.invokeMethod<void>('openSpotlight', {
+      'id': parsedId,
+      'title': parsedId > 0 ? 'Pixivision #$parsedId' : 'Pixivision',
+      'articleUrl': url,
+    });
+  }
+
+  static Future<void> openUserProfile(int userId) async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openUserProfile', userId);
   }
 
   static Future<void> openSearchResult({
@@ -1927,10 +1951,25 @@ class NativeArtworkDetailBridge {
     }
   }
 
+  static Uri? _pixivLoginRedirect(Uri uri) {
+    if (uri.scheme == 'pixiv') return uri;
+    if (uri.scheme == 'https' &&
+        uri.host == 'app-api.pixiv.net' &&
+        uri.path == '/web/v1/users/auth/pixiv/callback') {
+      return Uri(
+        scheme: 'pixiv',
+        host: 'account',
+        path: '/login',
+        query: uri.query,
+      );
+    }
+    return null;
+  }
+
   static Future<Map<String, Object?>> _completeNativeOAuth(String rawUrl) async {
     try {
       final parsed = Uri.parse(rawUrl);
-      final target = pixivLoginRedirect(parsed) ?? parsed;
+      final target = _pixivLoginRedirect(parsed) ?? parsed;
       final code = target.queryParameters['code'];
       if (code == null || code.isEmpty) {
         return {'ok': false, 'error': 'Missing OAuth authorization code'};

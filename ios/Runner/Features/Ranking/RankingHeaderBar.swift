@@ -34,7 +34,6 @@ final class RankingHeaderBar: UIView {
     var menuAnchorView: UIView { menuButton }
 
     private let scrollView = UIScrollView()
-    private let segmentGlassContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let segmentedControl = UISegmentedControl()
     private let menuButton = UIButton(type: .system)
     private let selectionFeedback = UISelectionFeedbackGenerator()
@@ -122,13 +121,13 @@ final class RankingHeaderBar: UIView {
         scrollView.isDirectionalLockEnabled = true
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.decelerationRate = .normal
+        scrollView.layer.cornerRadius = Self.segmentedHeight / 2
+        scrollView.layer.cornerCurve = .continuous
+        scrollView.clipsToBounds = true
 
-        // Wrap the native segmented control in a real UIGlassEffect capsule so
-        // it carries full Liquid Glass refraction over the scrolling waterfall
-        // while keeping iOS 26/27's native pressed/dragged bubble feedback.
-        segmentGlassContainer.translatesAutoresizingMaskIntoConstraints = false
-        segmentGlassContainer.cornerConfiguration = .capsule()
-
+        // A native segmented control on iOS 26/27 already renders a single-layer
+        // Liquid Glass capsule + pressed/dragged bubble feedback; avoid wrapping it
+        // in a second UIGlassEffect container.
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
         segmentedControl.apportionsSegmentWidthsByContent = true
         segmentedControl.setContentHuggingPriority(.required, for: .horizontal)
@@ -144,8 +143,7 @@ final class RankingHeaderBar: UIView {
         menuButton.translatesAutoresizingMaskIntoConstraints = false
         menuButton.showsMenuAsPrimaryAction = true
 
-        segmentGlassContainer.contentView.addSubview(segmentedControl)
-        scrollView.addSubview(segmentGlassContainer)
+        scrollView.addSubview(segmentedControl)
         addSubview(scrollView)
         addSubview(menuButton)
 
@@ -158,8 +156,8 @@ final class RankingHeaderBar: UIView {
 
         NSLayoutConstraint.activate([
             scrollLeading,
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            scrollView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            scrollView.heightAnchor.constraint(equalToConstant: Self.segmentedHeight),
             scrollView.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor, constant: -8),
 
             menuButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
@@ -169,17 +167,12 @@ final class RankingHeaderBar: UIView {
             menuButton.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
             menuButton.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
 
-            // The glass capsule hugs the segmented control inside the scroll view.
-            segmentGlassContainer.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            segmentGlassContainer.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            segmentGlassContainer.heightAnchor.constraint(equalToConstant: Self.segmentedHeight),
-            segmentGlassContainer.centerYAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerYAnchor),
+            // The segmented control directly defines the scrollable content width.
+            segmentedControl.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            segmentedControl.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            segmentedControl.heightAnchor.constraint(equalToConstant: Self.segmentedHeight),
+            segmentedControl.centerYAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerYAnchor),
             scrollView.contentLayoutGuide.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
-
-            segmentedControl.leadingAnchor.constraint(equalTo: segmentGlassContainer.contentView.leadingAnchor),
-            segmentedControl.trailingAnchor.constraint(equalTo: segmentGlassContainer.contentView.trailingAnchor),
-            segmentedControl.topAnchor.constraint(equalTo: segmentGlassContainer.contentView.topAnchor),
-            segmentedControl.bottomAnchor.constraint(equalTo: segmentGlassContainer.contentView.bottomAnchor),
         ])
     }
 

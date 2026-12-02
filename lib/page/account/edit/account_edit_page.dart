@@ -24,8 +24,8 @@ import 'package:flutter/services.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/page/account/edit/account_edit_store.dart';
-import 'package:pixez/page/webview/account_deletion_webview_page.dart';
 
 class AccountEditPage extends StatefulWidget {
   @override
@@ -114,7 +114,9 @@ class _AccountEditPageState extends State<AccountEditPage> {
       if (!ok || !mounted) return;
       await accountStore.deleteAll();
       if (!mounted) return;
-      await Leader.push(context, AccountDeletionPage());
+      await NativeArtworkDetailBridge.openWebView(
+        url: 'https://www.pixiv.net/leave_pixiv.php',
+      );
       if (mounted) Navigator.of(context).pop();
     });
   }

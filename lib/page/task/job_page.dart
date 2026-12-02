@@ -28,7 +28,7 @@ import 'package:pixez/er/leader.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/task_persist.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/store/save_store.dart';
 
 class JobPage extends StatefulWidget {
@@ -401,7 +401,7 @@ class _JobPageState extends State<JobPage> with SingleTickerProviderStateMixin {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          Leader.push(context, IllustLightingPage(id: taskPersist.illustId));
+          NativeArtworkDetailBridge.openSingleArtworkById(taskPersist.illustId);
         },
         child: Stack(
           children: [

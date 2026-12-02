@@ -25,6 +25,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private weak var activeChromeNav: UINavigationController?
     #if targetEnvironment(simulator)
     private var reportedStartup = false
+    private var demoCommentsTransition: PadBottomGlassSheetTransition?
     #endif
     private(set) var chromeVisible = false
     var usesFloatingRail: Bool { false }
@@ -271,8 +272,62 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                                 self.moreModel.path = ["history"]
                                 self.select(4)
                                 self.channel.invokeMethod("select", arguments: 4)
-                            } else if preview == "search_result" {
-                                self.presentSearchResult(word: "風景", fromSearchTab: false)
+                            } else if preview == "search_result" || preview == "search_artists" {
+                                let vc = SearchResultViewController(word: "風景", messenger: self.flutter.binaryMessenger)
+                                let nav = UINavigationController(rootViewController: vc)
+                                nav.setNavigationBarHidden(true, animated: false)
+                                nav.modalPresentationStyle = .fullScreen
+                                self.topMostPresenter().present(nav, animated: false)
+                                if preview == "search_artists" {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                        vc.selectDemoTab(1)
+                                    }
+                                }
+                            } else if preview == "quick_following" || preview == "quick_watchlist" {
+                                self.select(2)
+                                self.channel.invokeMethod("select", arguments: 2)
+                                let subIndex = preview == "quick_watchlist" ? 2 : 3
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    self.quickViewFeed.selectDemoSubTab(subIndex)
+                                }
+                            } else if preview == "comments" {
+                                let detailChannel = FlutterMethodChannel(
+                                    name: "pixez/artworkDetail",
+                                    binaryMessenger: self.flutter.binaryMessenger
+                                )
+                                let commentsVC = ArtworkCommentsSheetController(
+                                    artworkID: 1,
+                                    channel: detailChannel,
+                                    translationContext: .none
+                                )
+                                let nav = UINavigationController(rootViewController: commentsVC)
+                                nav.view.backgroundColor = .clear
+                                if UIDevice.current.userInterfaceIdiom == .pad {
+                                    let transition = PadBottomGlassSheetTransition(preferredWidth: 520)
+                                    self.demoCommentsTransition = transition
+                                    nav.modalPresentationStyle = .custom
+                                    nav.transitioningDelegate = transition
+                                } else {
+                                    nav.modalPresentationStyle = .pageSheet
+                                    if let sheet = nav.sheetPresentationController {
+                                        sheet.detents = [.medium(), .large()]
+                                        sheet.prefersGrabberVisible = true
+                                        sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+                                        sheet.preferredCornerRadius = 28
+                                    }
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    self.topMostPresenter().present(nav, animated: false)
+                                }
+                            } else if preview == "profile" {
+                                let vc = UserProfileViewController(
+                                    userId: 2,
+                                    messenger: self.flutter.binaryMessenger
+                                )
+                                let nav = UINavigationController(rootViewController: vc)
+                                nav.setNavigationBarHidden(true, animated: false)
+                                nav.modalPresentationStyle = .overFullScreen
+                                self.topMostPresenter().present(nav, animated: false)
                             } else if preview == "login" {
                                 self.presentNativeLogin()
                             } else if preview == "oobe" {

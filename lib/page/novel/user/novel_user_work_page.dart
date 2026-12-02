@@ -23,8 +23,8 @@ import 'package:pixez/main.dart';
 import 'package:pixez/models/novel_recom_response.dart';
 import 'package:pixez/page/novel/component/novel_bookmark_button.dart';
 import 'package:pixez/page/novel/component/novel_lighting_store.dart';
+import 'package:pixez/page/novel/user/novel_user_sliver_helpers.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
-import 'package:pixez/page/user/works/works_page.dart';
 import 'package:pixez/exts.dart';
 
 class NovelUserWorkPage extends StatefulWidget {

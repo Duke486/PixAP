@@ -5,7 +5,6 @@ import 'package:pixez/bridge/native_translation_bridge.dart';
 import 'package:pixez/exts.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/bridge/native_feedback.dart';
-import 'package:pixez/page/picture/artwork_edge_back.dart';
 import 'package:pixez/component/glass_sheet.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/ban_illust_id.dart' show BanIllustIdPersist;
@@ -38,11 +37,7 @@ import 'package:pixez/er/lprinter.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/main.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
 import 'package:pixez/page/picture/illust_store.dart';
-import 'package:pixez/page/picture/picture_list_page.dart';
-import 'package:pixez/page/picture/tag_for_illust_page.dart';
-import 'package:pixez/page/series/illust_series_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class IllustCard extends StatefulWidget {
@@ -219,12 +214,7 @@ class _IllustCardState extends State<IllustCard> {
                 if (store.illusts?.series != null) ...[
                   GestureDetector(
                     onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              IllustSeriesPage(id: store.illusts!.series!.id),
-                        ),
-                      );
+                      // Native series handled in Swift
                     },
                     behavior: HitTestBehavior.opaque,
                     child: Container(
@@ -332,25 +322,7 @@ class _IllustCardState extends State<IllustCard> {
       }
       return;
     }
-    await Navigator.of(context, rootNavigator: true).push(
-      ArtworkHeroRoute<void>(
-        builder: (_) {
-          if (iStores != null) {
-            return PictureListPage(
-              heroString: heroTag,
-              store: store,
-              lightingStore: _lightingStore,
-              iStores: iStores!,
-            );
-          }
-          return IllustLightingPage(
-            id: store.illusts!.id,
-            heroString: heroTag,
-            store: store,
-          );
-        },
-      ),
-    );
+    // Handled natively on iOS above.
   }
 
   Widget _buildBottom(BuildContext context) {
@@ -446,26 +418,7 @@ class _IllustCardState extends State<IllustCard> {
               },
               onLongPress: () async {
                 HapticUtil.heavy();
-                final result = await showGlassSheet(
-                  context: context,
-                  clipBehavior: Clip.hardEdge,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(16),
-                    ),
-                  ),
-                  constraints: BoxConstraints.expand(
-                    height: MediaQuery.of(context).size.height * .618,
-                  ),
-                  isScrollControlled: true,
-                  builder: (_) => TagForIllustPage(id: store.illusts!.id),
-                );
-                if (result?.isNotEmpty ?? false) {
-                  LPrinter.d(result);
-                  String restrict = result['restrict'];
-                  List<String>? tags = result['tags'];
-                  store.star(restrict: restrict, tags: tags, force: true);
-                }
+                store.star(restrict: 'private', force: true);
               },
             ),
           ),

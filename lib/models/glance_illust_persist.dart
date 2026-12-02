@@ -25,7 +25,7 @@ import 'package:path/path.dart';
 import 'package:pixez/app_widget_plugin.dart';
 import 'package:pixez/er/lprinter.dart';
 import 'package:pixez/models/illust.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 
 part 'glance_illust_persist.g.dart';
 

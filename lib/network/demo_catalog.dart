@@ -365,7 +365,7 @@ class DemoCatalog extends Interceptor {
         () => [
           for (final (index, text) in const [
             '光の表現がとても綺麗ですね！色がすごく好きです。',
-            '空気感が最高すぎます…ずっと眺めていたいです！',
+            '空気感が最高すぎます…ずっと眺めていたいです！夕暮れのグラデーションと水面の反射がとても繊細で、何度も見返してしまいました。',
             'The soft watercolor lighting feels so peaceful!',
             '色使いが優しくて癒されました、ありがとうございます！',
             '構図が神がかってる！保存しました。',
@@ -373,7 +373,12 @@ class DemoCatalog extends Interceptor {
             {
               'id': index + 1,
               'comment': text,
-              'user': user(index + 2),
+              'user': index == 1
+                  ? {
+                      ...user(index + 2),
+                      'name': 'あまね・スタジオ風景水彩記録室@週末散歩',
+                    }
+                  : user(index + 2),
               'date': date,
               'has_replies': false,
             },
@@ -562,7 +567,12 @@ class DemoCatalog extends Interceptor {
                 'user': user(i),
                 'illusts': [
                   for (final j in ids.where((j) => author(j) == i).take(3))
-                    work(j),
+                    {
+                      ...work(j),
+                      // Keep local demo asset 100% harmless pastel hills while exercising
+                      // NSFW mask/replace rendering paths on artist preview cards in DemoMode.
+                      if (i == 2 && j == 10) 'x_restrict': 1,
+                    },
                 ],
                 'novels': [
                   for (final j in ids.where((j) => author(j) == i).take(3))

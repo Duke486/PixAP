@@ -8,7 +8,7 @@ import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 
 class RecomMangaPage extends StatefulWidget {
   const RecomMangaPage({Key? key}) : super(key: key);
@@ -78,10 +78,7 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
                         return Card(
                           child: GestureDetector(behavior: HitTestBehavior.opaque, 
                             onTap: () {
-                              Leader.push(
-                                context,
-                                IllustLightingPage(id: illust.id),
-                              );
+                              NativeArtworkDetailBridge.openSingleArtworkById(illust.id);
                             },
                             child: PixivImage(illust!.imageUrls.medium),
                           ),

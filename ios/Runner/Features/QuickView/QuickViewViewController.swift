@@ -22,12 +22,16 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
 
     private let card = UIView()
     private let coverView = UIImageView()
+    private let countPill = UILabel()
     private let titleLabel = UILabel()
     private let authorLabel = UILabel()
-    private let badgeLabel = UILabel()
+    private let updatedLabel = UILabel()
+    private let viewLatestButton = UIButton(type: .system)
     private var coverToken: UUID?
     private var translationHandle: TranslationHandle?
     private var generation = 0
+
+    var onViewLatest: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -47,6 +51,7 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
         translationHandle?.cancel()
         translationHandle = nil
         coverView.image = nil
+        onViewLatest = nil
     }
 
     private func buildView() {
@@ -68,32 +73,52 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
         coverView.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(coverView)
 
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        countPill.font = .systemFont(ofSize: 11, weight: .semibold)
+        countPill.textColor = .white
+        countPill.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        countPill.textAlignment = .center
+        countPill.layer.cornerRadius = 9
+        countPill.clipsToBounds = true
+        countPill.translatesAutoresizingMaskIntoConstraints = false
+        coverView.addSubview(countPill)
+
+        titleLabel.font = .systemFont(ofSize: 15.5, weight: .semibold)
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        authorLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        authorLabel.font = .systemFont(ofSize: 13, weight: .medium)
         authorLabel.textColor = .secondaryLabel
         authorLabel.numberOfLines = 1
+        authorLabel.lineBreakMode = .byTruncatingTail
         authorLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        badgeLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        badgeLabel.textColor = .tintColor
-        badgeLabel.numberOfLines = 1
-        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        updatedLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        updatedLabel.textColor = .tertiaryLabel
+        updatedLabel.numberOfLines = 1
+        updatedLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView(arrangedSubviews: [titleLabel, authorLabel, badgeLabel])
+        var latestCfg = UIButton.Configuration.filled()
+        latestCfg.cornerStyle = .capsule
+        latestCfg.title = "查看最新"
+        latestCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        latestCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12.5, weight: .semibold)
+            return out
+        }
+        viewLatestButton.configuration = latestCfg
+        viewLatestButton.translatesAutoresizingMaskIntoConstraints = false
+        viewLatestButton.addTarget(self, action: #selector(handleViewLatest), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [titleLabel, authorLabel, updatedLabel])
         stack.axis = .vertical
-        stack.spacing = 4
+        stack.alignment = .leading
+        stack.spacing = 3
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
-
-        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
-        chevron.tintColor = .tertiaryLabel
-        chevron.contentMode = .scaleAspectFit
-        chevron.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(chevron)
+        card.addSubview(viewLatestButton)
 
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -104,15 +129,19 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
             coverView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
             coverView.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             coverView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            coverView.widthAnchor.constraint(equalToConstant: 72),
+            coverView.widthAnchor.constraint(equalToConstant: 96),
+
+            countPill.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 5),
+            countPill.trailingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: -5),
+            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            countPill.heightAnchor.constraint(equalToConstant: 18),
 
             stack.leadingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: 12),
-            stack.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            stack.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
 
-            chevron.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            chevron.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 12),
+            viewLatestButton.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            viewLatestButton.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
         ])
     }
 
@@ -121,12 +150,20 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
         let gen = generation
         titleLabel.text = item.title
         authorLabel.text = item.authorName ?? ""
-        if let count = item.count, count > 0 {
-            badgeLabel.text = "共 \(count) 篇"
-            badgeLabel.isHidden = false
+        authorLabel.isHidden = (item.authorName ?? "").isEmpty
+        if let updated = item.updatedAt, !updated.isEmpty {
+            updatedLabel.text = String(updated.prefix(10))
+            updatedLabel.isHidden = false
         } else {
-            badgeLabel.isHidden = true
+            updatedLabel.isHidden = true
         }
+        if let count = item.count, count > 0 {
+            countPill.text = " \(count) "
+            countPill.isHidden = false
+        } else {
+            countPill.isHidden = true
+        }
+        viewLatestButton.isHidden = (item.latestContentId ?? 0) <= 0
 
         NativeArtworkImageLoader.shared.cancel(coverToken)
         coverToken = NativeArtworkImageLoader.shared.loadImage(
@@ -156,6 +193,10 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
                 }
             }
         }
+    }
+
+    @objc private func handleViewLatest() {
+        onViewLatest?()
     }
 }
 
@@ -271,12 +312,10 @@ final class QuickViewViewController: UIViewController,
     private weak var activePager: ArtworkPagerViewController?
     private var activeArtistZoomID: Int?
 
-    // Floating Liquid Glass Header
+    // Floating Liquid Glass Header (native iOS 26/27 UISegmentedControl already provides single-layer Liquid Glass)
     private let headerStack = UIStackView()
-    private let primaryGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let primaryControl = UISegmentedControl(items: SubTab.allCases.map(\.title))
     private let filterRow = UIStackView()
-    private let filterGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let filterControl = UISegmentedControl()
     private let tagFilterButton = UIButton(type: .system)
     private var suppressControlEvents = false
@@ -341,6 +380,7 @@ final class QuickViewViewController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        syncNsfwModeFromDefaults()
         if !loadedTabs.contains(currentTab) && !loadingTabs.contains(currentTab) {
             fetch(tab: currentTab, reset: true)
             if currentTab == .bookmark {
@@ -352,6 +392,20 @@ final class QuickViewViewController: UIViewController,
             artworkCollectionView.reloadData()
             listCollectionView.reloadData()
         }
+    }
+
+    private func syncNsfwModeFromDefaults() {
+        guard let saved = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode"),
+              ["show", "mask", "replace"].contains(saved),
+              saved != config.effectiveNsfwMode else { return }
+        config = FeedDisplayConfig(
+            columns: config.columns,
+            pureImageMode: config.pureImageMode,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: saved
+        )
+        artworkCollectionView.reloadData()
+        listCollectionView.reloadData()
     }
 
     override func viewDidLayoutSubviews() {
@@ -446,20 +500,14 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func buildHeader() {
-        primaryGlass.cornerConfiguration = .capsule()
-        primaryGlass.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.selectedSegmentIndex = 0
         primaryControl.apportionsSegmentWidthsByContent = true
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(handlePrimaryChanged), for: .valueChanged)
-        primaryGlass.contentView.addSubview(primaryControl)
 
-        filterGlass.cornerConfiguration = .capsule()
-        filterGlass.translatesAutoresizingMaskIntoConstraints = false
         filterControl.apportionsSegmentWidthsByContent = true
         filterControl.translatesAutoresizingMaskIntoConstraints = false
         filterControl.addTarget(self, action: #selector(handleFilterChanged), for: .valueChanged)
-        filterGlass.contentView.addSubview(filterControl)
 
         tagFilterButton.showsMenuAsPrimaryAction = true
         tagFilterButton.translatesAutoresizingMaskIntoConstraints = false
@@ -468,30 +516,20 @@ final class QuickViewViewController: UIViewController,
         filterRow.alignment = .center
         filterRow.spacing = 8
         filterRow.translatesAutoresizingMaskIntoConstraints = false
-        filterRow.addArrangedSubview(filterGlass)
+        filterRow.addArrangedSubview(filterControl)
         filterRow.addArrangedSubview(tagFilterButton)
 
         headerStack.alignment = .center
         headerStack.spacing = 8
         headerStack.translatesAutoresizingMaskIntoConstraints = false
-        headerStack.addArrangedSubview(primaryGlass)
+        headerStack.addArrangedSubview(primaryControl)
         headerStack.addArrangedSubview(filterRow)
         view.addSubview(headerStack)
 
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            primaryGlass.heightAnchor.constraint(equalToConstant: 40),
-            primaryControl.leadingAnchor.constraint(equalTo: primaryGlass.contentView.leadingAnchor, constant: 3),
-            primaryControl.trailingAnchor.constraint(equalTo: primaryGlass.contentView.trailingAnchor, constant: -3),
-            primaryControl.topAnchor.constraint(equalTo: primaryGlass.contentView.topAnchor, constant: 3),
-            primaryControl.bottomAnchor.constraint(equalTo: primaryGlass.contentView.bottomAnchor, constant: -3),
-
-            filterGlass.heightAnchor.constraint(equalToConstant: 36),
-            filterControl.leadingAnchor.constraint(equalTo: filterGlass.contentView.leadingAnchor, constant: 3),
-            filterControl.trailingAnchor.constraint(equalTo: filterGlass.contentView.trailingAnchor, constant: -3),
-            filterControl.topAnchor.constraint(equalTo: filterGlass.contentView.topAnchor, constant: 3),
-            filterControl.bottomAnchor.constraint(equalTo: filterGlass.contentView.bottomAnchor, constant: -3),
-
+            primaryControl.heightAnchor.constraint(equalToConstant: 40),
+            filterControl.heightAnchor.constraint(equalToConstant: 36),
             tagFilterButton.heightAnchor.constraint(equalToConstant: 36),
 
             headerStack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
@@ -833,7 +871,18 @@ final class QuickViewViewController: UIViewController,
             }
 
             self.loggedIn = decoded.loggedIn
-            if let cfg = decoded.config { self.config = cfg }
+            if let cfg = decoded.config {
+                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
+                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
+                    ? liveNsfw
+                    : cfg.nsfwMode
+                self.config = FeedDisplayConfig(
+                    columns: cfg.columns,
+                    pureImageMode: cfg.pureImageMode,
+                    showAIBadge: cfg.showAIBadge,
+                    nsfwMode: resolvedNsfw
+                )
+            }
             guard decoded.loggedIn else {
                 self.updateActiveListVisibility()
                 return
@@ -928,7 +977,12 @@ final class QuickViewViewController: UIViewController,
                 for: indexPath
             )
             if let seriesCell = cell as? WatchlistSeriesCell, watchlistItems.indices.contains(indexPath.item) {
-                seriesCell.configure(with: watchlistItems[indexPath.item])
+                let series = watchlistItems[indexPath.item]
+                seriesCell.configure(with: series)
+                seriesCell.onViewLatest = { [weak self] in
+                    guard let self, let latestId = series.latestContentId, latestId > 0 else { return }
+                    self.openLatestArtwork(id: latestId, fallbackSeries: series)
+                }
             }
             return cell
         }
@@ -946,7 +1000,10 @@ final class QuickViewViewController: UIViewController,
             self?.openArtistProfile(artist)
         }
         artistCell.onToggleFollow = { [weak self] in
-            self?.toggleFollowArtist(at: indexPath.item)
+            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+        }
+        artistCell.onTogglePrivateFollow = { [weak self] _ in
+            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
         }
         artistCell.onTapArtwork = { [weak self] artIndex, _ in
             self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
@@ -1139,15 +1196,56 @@ final class QuickViewViewController: UIViewController,
         present(nav, animated: true)
     }
 
-    private func toggleFollowArtist(at index: Int) {
+    #if targetEnvironment(simulator)
+    func selectDemoSubTab(_ index: Int) {
+        guard let next = SubTab(rawValue: index) else { return }
+        primaryControl.selectedSegmentIndex = index
+        currentTab = next
+        syncFilterControls()
+        updateActiveListVisibility()
+        fetch(tab: next, reset: true, force: true)
+    }
+    #endif
+
+    private func openLatestArtwork(id: Int, fallbackSeries: NativeWatchlistSeriesItem) {
+        let card = ArtworkCardItem(
+            id: id,
+            title: fallbackSeries.title,
+            authorName: fallbackSeries.authorName ?? "",
+            authorId: fallbackSeries.userId ?? 0,
+            imagePath: fallbackSeries.coverPath,
+            imageUrl: fallbackSeries.coverUrl,
+            width: 800,
+            height: 1000,
+            pageCount: 1,
+            isBookmarked: false,
+            isAI: false,
+            isUgoira: false,
+            isMuted: false,
+            isNsfw: false,
+            tags: []
+        )
+        let pager = ArtworkPagerViewController(
+            items: [card],
+            initialIndex: 0,
+            nsfwMode: config.effectiveNsfwMode,
+            messenger: messenger,
+            zoomSource: nil
+        )
+        pager.modalPresentationStyle = .fullScreen
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
         guard followingItems.indices.contains(index) else { return }
-        let next = !followingItems[index].isFollowed
+        let next = forcePrivate ? true : !followingItems[index].isFollowed
         followingItems[index].isFollowed = next
         listCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
         channel.invokeMethod("followAuthor", arguments: [
             "userId": followingItems[index].id,
             "follow": next,
-            "private": false,
+            "private": forcePrivate,
         ])
     }
 
@@ -1180,11 +1278,14 @@ extension QuickViewViewController: UICollectionViewDelegateFlowLayout {
     ) -> CGSize {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
-        let cols: CGFloat = pad ? 2 : 1
         let spacing: CGFloat = 12
-        let available = max(200, collectionView.bounds.width - side * 2 - railInset - spacing * (cols - 1))
-        let height: CGFloat = currentTab == .watchlist ? 108 : 190
-        return CGSize(width: floor(available / cols), height: height)
+        let rawWidth = max(200, collectionView.bounds.width - side * 2 - railInset)
+        let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
+        let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
+        let height: CGFloat = currentTab == .watchlist
+            ? 136
+            : NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth)
+        return CGSize(width: cardWidth, height: height)
     }
 }
 

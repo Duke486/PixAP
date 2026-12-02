@@ -31,7 +31,7 @@ import 'package:pixez/main.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/novel_web_response.dart';
 import 'package:pixez/network/api_client.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 //这一堆都是专门给小说特殊约定写的
@@ -369,7 +369,7 @@ class NovelSpansGenerator {
         children: [PixivImageSpan(trueId, targetIndex, key, illust)],
         recognizer: TapGestureRecognizer()
           ..onTap = () {
-            Leader.push(context, IllustLightingPage(id: trueId));
+            NativeArtworkDetailBridge.openSingleArtworkById(trueId);
           },
       );
     } else if (data.type == NovelSpansType.uploadedImage) {

@@ -35,7 +35,6 @@ import 'package:pixez/models/recommend.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/hello/recom/home_feed_refresh.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
-import 'package:pixez/page/login/login_page.dart';
 import 'package:waterfall_flow/waterfall_flow.dart';
 
 class GoToLoginPage extends StatelessWidget {
@@ -121,11 +120,7 @@ class _LoginButton extends StatelessWidget {
     return ConstrainedBox(constraints: const BoxConstraints(minWidth: 112, minHeight: 48),
       child: GlassActionButton(prominent: true, label: I18n.of(context).login,
         onPressed: () {
-          if (Platform.isIOS) {
-            NativeArtworkDetailBridge.openLogin();
-            return;
-          }
-          Navigator.of(context).push(MaterialPageRoute(builder: (_) => LoginPage()));
+          NativeArtworkDetailBridge.openLogin();
         }));
 
   }
