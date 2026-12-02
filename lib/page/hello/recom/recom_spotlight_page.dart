@@ -27,6 +27,7 @@ import 'package:flutter/services.dart' show MethodCall;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:mobx/mobx.dart' show runInAction;
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/component/illust_card.dart';
 import 'package:pixez/component/pixez_default_header.dart';
@@ -47,13 +48,7 @@ import 'package:pixez/page/hello/recom/recom_user_road.dart';
 import 'package:pixez/page/hello/recom/recom_user_store.dart';
 import 'package:pixez/page/hello/recom/spotlight_store.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
-import 'package:pixez/page/picture/artwork_edge_back.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
 import 'package:pixez/page/picture/illust_store.dart';
-import 'package:pixez/page/picture/picture_list_page.dart';
-import 'package:pixez/page/soup/soup_page.dart';
-import 'package:pixez/page/spotlight/spotlight_page.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:waterfall_flow/waterfall_flow.dart';
 
 class RecomSpolightPage extends StatefulWidget {
@@ -184,10 +179,6 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
 
-  Future<void> _pushArtworkPage(Widget page) {
-    return Navigator.of(context, rootNavigator: true)
-        .push(ArtworkHeroRoute<void>(builder: (_) => page));
-  }
 
   /// Pushes the latest home feed snapshot to the native `UICollectionView`.
   ///
@@ -269,16 +260,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
         {
           final id = _intArgument(call.arguments);
           if (id == null || !mounted) return;
-          final target = _storeForId(id);
-          if (target == null) {
-            await _pushArtworkPage(IllustLightingPage(id: id));
-          } else {
-            await _pushArtworkPage(PictureListPage(
-              lightingStore: _lightingStore,
-              store: target,
-              iStores: _lightingStore.iStores,
-            ));
-          }
+          await NativeArtworkDetailBridge.openSingleArtworkById(id);
           break;
         }
       case 'openSpotlight':
@@ -293,20 +275,19 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
             }
           }
           if (target == null) return;
-          _pushPage(SoupPage(url: target.articleUrl, spotlight: target));
+          NativeArtworkDetailBridge.openSpotlightArticle(target);
           break;
         }
       case 'openSpotlightList':
         {
-          if (!mounted) return;
-          _pushPage(SpotLightPage());
+          // Spotlight list is presented natively in Swift.
           break;
         }
       case 'openUser':
         {
           final id = _intArgument(call.arguments);
           if (id == null || !mounted) return;
-          _pushPage(UsersPage(id: id));
+          NativeArtworkDetailBridge.openUserProfile(id);
           break;
         }
       case 'bookmark':
@@ -591,14 +572,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
                       color: Colors.transparent,
                       child: GestureDetector(behavior: HitTestBehavior.opaque, 
                         onTap: () {
-                          Navigator.of(context).push(MaterialPageRoute(
-                              builder: (BuildContext context) {
-                            return SoupPage(
-                              url: spotlight.articleUrl,
-                              spotlight: spotlight,
-                              heroTag: 'spotlight_image_${spotlight.hashCode}',
-                            );
-                          }));
+                          NativeArtworkDetailBridge.openSpotlightArticle(spotlight);
                         },
                         child: Container(
                             width: cardWidth,
@@ -694,12 +668,7 @@ class _RecomSpolightPageState extends State<RecomSpolightPage>
                 I18n.of(context).more,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              onPressed: () {
-                Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (BuildContext context) {
-                  return SpotLightPage();
-                }));
-              },
+              onPressed: () {},
             ),
             padding: EdgeInsets.all(8.0),
           )

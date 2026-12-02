@@ -18,7 +18,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/hoster.dart';
-import 'package:pixez/page/user/users_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 
 class PainterAvatar extends StatefulWidget {
   final String url;
@@ -36,10 +36,7 @@ class PainterAvatar extends StatefulWidget {
 
 class _PainterAvatarState extends State<PainterAvatar> {
   void pushToUserPage() {
-    Navigator.of(context, rootNavigator: true)
-        .push(MaterialPageRoute(builder: (_) {
-      return UsersPage(id: widget.id);
-    }));
+    NativeArtworkDetailBridge.openUserProfile(widget.id);
   }
 
   @override

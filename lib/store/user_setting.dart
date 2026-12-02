@@ -31,7 +31,6 @@ import 'package:pixez/network/network_mode.dart';
 import 'package:pixez/network/oauth_client.dart';
 import 'package:pixez/page/about/languages.dart';
 import 'package:pixez/store/welcome_page_type.dart';
-import 'package:pixez/utils/tray_manager_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 part 'user_setting.g.dart';
@@ -460,9 +459,6 @@ abstract class _UserSetting with Store {
     apiClient.httpClient.options.headers[HttpHeaders.acceptLanguageHeader] =
         ApiClient.Accept_Language;
     locale = iSupportedLocales[languageNum];
-    if (Platform.isMacOS) {
-      TrayManagerHelper.instance.updateMenuLabels();
-    }
     crossAdapt = prefs.getBool(CROSS_ADAPT_KEY) ?? false;
     hCrossAdapt = prefs.getBool(H_CROSS_ADAPT_KEY) ?? false;
     final crossAdapterV = prefs.getInt(CROSS_ADAPT_WIDTH_KEY) ?? 100;
@@ -713,9 +709,6 @@ abstract class _UserSetting with Store {
     apiClient.httpClient.options.headers[HttpHeaders.acceptLanguageHeader] =
         ApiClient.Accept_Language;
     locale = iSupportedLocales[languageNum];
-    if (Platform.isMacOS) {
-      TrayManagerHelper.instance.updateMenuLabels();
-    }
   }
 
   @action

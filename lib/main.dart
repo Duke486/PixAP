@@ -20,12 +20,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:pixez/component/ipad_surface.dart';
 
-import 'package:bot_toast/bot_toast.dart';
-import 'package:pixez/page/picture/artwork_edge_back.dart';
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart'
     show LicenseEntryWithLineBreaks, LicenseRegistry;
-import 'package:flutter/material.dart' as legacy_material show ColorScheme;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -48,8 +44,6 @@ import 'package:pixez/store/tag_history_store.dart';
 import 'package:pixez/store/top_store.dart';
 import 'package:pixez/store/user_setting.dart';
 import 'package:rhttp/rhttp.dart';
-
-import 'package:pixez/utils/tray_manager_helper.dart';
 
 final RouteObserver<ModalRoute<void>> routeObserver =
     RouteObserver<ModalRoute<void>>();
@@ -80,8 +74,6 @@ Future<void> main() async {
     );
   });
 
-  if (Platform.isMacOS) await TrayManagerHelper.instance.init();
-
   runApp(const ProviderScope(child: MyApp()));
 }
 
@@ -94,7 +86,6 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   @override
   void dispose() {
-    TrayManagerHelper.instance.dispose();
     saveStore.dispose();
     topStore.dispose();
     fetcher.stop();
@@ -136,34 +127,14 @@ class _MyAppState extends State<MyApp> {
         statusBarColor: Colors.transparent,
       ),
     );
-    final botToastBuilder = BotToastInit();
-    return DynamicColorBuilder(
-      builder:
-          (
-            legacy_material.ColorScheme? lightDynamic,
-            legacy_material.ColorScheme? darkDynamic,
-          ) {
-            return Observer(
-              builder: (context) {
-                ColorScheme lightColorScheme;
-                ColorScheme darkColorScheme;
-                if (userSetting.useDynamicColor &&
-                    lightDynamic != null &&
-                    darkDynamic != null) {
-                  lightColorScheme = _colorSchemeFromLegacy(
-                    lightDynamic.harmonized(),
-                  );
-                  darkColorScheme = _colorSchemeFromLegacy(
-                    darkDynamic.harmonized(),
-                  );
-                } else {
-                  Color primary = userSetting.seedColor;
-                  lightColorScheme = ColorScheme.fromSeed(seedColor: primary);
-                  darkColorScheme = ColorScheme.fromSeed(
-                    seedColor: primary,
-                    brightness: Brightness.dark,
-                  );
-                }
+    return Observer(
+      builder: (context) {
+        final Color primary = userSetting.seedColor;
+        final ColorScheme lightColorScheme = ColorScheme.fromSeed(seedColor: primary);
+        final ColorScheme darkColorScheme = ColorScheme.fromSeed(
+          seedColor: primary,
+          brightness: Brightness.dark,
+        );
                 final brightness = SchedulerBinding
                     .instance
                     .platformDispatcher
@@ -181,7 +152,6 @@ class _MyAppState extends State<MyApp> {
                 return MaterialApp(
                   debugShowCheckedModeBanner: false,
                   navigatorObservers: [
-                    BotToastNavigatorObserver(),
                     routeObserver,
                     nativeShell,
                   ],
@@ -225,17 +195,12 @@ class _MyAppState extends State<MyApp> {
                       ), child: child ?? const SizedBox.shrink());
                     }
                     I18n.context = context;
-                    return botToastBuilder(context, child);
+                    return child ?? const SizedBox.shrink();
                   },
                   themeMode: userSetting.themeMode,
                   theme: ThemeData(
                     brightness: Brightness.light,
                     useMaterial3: true,
-                    pageTransitionsTheme: const PageTransitionsTheme(
-                      builders: {
-                        TargetPlatform.iOS: ArtworkPageTransitionsBuilder(),
-                      },
-                    ),
                     primaryColor: lightColorScheme.primary,
                     colorScheme: lightColorScheme,
                     scaffoldBackgroundColor: lightColorScheme.surface,
@@ -251,11 +216,6 @@ class _MyAppState extends State<MyApp> {
                   darkTheme: ThemeData(
                     brightness: Brightness.dark,
                     useMaterial3: true,
-                    pageTransitionsTheme: const PageTransitionsTheme(
-                      builders: {
-                        TargetPlatform.iOS: ArtworkPageTransitionsBuilder(),
-                      },
-                    ),
                     scaffoldBackgroundColor: userSetting.isAMOLED
                         ? Colors.black
                         : null,
@@ -271,48 +231,7 @@ class _MyAppState extends State<MyApp> {
                   ],
                   supportedLocales: AppLocalizations.supportedLocales,
                 );
-              },
-            );
-          },
+      },
     );
   }
-}
-
-ColorScheme _colorSchemeFromLegacy(legacy_material.ColorScheme scheme) {
-  return ColorScheme.fromSeed(
-    seedColor: scheme.primary,
-    brightness: scheme.brightness,
-    primary: scheme.primary,
-    onPrimary: scheme.onPrimary,
-    primaryContainer: scheme.primaryContainer,
-    onPrimaryContainer: scheme.onPrimaryContainer,
-    secondary: scheme.secondary,
-    onSecondary: scheme.onSecondary,
-    secondaryContainer: scheme.secondaryContainer,
-    onSecondaryContainer: scheme.onSecondaryContainer,
-    tertiary: scheme.tertiary,
-    onTertiary: scheme.onTertiary,
-    tertiaryContainer: scheme.tertiaryContainer,
-    onTertiaryContainer: scheme.onTertiaryContainer,
-    error: scheme.error,
-    onError: scheme.onError,
-    errorContainer: scheme.errorContainer,
-    onErrorContainer: scheme.onErrorContainer,
-    surface: scheme.surface,
-    onSurface: scheme.onSurface,
-    surfaceContainerLowest: scheme.surfaceContainerLowest,
-    surfaceContainerLow: scheme.surfaceContainerLow,
-    surfaceContainer: scheme.surfaceContainer,
-    surfaceContainerHigh: scheme.surfaceContainerHigh,
-    surfaceContainerHighest: scheme.surfaceContainerHighest,
-    onSurfaceVariant: scheme.onSurfaceVariant,
-    outline: scheme.outline,
-    outlineVariant: scheme.outlineVariant,
-    shadow: scheme.shadow,
-    scrim: scheme.scrim,
-    inverseSurface: scheme.inverseSurface,
-    onInverseSurface: scheme.onInverseSurface,
-    inversePrimary: scheme.inversePrimary,
-    surfaceTint: scheme.surfaceTint,
-  );
 }

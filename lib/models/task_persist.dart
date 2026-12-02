@@ -15,7 +15,7 @@ import 'package:pixez/er/database_directory.dart';
  */
 import 'package:path/path.dart';
 import 'package:pixez/models/illust.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 
 class TaskPersist {
   int? id;

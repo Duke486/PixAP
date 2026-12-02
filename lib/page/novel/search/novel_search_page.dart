@@ -31,7 +31,7 @@ import 'package:pixez/page/novel/search/novel_result_page.dart';
 import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/user/novel_users_page.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 
 class NovelSearchPage extends StatefulWidget {
   final String? initialQuery;
@@ -274,7 +274,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
       padding: const EdgeInsets.all(1.0),
       child: GestureDetector(
         onLongPress: () {
-          Leader.push(context, IllustLightingPage(id: tag.illust.id));
+          NativeArtworkDetailBridge.openSingleArtworkById(tag.illust.id);
         },
         child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {
             Leader.push(context, NovelResultPage(word: (tag.tag)));

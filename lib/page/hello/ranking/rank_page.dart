@@ -25,6 +25,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/component/progressive_toolbar_blur.dart';
@@ -35,10 +36,7 @@ import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/hello/ranking/rank_store.dart';
 import 'package:pixez/page/hello/ranking/ranking_mode/rank_mode_page.dart';
-import 'package:pixez/page/picture/artwork_edge_back.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
 import 'package:pixez/page/picture/illust_store.dart';
-import 'package:pixez/page/picture/picture_list_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class RankPage extends StatefulWidget {
@@ -693,23 +691,7 @@ class _RankPageState extends State<RankPage>
   Future<void> _openNativeArtwork(int id) async {
     if (!mounted) return;
     final lightingStore = _nativeStore;
-    final store = _nativeIllustStore(id);
-    if (lightingStore == null || store == null) {
-      await Navigator.of(context, rootNavigator: true).push(
-        ArtworkHeroRoute<void>(builder: (_) => IllustLightingPage(id: id)),
-      );
-      return;
-    }
-    await Navigator.of(context, rootNavigator: true).push(
-      ArtworkHeroRoute<void>(
-        builder: (_) => PictureListPage(
-          heroString: 'ranking-$id',
-          store: store,
-          lightingStore: lightingStore,
-          iStores: lightingStore.iStores.toList(),
-        ),
-      ),
-    );
+    await NativeArtworkDetailBridge.openSingleArtworkById(id);
   }
 
   Future<void> _handleNativeCall(MethodCall call) async {

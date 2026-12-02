@@ -17,16 +17,16 @@
 
 ---
 
-## 2. 项目现状盘点（截至 2026-12-03，`main @ 60cede4d`）
+## 2. 项目现状盘点（截至 2026-12-03，P0 + P1 + 第一波大清洗完成后）
 
-自上次讨论 AI 翻译方案以来，项目原生化进展迅速，已进入**“Swift 接管主体 UI、Dart 退居数据与少量长尾页面”**的中盘阶段：
+自上次讨论 AI 翻译方案以来，项目原生化进展迅速，已完成 **P0 + P1 原生接管** 与 **第一波 Dart / 非苹果大清洗**（提前删除旧 `macos/` Flutter 壳、`shaders/`、16,934 行旧 Dart UI 及 27 个废弃/多端依赖包）：
 
 | 维度 | 当前数据 | 现状说明 |
 | --- | --- | --- |
-| **Swift 原生层（iOS + Widget）** | **50 文件 / 27,045 LOC** | 原生 Shell（iPhone Tab / iPad Rail）、首页、排行、搜索主页与 SauceNAO、作品详情/图集/缩放/评论、画师主页、Pixivision 特辑与合集、历史、设置（`MoreRootView`）、纯 Swift AI 翻译引擎（10 文件 / 3,298 LOC）、Widget（`Tinker`）均已落地。 |
-| **Swift（macOS 壳）** | **4 文件 / 270 LOC** | `macos/Runner` 仍为薄 Flutter 宿主壳，全部界面依赖 Dart。 |
-| **Dart 源码（非生成文件）** | **284 文件 / 54,357 LOC** | 其中真正服务 iOS 页面的活跃代码约一半，其余为**仅因 macOS 尚未切换而滞留的旧 Flutter UI**（约 1.8–2.2 万行）。 |
-| **跨端桥接通道** | **~20 条 `MethodChannel`** | 集中在 [lib/bridge/](file:///Users/mark/Mark/Pixez-Apple/lib/bridge)（1,982 LOC）与 [PixezDataBridge.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Bridge/PixezDataBridge.swift)，是当前列表序列化开销、动画断层与维护成本的主要来源。 |
+| **Swift 原生层（iOS + Widget）** | **48 文件 / 29,739 LOC** | 原生 Shell（iPhone Tab / iPad Rail）、首页、排行、搜索主页与结果页、SauceNAO、速览（收藏/动态/追更/关注）、登录/OOBE/WebKit Auth、作品详情/图集/缩放/评论、画师主页、Pixivision 特辑与合集、历史、设置（`MoreRootView`）、纯 Swift AI 翻译引擎、Widget（`Tinker`）均已落地。 |
+| **旧 `macos/` Flutter 壳** | **已彻底删除（0 LOC）** | 提前解除旧 macOS Flutter 对清理 Dart UI 的牵制，Mac 端统一在 P4 通过 Mac Catalyst / Apple Silicon 原生接管。 |
+| **Dart 源码（含生成文件）** | **285 文件 / 57,797 LOC** | 较 P1 前累计净删 **16,934 行**（138 文件）；当前仅保留核心网络/存储底座、剩余二级工具页、与小说模块（P5）仍依赖的最小集合。 |
+| **跨端桥接通道** | **已收口清理混排覆盖层** | 已删除 `SearchResultChromeOverlay.swift` 与 `QuickViewTopBar.swift`；剩余通道集中在 [lib/bridge/](file:///Users/mark/Mark/Pixez-Apple/lib/bridge) 与 [PixezDataBridge.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Bridge/PixezDataBridge.swift)，将在 P3 随 `PixAPCore` 整体退役。 |
 
 ### 当前模块状态分布与演进方向
 
@@ -209,12 +209,11 @@ flowchart LR
 | 清理项 | 所属平台残留 | 清理阶段 | 当前状态 / 备注 |
 | --- | --- | --- | --- |
 | 外层 `android/`、`windows/`、`linux/`、`ohos/`、`fastlane/`、`gradlew*`、`create_msix.dart`、`New-MsixCert.ps1` | Android / Win / Linux / OHOS | **P0** | **已完成**（随仓库单层化彻底移除） |
-| 废弃目录 `Glass/`、`.gitignore` 中 Android/Windows 段、`haptic_util.dart` `kIsWeb`、`intl_*.arb` 安卓词条 | Android / Win / Web | **P0** | 待立即执行 |
-| `webview_all`（连带拉入 android/linux/ohos/web/windows 5 个子包） | 全非苹果平台 | **P1-3 / P2** | 原生登录与 `WKWebView` 就绪后立刻移除 |
+| 废弃目录 `Glass/`、`.gitignore` 中 Android/Windows 段、`haptic_util.dart` `kIsWeb`、`intl_*.arb` 安卓词条 | Android / Win / Web | **P0** | **已完成** |
+| `macos/` 旧 Flutter 桌面壳、`window_manager`、`tray_manager`、`sqflite_common_ffi`、`dynamic_color`、`webview_all`（含 5 个非苹果子包）、`photo_view`、`animations`、`badges`、`bot_toast`、`shaders/` 及 ~1.7 万行死 Dart UI | 全非苹果平台 + 旧跨端桌面/UI | **P1 收尾大清洗（提前完成）** | **已完成**（提前打破旧 macOS 牵制，累计移除 27 个依赖包与 16,934 行旧代码） |
 | `file_picker` / `image_picker` / `share_plus` / `url_launcher`（连带拉入 android/linux/web 实现包） | Android / Linux / Web | **P2** | 切换苹果原生系统选择器后移除 |
 | `plugins/rhttp/`（含 Android/Windows/Linux/Web/NodeJS 多端目录与 Rust 工具链） | 全非苹果 + Rust | **P3-B** | 纯 Swift `Network.framework` 直连验证通过后彻底删除 |
-| `window_manager`、`tray_manager`、`sqflite_common_ffi`、`macos/` 旧 Flutter 桌面壳 | Win / Linux / 旧跨端桌面 | **P4** | Mac Catalyst 上线后彻底删除 |
-| `material_ui`、`dynamic_color`、`bot_toast`、`flutter` SDK 及整个 `lib/` | 跨平台 Flutter 运行时 | **P4–P5** | 小说页迁完后彻底归零 |
+| `material_ui`、`flutter` SDK 及整个 `lib/`（含小说模块遗留依赖） | 跨平台 Flutter 运行时 | **P5** | 原生小说阅读器就绪后彻底归零 |
 | **【白名单勿删】** `PixivAndroidApp` UA、`App-OS: Android`、`filter=for_android`、`client=pixiv-android` | Pixiv 协议必需 | **永久保留** | 迁移至 `PixAPNetwork` 协议常量中 |
 
 ---

@@ -58,7 +58,6 @@ final class UserProfileViewController: UIViewController,
     private let moreButton = UIButton(type: .system)
 
     // Pinned floating Liquid Glass segmented bar when scrolled past header
-    private let pinnedSegmentContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let pinnedSegmented = UISegmentedControl(items: ["作品", "收藏", "详情"])
 
     private var profile: ProfilePayload
@@ -203,22 +202,20 @@ final class UserProfileViewController: UIViewController,
         moreButton.showsMenuAsPrimaryAction = true
         rebuildMoreMenu()
 
-        pinnedSegmentContainer.translatesAutoresizingMaskIntoConstraints = false
-        pinnedSegmentContainer.cornerConfiguration = .capsule()
-        pinnedSegmentContainer.alpha = 0
-        pinnedSegmentContainer.isHidden = true
-
         pinnedSegmented.translatesAutoresizingMaskIntoConstraints = false
         pinnedSegmented.selectedSegmentIndex = 0
+        pinnedSegmented.alpha = 0
+        pinnedSegmented.isHidden = true
         pinnedSegmented.addTarget(self, action: #selector(handlePinnedSegmentChanged), for: .valueChanged)
-        pinnedSegmentContainer.contentView.addSubview(pinnedSegmented)
 
         topBar.addSubview(backButton)
-        topBar.addSubview(pinnedSegmentContainer)
+        topBar.addSubview(pinnedSegmented)
         topBar.addSubview(shareButton)
         topBar.addSubview(moreButton)
 
         let safe = view.safeAreaLayoutGuide
+        let pinnedCenterX = pinnedSegmented.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        pinnedCenterX.priority = .defaultLow
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
             topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
@@ -240,18 +237,12 @@ final class UserProfileViewController: UIViewController,
             shareButton.widthAnchor.constraint(equalToConstant: 44),
             shareButton.heightAnchor.constraint(equalToConstant: 44),
 
-            pinnedSegmentContainer.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            pinnedSegmentContainer.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            pinnedSegmentContainer.trailingAnchor.constraint(lessThanOrEqualTo: shareButton.leadingAnchor, constant: -8),
-            pinnedSegmentContainer.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            pinnedSegmentContainer.heightAnchor.constraint(equalToConstant: 38),
-
-            pinnedSegmented.leadingAnchor.constraint(equalTo: pinnedSegmentContainer.contentView.leadingAnchor),
-            pinnedSegmented.trailingAnchor.constraint(equalTo: pinnedSegmentContainer.contentView.trailingAnchor),
-            pinnedSegmented.topAnchor.constraint(equalTo: pinnedSegmentContainer.contentView.topAnchor),
-            pinnedSegmented.bottomAnchor.constraint(equalTo: pinnedSegmentContainer.contentView.bottomAnchor),
+            pinnedSegmented.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            pinnedSegmented.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
+            pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: shareButton.leadingAnchor, constant: -8),
+            pinnedCenterX,
+            pinnedSegmented.heightAnchor.constraint(equalToConstant: 38),
         ])
-        pinnedSegmentContainer.centerXAnchor.constraint(equalTo: topBar.centerXAnchor).priority = .defaultLow
     }
 
     private func configureCircleGlassButton(_ button: UIButton, symbol: String, label: String) {
@@ -700,13 +691,13 @@ final class UserProfileViewController: UIViewController,
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let shouldShowPinned = scrollView.contentOffset.y > 230
-        if shouldShowPinned == pinnedSegmentContainer.isHidden {
-            pinnedSegmentContainer.isHidden = false
+        if shouldShowPinned == pinnedSegmented.isHidden {
+            pinnedSegmented.isHidden = false
             UIView.animate(springDuration: 0.28, bounce: 0.1) {
-                self.pinnedSegmentContainer.alpha = shouldShowPinned ? 1 : 0
+                self.pinnedSegmented.alpha = shouldShowPinned ? 1 : 0
             } completion: { _ in
                 if !shouldShowPinned {
-                    self.pinnedSegmentContainer.isHidden = true
+                    self.pinnedSegmented.isHidden = true
                 }
             }
         }
@@ -780,10 +771,7 @@ private final class ProfileHeaderCell: UICollectionViewCell {
     private let statsLabel = UILabel()
     private let followButton = UIButton(type: .system)
 
-    private let primaryGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let primaryControl = UISegmentedControl(items: ["作品", "收藏", "详情"])
-
-    private let subGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let subControl = UISegmentedControl()
 
     private var bannerToken: UUID?
@@ -856,17 +844,17 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 
         subControl.removeAllSegments()
         if primaryTab == 0 {
-            subGlass.isHidden = false
+            subControl.isHidden = false
             subControl.insertSegment(withTitle: "插画", at: 0, animated: false)
             subControl.insertSegment(withTitle: "漫画", at: 1, animated: false)
             subControl.selectedSegmentIndex = workTypeIndex
         } else if primaryTab == 1 && profile.isMe {
-            subGlass.isHidden = false
+            subControl.isHidden = false
             subControl.insertSegment(withTitle: "公开", at: 0, animated: false)
             subControl.insertSegment(withTitle: "非公开", at: 1, animated: false)
             subControl.selectedSegmentIndex = bookmarkRestrictIndex
         } else {
-            subGlass.isHidden = true
+            subControl.isHidden = true
         }
 
         NativeArtworkImageLoader.shared.cancel(bannerToken)
@@ -953,20 +941,14 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         followButton.addTarget(self, action: #selector(tapFollow), for: .touchUpInside)
         centeredColumn.addSubview(followButton)
 
-        primaryGlass.translatesAutoresizingMaskIntoConstraints = false
-        primaryGlass.cornerConfiguration = .capsule()
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(changedPrimary), for: .valueChanged)
-        primaryGlass.contentView.addSubview(primaryControl)
-        centeredColumn.addSubview(primaryGlass)
+        centeredColumn.addSubview(primaryControl)
 
-        subGlass.translatesAutoresizingMaskIntoConstraints = false
-        subGlass.cornerConfiguration = .capsule()
         subControl.translatesAutoresizingMaskIntoConstraints = false
         subControl.apportionsSegmentWidthsByContent = true
         subControl.addTarget(self, action: #selector(changedSub), for: .valueChanged)
-        subGlass.contentView.addSubview(subControl)
-        centeredColumn.addSubview(subGlass)
+        centeredColumn.addSubview(subControl)
 
         let stretchWidth = centeredColumn.widthAnchor.constraint(equalTo: contentView.widthAnchor)
         stretchWidth.priority = .defaultHigh
@@ -1009,25 +991,15 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             statsLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             statsLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
 
-            primaryGlass.topAnchor.constraint(equalTo: statsLabel.bottomAnchor, constant: 12),
-            primaryGlass.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
-            primaryGlass.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
-            primaryGlass.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
-            primaryGlass.heightAnchor.constraint(equalToConstant: 38),
+            primaryControl.topAnchor.constraint(equalTo: statsLabel.bottomAnchor, constant: 12),
+            primaryControl.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
+            primaryControl.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
+            primaryControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+            primaryControl.heightAnchor.constraint(equalToConstant: 38),
 
-            primaryControl.leadingAnchor.constraint(equalTo: primaryGlass.contentView.leadingAnchor),
-            primaryControl.trailingAnchor.constraint(equalTo: primaryGlass.contentView.trailingAnchor),
-            primaryControl.topAnchor.constraint(equalTo: primaryGlass.contentView.topAnchor),
-            primaryControl.bottomAnchor.constraint(equalTo: primaryGlass.contentView.bottomAnchor),
-
-            subGlass.topAnchor.constraint(equalTo: primaryGlass.bottomAnchor, constant: 8),
-            subGlass.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
-            subGlass.heightAnchor.constraint(equalToConstant: 36),
-
-            subControl.leadingAnchor.constraint(equalTo: subGlass.contentView.leadingAnchor),
-            subControl.trailingAnchor.constraint(equalTo: subGlass.contentView.trailingAnchor),
-            subControl.topAnchor.constraint(equalTo: subGlass.contentView.topAnchor),
-            subControl.bottomAnchor.constraint(equalTo: subGlass.contentView.bottomAnchor),
+            subControl.topAnchor.constraint(equalTo: primaryControl.bottomAnchor, constant: 8),
+            subControl.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
+            subControl.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 

@@ -15,7 +15,7 @@ import 'package:pixez/er/database_directory.dart';
  */
 
 import 'package:json_annotation/json_annotation.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
 part 'novel_persist.g.dart';

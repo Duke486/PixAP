@@ -27,8 +27,8 @@ import 'package:pixez/models/user_preview.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/novel/user/novel_users_page.dart';
 import 'package:pixez/page/picture/user_follow_button.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/page/user/user_store.dart';
-import 'package:pixez/page/user/users_page.dart';
 
 class PainterCard extends StatefulWidget {
   final UserPreviews user;
@@ -62,18 +62,15 @@ class _PainterCardState extends State<PainterCard> {
           if (mounted) setState(() {});
           return;
         }
-        await Navigator.of(context, rootNavigator: true)
-            .push(CupertinoPageRoute(builder: (BuildContext context) {
-          if (isNovel) {
-            return NovelUsersPage(
-              id: _user.user.id,
-            );
-          }
-          return UsersPage(
-            id: _user.user.id,
-            userStore: UserStore(_user.user.id, null, _user.user),
+        if (isNovel) {
+          await Navigator.of(context, rootNavigator: true).push(
+            CupertinoPageRoute(
+              builder: (BuildContext context) => NovelUsersPage(id: _user.user.id),
+            ),
           );
-        }));
+        } else {
+          await NativeArtworkDetailBridge.openUserProfile(_user.user.id);
+        }
         if (mounted) setState(() {});
       },
       child: usesAppleControls(context)
@@ -157,19 +154,15 @@ class _PainterCardState extends State<PainterCard> {
               url: _user.user.profileImageUrls.medium,
               id: _user.user.id,
               onTap: () {
-                Navigator.of(context, rootNavigator: true)
-                    .push(MaterialPageRoute(builder: (BuildContext context) {
-                  if (isNovel) {
-                    return NovelUsersPage(
-                      id: _user.user.id,
-                    );
-                  }
-                  return UsersPage(
-                    id: _user.user.id,
-                    userStore: UserStore(_user.user.id, null, _user.user),
-                    heroTag: this.hashCode.toString(),
+                if (isNovel) {
+                  Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute(
+                      builder: (BuildContext context) => NovelUsersPage(id: _user.user.id),
+                    ),
                   );
-                }));
+                } else {
+                  NativeArtworkDetailBridge.openUserProfile(_user.user.id);
+                }
               },
             )),
           ),

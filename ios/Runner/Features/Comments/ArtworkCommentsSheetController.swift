@@ -29,10 +29,12 @@ final class ArtworkCommentsSheetController: UIViewController,
     private let translationContext: TranslationContext
 
     private let glassBackdrop = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let headerSeparator = UIView()
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
+    private let bottomDockStack = UIStackView()
     private let inputBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let replyBanner = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let replyLabel = UILabel()
@@ -46,7 +48,6 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var activeTranslationHandles: [Int: TranslationHandle] = [:]
     private var replyingToID: Int?
     private var replyingToName: String?
-    private var replyBannerHeightConstraint: NSLayoutConstraint!
 
     init(
         artworkID: Int,
@@ -100,8 +101,15 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private func configureGlassChrome() {
+        // On iPad, PadBottomGlassSheetPresentationController uses a `.custom` modal container
+        // that needs an explicit Liquid Glass backdrop. On iPhone `.pageSheet`, iOS 26/27
+        // already provides the native Liquid Glass sheet surface — adding a second full-screen
+        // UIGlassEffect causes double-wrapped glass washout.
+        let needsCustomBackdrop = (navigationController?.modalPresentationStyle == .custom)
+            || (UIDevice.current.userInterfaceIdiom == .pad)
         glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
         glassBackdrop.isUserInteractionEnabled = false
+        glassBackdrop.isHidden = !needsCustomBackdrop
         view.addSubview(glassBackdrop)
         NSLayoutConstraint.activate([
             glassBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
@@ -121,14 +129,22 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private func buildTableView() {
+        headerSeparator.translatesAutoresizingMaskIntoConstraints = false
+        headerSeparator.backgroundColor = UIColor.separator.withAlphaComponent(0.24)
+        view.addSubview(headerSeparator)
+
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.backgroundColor = .clear
+        tableView.clipsToBounds = true
         tableView.dataSource = self
         tableView.delegate = self
         tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 72
+        tableView.estimatedRowHeight = 76
         tableView.keyboardDismissMode = .interactive
-        tableView.separatorColor = UIColor.separator.withAlphaComponent(0.32)
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 76, right: 0)
+        tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 4, left: 0, bottom: 76, right: 0)
+        tableView.separatorColor = UIColor.separator.withAlphaComponent(0.28)
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 64, bottom: 0, right: 16)
         tableView.register(CommentTableCell.self, forCellReuseIdentifier: CommentTableCell.reuseIdentifier)
         view.addSubview(tableView)
@@ -144,8 +160,14 @@ final class ArtworkCommentsSheetController: UIViewController,
         loadingIndicator.hidesWhenStopped = true
         view.addSubview(loadingIndicator)
 
+        let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            headerSeparator.topAnchor.constraint(equalTo: safe.topAnchor),
+            headerSeparator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerSeparator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+
+            tableView.topAnchor.constraint(equalTo: headerSeparator.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -166,6 +188,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         replyLabel.translatesAutoresizingMaskIntoConstraints = false
         replyLabel.font = .preferredFont(forTextStyle: .caption1)
         replyLabel.textColor = .secondaryLabel
+        replyLabel.numberOfLines = 1
+        replyLabel.lineBreakMode = .byTruncatingTail
         replyBanner.contentView.addSubview(replyLabel)
 
         clearReplyButton.translatesAutoresizingMaskIntoConstraints = false
@@ -199,15 +223,22 @@ final class ArtworkCommentsSheetController: UIViewController,
         inputBar.contentView.addSubview(textField)
         inputBar.contentView.addSubview(sendButton)
 
-        view.addSubview(replyBanner)
-        view.addSubview(inputBar)
+        bottomDockStack.axis = .vertical
+        bottomDockStack.alignment = .fill
+        bottomDockStack.spacing = 6
+        bottomDockStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomDockStack.addArrangedSubview(replyBanner)
+        bottomDockStack.addArrangedSubview(inputBar)
+        view.addSubview(bottomDockStack)
 
-        replyBannerHeightConstraint = replyBanner.heightAnchor.constraint(equalToConstant: 0)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            inputBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
-            inputBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
-            inputBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
+            bottomDockStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
+            bottomDockStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
+            bottomDockStack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
+
+            replyBanner.heightAnchor.constraint(equalToConstant: 32),
+
             inputBar.heightAnchor.constraint(equalToConstant: 46),
 
             textField.leadingAnchor.constraint(equalTo: inputBar.contentView.leadingAnchor, constant: 16),
@@ -220,23 +251,21 @@ final class ArtworkCommentsSheetController: UIViewController,
             sendButton.widthAnchor.constraint(equalToConstant: 34),
             sendButton.heightAnchor.constraint(equalToConstant: 34),
 
-            replyBanner.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor, constant: 6),
-            replyBanner.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -6),
-            replyBanner.bottomAnchor.constraint(equalTo: inputBar.topAnchor, constant: -6),
-            replyBannerHeightConstraint,
-
             replyLabel.leadingAnchor.constraint(equalTo: replyBanner.contentView.leadingAnchor, constant: 12),
             replyLabel.centerYAnchor.constraint(equalTo: replyBanner.contentView.centerYAnchor),
             replyLabel.trailingAnchor.constraint(lessThanOrEqualTo: clearReplyButton.leadingAnchor, constant: -6),
 
             clearReplyButton.trailingAnchor.constraint(equalTo: replyBanner.contentView.trailingAnchor, constant: -8),
             clearReplyButton.centerYAnchor.constraint(equalTo: replyBanner.contentView.centerYAnchor),
-            clearReplyButton.widthAnchor.constraint(equalToConstant: 28),
-            clearReplyButton.heightAnchor.constraint(equalToConstant: 28),
+            clearReplyButton.widthAnchor.constraint(equalToConstant: 24),
+            clearReplyButton.heightAnchor.constraint(equalToConstant: 24),
         ])
+    }
 
-        tableView.contentInset.bottom = 76
-        tableView.verticalScrollIndicatorInsets.bottom = 76
+    private func updateBottomTableInset() {
+        let bottom: CGFloat = replyBanner.isHidden ? 76 : 114
+        tableView.contentInset.bottom = bottom
+        tableView.verticalScrollIndicatorInsets.bottom = bottom
     }
 
     private func fetchComments() {
@@ -270,8 +299,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         replyingToID = nil
         replyingToName = nil
         replyBanner.isHidden = true
-        replyBannerHeightConstraint.constant = 0
         textField.placeholder = "添加评论…"
+        updateBottomTableInset()
     }
 
     @objc private func handleSend() {
@@ -337,8 +366,8 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.replyingToName = item.userName
                 self.replyLabel.text = "回复 @\(item.userName)"
                 self.replyBanner.isHidden = false
-                self.replyBannerHeightConstraint.constant = 30
                 self.textField.placeholder = "回复 @\(item.userName)…"
+                self.updateBottomTableInset()
                 self.textField.becomeFirstResponder()
             }
         )
@@ -385,13 +414,16 @@ private final class CommentTableCell: UITableViewCell {
     static let reuseIdentifier = "CommentTableCell"
 
     private let avatarView = UIImageView()
+    private let headerRow = UIStackView()
     private let nameLabel = UILabel()
     private let dateLabel = UILabel()
+    private let headerSpacer = UIView()
+    private let bodyStack = UIStackView()
     private let bodyLabel = UILabel()
+    private let stampContainer = UIView()
     private let stampImageView = UIImageView()
     private let translateToggleButton = TranslationRevealAnimator.makeToggleButton(accessibilityLabel: "切换评论原文与译文")
     private let replyButton = UIButton(type: .system)
-    private var stampHeightConstraint: NSLayoutConstraint!
     private var avatarToken: UUID?
     private var stampToken: UUID?
     private var onReply: (() -> Void)?
@@ -416,8 +448,7 @@ private final class CommentTableCell: UITableViewCell {
         stampToken = nil
         avatarView.image = UIImage(systemName: "person.crop.circle.fill")
         stampImageView.image = nil
-        stampImageView.isHidden = true
-        stampHeightConstraint.constant = 0
+        stampContainer.isHidden = true
         translateToggleButton.isHidden = true
         onReply = nil
         onToggleTranslation = nil
@@ -434,6 +465,7 @@ private final class CommentTableCell: UITableViewCell {
         self.onToggleTranslation = onToggleTranslation
         nameLabel.text = item.userName
         dateLabel.text = item.date
+        dateLabel.isHidden = item.date.isEmpty
         let hasTranslation = (translatedText != nil) && TranslationService.shared.isFeatureAvailable
         let displayText = (hasTranslation && !showingOriginal) ? (translatedText ?? item.comment) : item.comment
         bodyLabel.text = displayText
@@ -452,15 +484,13 @@ private final class CommentTableCell: UITableViewCell {
         }
 
         if let stampUrl = item.stampUrl, !stampUrl.isEmpty {
-            stampImageView.isHidden = false
-            stampHeightConstraint.constant = 72
+            stampContainer.isHidden = false
             stampToken = NativeArtworkImageLoader.shared.loadImage(path: nil, url: stampUrl) { [weak self] img in
                 guard let self, let img else { return }
                 self.stampImageView.image = img
             }
         } else {
-            stampImageView.isHidden = true
-            stampHeightConstraint.constant = 0
+            stampContainer.isHidden = true
         }
     }
 
@@ -490,67 +520,105 @@ private final class CommentTableCell: UITableViewCell {
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         nameLabel.textColor = .label
+        nameLabel.numberOfLines = 1
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         dateLabel.translatesAutoresizingMaskIntoConstraints = false
         dateLabel.font = .preferredFont(forTextStyle: .caption2)
         dateLabel.textColor = .secondaryLabel
+        dateLabel.numberOfLines = 1
+        dateLabel.lineBreakMode = .byClipping
+        dateLabel.setContentHuggingPriority(.required, for: .horizontal)
+        dateLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        headerSpacer.translatesAutoresizingMaskIntoConstraints = false
+        headerSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        headerSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
         translateToggleButton.isHidden = true
+        translateToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+        translateToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         translateToggleButton.addTarget(self, action: #selector(handleToggleTranslation), for: .touchUpInside)
 
+        var replyCfg = UIButton.Configuration.plain()
+        replyCfg.title = "回复"
+        replyCfg.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 2)
+        replyCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12, weight: .medium)
+            return out
+        }
+        replyButton.configuration = replyCfg
         replyButton.translatesAutoresizingMaskIntoConstraints = false
-        replyButton.setTitle("回复", for: .normal)
-        replyButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        replyButton.setContentHuggingPriority(.required, for: .horizontal)
+        replyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
+
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.distribution = .fill
+        headerRow.spacing = 6
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.addArrangedSubview(nameLabel)
+        headerRow.addArrangedSubview(dateLabel)
+        headerRow.addArrangedSubview(headerSpacer)
+        headerRow.addArrangedSubview(translateToggleButton)
+        headerRow.addArrangedSubview(replyButton)
+        contentView.addSubview(headerRow)
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.font = .preferredFont(forTextStyle: .subheadline)
         bodyLabel.textColor = .label
         bodyLabel.numberOfLines = 0
+        bodyLabel.lineBreakMode = .byWordWrapping
+        bodyLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         stampImageView.translatesAutoresizingMaskIntoConstraints = false
         stampImageView.contentMode = .scaleAspectFit
-        stampImageView.isHidden = true
-        stampHeightConstraint = stampImageView.heightAnchor.constraint(equalToConstant: 0)
+        stampContainer.translatesAutoresizingMaskIntoConstraints = false
+        stampContainer.isHidden = true
+        stampContainer.addSubview(stampImageView)
 
-        let stack = UIStackView(arrangedSubviews: [bodyLabel, stampImageView])
-        stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.axis = .vertical
+        bodyStack.alignment = .fill
+        bodyStack.spacing = 6
+        bodyStack.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.addArrangedSubview(bodyLabel)
+        bodyStack.addArrangedSubview(stampContainer)
+        contentView.addSubview(bodyStack)
 
-        contentView.addSubview(nameLabel)
-        contentView.addSubview(dateLabel)
-        contentView.addSubview(translateToggleButton)
-        contentView.addSubview(replyButton)
-        contentView.addSubview(stack)
+        let bodyBottom = bodyStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12)
+        bodyBottom.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
             avatarView.widthAnchor.constraint(equalToConstant: 36),
             avatarView.heightAnchor.constraint(equalToConstant: 36),
+            contentView.bottomAnchor.constraint(greaterThanOrEqualTo: avatarView.bottomAnchor, constant: 12),
 
-            nameLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            nameLabel.topAnchor.constraint(equalTo: avatarView.topAnchor),
+            headerRow.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
+            headerRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            headerRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
 
-            dateLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 8),
-            dateLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            dateLabel.trailingAnchor.constraint(lessThanOrEqualTo: translateToggleButton.leadingAnchor, constant: -4),
+            translateToggleButton.widthAnchor.constraint(equalToConstant: 24),
+            translateToggleButton.heightAnchor.constraint(equalToConstant: 24),
+            replyButton.heightAnchor.constraint(equalToConstant: 24),
 
-            translateToggleButton.trailingAnchor.constraint(equalTo: replyButton.leadingAnchor, constant: -4),
-            translateToggleButton.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            bodyStack.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
+            bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            bodyStack.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 4),
+            bodyStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
+            bodyBottom,
 
-            replyButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            replyButton.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-
-            stack.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
-
+            stampImageView.topAnchor.constraint(equalTo: stampContainer.topAnchor),
+            stampImageView.leadingAnchor.constraint(equalTo: stampContainer.leadingAnchor),
+            stampImageView.bottomAnchor.constraint(equalTo: stampContainer.bottomAnchor),
             stampImageView.widthAnchor.constraint(equalToConstant: 72),
-            stampHeightConstraint,
+            stampImageView.heightAnchor.constraint(equalToConstant: 72),
         ])
     }
 
@@ -664,6 +732,8 @@ private final class PadBottomGlassSheetPresentationController: UIPresentationCon
         presentedView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         presentedView.layer.borderWidth = 0.5
         presentedView.layer.borderColor = UIColor.separator.withAlphaComponent(0.28).cgColor
+
+        presentedViewController.additionalSafeAreaInsets.top = 14
 
         grabberView.backgroundColor = UIColor.label.withAlphaComponent(0.24)
         grabberView.layer.cornerRadius = 2.5

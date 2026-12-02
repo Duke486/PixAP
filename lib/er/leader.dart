@@ -27,16 +27,8 @@ import 'package:pixez/models/account.dart';
 import 'package:pixez/network/oauth_client.dart';
 import 'package:pixez/page/hello/hello_page.dart';
 import 'package:pixez/page/hello/setting/save_eval_page.dart';
-import 'package:pixez/page/login/login_page.dart';
 import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
-import 'package:pixez/page/search/result_page.dart';
-import 'package:pixez/page/series/illust_series_page.dart';
-import 'package:pixez/page/soup/soup_page.dart';
-import 'package:pixez/page/user/users_page.dart';
-import 'package:pixez/page/webview/account_deletion_webview_page.dart';
-import 'package:pixez/page/webview/webview_page.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -67,7 +59,7 @@ class Leader {
     if (link.path.contains("series") && link.path.contains("user")) {
       final id = int.tryParse(link.pathSegments.last);
       if (id != null) {
-        Leader.push(context, IllustSeriesPage(id: id));
+        NativeFeedback.showText(text: 'Series #$id');
         return true;
       }
     }
@@ -92,7 +84,7 @@ class Leader {
         link.pathSegments.last.split(".").first.split("_").first,
       );
       if (id != null) {
-        await Leader.push(context, IllustLightingPage(id: id));
+        await NativeArtworkDetailBridge.openSingleArtworkById(id);
         return true;
       }
     }
@@ -114,12 +106,8 @@ class Leader {
       return true;
     }
     if (link.host.contains("pixivision.net")) {
-      Leader.push(
-        context,
-        SoupPage(
-          url: link.toString().replaceAll("pixez://", "https://"),
-          spotlight: null,
-        ),
+      NativeArtworkDetailBridge.openSpotlightByUrl(
+        link.toString().replaceAll("pixez://", "https://"),
       );
       return true;
     }
@@ -179,14 +167,14 @@ class Leader {
       var idSource = link.pathSegments.last;
       try {
         int id = int.parse(idSource);
-        Leader.push(context, IllustLightingPage(id: id));
+        NativeArtworkDetailBridge.openSingleArtworkById(id);
       } catch (e) {}
       return true;
     } else if (link.host.contains('user')) {
       var idSource = link.pathSegments.last;
       try {
         int id = int.parse(idSource);
-        Leader.push(context, UsersPage(id: id));
+        NativeArtworkDetailBridge.openUserProfile(id);
       } catch (e) {}
       return true;
     } else if (link.host.contains("novel")) {
@@ -210,7 +198,7 @@ class Leader {
         if (index != -1) {
           try {
             int id = int.parse(paths[index + 1]);
-            Leader.push(context, IllustLightingPage(id: id));
+            NativeArtworkDetailBridge.openSingleArtworkById(id);
             return true;
           } catch (e) {
             LPrinter.d(e);
@@ -223,7 +211,7 @@ class Leader {
         if (index != -1) {
           try {
             int id = int.parse(paths[index + 1]);
-            Leader.push(context, UsersPage(id: id));
+            NativeArtworkDetailBridge.openUserProfile(id);
             return true;
           } catch (e) {
             print(e);
@@ -233,7 +221,7 @@ class Leader {
       if (link.queryParameters['illust_id'] != null) {
         try {
           var id = link.queryParameters['illust_id'];
-          Leader.push(context, IllustLightingPage(id: int.parse(id!)));
+          NativeArtworkDetailBridge.openSingleArtworkById(int.parse(id!));
           return true;
         } catch (e) {}
       }
@@ -254,7 +242,7 @@ class Leader {
         try {
           var id = link.queryParameters['id'];
           if (!link.path.contains("novel"))
-            Leader.push(context, UsersPage(id: int.parse(id!)));
+            NativeArtworkDetailBridge.openUserProfile(int.parse(id!));
           else
             Navigator.of(context, rootNavigator: true).push(
               MaterialPageRoute(
@@ -271,29 +259,19 @@ class Leader {
         if (i == "i") {
           try {
             int id = int.parse(link.pathSegments[link.pathSegments.length - 1]);
-            Leader.push(context, IllustLightingPage(id: id));
+            NativeArtworkDetailBridge.openSingleArtworkById(id);
             return true;
           } catch (e) {}
         } else if (i == "u") {
           try {
             int id = int.parse(link.pathSegments[link.pathSegments.length - 1]);
-            Leader.push(context, UsersPage(id: id));
+            NativeArtworkDetailBridge.openUserProfile(id);
             return true;
           } catch (e) {}
         } else if (i == "tags") {
           try {
             String tag = link.pathSegments[link.pathSegments.length - 1];
-            if (Platform.isIOS) {
-              NativeArtworkDetailBridge.openSearchResult(word: tag);
-              return true;
-            }
-            Navigator.of(context, rootNavigator: true).push(
-              MaterialPageRoute(
-                builder: (context) {
-                  return ResultPage(word: tag);
-                },
-              ),
-            );
+            NativeArtworkDetailBridge.openSearchResult(word: tag);
             return true;
           } catch (e) {}
         }
@@ -326,61 +304,6 @@ class Leader {
     bool forceSkipWrap = false,
   }) {
     if (Platform.isIOS) {
-      if (widget is IllustLightingPage) {
-        final illust = widget.store?.illusts;
-        if (illust != null) {
-          return NativeArtworkDetailBridge.openArtworkPager(
-            illusts: [illust],
-            initialIndex: 0,
-          );
-        }
-        return NativeArtworkDetailBridge.openSingleArtworkById(widget.id);
-      }
-      if (widget is ResultPage) {
-        return NativeArtworkDetailBridge.openSearchResult(
-          word: widget.word,
-          translatedName: widget.translatedName,
-        );
-      }
-      if (widget is LoginPage) {
-        return NativeArtworkDetailBridge.openLogin();
-      }
-      if (widget is WebViewPage) {
-        return NativeArtworkDetailBridge.openWebView(
-          url: widget.url,
-          isAuth: true,
-        );
-      }
-      if (widget is AccountDeletionPage) {
-        return NativeArtworkDetailBridge.openWebView(
-          url: 'https://www.pixiv.net/leave_pixiv.php',
-        );
-      }
-      if (widget is UsersPage) {
-        return const MethodChannel('pixez/rootShell')
-            .invokeMethod<void>('openUserProfile', widget.id);
-      }
-      if (widget is SoupPage) {
-        if (widget.spotlight != null) {
-          return NativeArtworkDetailBridge.openSpotlightArticle(widget.spotlight!);
-        }
-        final parsedId = int.tryParse(
-              Uri.tryParse(widget.url)?.pathSegments.lastWhere(
-                        (s) => s.isNotEmpty,
-                        orElse: () => '',
-                      ) ??
-                  '',
-            ) ??
-            0;
-        return const MethodChannel('pixez/rootShell').invokeMethod<void>(
-          'openSpotlight',
-          {
-            'id': parsedId,
-            'title': parsedId > 0 ? 'Pixivision #$parsedId' : 'Pixivision',
-            'articleUrl': widget.url,
-          },
-        );
-      }
       return Navigator.of(context).push(
         CupertinoPageRoute(builder: (context) => widget),
       );

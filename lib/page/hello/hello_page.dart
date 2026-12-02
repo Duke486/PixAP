@@ -36,14 +36,11 @@ import 'package:pixez/er/leader.dart';
 import 'package:pixez/er/prefer.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
-import 'package:pixez/page/Init/guide_page.dart';
-import 'package:pixez/page/hello/new/new_page.dart';
 import 'package:pixez/page/hello/ranking/rank_page.dart';
 import 'package:pixez/page/hello/recom/recom_spotlight_page.dart';
 import 'package:pixez/page/hello/setting/setting_page.dart';
 import 'package:pixez/page/preview/preview_page.dart';
 import 'package:pixez/page/search/search_page.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class HelloPage extends StatefulWidget {
@@ -93,14 +90,7 @@ class _HelloPageState extends State<HelloPage> {
             return _guestPreview(context);
         },
       ),
-      Builder(
-        builder: (context) => Padding(
-          padding: EdgeInsets.only(
-            left: usesIPadLayout(context) ? 80.0 : 0.0,
-          ),
-          child: NewPage(),
-        ),
-      ),
+      const SizedBox.shrink(),
       SearchPage(key: _searchKey),
       SettingPage(key: _settingsKey, nativeHome: true, transparentMenu: Platform.isIOS),
     ];
@@ -129,13 +119,7 @@ class _HelloPageState extends State<HelloPage> {
   Future<void> initPlatformState() async {
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
       if (mounted && !DemoMode.active && Prefer.getInt('language_num') == null) {
-        if (Platform.isIOS) {
-          NativeArtworkDetailBridge.openOOBE();
-          return;
-        }
-        Navigator.of(
-          context,
-        ).pushReplacement(MaterialPageRoute(builder: (context) => GuidePage()));
+        NativeArtworkDetailBridge.openOOBE();
       }
     });
   }
@@ -328,11 +312,7 @@ class _HelloPageState extends State<HelloPage> {
     } else if (call.method == 'profile' && accountStore.now != null) {
       final id = int.tryParse(accountStore.now!.userId);
       if (id != null) {
-        if (Platform.isIOS) {
-          NativeShellNavigation.channel.invokeMethod<void>('openUserProfile', id);
-        } else {
-          Leader.push(context, UsersPage(id: id));
-        }
+        NativeShellNavigation.channel.invokeMethod<void>('openUserProfile', id);
       }
     }
   }

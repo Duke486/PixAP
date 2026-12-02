@@ -27,7 +27,6 @@ import 'package:pixez/component/painter_avatar.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/account.dart';
-import 'package:pixez/page/login/login_page.dart';
 
 class AccountSelectPage extends StatefulWidget {
   static Future<void> show(BuildContext context) async {
@@ -103,9 +102,8 @@ class _AccountSelectPageState extends State<AccountSelectPage> {
       : Theme.of(context).colorScheme.surface;
 
   void _openLogin() {
-    final nav = Navigator.of(context, rootNavigator: true);
     Navigator.pop(context);
-    nav.push(MaterialPageRoute(builder: (_) => LoginPage()));
+    NativeArtworkDetailBridge.openLogin();
   }
 
   @override

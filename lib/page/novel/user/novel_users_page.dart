@@ -24,11 +24,12 @@ import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/follow/follow_list.dart';
 import 'package:pixez/page/novel/component/novel_lighting_store.dart';
 import 'package:pixez/page/novel/user/novel_user_bookmark_page.dart';
+import 'package:pixez/page/novel/user/novel_user_sliver_helpers.dart';
 import 'package:pixez/page/novel/user/novel_user_work_page.dart';
 import 'package:pixez/page/report/report_items_page.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/page/user/detail/user_detail.dart';
 import 'package:pixez/page/user/user_store.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -357,13 +358,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
               break;
             }
           case 4:
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (BuildContext context) {
-                  return UsersPage(id: widget.id);
-                },
-              ),
-            );
+            NativeArtworkDetailBridge.openUserProfile(widget.id);
           default:
         }
       },

@@ -35,16 +35,8 @@ import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/tags.dart';
 import 'package:pixez/models/trend_tags.dart';
 import 'package:pixez/network/api_client.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
 import 'package:pixez/page/preview/preview_page.dart';
-import 'package:pixez/page/saucenao/sauce_nao_modal.dart';
-import 'package:pixez/page/search/result_page.dart';
-import 'package:pixez/page/search/search_bar.dart';
-import 'package:pixez/page/search/suggest/search_suggestion_page.dart';
 import 'package:pixez/page/search/trend_tags_store.dart';
-import 'package:pixez/page/soup/soup_page.dart';
-import 'package:pixez/page/user/users_page.dart';
-import 'package:pixez/page/webview/saucenao_webview_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
 class SearchPage extends StatefulWidget {
@@ -76,14 +68,8 @@ class SearchPageState extends State<SearchPage>
   bool _nativeUpdateScheduled = false;
 
   Future<void> _imageSearch(BuildContext context) async {
-    if (Platform.isIOS) {
-      await const MethodChannel('pixez/rootShell')
-          .invokeMethod<void>('openImageSearch', 'none');
-    } else if (userSetting.useSaunceNaoWebview) {
-      Leader.push(context, SauncenaoWebview());
-    } else {
-      await SauceNaoModal.show(context);
-    }
+    await const MethodChannel('pixez/rootShell')
+        .invokeMethod<void>('openImageSearch', 'none');
   }
 
   /// Runs a SauceNAO search via the completely rewritten native Reverse Image Search UI.
@@ -140,10 +126,7 @@ class SearchPageState extends State<SearchPage>
 
   void _openSearch() {
     if (!mounted) return;
-    Navigator.push(
-      context,
-      PageRouteBuilder(pageBuilder: (_, __, ___) => SearchSuggestionPage()),
-    );
+
   }
 
   /// Pushes the latest search state to the native `SearchViewController`.
@@ -276,7 +259,7 @@ class SearchPageState extends State<SearchPage>
             if (Platform.isIOS) {
               await NativeArtworkDetailBridge.openSingleArtworkById(id);
             } else {
-              _pushNativeRoute(IllustLightingPage(id: id));
+              await NativeArtworkDetailBridge.openSingleArtworkById(id);
             }
             break;
           case 'artist':
@@ -284,7 +267,7 @@ class SearchPageState extends State<SearchPage>
               await const MethodChannel('pixez/rootShell')
                   .invokeMethod<void>('openUserProfile', id);
             } else {
-              _pushNativeRoute(UsersPage(id: id));
+              await NativeArtworkDetailBridge.openUserProfile(id);
             }
             break;
           case 'pixivision':
@@ -298,11 +281,8 @@ class SearchPageState extends State<SearchPage>
                 },
               );
             } else {
-              _pushNativeRoute(
-                SoupPage(
-                  url: 'https://www.pixivision.net/zh/a/$id',
-                  spotlight: null,
-                ),
+              await NativeArtworkDetailBridge.openSpotlightByUrl(
+                'https://www.pixivision.net/zh/a/$id',
               );
             }
             break;
@@ -377,20 +357,7 @@ class SearchPageState extends State<SearchPage>
             _scheduleNativeUpdate(context);
             if (accountStore.now == null) return const LoginInFirst();
             if (usesAppleControls(context)) {
-              return SafeArea(
-                top: false,
-                bottom: false,
-                child: SearchSuggestionPage(
-                  key: ValueKey(_searchReset),
-                  scrimLeftInset: usesIPadLayout(context)
-                      ? widget.iPadRailInset + MediaQuery.paddingOf(context).left
-                      : 0,
-                  onImageSearch: _imageSearch,
-                  historySlivers: () => _inlineHistorySlivers(context),
-                  idleContent: _buildContent(context, snapshot),
-                  idleScrollController: _discoveryScroll,
-                ),
-              );
+              return const SizedBox.shrink();
             }
             return NestedScrollView(
               body: _buildContent(context, snapshot),
@@ -405,7 +372,7 @@ class SearchPageState extends State<SearchPage>
                       SliverToBoxAdapter(
                         child: IPadSurface(
                           maxWidth: 700,
-                          child: SearchBar(onSaucenao: _imageSearch),
+                          child: const SizedBox.shrink(),
                         ),
                       ),
                     ];
@@ -424,13 +391,8 @@ class SearchPageState extends State<SearchPage>
       3,
       (snapshot.maxWidth / (apple ? 245 : 200)).floor(),
     );
-    final top = apple
-        ? MediaQuery.paddingOf(context).top +
-              SearchSuggestionPage.inlineToolbarHeight
-        : 0.0;
-    final toolbarTravel = apple
-        ? SearchSuggestionPage.inlineToolbarTravel(context)
-        : 0.0;
+    final top = apple ? MediaQuery.paddingOf(context).top + 56.0 : 0.0;
+    final toolbarTravel = 0.0;
     final gridGap = (toolbarTravel * .55).clamp(0.0, 96.0).toDouble();
     return RefreshIndicator(
       edgeOffset: top,
@@ -475,18 +437,14 @@ class SearchPageState extends State<SearchPage>
                         Navigator.of(context, rootNavigator: true).push(
                           MaterialPageRoute(
                             builder: (_) {
-                              return ResultPage(word: tag.tag);
+                              return const SizedBox.shrink();
                             },
                           ),
                         );
                       },
                       onLongPress: () {
-                        Navigator.of(context, rootNavigator: true).push(
-                          MaterialPageRoute(
-                            builder: (_) {
-                              return IllustLightingPage(id: tag.illust.id);
-                            },
-                          ),
+                        NativeArtworkDetailBridge.openSingleArtworkById(
+                          tag.illust.id,
                         );
                       },
                       child: Card(
@@ -815,7 +773,7 @@ class SearchPageState extends State<SearchPage>
           Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute(
               builder: (context) =>
-                  ResultPage(word: f.name, translatedName: f.translatedName),
+                  const SizedBox.shrink(),
             ),
           );
         },

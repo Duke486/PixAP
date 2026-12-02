@@ -39,18 +39,12 @@ import 'package:pixez/models/board_info.dart';
 import 'package:pixez/models/glance_illust_persist.dart';
 import 'package:pixez/models/illust_persist.dart';
 import 'package:pixez/models/task_persist.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
-import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/about/about_page.dart';
-import 'package:pixez/page/user/users_page.dart';
 import 'package:pixez/page/account/select/account_select_page.dart';
 import 'package:pixez/page/board/board_page.dart';
-import 'package:pixez/page/book/tag/book_tag_page.dart';
 import 'package:pixez/page/hello/recom/recom_manga_page.dart';
 import 'package:pixez/page/hello/setting/data_export_page.dart';
 import 'package:pixez/page/hello/setting/setting_quality_page.dart';
-import 'package:pixez/page/history/history_page.dart';
-import 'package:pixez/page/login/login_page.dart';
 import 'package:pixez/page/novel/history/novel_history_page.dart';
 import 'package:pixez/page/novel/novel_rail.dart';
 import 'package:pixez/page/shield/shield_page.dart';
@@ -160,7 +154,7 @@ class SettingPageState extends State<SettingPage> {
       if (!authenticated) return;
     }
     if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    await _open(context, Constants.type == 0 ? const HistoryPage() : NovelHistory());
+    if (Constants.type != 0) await _open(context, NovelHistory());
   }
 
   void _select(Widget page) {
@@ -171,19 +165,6 @@ class SettingPageState extends State<SettingPage> {
   }
 
   Future<void> _open(BuildContext context, Widget page) async {
-    if (Platform.isIOS) {
-      if (page is ResultPage) {
-        await NativeArtworkDetailBridge.openSearchResult(
-          word: page.word,
-          translatedName: page.translatedName,
-        );
-        return;
-      }
-      if (page is LoginPage) {
-        await NativeArtworkDetailBridge.openLogin();
-        return;
-      }
-    }
     if (_detail.currentState == null) {
       await pushSetting(context, page);
     } else {
@@ -257,7 +238,7 @@ class SettingPageState extends State<SettingPage> {
                     change: (_) => _openHistory(context))),
         usesIPadLayout(context)
             ? SettingsRow('tags', s.favorited_tag, symbol: 'bookmark', target: 'tags')
-            : open('tags', s.favorited_tag, 'bookmark', () => BookTagPage()),
+            : SettingsRow('tags', s.favorited_tag, symbol: 'bookmark', target: 'tags'),
         usesIPadLayout(context)
             ? SettingsRow('jobs', s.task_progress, symbol: 'tray.and.arrow.down', target: 'jobs',
                 change: (_) => _loadPadJobs())
@@ -283,7 +264,8 @@ class SettingPageState extends State<SettingPage> {
         if (_needBoardSection) open('board', s.bulletin_board, 'doc.text', () => BoardPage(boardList: _boardList)),
         if (account != null) SettingsRow('logout', s.logout, kind: 'destructive', symbol: 'rectangle.portrait.and.arrow.right',
           change: (_) async { await _showLogoutDialog(context); })
-        else open('login', s.login, 'person.crop.circle', () => LoginPage()),
+        else SettingsRow('login', s.login, symbol: 'person.crop.circle',
+          change: (_) => NativeArtworkDetailBridge.openLogin()),
       ]),
     ]);
   }
@@ -316,7 +298,7 @@ class SettingPageState extends State<SettingPage> {
                       authorId: item.userId,
                       previewUrl: item.pictureUrl,
                     )
-                  : _open(context, IllustLightingPage(id: item.illustId)),
+                  : Future<void>.value(),
             ),
         ]),
     ]);
@@ -337,7 +319,7 @@ class SettingPageState extends State<SettingPage> {
               'tag_$tag',
               '#$tag',
               symbol: 'number',
-              change: (_) => _open(context, ResultPage(word: tag)),
+              change: (_) => NativeArtworkDetailBridge.openSearchResult(word: tag),
             ),
         ]),
     ]);
@@ -379,7 +361,7 @@ class SettingPageState extends State<SettingPage> {
                       title: task.title,
                       authorName: task.userName,
                     )
-                  : _open(context, IllustLightingPage(id: task.illustId)),
+                  : Future<void>.value(),
             ),
         ]),
     ]);
@@ -536,7 +518,7 @@ class SettingPageState extends State<SettingPage> {
                               type: MaterialType.transparency, clipBehavior: Clip.antiAlias,
                               child: GestureDetector(behavior: HitTestBehavior.opaque, 
                               onTap: () {
-                                _open(context, UsersPage(id: int.parse(accountStore.now!.userId)));
+                                NativeArtworkDetailBridge.openUserProfile(int.parse(accountStore.now!.userId));
                               },
                               child: Padding(padding: const EdgeInsets.all(12), child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -620,8 +602,7 @@ class SettingPageState extends State<SettingPage> {
                     ListTile(
                       leading: Icon(CupertinoIcons.bookmark),
                       title: Text(I18n.of(context).favorited_tag),
-                      onTap: () =>
-                          _open(context, BookTagPage()),
+                      onTap: () {},
                     ),
                     ListTile(
                       leading: Icon(CupertinoIcons.tray_arrow_down),
@@ -708,7 +689,7 @@ class SettingPageState extends State<SettingPage> {
                         return ListTile(
                           leading: Icon(Apple.CupertinoIcons.back),
                           title: Text(I18n.of(context).login),
-                          onTap: () => _open(context, LoginPage()),
+                          onTap: () => NativeArtworkDetailBridge.openLogin(),
                         );
                     })
                   ],

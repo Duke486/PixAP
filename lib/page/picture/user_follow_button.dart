@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart' as Apple;
 import 'package:material_ui/material_ui.dart';
-import 'package:pixez/component/follow_detail_alert.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/utils/haptic_util.dart';
@@ -159,16 +158,6 @@ class _UserFollowButtonState extends State<UserFollowButton> {
 
   _longPressAction() {
     HapticUtil.heavy();
-    showDialog(
-      context: context,
-      builder: (context) {
-        return FollowDetailAlert(
-          id: widget.id,
-          onConfirm: (follow, restrict) {
-            widget.onConfirm(follow, restrict);
-          },
-        );
-      },
-    );
+    widget.onConfirm(!widget.followed, 'private');
   }
 }

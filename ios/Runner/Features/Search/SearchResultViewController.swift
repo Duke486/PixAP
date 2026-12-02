@@ -17,12 +17,22 @@ struct NativeArtistPreviewItem: Decodable, Hashable {
 final class NativeArtistPreviewCell: UICollectionViewCell {
     static let reuseIdentifier = "NativeArtistPreviewCell"
 
-    private let card = UIView()
+    /// Exact card height matching original Flutter `PainterCard` inside `IPadGalleryCard(radius: 22, inset: 3)`:
+    /// top 3 seamless 1:1 square artwork previews + bottom 76pt author row (`60pt` circular avatar + `8pt` top/bottom padding).
+    static func preferredHeight(forWidth cardWidth: CGFloat) -> CGFloat {
+        let innerWidth = max(90, cardWidth - 6)
+        let tileSide = floor(innerWidth / 3.0)
+        return 3 + tileSide + 76 + 3
+    }
+
+    private let outerCard = UIView()
+    private let innerClipView = UIView()
+    private let thumbsStack = UIStackView()
+    private let footerRow = UIView()
     private let avatarView = UIImageView()
     private let nameLabel = UILabel()
-    private let accountLabel = UILabel()
     private let followButton = UIButton(type: .system)
-    private let thumbsStack = UIStackView()
+    private var thumbSlots: [UIView] = []
     private var thumbImageViews: [UIImageView] = []
     private var thumbButtons: [UIButton] = []
     private var thumbNsfwOverlays: [NsfwStarMaskView] = []
@@ -35,11 +45,15 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
 
     var onTapArtist: (() -> Void)?
     var onToggleFollow: (() -> Void)?
+    var onTogglePrivateFollow: ((Bool) -> Void)?
     var onTapArtwork: ((Int, UIView) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         buildView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateCardBorderAndShadow()
+        }
     }
 
     @available(*, unavailable)
@@ -57,78 +71,69 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
             thumbTokens[i] = nil
         }
         avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-        for iv in thumbImageViews { iv.image = nil }
-        for ov in thumbNsfwOverlays { ov.isHidden = true }
+        for iv in thumbImageViews {
+            iv.image = nil
+            iv.isHidden = false
+            iv.alpha = 1
+        }
+        for ov in thumbNsfwOverlays {
+            ov.reset()
+        }
         currentIllusts = []
         onTapArtist = nil
         onToggleFollow = nil
+        onTogglePrivateFollow = nil
         onTapArtwork = nil
+    }
+
+    private func updateCardBorderAndShadow() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        layer.shadowOpacity = isDark ? 0.22 : 0.08
+        outerCard.layer.borderColor = UIColor.separator.withAlphaComponent(isDark ? 0.42 : 0.30).cgColor
+        avatarView.layer.borderColor = UIColor.separator.withAlphaComponent(0.28).cgColor
     }
 
     private func buildView() {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 20
-        card.layer.cornerCurve = .continuous
-        card.clipsToBounds = true
-        card.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(card)
+        layer.masksToBounds = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 1.5)
 
-        let headerTap = UITapGestureRecognizer(target: self, action: #selector(handleArtistTap))
-        let headerRow = UIView()
-        headerRow.translatesAutoresizingMaskIntoConstraints = false
-        headerRow.addGestureRecognizer(headerTap)
-        card.addSubview(headerRow)
+        outerCard.backgroundColor = .secondarySystemGroupedBackground
+        outerCard.layer.cornerRadius = 22
+        outerCard.layer.cornerCurve = .continuous
+        outerCard.layer.borderWidth = 0.75
+        outerCard.clipsToBounds = true
+        outerCard.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(outerCard)
 
-        avatarView.contentMode = .scaleAspectFill
-        avatarView.clipsToBounds = true
-        avatarView.layer.cornerRadius = 21
-        avatarView.tintColor = .tertiaryLabel
-        avatarView.backgroundColor = .tertiarySystemFill
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-        headerRow.addSubview(avatarView)
+        innerClipView.backgroundColor = .secondarySystemGroupedBackground
+        innerClipView.layer.cornerRadius = 18
+        innerClipView.layer.cornerCurve = .continuous
+        innerClipView.clipsToBounds = true
+        innerClipView.translatesAutoresizingMaskIntoConstraints = false
+        outerCard.addSubview(innerClipView)
 
-        nameLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        nameLabel.textColor = .label
-        nameLabel.numberOfLines = 1
-        nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        accountLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        accountLabel.textColor = .secondaryLabel
-        accountLabel.numberOfLines = 1
-        accountLabel.lineBreakMode = .byTruncatingTail
-        accountLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let textStack = UIStackView(arrangedSubviews: [nameLabel, accountLabel])
-        textStack.axis = .vertical
-        textStack.spacing = 1
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        headerRow.addSubview(textStack)
-
-        followButton.translatesAutoresizingMaskIntoConstraints = false
-        followButton.addTarget(self, action: #selector(handleFollowTap), for: .touchUpInside)
-        headerRow.addSubview(followButton)
-
+        // Top: 3 seamless edge-to-edge 1:1 square artwork previews
         thumbsStack.axis = .horizontal
         thumbsStack.distribution = .fillEqually
-        thumbsStack.spacing = 6
+        thumbsStack.spacing = 0
         thumbsStack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(thumbsStack)
+        innerClipView.addSubview(thumbsStack)
 
         for idx in 0..<3 {
             let slot = UIView()
             slot.backgroundColor = .tertiarySystemFill
-            slot.layer.cornerRadius = 12
-            slot.layer.cornerCurve = .continuous
             slot.clipsToBounds = true
             slot.translatesAutoresizingMaskIntoConstraints = false
 
             let iv = UIImageView()
             iv.contentMode = .scaleAspectFill
             iv.clipsToBounds = true
+            iv.backgroundColor = .clear
             iv.translatesAutoresizingMaskIntoConstraints = false
             slot.addSubview(iv)
 
@@ -150,103 +155,168 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
                 iv.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
                 iv.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
                 iv.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+
                 nsfw.topAnchor.constraint(equalTo: slot.topAnchor),
                 nsfw.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
                 nsfw.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
                 nsfw.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+
                 btn.topAnchor.constraint(equalTo: slot.topAnchor),
                 btn.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
                 btn.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
                 btn.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
             ])
 
+            thumbSlots.append(slot)
             thumbImageViews.append(iv)
             thumbButtons.append(btn)
             thumbNsfwOverlays.append(nsfw)
             thumbsStack.addArrangedSubview(slot)
         }
 
+        // Bottom: 60pt circular avatar + author name + follow button (8pt padding)
+        let footerTap = UITapGestureRecognizer(target: self, action: #selector(handleArtistTap))
+        footerRow.backgroundColor = .clear
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addGestureRecognizer(footerTap)
+        innerClipView.addSubview(footerRow)
+
+        avatarView.contentMode = .scaleAspectFill
+        avatarView.clipsToBounds = true
+        avatarView.layer.cornerRadius = 30
+        avatarView.layer.borderWidth = 0.5
+        avatarView.tintColor = .tertiaryLabel
+        avatarView.backgroundColor = .tertiarySystemFill
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addSubview(avatarView)
+
+        nameLabel.font = .systemFont(ofSize: 15.5, weight: .medium)
+        nameLabel.textColor = .label
+        nameLabel.numberOfLines = 2
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addSubview(nameLabel)
+
+        followButton.translatesAutoresizingMaskIntoConstraints = false
+        followButton.setContentHuggingPriority(.required, for: .horizontal)
+        followButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        followButton.addTarget(self, action: #selector(handleFollowTap), for: .touchUpInside)
+        footerRow.addSubview(followButton)
+
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            outerCard.topAnchor.constraint(equalTo: contentView.topAnchor),
+            outerCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            outerCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            outerCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-            headerRow.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            headerRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            headerRow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            headerRow.heightAnchor.constraint(equalToConstant: 44),
+            innerClipView.topAnchor.constraint(equalTo: outerCard.topAnchor, constant: 3),
+            innerClipView.leadingAnchor.constraint(equalTo: outerCard.leadingAnchor, constant: 3),
+            innerClipView.trailingAnchor.constraint(equalTo: outerCard.trailingAnchor, constant: -3),
+            innerClipView.bottomAnchor.constraint(equalTo: outerCard.bottomAnchor, constant: -3),
 
-            avatarView.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
-            avatarView.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
-            avatarView.widthAnchor.constraint(equalToConstant: 42),
-            avatarView.heightAnchor.constraint(equalToConstant: 42),
+            thumbsStack.topAnchor.constraint(equalTo: innerClipView.topAnchor),
+            thumbsStack.leadingAnchor.constraint(equalTo: innerClipView.leadingAnchor),
+            thumbsStack.trailingAnchor.constraint(equalTo: innerClipView.trailingAnchor),
+            thumbsStack.bottomAnchor.constraint(equalTo: footerRow.topAnchor),
 
-            textStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
-            textStack.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
+            footerRow.leadingAnchor.constraint(equalTo: innerClipView.leadingAnchor),
+            footerRow.trailingAnchor.constraint(equalTo: innerClipView.trailingAnchor),
+            footerRow.bottomAnchor.constraint(equalTo: innerClipView.bottomAnchor),
+            footerRow.heightAnchor.constraint(equalToConstant: 76),
 
-            followButton.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor),
-            followButton.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
+            avatarView.leadingAnchor.constraint(equalTo: footerRow.leadingAnchor, constant: 8),
+            avatarView.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+            avatarView.widthAnchor.constraint(equalToConstant: 60),
+            avatarView.heightAnchor.constraint(equalToConstant: 60),
 
-            thumbsStack.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 10),
-            thumbsStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            thumbsStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            thumbsStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            thumbsStack.heightAnchor.constraint(equalToConstant: 112),
+            nameLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            nameLabel.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -10),
+
+            followButton.trailingAnchor.constraint(equalTo: footerRow.trailingAnchor, constant: -8),
+            followButton.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
         ])
+
+        updateCardBorderAndShadow()
     }
 
     func configure(with artist: NativeArtistPreviewItem, nsfwMode: String) {
         representedArtistID = artist.id
         currentIllusts = artist.illusts
         nameLabel.text = artist.name
-        if let account = artist.account, !account.isEmpty {
-            accountLabel.text = "@\(account)"
-            accountLabel.isHidden = false
-        } else {
-            accountLabel.isHidden = true
-        }
         updateFollowButton(isFollowed: artist.isFollowed)
 
         generation += 1
         let gen = generation
 
         NativeArtworkImageLoader.shared.cancel(avatarToken)
-        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-        avatarToken = NativeArtworkImageLoader.shared.loadImage(
+        if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
             path: artist.avatarPath,
             url: artist.avatarUrl
-        ) { [weak self] image in
-            guard let self, self.generation == gen, let image else { return }
-            self.avatarView.image = image
+        ) {
+            avatarView.image = cachedAvatar
+        } else {
+            avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(
+                path: artist.avatarPath,
+                url: artist.avatarUrl
+            ) { [weak self] image in
+                guard let self, self.generation == gen, let image else { return }
+                self.avatarView.image = image
+            }
         }
 
         for idx in 0..<3 {
             NativeArtworkImageLoader.shared.cancel(thumbTokens[idx])
             thumbTokens[idx] = nil
+            let slot = thumbSlots[idx]
             let iv = thumbImageViews[idx]
             let btn = thumbButtons[idx]
             let nsfw = thumbNsfwOverlays[idx]
             if idx < artist.illusts.count {
                 let art = artist.illusts[idx]
-                iv.superview?.alpha = 1
+                slot.backgroundColor = .tertiarySystemFill
                 btn.isEnabled = true
-                iv.image = nil
-                let shouldMask = art.nsfw && nsfwMode == "mask"
-                nsfw.isHidden = !shouldMask
-                thumbTokens[idx] = NativeArtworkImageLoader.shared.loadImage(
+
+                // Exact 1:1 NSFW handling parity with `ArtworkGridCell` (`show`, `mask` + blurred + starry dust, `replace` + no image load).
+                let effectiveMode = art.nsfw ? nsfwMode : "show"
+                let replacesArtwork = effectiveMode == "replace"
+                let needsBlur = effectiveMode == "mask"
+                iv.isHidden = replacesArtwork
+                nsfw.apply(mode: effectiveMode, seed: art.id)
+
+                guard !replacesArtwork else {
+                    iv.image = nil
+                    continue
+                }
+
+                if let cached = NativeArtworkImageLoader.shared.cachedImage(
                     path: art.imagePath,
-                    url: art.imageUrl
-                ) { [weak self] image in
-                    guard let self, self.generation == gen else { return }
-                    iv.image = image
+                    url: art.imageUrl,
+                    blurred: needsBlur
+                ) {
+                    iv.setArtworkImage(cached, animated: false)
+                } else {
+                    iv.image = nil
+                    iv.alpha = 0
+                    thumbTokens[idx] = NativeArtworkImageLoader.shared.loadImage(
+                        path: art.imagePath,
+                        url: art.imageUrl,
+                        blurred: needsBlur
+                    ) { [weak self] image in
+                        guard let self, self.generation == gen, let image else { return }
+                        iv.setArtworkImage(image, animated: true)
+                    }
                 }
             } else {
+                slot.backgroundColor = .clear
                 iv.image = nil
-                nsfw.isHidden = true
+                iv.isHidden = false
+                iv.alpha = 1
+                nsfw.reset()
                 btn.isEnabled = false
-                iv.superview?.alpha = 0.25
             }
         }
     }
@@ -261,13 +331,28 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         var cfg = isFollowed ? UIButton.Configuration.tinted() : UIButton.Configuration.filled()
         cfg.cornerStyle = .capsule
         cfg.title = isFollowed ? "已关注" : "关注"
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
             return out
         }
         followButton.configuration = cfg
+
+        let publicAction = UIAction(
+            title: isFollowed ? "取消关注" : "公开关注",
+            image: UIImage(systemName: isFollowed ? "person.badge.minus" : "person.badge.plus")
+        ) { [weak self] _ in
+            self?.onToggleFollow?()
+        }
+        let privateAction = UIAction(
+            title: "悄悄关注",
+            image: UIImage(systemName: "lock")
+        ) { [weak self] _ in
+            self?.onTogglePrivateFollow?(true)
+        }
+        followButton.menu = UIMenu(title: "", children: [publicAction, privateAction])
+        followButton.showsMenuAsPrimaryAction = false
     }
 
     @objc private func handleArtistTap() {
@@ -425,7 +510,6 @@ final class SearchResultViewController: UIViewController,
     private let queryIcon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
     private let queryLabel = UILabel()
     private let queryButton = UIButton(type: .custom)
-    private let tabGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let tabControl = UISegmentedControl(items: ["插画", "画师"])
 
     private let filterScrollView = UIScrollView()
@@ -495,10 +579,25 @@ final class SearchResultViewController: UIViewController,
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
+        syncNsfwModeFromDefaults()
         if pendingTranslationReload {
             pendingTranslationReload = false
             illustCollectionView.reloadData()
         }
+    }
+
+    private func syncNsfwModeFromDefaults() {
+        guard let saved = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode"),
+              ["show", "mask", "replace"].contains(saved),
+              saved != config.effectiveNsfwMode else { return }
+        config = FeedDisplayConfig(
+            columns: config.columns,
+            pureImageMode: config.pureImageMode,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: saved
+        )
+        illustCollectionView.reloadData()
+        artistCollectionView.reloadData()
     }
 
     override func viewDidLayoutSubviews() {
@@ -608,15 +707,11 @@ final class SearchResultViewController: UIViewController,
         queryGlass.contentView.addSubview(queryLabel)
         queryGlass.contentView.addSubview(queryButton)
 
-        tabGlass.cornerConfiguration = .capsule()
-        tabGlass.translatesAutoresizingMaskIntoConstraints = false
-        topRow.addSubview(tabGlass)
-
         tabControl.selectedSegmentIndex = 0
-        tabControl.apportionsSegmentWidthsByContent = true
+        tabControl.apportionsSegmentWidthsByContent = false
         tabControl.translatesAutoresizingMaskIntoConstraints = false
         tabControl.addTarget(self, action: #selector(handleTabChanged), for: .valueChanged)
-        tabGlass.contentView.addSubview(tabControl)
+        topRow.addSubview(tabControl)
 
         filterScrollView.showsHorizontalScrollIndicator = false
         filterScrollView.alwaysBounceHorizontal = true
@@ -661,7 +756,7 @@ final class SearchResultViewController: UIViewController,
             queryGlass.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
             queryGlass.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
             queryGlass.heightAnchor.constraint(equalToConstant: 40),
-            queryGlass.trailingAnchor.constraint(equalTo: tabGlass.leadingAnchor, constant: -8),
+            queryGlass.trailingAnchor.constraint(equalTo: tabControl.leadingAnchor, constant: -8),
 
             queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
             queryIcon.centerYAnchor.constraint(equalTo: queryGlass.contentView.centerYAnchor),
@@ -677,15 +772,10 @@ final class SearchResultViewController: UIViewController,
             queryButton.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor),
             queryButton.bottomAnchor.constraint(equalTo: queryGlass.contentView.bottomAnchor),
 
-            tabGlass.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
-            tabGlass.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
-            tabGlass.heightAnchor.constraint(equalToConstant: 40),
-            tabGlass.widthAnchor.constraint(equalToConstant: 116),
-
-            tabControl.leadingAnchor.constraint(equalTo: tabGlass.contentView.leadingAnchor, constant: 3),
-            tabControl.trailingAnchor.constraint(equalTo: tabGlass.contentView.trailingAnchor, constant: -3),
-            tabControl.topAnchor.constraint(equalTo: tabGlass.contentView.topAnchor, constant: 3),
-            tabControl.bottomAnchor.constraint(equalTo: tabGlass.contentView.bottomAnchor, constant: -3),
+            tabControl.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+            tabControl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            tabControl.heightAnchor.constraint(equalToConstant: 40),
+            tabControl.widthAnchor.constraint(equalToConstant: 116),
 
             filterScrollView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
             filterScrollView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
@@ -1141,7 +1231,18 @@ final class SearchResultViewController: UIViewController,
                 return
             }
             if let prem = decoded.isPremium { self.isPremium = prem }
-            if let cfg = decoded.config { self.config = cfg }
+            if let cfg = decoded.config {
+                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
+                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
+                    ? liveNsfw
+                    : cfg.nsfwMode
+                self.config = FeedDisplayConfig(
+                    columns: cfg.columns,
+                    pureImageMode: cfg.pureImageMode,
+                    showAIBadge: cfg.showAIBadge,
+                    nsfwMode: resolvedNsfw
+                )
+            }
             self.artworksNextUrl = decoded.nextUrl
 
             if reset {
@@ -1192,7 +1293,18 @@ final class SearchResultViewController: UIViewController,
                 self.updateEmptyState()
                 return
             }
-            if let cfg = decoded.config { self.config = cfg }
+            if let cfg = decoded.config {
+                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
+                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
+                    ? liveNsfw
+                    : cfg.nsfwMode
+                self.config = FeedDisplayConfig(
+                    columns: cfg.columns,
+                    pureImageMode: cfg.pureImageMode,
+                    showAIBadge: cfg.showAIBadge,
+                    nsfwMode: resolvedNsfw
+                )
+            }
             self.artistsNextUrl = decoded.nextUrl
 
             if reset {
@@ -1252,7 +1364,10 @@ final class SearchResultViewController: UIViewController,
                 self?.openArtistProfile(artist)
             }
             artistCell.onToggleFollow = { [weak self] in
-                self?.toggleFollowArtist(at: indexPath.item)
+                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+            }
+            artistCell.onTogglePrivateFollow = { [weak self] _ in
+                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
             }
             artistCell.onTapArtwork = { [weak self] artIndex, _ in
                 self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
@@ -1423,15 +1538,22 @@ final class SearchResultViewController: UIViewController,
         present(nav, animated: true)
     }
 
-    private func toggleFollowArtist(at index: Int) {
+    #if targetEnvironment(simulator)
+    func selectDemoTab(_ index: Int) {
+        tabControl.selectedSegmentIndex = index
+        handleTabChanged()
+    }
+    #endif
+
+    private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
         guard artists.indices.contains(index) else { return }
-        let nextFollowed = !artists[index].isFollowed
+        let nextFollowed = forcePrivate ? true : !artists[index].isFollowed
         artists[index].isFollowed = nextFollowed
         artistCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
         channel.invokeMethod("followAuthor", arguments: [
             "userId": artists[index].id,
             "follow": nextFollowed,
-            "private": false,
+            "private": forcePrivate,
         ])
     }
 
@@ -1464,10 +1586,11 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
     ) -> CGSize {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
-        let cols: CGFloat = pad ? 2 : 1
         let spacing: CGFloat = 12
-        let available = max(200, collectionView.bounds.width - side * 2 - spacing * (cols - 1))
-        return CGSize(width: floor(available / cols), height: 190)
+        let rawWidth = max(200, collectionView.bounds.width - side * 2)
+        let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
+        let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
+        return CGSize(width: cardWidth, height: NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth))
     }
 }
 
