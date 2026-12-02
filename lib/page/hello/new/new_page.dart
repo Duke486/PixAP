@@ -55,7 +55,7 @@ class _NewPageState extends State<NewPage>
   static const _followingTab = 3;
   static const _scrollTargets = ['302', '301', '303', '304'];
   final _filterIndices = [0, 0, 0, 0];
-  final Set<int> _mountedTabs = {0};
+  final Set<int> _mountedTabs = {0, 1};
   static const _activityRestrictions = ['all', 'public', 'private'];
   static const _visibilityRestrictions = ['public', 'private'];
   static const _quickBarChannel = MethodChannel('pixez/quickViewBar');

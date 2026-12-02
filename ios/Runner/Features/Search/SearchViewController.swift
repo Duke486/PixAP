@@ -1,28 +1,31 @@
 import Flutter
 import UIKit
 
-/// Native search screen hosted by the iOS 27 shell.
+/// Native search screen hosted by the iOS 26/27 shell.
 ///
-/// The controller owns the whole search experience: an idle masonry of trend
-/// tags (Apple Music / App Store style) and a focused `.insetGrouped` list for
-/// history, live suggestions and numeric Pixiv ID shortcuts. Flutter drives the
-/// content through the `pixez/searchFeed` method channel; the controller never
-/// talks to the network itself and only reports user intent back to Dart.
+/// - Requirement #11: Proper pull-to-refresh with smooth minimum spinner duration
+///   so pulling down at the top reliably triggers trending-tag refresh instead of
+///   snapping back immediately.
+/// - Requirement #12: Camera button opens the completely rewritten native
+///   `ReverseImageSearchViewController` (with responsive iPhone & iPad split UI).
+/// - Requirement #18: On iPhone, hides the empty 44pt collapsed `UINavigationBar`
+///   slot and uses a native Liquid Glass search capsule that glides cleanly to
+///   `safeArea.top + 4pt` (flush near the top edge of the screen) as you scroll down.
 final class SearchViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     WaterfallLayoutDelegate,
     UITableViewDataSource,
     UITableViewDelegate,
-    UISearchResultsUpdating,
-    UISearchBarDelegate,
-    UISearchControllerDelegate
+    UITextFieldDelegate
 {
     // MARK: - Method channel
 
+    private let messenger: FlutterBinaryMessenger
     private let channel: FlutterMethodChannel
 
     init(messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
         channel = FlutterMethodChannel(name: "pixez/searchFeed", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
         channel.setMethodCallHandler { [weak self] call, result in
@@ -32,8 +35,10 @@ final class SearchViewController: UIViewController,
             }
             self.handle(call, result: result)
         }
+        restoreSnapshotIfAvailable()
     }
 
+    @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("Use init(messenger:)")
     }
@@ -55,9 +60,6 @@ final class SearchViewController: UIViewController,
         let filesTitle: String?
     }
 
-    /// A single live-search suggestion. Decodes both the current object form
-    /// (`{ "tag": ..., "translatedName": ... }`) and the legacy bare string
-    /// form (`"tag"`) so older Flutter payloads keep working.
     struct SearchSuggestionItem: Decodable, Hashable {
         let tag: String
         let translatedName: String?
@@ -96,6 +98,9 @@ final class SearchViewController: UIViewController,
     private var trendTags: [TrendTagItem] = []
     private var history: [String] = []
     private var suggestions: [SearchSuggestionItem] = []
+    private var suggestionCache: [String: [SearchSuggestionItem]] = [:]
+    private var aiTranslatedSuggestions: [String: String] = [:]
+    private var suggestionTranslationHandles: [String: TranslationHandle] = [:]
     private var historyTitle = "搜索历史"
     private var clearHistoryTitle = "清除"
     private var idArtworkLabel = "作品 ID"
@@ -107,7 +112,10 @@ final class SearchViewController: UIViewController,
     private var sections: [SearchSection] = []
     private var currentQuery = ""
     private var lastNotifiedQuery: String?
+    private var refreshStartedAt: CFTimeInterval = 0
     private var refreshTimeout: DispatchWorkItem?
+    private var endRefreshWorkItem: DispatchWorkItem?
+    private var didApplyInitialOffset = false
     private var isSearching = false
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
@@ -115,112 +123,278 @@ final class SearchViewController: UIViewController,
     // MARK: - Views
 
     private let waterfall = WaterfallLayout()
-    private let searchController = UISearchController(searchResultsController: nil)
+    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
     private let refreshControl = UIRefreshControl()
     private lazy var tableView = UITableView(frame: .zero, style: isPad ? .plain : .insetGrouped)
 
-    // iPad floating search capsule & dropdown popover
-    private let padSearchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let padSearchField = UITextField()
-    private let padCameraButton = UIButton(type: .system)
+    // Unified Liquid Glass search bar (iPhone top-gliding capsule & iPad centered floating capsule)
+    private let phoneTitleLabel = UILabel()
+    private let searchRowContainer = UIView()
+    private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let searchField = UITextField()
+    private let cameraButton = UIButton(type: .system)
+    private let phoneCancelButton = UIButton(type: .system)
+
+    // Constraints animated on scroll & search focus (iPhone)
+    private var phoneTitleTopConstraint: NSLayoutConstraint?
+    private var searchRowTopConstraint: NSLayoutConstraint?
+    private var phoneCancelWidthConstraint: NSLayoutConstraint?
+    private var phoneCancelLeadingConstraint: NSLayoutConstraint?
+
+    // iPad popover backdrop & dropdown card
     private let padDismissBackdrop = UIControl()
     private let padPopoverCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let phoneCameraButton = UIButton(type: .system)
+    private var padTableHeightConstraint: NSLayoutConstraint?
+    private var padPopoverVisible = false
 
     private var isPad: Bool {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    // iPhone scroll collapse geometry
+    private static let phoneTitleExpandedTop: CGFloat = 6
+    private static let phoneCapsuleExpandedTop: CGFloat = 50
+    private static let phoneCapsuleCollapsedTop: CGFloat = 4
+    private static let phoneHeaderTotalHeight: CGFloat = 104
+    private static let padHeaderTotalHeight: CGFloat = 68
 
     /// iPad shell sets this so content clears the floating glass navigation rail.
     var railInset: CGFloat = 0 {
         didSet {
             guard railInset != oldValue else { return }
             additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: railInset, bottom: 0, right: 0)
-            view.setNeedsLayout()
+            applyContentInsets()
         }
     }
 
     // MARK: - Lifecycle
 
+    private var pendingTranslationReload = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-        if isPad {
-            buildPadSearchUI()
-        } else {
-            configureNavigation()
-            configureSearchController()
-        }
+        buildSearchChrome()
         buildViews()
+        applyContentInsets()
+        if let cached = cachedInitialUpdate {
+            cachedInitialUpdate = nil
+            apply(cached, fromCache: true)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if !TranslationService.shared.canTranslate {
+            suggestionTranslationHandles.values.forEach { $0.cancel() }
+            suggestionTranslationHandles.removeAll()
+            aiTranslatedSuggestions.removeAll()
+        }
+        if view.window != nil {
+            reloadForTranslationChange()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    private func reloadForTranslationChange() {
+        collectionView.reloadData()
+        tableView.reloadData()
+    }
+
+    private var cachedInitialUpdate: SearchUpdate?
+
+    private func restoreSnapshotIfAvailable() {
+        guard let data = NativeFeedDiskCache.loadData(slot: "search"),
+              let decoded = try? JSONDecoder().decode(SearchUpdate.self, from: data),
+              !(decoded.trendTags ?? []).isEmpty else {
+            return
+        }
+        trendTags = decoded.trendTags ?? []
+        history = decoded.history ?? []
+        hasContent = true
+        cachedInitialUpdate = decoded
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if isPad {
-            navigationController?.setNavigationBarHidden(true, animated: false)
+        // Always hide UINavigationBar so neither iPhone nor iPad wastes 44pt
+        // on an empty bar above the search capsule (Requirement #18).
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        if pendingTranslationReload {
+            pendingTranslationReload = false
+            reloadForTranslationChange()
         }
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        if !isPad {
-            updateTableContentInsets()
-        }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setContentScrollView(collectionView, for: .all)
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        applyContentInsets()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyContentInsets()
+        if !didApplyInitialOffset {
+            let topInset = collectionView.contentInset.top
+            if topInset > 0 {
+                didApplyInitialOffset = true
+                collectionView.contentOffset = CGPoint(x: 0, y: -topInset)
+            }
+        }
         if !isPad {
-            updateTableContentInsets()
+            updatePhoneChromePosition()
+            updatePhoneTableInsets()
         }
     }
 
-    private func configureNavigation() {
-        title = pageTitle
-        navigationItem.title = pageTitle
-        navigationItem.largeTitleDisplayMode = .always
-        navigationItem.rightBarButtonItem = nil
+    // MARK: - Search Chrome Setup
 
-        // Hide the collapsed inline "搜索" title when scrolling up on iPhone.
-        let standard = UINavigationBarAppearance()
-        standard.configureWithDefaultBackground()
-        standard.titleTextAttributes = [.foregroundColor: UIColor.clear]
-        navigationItem.standardAppearance = standard
+    private func buildSearchChrome() {
+        if !isPad {
+            phoneTitleLabel.text = pageTitle
+            phoneTitleLabel.font = .systemFont(ofSize: 32, weight: .bold)
+            phoneTitleLabel.textColor = .label
+            phoneTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        }
 
-        let scrollEdge = UINavigationBarAppearance()
-        scrollEdge.configureWithTransparentBackground()
-        navigationItem.scrollEdgeAppearance = scrollEdge
+        searchRowContainer.translatesAutoresizingMaskIntoConstraints = false
+        searchRowContainer.backgroundColor = .clear
+
+        searchCapsule.translatesAutoresizingMaskIntoConstraints = false
+        searchCapsule.cornerConfiguration = .capsule()
+
+        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
+        icon.tintColor = .secondaryLabel
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.placeholder = placeholderText
+        searchField.font = .preferredFont(forTextStyle: .body)
+        searchField.returnKeyType = .search
+        searchField.clearButtonMode = .whileEditing
+        searchField.autocorrectionType = .no
+        searchField.spellCheckingType = .no
+        searchField.delegate = self
+        searchField.addTarget(self, action: #selector(handleQueryChanged), for: .editingChanged)
+        searchField.addTarget(self, action: #selector(handleEditingDidBegin), for: .editingDidBegin)
+        searchField.addTarget(self, action: #selector(handleSubmit), for: .editingDidEndOnExit)
+
+        configureCameraButton(cameraButton)
+        cameraButton.translatesAutoresizingMaskIntoConstraints = false
+
+        searchCapsule.contentView.addSubview(icon)
+        searchCapsule.contentView.addSubview(searchField)
+        searchCapsule.contentView.addSubview(cameraButton)
+
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 15),
+            icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+
+            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 9),
+            searchField.trailingAnchor.constraint(equalTo: cameraButton.leadingAnchor, constant: -4),
+            searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
+            searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
+
+            cameraButton.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -8),
+            cameraButton.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
+            cameraButton.widthAnchor.constraint(equalToConstant: 36),
+            cameraButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        searchRowContainer.addSubview(searchCapsule)
+
+        if !isPad {
+            var cancelCfg = UIButton.Configuration.glass()
+            cancelCfg.cornerStyle = .capsule
+            cancelCfg.title = "取消"
+            cancelCfg.baseForegroundColor = .label
+            cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            cancelCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 15, weight: .medium)
+                return out
+            }
+            phoneCancelButton.configuration = cancelCfg
+            phoneCancelButton.translatesAutoresizingMaskIntoConstraints = false
+            phoneCancelButton.alpha = 0
+            phoneCancelButton.isHidden = true
+            phoneCancelButton.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
+            searchRowContainer.addSubview(phoneCancelButton)
+
+            let cancelWidth = phoneCancelButton.widthAnchor.constraint(equalToConstant: 0)
+            let cancelLead = phoneCancelButton.leadingAnchor.constraint(equalTo: searchCapsule.trailingAnchor, constant: 0)
+            phoneCancelWidthConstraint = cancelWidth
+            phoneCancelLeadingConstraint = cancelLead
+
+            NSLayoutConstraint.activate([
+                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
+                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
+                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+
+                cancelLead,
+                phoneCancelButton.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                phoneCancelButton.centerYAnchor.constraint(equalTo: searchRowContainer.centerYAnchor),
+                phoneCancelButton.heightAnchor.constraint(equalToConstant: 42),
+                cancelWidth,
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                searchCapsule.leadingAnchor.constraint(equalTo: searchRowContainer.leadingAnchor),
+                searchCapsule.trailingAnchor.constraint(equalTo: searchRowContainer.trailingAnchor),
+                searchCapsule.topAnchor.constraint(equalTo: searchRowContainer.topAnchor),
+                searchCapsule.bottomAnchor.constraint(equalTo: searchRowContainer.bottomAnchor),
+            ])
+
+            padDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
+            padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
+            padDismissBackdrop.alpha = 0
+            padDismissBackdrop.isHidden = true
+            padDismissBackdrop.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
+
+            padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
+            padPopoverCard.cornerConfiguration = .corners(radius: 22)
+            padPopoverCard.contentView.clipsToBounds = true
+            padPopoverCard.contentView.layer.cornerRadius = 22
+            padPopoverCard.contentView.layer.cornerCurve = .continuous
+            padPopoverCard.alpha = 0
+            padPopoverCard.isHidden = true
+        }
     }
 
     private func configureCameraButton(_ button: UIButton) {
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "camera.viewfinder")
+        config.image = UIImage(
+            systemName: "camera.viewfinder",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        )
         config.baseForegroundColor = .secondaryLabel
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         button.configuration = config
-        button.addTarget(self, action: #selector(handlePadCameraTap(_:)), for: .touchUpInside)
+        button.showsMenuAsPrimaryAction = true
+        button.menu = makeImageSearchMenu()
         button.accessibilityLabel = "以图搜图"
         button.accessibilityIdentifier = "search-image-search"
-    }
-
-    @objc private func handlePadCameraTap(_ sender: UIButton) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: photosTitle, style: .default) { [weak self] _ in
-            self?.performImageSearch("photos")
-        })
-        sheet.addAction(UIAlertAction(title: filesTitle, style: .default) { [weak self] _ in
-            self?.performImageSearch("files")
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = sender
-            popover.sourceRect = sender.bounds
-            popover.permittedArrowDirections = [.up, .right]
-        }
-        present(sheet, animated: true)
     }
 
     private func makeImageSearchMenu() -> UIMenu {
@@ -228,122 +402,41 @@ final class SearchViewController: UIViewController,
             title: photosTitle,
             image: UIImage(systemName: "photo.on.rectangle")
         ) { [weak self] _ in
-            self?.performImageSearch("photos")
+            self?.presentReverseImageSearch(initialSource: .photos)
         }
         let files = UIAction(
             title: filesTitle,
             image: UIImage(systemName: "folder")
         ) { [weak self] _ in
-            self?.performImageSearch("files")
+            self?.presentReverseImageSearch(initialSource: .files)
         }
-        return UIMenu(title: "", children: [photos, files])
+        let paste = UIAction(
+            title: "从剪贴板粘贴",
+            image: UIImage(systemName: "doc.on.clipboard")
+        ) { [weak self] _ in
+            self?.presentReverseImageSearch(initialSource: .pasteboard)
+        }
+        return UIMenu(title: "以图搜图", children: [photos, files, paste])
     }
 
-    private func refreshImageSearchMenu() {
-        guard isViewLoaded else { return }
+    func presentReverseImageSearch(initialSource: ReverseImageSearchViewController.InitialSource) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if isSearching {
+            dismissSearch()
+        }
+        let vc = ReverseImageSearchViewController(messenger: messenger, initialSource: initialSource)
+        let nav = UINavigationController(rootViewController: vc)
         if isPad {
-            padCameraButton.menu = makeImageSearchMenu()
+            nav.modalPresentationStyle = .formSheet
+            nav.preferredContentSize = CGSize(width: 860, height: 680)
         } else {
-            phoneCameraButton.menu = makeImageSearchMenu()
+            nav.modalPresentationStyle = .pageSheet
+            if let sheet = nav.sheetPresentationController {
+                sheet.detents = [.large()]
+                sheet.prefersGrabberVisible = true
+            }
         }
-    }
-
-    private func configureSearchController() {
-        searchController.searchResultsUpdater = self
-        searchController.delegate = self
-        searchController.searchBar.delegate = self
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.hidesNavigationBarDuringPresentation = true
-        searchController.searchBar.placeholder = placeholderText
-        searchController.searchBar.returnKeyType = .search
-        searchController.searchBar.autocorrectionType = .no
-        searchController.searchBar.spellCheckingType = .no
-        // Use UIKit's native bookmark slot inside the search text field so the
-        // camera icon stays visible on iOS 26/27 (which overrides `rightView`).
-        let cameraIcon = UIImage(
-            systemName: "camera.viewfinder",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
-        )
-        searchController.searchBar.showsBookmarkButton = true
-        searchController.searchBar.setImage(cameraIcon, for: .bookmark, state: .normal)
-        navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = false
-    }
-
-    private func buildPadSearchUI() {
-        padSearchCapsule.translatesAutoresizingMaskIntoConstraints = false
-        padSearchCapsule.cornerConfiguration = .capsule()
-
-        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
-        icon.tintColor = .secondaryLabel
-        icon.contentMode = .scaleAspectFit
-        icon.translatesAutoresizingMaskIntoConstraints = false
-
-        padSearchField.translatesAutoresizingMaskIntoConstraints = false
-        padSearchField.placeholder = placeholderText
-        padSearchField.font = .preferredFont(forTextStyle: .body)
-        padSearchField.returnKeyType = .search
-        padSearchField.clearButtonMode = .whileEditing
-        padSearchField.autocorrectionType = .no
-        padSearchField.spellCheckingType = .no
-        padSearchField.addTarget(self, action: #selector(handlePadQueryChanged), for: .editingChanged)
-        padSearchField.addTarget(self, action: #selector(handlePadEditingDidBegin), for: .editingDidBegin)
-        padSearchField.addTarget(self, action: #selector(handlePadSubmit), for: .editingDidEndOnExit)
-
-        configureCameraButton(padCameraButton)
-        padCameraButton.translatesAutoresizingMaskIntoConstraints = false
-
-        padSearchCapsule.contentView.addSubview(icon)
-        padSearchCapsule.contentView.addSubview(padSearchField)
-        padSearchCapsule.contentView.addSubview(padCameraButton)
-
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: padSearchCapsule.contentView.leadingAnchor, constant: 16),
-            icon.centerYAnchor.constraint(equalTo: padSearchCapsule.contentView.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            icon.heightAnchor.constraint(equalToConstant: 18),
-
-            padSearchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
-            padSearchField.trailingAnchor.constraint(equalTo: padCameraButton.leadingAnchor, constant: -6),
-            padSearchField.topAnchor.constraint(equalTo: padSearchCapsule.contentView.topAnchor),
-            padSearchField.bottomAnchor.constraint(equalTo: padSearchCapsule.contentView.bottomAnchor),
-
-            padCameraButton.trailingAnchor.constraint(equalTo: padSearchCapsule.contentView.trailingAnchor, constant: -10),
-            padCameraButton.centerYAnchor.constraint(equalTo: padSearchCapsule.contentView.centerYAnchor),
-            padCameraButton.widthAnchor.constraint(equalToConstant: 36),
-            padCameraButton.heightAnchor.constraint(equalToConstant: 36),
-        ])
-
-        padDismissBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        padDismissBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.10)
-        padDismissBackdrop.alpha = 0
-        padDismissBackdrop.isHidden = true
-        padDismissBackdrop.addTarget(self, action: #selector(dismissPadSearch), for: .touchUpInside)
-
-        padPopoverCard.translatesAutoresizingMaskIntoConstraints = false
-        padPopoverCard.cornerConfiguration = .corners(radius: 22)
-        padPopoverCard.alpha = 0
-        padPopoverCard.isHidden = true
-    }
-
-    @objc private func handlePadEditingDidBegin() {
-        setSearching(true)
-        rebuildSections()
-    }
-
-    @objc private func handlePadQueryChanged() {
-        handleQueryChange(padSearchField.text ?? "")
-    }
-
-    @objc private func handlePadSubmit() {
-        submitQuery(padSearchField.text ?? "")
-        dismissPadSearch()
-    }
-
-    @objc private func dismissPadSearch() {
-        padSearchField.resignFirstResponder()
-        setSearching(false)
-        lastNotifiedQuery = nil
+        present(nav, animated: true)
     }
 
     private func buildViews() {
@@ -351,13 +444,18 @@ final class SearchViewController: UIViewController,
         let spacing: CGFloat = isPad ? 12 : 8
         waterfall.columnSpacing = spacing
         waterfall.rowSpacing = spacing
+        waterfall.sectionInsets = UIEdgeInsets(top: 6, left: isPad ? 14 : 12, bottom: 20, right: isPad ? 14 : 12)
 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.keyboardDismissMode = .onDrag
         collectionView.dataSource = self
         collectionView.delegate = self
+        collectionView.topEdgeEffect.isHidden = true
+        collectionView.bottomEdgeEffect.style = .soft
         collectionView.register(
             TrendTagCell.self,
             forCellWithReuseIdentifier: TrendTagCell.reuseIdentifier
@@ -367,48 +465,52 @@ final class SearchViewController: UIViewController,
         collectionView.refreshControl = refreshControl
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = .systemGroupedBackground
+        tableView.backgroundColor = isPad ? .clear : .systemGroupedBackground
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 48
+        tableView.rowHeight = isPad ? 46 : UITableView.automaticDimension
+        tableView.estimatedRowHeight = 46
+        tableView.sectionHeaderTopPadding = 0
         tableView.keyboardDismissMode = .onDrag
         tableView.contentInsetAdjustmentBehavior = .never
 
         view.addSubview(collectionView)
-        let safe = view.safeAreaLayoutGuide
+        setContentScrollView(collectionView, for: .all)
 
+        let safe = view.safeAreaLayoutGuide
         if isPad {
-            collectionView.contentInset.top = 68
-            tableView.backgroundColor = .clear
-            tableView.separatorInset = UIEdgeInsets(top: 0, left: 48, bottom: 0, right: 16)
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: 50, bottom: 0, right: 16)
             padPopoverCard.contentView.addSubview(tableView)
             view.addSubview(padDismissBackdrop)
             view.addSubview(padPopoverCard)
-            view.addSubview(padSearchCapsule)
+            view.addSubview(searchRowContainer)
 
-            let preferredWidth = padSearchCapsule.widthAnchor.constraint(equalToConstant: 520)
+            let preferredWidth = searchRowContainer.widthAnchor.constraint(equalToConstant: 520)
             preferredWidth.priority = .defaultHigh
+            let dynamicTableHeight = tableView.heightAnchor.constraint(equalToConstant: 0)
+            dynamicTableHeight.priority = .defaultHigh
+            padTableHeightConstraint = dynamicTableHeight
+
             NSLayoutConstraint.activate([
                 collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-                collectionView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-                collectionView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-                padSearchCapsule.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
-                padSearchCapsule.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-                padSearchCapsule.heightAnchor.constraint(equalToConstant: 48),
+                searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
+                searchRowContainer.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                searchRowContainer.heightAnchor.constraint(equalToConstant: 48),
                 preferredWidth,
-                padSearchCapsule.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
+                searchRowContainer.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
 
                 padDismissBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
                 padDismissBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 padDismissBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 padDismissBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-                padPopoverCard.topAnchor.constraint(equalTo: padSearchCapsule.bottomAnchor, constant: 10),
-                padPopoverCard.centerXAnchor.constraint(equalTo: padSearchCapsule.centerXAnchor),
-                padPopoverCard.widthAnchor.constraint(equalTo: padSearchCapsule.widthAnchor),
+                padPopoverCard.topAnchor.constraint(equalTo: searchRowContainer.bottomAnchor, constant: 10),
+                padPopoverCard.centerXAnchor.constraint(equalTo: searchRowContainer.centerXAnchor),
+                padPopoverCard.widthAnchor.constraint(equalTo: searchRowContainer.widthAnchor),
                 padPopoverCard.heightAnchor.constraint(lessThanOrEqualToConstant: 420),
                 padPopoverCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
 
@@ -416,23 +518,121 @@ final class SearchViewController: UIViewController,
                 tableView.leadingAnchor.constraint(equalTo: padPopoverCard.contentView.leadingAnchor),
                 tableView.trailingAnchor.constraint(equalTo: padPopoverCard.contentView.trailingAnchor),
                 tableView.bottomAnchor.constraint(equalTo: padPopoverCard.contentView.bottomAnchor, constant: -6),
-                tableView.heightAnchor.constraint(equalToConstant: 360),
+                dynamicTableHeight,
             ])
         } else {
             tableView.isHidden = true
             tableView.alpha = 0
             view.addSubview(tableView)
+            view.addSubview(phoneTitleLabel)
+            view.addSubview(searchRowContainer)
+
+            let titleTop = phoneTitleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneTitleExpandedTop)
+            let rowTop = searchRowContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.phoneCapsuleExpandedTop)
+            phoneTitleTopConstraint = titleTop
+            searchRowTopConstraint = rowTop
+
             NSLayoutConstraint.activate([
                 collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-                collectionView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-                collectionView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
                 tableView.topAnchor.constraint(equalTo: view.topAnchor),
-                tableView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-                tableView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 tableView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+
+                titleTop,
+                phoneTitleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+                phoneTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+
+                rowTop,
+                searchRowContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+                searchRowContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+                searchRowContainer.heightAnchor.constraint(equalToConstant: 44),
             ])
+        }
+    }
+
+    private func applyContentInsets() {
+        guard isViewLoaded else { return }
+        let safe = view.safeAreaInsets
+        let additional = additionalSafeAreaInsets
+        let headerH = isPad ? Self.padHeaderTotalHeight : Self.phoneHeaderTotalHeight
+        let targetInset = UIEdgeInsets(top: safe.top + headerH, left: 0, bottom: safe.bottom + 12, right: 0)
+        if collectionView.contentInset != targetInset {
+            let wasAtTop = abs(collectionView.contentOffset.y + collectionView.contentInset.top) < 4
+            collectionView.contentInset = targetInset
+            if wasAtTop {
+                collectionView.contentOffset = CGPoint(x: 0, y: -targetInset.top)
+            }
+        }
+        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
+            top: safe.top + (isPad ? Self.padHeaderTotalHeight : 54),
+            left: 0,
+            bottom: safe.bottom,
+            right: 0
+        )
+
+        let systemLeft = max(0, safe.left - additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let baseSide: CGFloat = isPad ? 14 : 12
+        let sectionInsets = UIEdgeInsets(
+            top: 6,
+            left: baseSide + max(systemLeft, additional.left),
+            bottom: 20,
+            right: baseSide + systemRight
+        )
+        if waterfall.sectionInsets != sectionInsets {
+            waterfall.sectionInsets = sectionInsets
+            waterfall.invalidateLayout()
+        }
+    }
+
+    /// Requirement #18: Glides the iPhone search capsule cleanly up to `safe.top + 4pt`
+    /// as the user scrolls down, fading out the large "搜索" title with zero leftover gap.
+    private func updatePhoneChromePosition() {
+        guard !isPad else { return }
+        if isSearching {
+            phoneTitleLabel.alpha = 0
+            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop - 44
+            searchRowTopConstraint?.constant = Self.phoneCapsuleCollapsedTop
+            return
+        }
+        let scrolled = collectionView.contentOffset.y + collectionView.contentInset.top
+        let travel = Self.phoneCapsuleExpandedTop - Self.phoneCapsuleCollapsedTop // 46pt
+        if scrolled <= 0 {
+            // Pulling down for refresh: keep header moving naturally with the pull-down
+            // so the refresh control appears cleanly above the grid.
+            let pull = min(max(-scrolled, 0), 70)
+            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop + pull * 0.45
+            phoneTitleLabel.alpha = 1
+            searchRowTopConstraint?.constant = Self.phoneCapsuleExpandedTop + pull * 0.45
+        } else {
+            let clamped = min(scrolled, travel)
+            let progress = clamped / travel
+            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop - clamped
+            phoneTitleLabel.alpha = max(0, 1 - progress * 1.45)
+            searchRowTopConstraint?.constant = Self.phoneCapsuleExpandedTop - clamped
+        }
+    }
+
+    private func updatePhoneTableInsets() {
+        guard !isPad else { return }
+        let top = view.safeAreaInsets.top + Self.phoneCapsuleCollapsedTop + 44 + 8
+        let target = UIEdgeInsets(top: top, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
+        if tableView.contentInset != target {
+            tableView.contentInset = target
+            tableView.scrollIndicatorInsets = target
+        }
+    }
+
+    // MARK: - UIScrollViewDelegate
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === collectionView && !isPad {
+            updatePhoneChromePosition()
         }
     }
 
@@ -445,7 +645,33 @@ final class SearchViewController: UIViewController,
                 result(FlutterError(code: "invalid_search_update", message: nil, details: nil))
                 return
             }
-            apply(update)
+            if let dict = call.arguments as? [String: Any], !(update.trendTags ?? []).isEmpty {
+                NativeFeedDiskCache.saveJSONObject(dict, slot: "search")
+            }
+            apply(update, fromCache: false)
+            result(nil)
+        case "updateSuggestions":
+            if let dict = call.arguments as? [String: Any],
+               let query = dict["query"] as? String,
+               let rawSuggestions = dict["suggestions"],
+               JSONSerialization.isValidJSONObject(rawSuggestions),
+               let data = try? JSONSerialization.data(withJSONObject: rawSuggestions),
+               let decoded = try? JSONDecoder().decode([SearchSuggestionItem].self, from: data) {
+                let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !normalized.isEmpty {
+                    suggestionCache[normalized] = decoded
+                    if suggestionCache.count > 80 {
+                        suggestionCache.removeAll(keepingCapacity: true)
+                        suggestionCache[normalized] = decoded
+                    }
+                }
+                if isSearching && currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == normalized {
+                    if self.suggestions != decoded {
+                        self.suggestions = decoded
+                        rebuildSections()
+                    }
+                }
+            }
             result(nil)
         case "focusSearch":
             focusSearch()
@@ -471,23 +697,31 @@ final class SearchViewController: UIViewController,
         return try? JSONDecoder().decode(SearchUpdate.self, from: data)
     }
 
-    private func apply(_ update: SearchUpdate) {
+    private func apply(_ update: SearchUpdate, fromCache: Bool) {
+        guard isViewLoaded else {
+            cachedInitialUpdate = update
+            if let trendTags = update.trendTags { self.trendTags = trendTags }
+            if let history = update.history { self.history = history }
+            if !hasContent && !self.trendTags.isEmpty {
+                hasContent = true
+                onContentReady?()
+            }
+            return
+        }
         if let title = update.title, !title.isEmpty {
             pageTitle = title
         }
-        self.title = pageTitle
-        navigationItem.title = pageTitle
+        phoneTitleLabel.text = pageTitle
 
         if let placeholder = update.placeholder {
             placeholderText = placeholder
         }
-        searchController.searchBar.placeholder = placeholderText
-        padSearchField.placeholder = placeholderText
+        searchField.placeholder = placeholderText
 
         let previousTags = self.trendTags
         if let trendTags = update.trendTags { self.trendTags = trendTags }
         if let history = update.history { self.history = history }
-        if let suggestions = update.suggestions { self.suggestions = suggestions }
+        if !isSearching, let suggestions = update.suggestions { self.suggestions = suggestions }
         if let value = update.historyTitle { historyTitle = value }
         if let value = update.clearHistoryTitle { clearHistoryTitle = value }
         if let value = update.idArtworkLabel { idArtworkLabel = value }
@@ -503,16 +737,23 @@ final class SearchViewController: UIViewController,
             menuNeedsUpdate = true
         }
         if menuNeedsUpdate {
-            refreshImageSearchMenu()
+            cameraButton.menu = makeImageSearchMenu()
         }
 
-        if previousTags != self.trendTags {
-            if !previousTags.isEmpty && previousTags.count == self.trendTags.count {
-                // Smoothly crossfade visible cells in-place without flashing or clearing.
+        if fromCache || previousTags != self.trendTags {
+            if !fromCache && !previousTags.isEmpty && previousTags.count == self.trendTags.count {
                 for indexPath in collectionView.indexPathsForVisibleItems {
                     guard self.trendTags.indices.contains(indexPath.item),
                           let cell = collectionView.cellForItem(at: indexPath) as? TrendTagCell else { continue }
                     cell.configure(with: self.trendTags[indexPath.item], crossfadeInPlace: true)
+                }
+            } else if !fromCache && !previousTags.isEmpty && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                UIView.transition(
+                    with: collectionView,
+                    duration: 0.25,
+                    options: [.transitionCrossDissolve, .allowUserInteraction]
+                ) {
+                    self.collectionView.reloadData()
                 }
             } else {
                 collectionView.reloadData()
@@ -522,43 +763,96 @@ final class SearchViewController: UIViewController,
             rebuildSections()
         }
 
-        refreshTimeout?.cancel()
-        refreshTimeout = nil
-        collectionView.refreshControl?.endRefreshing()
+        finishRefreshSmoothly()
         if !hasContent {
             hasContent = true
             onContentReady?()
         }
     }
 
+    /// Requirement #11: Keeps the native refresh spinner visible for at least 0.45s
+    /// so pull-to-refresh feels genuine and never snaps back instantaneously.
+    private func finishRefreshSmoothly() {
+        refreshTimeout?.cancel()
+        refreshTimeout = nil
+        guard refreshControl.isRefreshing else { return }
+        let elapsed = CACurrentMediaTime() - refreshStartedAt
+        let remaining = max(0, 0.45 - elapsed)
+        endRefreshWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.refreshControl.endRefreshing()
+        }
+        endRefreshWorkItem = item
+        if remaining > 0.02 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: item)
+        } else {
+            item.perform()
+        }
+    }
+
     // MARK: - Search state
+
+    @objc private func handleEditingDidBegin() {
+        setSearching(true)
+        rebuildSections()
+    }
+
+    @objc private func handleQueryChanged() {
+        handleQueryChange(searchField.text ?? "")
+    }
+
+    @objc private func handleSubmit() {
+        submitQuery(searchField.text ?? "")
+        dismissSearch()
+    }
+
+    @objc private func dismissSearch() {
+        searchField.resignFirstResponder()
+        setSearching(false)
+        lastNotifiedQuery = nil
+    }
 
     private func focusSearch() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.isPad {
-                self.setSearching(true)
-                self.rebuildSections()
-                self.padSearchField.becomeFirstResponder()
-            } else {
-                self.searchController.isActive = true
-                self.setSearching(true)
-                self.rebuildSections()
-                self.searchController.searchBar.becomeFirstResponder()
-                DispatchQueue.main.async { self.updateTableContentInsets() }
-            }
+            self.setSearching(true)
+            self.rebuildSections()
+            self.searchField.becomeFirstResponder()
         }
+    }
+
+    /// Activates the native Liquid Glass search bar pre-filled with `prefill` (used when
+    /// tapping the query pill on Search Results instead of pushing legacy Material SearchSuggestionPage).
+    func activateSearch(prefill: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.searchField.text = prefill
+            self.handleQueryChange(prefill)
+            self.searchField.becomeFirstResponder()
+            self.searchField.selectAll(nil)
+        }
+    }
+
+    private func resolvedSuggestionDisplayText(for item: SearchSuggestionItem?) -> String {
+        guard let item else { return "" }
+        let rawTag = item.tag
+        guard TranslationService.shared.isFeatureAvailable else { return rawTag }
+        let official = (item.translatedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !official.isEmpty { return official }
+        let ai = (aiTranslatedSuggestions[rawTag] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ai.isEmpty { return ai }
+        return rawTag
     }
 
     private func scrollToTop() {
         if isSearching {
             tableView.setContentOffset(
-                CGPoint(x: 0, y: -tableView.adjustedContentInset.top),
+                CGPoint(x: 0, y: -tableView.contentInset.top),
                 animated: true
             )
         } else {
             collectionView.setContentOffset(
-                CGPoint(x: 0, y: -collectionView.adjustedContentInset.top),
+                CGPoint(x: 0, y: -collectionView.contentInset.top),
                 animated: true
             )
         }
@@ -567,64 +861,62 @@ final class SearchViewController: UIViewController,
     private func setSearching(_ searching: Bool) {
         guard searching != isSearching else { return }
         isSearching = searching
+        if !searching {
+            cancelAllSuggestionTranslations()
+        }
         guard isViewLoaded else { return }
         if isPad {
             if searching {
                 padDismissBackdrop.isHidden = false
-                padPopoverCard.isHidden = false
-                padPopoverCard.transform = CGAffineTransform(translationX: 0, y: -8).scaledBy(x: 0.98, y: 0.98)
             }
-            UIView.animate(springDuration: 0.30, bounce: 0.12, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction]
+            ) {
                 self.padDismissBackdrop.alpha = searching ? 1 : 0
-                self.padPopoverCard.alpha = searching ? 1 : 0
-                self.padPopoverCard.transform = searching ? .identity : CGAffineTransform(translationX: 0, y: -8).scaledBy(x: 0.98, y: 0.98)
             } completion: { _ in
                 if !self.isSearching {
                     self.padDismissBackdrop.isHidden = true
-                    self.padPopoverCard.isHidden = true
                 }
+            }
+            if !searching {
+                updatePadPopoverVisibility(show: false, animated: true)
             }
             return
         }
+
+        // iPhone focus transition: glide search capsule flush to top + reveal glass Cancel button.
         if searching {
             tableView.isHidden = false
-            updateTableContentInsets()
+            phoneCancelButton.isHidden = false
+            updatePhoneTableInsets()
         } else {
             collectionView.isHidden = false
         }
-        UIView.animate(springDuration: 0.28, bounce: 0.05, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        phoneCancelWidthConstraint?.constant = searching ? 62 : 0
+        phoneCancelLeadingConstraint?.constant = searching ? 8 : 0
+        updatePhoneChromePosition()
+
+        UIView.animate(springDuration: 0.30, bounce: 0.08, initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.view.layoutIfNeeded()
+            self.phoneCancelButton.alpha = searching ? 1 : 0
             self.tableView.alpha = searching ? 1 : 0
             self.collectionView.alpha = searching ? 0 : 1
         } completion: { _ in
             self.tableView.isHidden = !self.isSearching
             self.collectionView.isHidden = self.isSearching
+            if !self.isSearching {
+                self.phoneCancelButton.isHidden = true
+            }
         }
     }
 
-    private func updateTableContentInsets() {
-        guard isViewLoaded else { return }
-
-        // The table is pinned to the view's top edge, so its top inset must be
-        // the search bar's bottom edge in view coordinates. During the
-        // presentation animation the bar may not be laid out yet; fall back to
-        // the safe area plus the standard bar height.
-        let barFrame = searchController.searchBar.convert(searchController.searchBar.bounds, to: view)
-        var top = barFrame.maxY
-        if !top.isFinite || top < 1 {
-            top = view.safeAreaInsets.top + 52
+    private func cancelAllSuggestionTranslations() {
+        for handle in suggestionTranslationHandles.values {
+            handle.cancel()
         }
-        let target = UIEdgeInsets(
-            top: top,
-            left: 0,
-            bottom: tableView.safeAreaInsets.bottom,
-            right: 0
-        )
-        if tableView.contentInset != target {
-            tableView.contentInset = target
-        }
-        if tableView.scrollIndicatorInsets != target {
-            tableView.scrollIndicatorInsets = target
-        }
+        suggestionTranslationHandles.removeAll()
     }
 
     private var parsedID: Int? {
@@ -635,12 +927,99 @@ final class SearchViewController: UIViewController,
 
     private func handleQueryChange(_ text: String) {
         currentQuery = text
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.isEmpty || parsedID != nil {
+            cancelAllSuggestionTranslations()
+            suggestions = []
+        } else if let cached = suggestionCache[trimmed] {
+            suggestions = cached
+        } else {
+            // Keep matching suggestions from the previous query to avoid popover collapse/reopen
+            // flicker while the fresh network response arrives in ~70-150ms.
+            let needle = trimmed.lowercased()
+            suggestions = suggestions.filter { item in
+                item.tag.lowercased().contains(needle)
+                    || (item.translatedName?.lowercased().contains(needle) ?? false)
+                    || (aiTranslatedSuggestions[item.tag]?.lowercased().contains(needle) ?? false)
+            }
+        }
+
         if text != lastNotifiedQuery {
             lastNotifiedQuery = text
-            channel.invokeMethod("queryChanged", arguments: text)
+            if trimmed.isEmpty {
+                channel.invokeMethod("queryChanged", arguments: "")
+            } else if parsedID == nil && suggestionCache[trimmed] == nil {
+                channel.invokeMethod("queryChanged", arguments: text)
+            }
         }
         setSearching(true)
         rebuildSections()
+    }
+
+    private func computePadPopoverContentHeight() -> CGFloat {
+        guard !sections.isEmpty else { return 0 }
+        var total: CGFloat = 0
+        for (idx, sec) in sections.enumerated() {
+            if sec == .history {
+                total += 34
+            }
+            let rows = tableView(tableView, numberOfRowsInSection: idx)
+            total += CGFloat(rows) * 46
+        }
+        return min(384, max(0, ceil(total)))
+    }
+
+    private func updatePadPopoverVisibility(show: Bool, animated: Bool) {
+        guard isPad else { return }
+        if show == padPopoverVisible {
+            if !show && !padPopoverCard.isHidden {
+                padPopoverCard.alpha = 0
+                padPopoverCard.isHidden = true
+            }
+            return
+        }
+        padPopoverVisible = show
+        padPopoverCard.layer.removeAllAnimations()
+
+        if show {
+            padPopoverCard.isHidden = false
+            if animated {
+                padPopoverCard.alpha = 0
+                padPopoverCard.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.985, y: 0.985)
+                UIView.animate(
+                    springDuration: 0.24,
+                    bounce: 0.08,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    self.padPopoverCard.alpha = 1
+                    self.padPopoverCard.transform = .identity
+                }
+            } else {
+                padPopoverCard.alpha = 1
+                padPopoverCard.transform = .identity
+            }
+        } else {
+            if animated {
+                UIView.animate(
+                    withDuration: 0.16,
+                    delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    self.padPopoverCard.alpha = 0
+                    self.padPopoverCard.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.985, y: 0.985)
+                } completion: { _ in
+                    if !self.padPopoverVisible {
+                        self.padPopoverCard.isHidden = true
+                    }
+                }
+            } else {
+                padPopoverCard.alpha = 0
+                padPopoverCard.isHidden = true
+            }
+        }
     }
 
     private func rebuildSections() {
@@ -659,22 +1038,33 @@ final class SearchViewController: UIViewController,
         }
 
         sections = next
-        tableView.reloadData()
+        if isPad {
+            let contentH = computePadPopoverContentHeight()
+            let showCard = isSearching && contentH > 1
+            // Apply table reload and height resize atomically without implicit animations so
+            // transparent cells over Liquid Glass never render duplicate crossfade layers.
+            UIView.performWithoutAnimation {
+                self.tableView.reloadData()
+                if self.padTableHeightConstraint?.constant != contentH {
+                    self.padTableHeightConstraint?.constant = contentH
+                }
+                self.padPopoverCard.superview?.layoutIfNeeded()
+                self.tableView.layoutIfNeeded()
+            }
+            updatePadPopoverVisibility(show: showCard, animated: !padPopoverVisible || !showCard)
+        } else {
+            UIView.performWithoutAnimation {
+                self.tableView.reloadData()
+            }
+        }
     }
 
     private func submitQuery(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if isPad {
-            if padSearchField.text != trimmed { padSearchField.text = trimmed }
-            padSearchField.resignFirstResponder()
-            setSearching(false)
-        } else {
-            if searchController.searchBar.text != trimmed {
-                searchController.searchBar.text = trimmed
-            }
-            searchController.searchBar.resignFirstResponder()
-        }
+        if searchField.text != trimmed { searchField.text = trimmed }
+        searchField.resignFirstResponder()
+        setSearching(false)
         currentQuery = trimmed
         lastNotifiedQuery = trimmed
         channel.invokeMethod("submit", arguments: trimmed)
@@ -682,74 +1072,21 @@ final class SearchViewController: UIViewController,
 
     // MARK: - Actions
 
-    private func performImageSearch(_ source: String) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        channel.invokeMethod("imageSearch", arguments: source)
-    }
-
     @objc private func handleRefresh() {
+        refreshStartedAt = CACurrentMediaTime()
         channel.invokeMethod("refresh", arguments: nil)
         refreshTimeout?.cancel()
         let timeout = DispatchWorkItem { [weak self] in
-            self?.collectionView.refreshControl?.endRefreshing()
+            self?.refreshControl.endRefreshing()
         }
         refreshTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
     }
 
     @objc private func clearAllHistory() {
         history.removeAll()
         rebuildSections()
         channel.invokeMethod("clearHistory", arguments: nil)
-    }
-
-    // MARK: - UISearchResultsUpdating
-
-    func updateSearchResults(for searchController: UISearchController) {
-        guard searchController.isActive else { return }
-        handleQueryChange(searchController.searchBar.text ?? "")
-    }
-
-    // MARK: - UISearchBarDelegate
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        submitQuery(searchBar.text ?? "")
-    }
-
-    func searchBarBookmarkButtonClicked(_ searchBar: UISearchBar) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: photosTitle, style: .default) { [weak self] _ in
-            self?.performImageSearch("photos")
-        })
-        sheet.addAction(UIAlertAction(title: filesTitle, style: .default) { [weak self] _ in
-            self?.performImageSearch("files")
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = searchBar
-            popover.sourceRect = CGRect(x: searchBar.bounds.maxX - 36, y: searchBar.bounds.midY, width: 24, height: 24)
-        }
-        present(sheet, animated: true)
-    }
-
-    // MARK: - UISearchControllerDelegate
-
-    func willPresentSearchController(_ searchController: UISearchController) {
-        setSearching(true)
-        rebuildSections()
-        DispatchQueue.main.async { [weak self] in self?.updateTableContentInsets() }
-    }
-
-    func didPresentSearchController(_ searchController: UISearchController) {
-        updateTableContentInsets()
-    }
-
-    func didDismissSearchController(_ searchController: UISearchController) {
-        setSearching(false)
-        lastNotifiedQuery = nil
-        rebuildSections()
-        refreshControl.endRefreshing()
     }
 
     // MARK: - UICollectionViewDataSource
@@ -779,6 +1116,14 @@ final class SearchViewController: UIViewController,
         guard trendTags.indices.contains(indexPath.item) else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         channel.invokeMethod("selectTag", arguments: trendTags[indexPath.item].tag)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? TrendTagCell)?.cancelTranslation()
     }
 
     func collectionView(
@@ -815,7 +1160,8 @@ final class SearchViewController: UIViewController,
         heightForItemAt indexPath: IndexPath,
         width: CGFloat
     ) -> CGFloat {
-        min(max(width * 1.15, 140), 300)
+        let ratio: CGFloat = isPad ? 1.04 : 1.15
+        return min(max(round(width * ratio), 140), 280)
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
@@ -823,11 +1169,13 @@ final class SearchViewController: UIViewController,
     }
 
     private func preferredColumnCount() -> Int {
-        let width = view.bounds.width
-        if width >= 900 { return 5 }
-        let isPad = traitCollection.userInterfaceIdiom == .pad
-            || UIDevice.current.userInterfaceIdiom == .pad
-        return isPad ? 4 : 3
+        let availableWidth = max(280, view.bounds.width - waterfall.sectionInsets.left - waterfall.sectionInsets.right)
+        if isPad {
+            if availableWidth >= 980 { return 5 }
+            if availableWidth >= 660 { return 4 }
+            return 3
+        }
+        return availableWidth >= 560 ? 4 : 3
     }
 
     // MARK: - UITableViewDataSource
@@ -852,12 +1200,21 @@ final class SearchViewController: UIViewController,
         let identifier = "SearchResultCell"
         let cell = tableView.dequeueReusableCell(withIdentifier: identifier)
             ?? UITableViewCell(style: .default, reuseIdentifier: identifier)
+        configureTableCell(cell, at: indexPath, scheduleTranslations: true)
+        return cell
+    }
+
+    private func configureTableCell(
+        _ cell: UITableViewCell,
+        at indexPath: IndexPath,
+        scheduleTranslations: Bool
+    ) {
         cell.backgroundColor = isPad ? .clear : .secondarySystemGroupedBackground
         cell.accessoryType = .none
 
         guard sections.indices.contains(indexPath.section) else {
             cell.contentConfiguration = nil
-            return cell
+            return
         }
 
         var content: UIListContentConfiguration
@@ -880,22 +1237,91 @@ final class SearchViewController: UIViewController,
         case .suggestions:
             content = .cell()
             let item = suggestions.indices.contains(indexPath.row) ? suggestions[indexPath.row] : nil
-            content.text = item?.tag
-            let translated = (item?.translatedName ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !translated.isEmpty, translated != item?.tag {
-                content.secondaryText = translated
+            let rawTag = item?.tag ?? ""
+            let displayText = resolvedSuggestionDisplayText(for: item)
+
+            // Disambiguate colliding translations: if 2+ suggestions map to the same translated label,
+            // show the original foreign tag right behind it in smaller secondary gray text.
+            let isDuplicateDisplay: Bool = {
+                guard TranslationService.shared.isFeatureAvailable,
+                      !displayText.isEmpty,
+                      displayText != rawTag else { return false }
+                let targetKey = displayText.lowercased()
+                var matches = 0
+                for other in suggestions {
+                    if resolvedSuggestionDisplayText(for: other).lowercased() == targetKey {
+                        matches += 1
+                        if matches > 1 { return true }
+                    }
+                }
+                return false
+            }()
+
+            if isDuplicateDisplay {
+                let attributed = NSMutableAttributedString(
+                    string: displayText,
+                    attributes: [
+                        .font: UIFont.preferredFont(forTextStyle: .body),
+                        .foregroundColor: UIColor.label,
+                    ]
+                )
+                attributed.append(NSAttributedString(
+                    string: "  \(rawTag)",
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 12.5, weight: .regular),
+                        .foregroundColor: UIColor.secondaryLabel,
+                    ]
+                ))
+                content.attributedText = attributed
+            } else {
+                content.text = displayText.isEmpty ? rawTag : displayText
+            }
+
+            if scheduleTranslations {
+                let official = (item?.translatedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let ai = (aiTranslatedSuggestions[rawTag] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawTag.isEmpty,
+                   official.isEmpty,
+                   ai.isEmpty,
+                   TranslationService.shared.canTranslate,
+                   suggestionTranslationHandles[rawTag] == nil {
+                    suggestionTranslationHandles[rawTag] = TranslationService.shared.translate(
+                        text: rawTag,
+                        priority: .high,
+                        debounceMs: 80
+                    ) { [weak self] result in
+                        guard let self else { return }
+                        self.suggestionTranslationHandles.removeValue(forKey: rawTag)
+                        guard case .translated(let out, _) = result, !out.isEmpty, out != rawTag else { return }
+                        self.aiTranslatedSuggestions[rawTag] = out
+                        guard let secIdx = self.sections.firstIndex(of: .suggestions) else { return }
+                        // Update visible cells in place without reloadRows() so UITableView never
+                        // spawns a temporary overlapping duplicate cell over the translucent glass card.
+                        UIView.performWithoutAnimation {
+                            for visiblePath in self.tableView.indexPathsForVisibleRows ?? []
+                                where visiblePath.section == secIdx {
+                                if let visibleCell = self.tableView.cellForRow(at: visiblePath) {
+                                    self.configureTableCell(visibleCell, at: visiblePath, scheduleTranslations: false)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             symbol = "magnifyingglass"
         }
 
         content.image = UIImage(systemName: symbol)
         content.imageProperties.tintColor = .secondaryLabel
-        content.imageProperties.maximumSize = CGSize(width: 22, height: 22)
+        content.imageProperties.maximumSize = CGSize(width: 20, height: 20)
+        content.imageToTextPadding = 12
+        if isPad {
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
+            content.textProperties.numberOfLines = 1
+        }
         content.textProperties.color = .label
         content.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = content
-        return cell
     }
 
     // MARK: - UITableViewDelegate
@@ -908,6 +1334,7 @@ final class SearchViewController: UIViewController,
         case .idEntries:
             guard let id = parsedID else { return }
             let entry = idEntry(at: indexPath.row)
+            dismissSearch()
             channel.invokeMethod("openId", arguments: ["kind": entry.kind, "id": id])
 
         case .history:
@@ -957,7 +1384,7 @@ final class SearchViewController: UIViewController,
         guard sections.indices.contains(section), sections[section] == .history else {
             return 0
         }
-        return 40
+        return 34
     }
 
     // MARK: - Helpers
@@ -979,8 +1406,7 @@ final class SearchViewController: UIViewController,
 
         let titleLabel = UILabel()
         titleLabel.text = historyTitle
-        titleLabel.font = .preferredFont(forTextStyle: .subheadline)
-        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .secondaryLabel
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(titleLabel)
@@ -988,18 +1414,18 @@ final class SearchViewController: UIViewController,
         let clearButton = UIButton(type: .system)
         clearButton.setTitle(clearHistoryTitle, for: .normal)
         clearButton.setTitleColor(.systemBlue, for: .normal)
-        clearButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
-        clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        clearButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         clearButton.isHidden = clearHistoryTitle.isEmpty
         clearButton.accessibilityIdentifier = "search-clear-history"
         clearButton.addTarget(self, action: #selector(clearAllHistory), for: .touchUpInside)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(clearButton)
 
+        let hInset: CGFloat = isPad ? 18 : 20
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: hInset),
             titleLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            clearButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            clearButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -hInset),
             clearButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             clearButton.leadingAnchor.constraint(
                 greaterThanOrEqualTo: titleLabel.trailingAnchor,
@@ -1013,9 +1439,6 @@ final class SearchViewController: UIViewController,
 
 // MARK: - Trend tag card
 
-/// Visual trend-tag card placed on the idle masonry. The card is a plain
-/// content layer — no glass or reflection over artwork — with a bottom scrim
-/// that keeps `#tag` and its translation legible over any image.
 private final class TrendTagCell: UICollectionViewCell {
     static let reuseIdentifier = "TrendTagCell"
 
@@ -1025,10 +1448,6 @@ private final class TrendTagCell: UICollectionViewCell {
     private let tagLabel = UILabel()
     private let translatedLabel = UILabel()
 
-    /// One-shot, smoothly ramping bottom scrim rendered with `CGGradient`.
-    /// Drawn once and reused by every card: transparent at the top, `black`
-    /// at 0.72 opacity at the bottom, so captions float cleanly over artwork
-    /// instead of sitting on a hard blur band.
     private static let scrimImage: UIImage = {
         let size = CGSize(width: 16, height: 240)
         let renderer = UIGraphicsImageRenderer(size: size)
@@ -1053,6 +1472,7 @@ private final class TrendTagCell: UICollectionViewCell {
     }()
 
     private var imageToken: UUID?
+    private var tagTranslationHandle: TranslationHandle?
     private var loadGeneration = 0
     private var representedTag: String?
 
@@ -1069,6 +1489,7 @@ private final class TrendTagCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         loadGeneration += 1
+        cancelTranslation()
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         representedTag = nil
@@ -1078,20 +1499,33 @@ private final class TrendTagCell: UICollectionViewCell {
         translatedLabel.isHidden = false
     }
 
+    func cancelTranslation() {
+        tagTranslationHandle?.cancel()
+        tagTranslationHandle = nil
+        TranslationRevealAnimator.cancelAnimations(on: tagLabel)
+    }
+
     func configure(with item: TrendTagItem, crossfadeInPlace: Bool = false) {
         let sameTag = representedTag == item.tag
         representedTag = item.tag
-        let translated = item.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        accessibilityLabel = translated.isEmpty
+        let officialTranslated = item.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let useTranslatedOnly = TranslationService.shared.isFeatureAvailable
+        accessibilityLabel = officialTranslated.isEmpty
             ? "#" + item.tag
-            : "#" + item.tag + "，" + translated
+            : "#" + item.tag + "，" + officialTranslated
         accessibilityIdentifier = "trend-tag-" + item.tag
         isAccessibilityElement = true
 
         let updateLabels = {
-            self.tagLabel.text = "#" + item.tag
-            self.translatedLabel.text = translated
-            self.translatedLabel.isHidden = translated.isEmpty
+            if useTranslatedOnly && !officialTranslated.isEmpty {
+                self.tagLabel.text = "#" + officialTranslated
+                self.translatedLabel.text = nil
+                self.translatedLabel.isHidden = true
+            } else {
+                self.tagLabel.text = "#" + item.tag
+                self.translatedLabel.text = nil
+                self.translatedLabel.isHidden = true
+            }
         }
         if crossfadeInPlace && !sameTag {
             UIView.transition(
@@ -1103,6 +1537,25 @@ private final class TrendTagCell: UICollectionViewCell {
             )
         } else {
             updateLabels()
+        }
+
+        cancelTranslation()
+        if useTranslatedOnly && officialTranslated.isEmpty && TranslationService.shared.canTranslate {
+            let expectedTag = item.tag
+            tagTranslationHandle = TranslationService.shared.translate(
+                text: expectedTag,
+                priority: .normal,
+                debounceMs: 180
+            ) { [weak self] result in
+                guard let self, self.representedTag == expectedTag else { return }
+                if case .translated(let out, let fromCache) = result, !out.isEmpty, out != expectedTag {
+                    TranslationRevealAnimator.applyMagicSweep(
+                        to: self.tagLabel,
+                        newText: "#" + out,
+                        animated: !fromCache
+                    )
+                }
+            }
         }
 
         loadGeneration += 1

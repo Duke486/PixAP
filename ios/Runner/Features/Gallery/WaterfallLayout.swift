@@ -3,11 +3,13 @@ import UIKit
 protocol WaterfallLayoutDelegate: AnyObject {
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int
+    func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool
 }
 
 extension WaterfallLayoutDelegate {
     /// Return 0 to use `WaterfallLayout.defaultColumns`.
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int { 0 }
+    func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool { false }
 }
 
 /// A cached, shortest-column-first masonry layout.
@@ -61,15 +63,18 @@ final class WaterfallLayout: UICollectionViewLayout {
             let sectionTop = sectionOriginY + sectionInsets.top
 
             if columnCount == 1 {
+                let fullBleed = delegate?.waterfallLayout(self, spansFullWidthInSection: section) ?? false
+                let rowX = fullBleed ? 0 : sectionInsets.left
+                let rowW = fullBleed ? width : availableWidth
                 var itemY = sectionTop
                 for item in 0..<itemCount {
                     let indexPath = IndexPath(item: item, section: section)
-                    let height = itemHeight(at: indexPath, width: availableWidth)
+                    let height = itemHeight(at: indexPath, width: rowW)
                     let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
                     attributes.frame = CGRect(
-                        x: sectionInsets.left,
+                        x: rowX,
                         y: itemY,
-                        width: availableWidth,
+                        width: rowW,
                         height: height
                     )
                     cachedAttributes.append(attributes)

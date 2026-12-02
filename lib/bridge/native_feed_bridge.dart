@@ -85,11 +85,17 @@ class NativeFeedBridge {
         '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     return {
       'id': article.id,
-      'title': article.pureTitle,
+      'title': article.title,
       'pureTitle': article.pureTitle,
       'publishDate': pub,
+      if (article.category != null && article.category!.isNotEmpty)
+        'category': article.category,
+      if (article.subcategoryLabel != null &&
+          article.subcategoryLabel!.isNotEmpty)
+        'subcategoryLabel': article.subcategoryLabel,
       if (local != null) 'thumbnailPath': local,
-      if (local == null && article.thumbnail.isNotEmpty) 'thumbnailUrl': article.thumbnail,
+      if (local == null && article.thumbnail.isNotEmpty)
+        'thumbnailUrl': article.thumbnail,
       'articleUrl': article.articleUrl,
     };
   }

@@ -50,9 +50,9 @@ class SpotlightArticle {
   String articleUrl;
   @JsonKey(name: 'publish_date')
   DateTime publishDate;
-  // Category? category;
-  // @JsonKey(name: 'subcategory_label')
-  // SubcategoryLabel? subcategoryLabel;
+  String? category;
+  @JsonKey(name: 'subcategory_label')
+  String? subcategoryLabel;
 
   SpotlightArticle({
     required this.id,
@@ -61,8 +61,8 @@ class SpotlightArticle {
     required this.thumbnail,
     required this.articleUrl,
     required this.publishDate,
-    // this.category,
-    // required this.subcategoryLabel,
+    this.category,
+    this.subcategoryLabel,
   });
 
   factory SpotlightArticle.fromJson(Map<String, dynamic> json) =>

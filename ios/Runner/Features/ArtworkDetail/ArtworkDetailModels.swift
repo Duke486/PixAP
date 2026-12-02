@@ -60,6 +60,7 @@ struct ArtworkDetailPayload: Codable, Hashable {
     let createDate: String
     let width: Int
     let height: Int
+    let expectedPageCount: Int?
     let isAI: Bool
     let isUgoira: Bool
     let isNsfw: Bool
@@ -73,7 +74,22 @@ struct ArtworkDetailPayload: Codable, Hashable {
     /// Lightweight initial placeholder constructed directly from a feed card so
     /// the detail screen can render frame 0 immediately without waiting on Dart.
     static func fromCard(_ card: ArtworkCardItem, nsfwMode: String) -> ArtworkDetailPayload {
-        ArtworkDetailPayload(
+        // Resolve real aspect ratio from RAM-cached card image if the card only carried
+        // generic placeholder dimensions (e.g., History or Spotlight entries).
+        var resolvedW = max(card.width, 1)
+        var resolvedH = max(card.height, 1)
+        let looksLikePlaceholder = (resolvedW == 1000 && (resolvedH == 1000 || resolvedH == 1080))
+        if looksLikePlaceholder,
+           let cached = NativeArtworkImageLoader.shared.cachedImage(
+               path: card.imagePath,
+               url: card.imageUrl,
+               blurred: false
+           ),
+           cached.size.width > 1, cached.size.height > 1 {
+            resolvedW = max(1, Int(round(cached.size.width * cached.scale)))
+            resolvedH = max(1, Int(round(cached.size.height * cached.scale)))
+        }
+        return ArtworkDetailPayload(
             id: card.id,
             title: card.title,
             caption: "",
@@ -87,8 +103,9 @@ struct ArtworkDetailPayload: Codable, Hashable {
             totalView: 0,
             totalComments: nil,
             createDate: "",
-            width: card.width,
-            height: card.height,
+            width: resolvedW,
+            height: resolvedH,
+            expectedPageCount: max(1, card.pageCount),
             isAI: card.isAI,
             isUgoira: card.isUgoira,
             isNsfw: card.nsfw,
@@ -96,14 +113,14 @@ struct ArtworkDetailPayload: Codable, Hashable {
             zoomIsOriginal: nil,
             pages: [
                 PageImage(
-                    lowPreviewPath: card.imagePath,
-                    lowPreviewUrl: card.imageUrl,
+                    lowPreviewPath: nil,
+                    lowPreviewUrl: nil,
                     previewPath: card.imagePath,
                     previewUrl: card.imageUrl,
                     originalPath: card.imagePath,
                     originalUrl: card.imageUrl,
-                    width: card.width,
-                    height: card.height
+                    width: resolvedW,
+                    height: resolvedH
                 )
             ],
             tags: card.tags.map { TagItem(name: $0, translatedName: nil) },

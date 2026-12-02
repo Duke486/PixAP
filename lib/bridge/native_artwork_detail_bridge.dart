@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:pixez/bridge/native_feed_bridge.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/hoster.dart';
@@ -17,6 +20,7 @@ import 'package:pixez/models/recommend.dart';
 import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/user_detail.dart';
 import 'package:pixez/network/api_client.dart';
+import 'package:pixez/network/demo_catalog.dart';
 import 'package:pixez/page/comment/comment_page.dart';
 import 'package:pixez/page/hello/setting/demo_mode.dart';
 import 'package:pixez/page/history/history_store.dart';
@@ -34,6 +38,7 @@ class NativeArtworkDetailBridge {
   static const MethodChannel _rootShellChannel = MethodChannel('pixez/rootShell');
   static BuildContext? _activeContext;
   static bool _installed = false;
+  static final Map<int, Set<GlobalKey>> _cardAnchorKeys = <int, Set<GlobalKey>>{};
 
   static void attach(BuildContext context) {
     _activeContext = context;
@@ -42,22 +47,164 @@ class NativeArtworkDetailBridge {
     _channel.setMethodCallHandler(_handleCall);
   }
 
+  static void registerCardAnchor(int id, GlobalKey key) {
+    if (!Platform.isIOS) return;
+    (_cardAnchorKeys[id] ??= <GlobalKey>{}).add(key);
+  }
+
+  static void unregisterCardAnchor(int id, GlobalKey key) {
+    final set = _cardAnchorKeys[id];
+    if (set == null) return;
+    set.remove(key);
+    if (set.isEmpty) {
+      _cardAnchorKeys.remove(id);
+    }
+  }
+
+  static bool _isContextVisibleOnRoute(
+    BuildContext ctx,
+    ModalRoute<dynamic>? activeRoute,
+  ) {
+    if (!ctx.mounted) return false;
+    if (activeRoute != null && ModalRoute.of(ctx) != activeRoute) {
+      return false;
+    }
+    var hidden = false;
+    ctx.visitAncestorElements((element) {
+      final widget = element.widget;
+      if (widget is Offstage && widget.offstage) {
+        hidden = true;
+        return false;
+      }
+      return true;
+    });
+    return !hidden;
+  }
+
+  static Map<String, double>? _measureAnchorKey(
+    GlobalKey key,
+    ModalRoute<dynamic>? activeRoute,
+  ) {
+    final ctx = key.currentContext;
+    if (ctx == null || !_isContextVisibleOnRoute(ctx, activeRoute)) return null;
+    final render = ctx.findRenderObject();
+    if (render is! RenderBox || !render.attached || !render.hasSize) return null;
+    final size = render.size;
+    if (size.width < 10 || size.height < 10) return null;
+    final topLeft = render.localToGlobal(Offset.zero);
+    final screen = MediaQuery.maybeSizeOf(ctx);
+    if (screen != null) {
+      const margin = 48.0;
+      if (topLeft.dx + size.width < -margin ||
+          topLeft.dx > screen.width + margin ||
+          topLeft.dy + size.height < -margin ||
+          topLeft.dy > screen.height + margin) {
+        return null;
+      }
+    }
+    return <String, double>{
+      'x': topLeft.dx,
+      'y': topLeft.dy,
+      'w': size.width,
+      'h': size.height,
+    };
+  }
+
+  static Map<String, Map<String, double>> _collectVisibleSourceRects(
+    List<Illusts> sliced, {
+    required int tappedId,
+    GlobalKey? sourceKey,
+  }) {
+    final result = <String, Map<String, double>>{};
+    final tappedCtx = sourceKey?.currentContext;
+    final activeRoute =
+        (tappedCtx != null && tappedCtx.mounted) ? ModalRoute.of(tappedCtx) : null;
+
+    if (sourceKey != null) {
+      final tappedRect = _measureAnchorKey(sourceKey, activeRoute);
+      if (tappedRect != null) {
+        result['$tappedId'] = tappedRect;
+      }
+    }
+
+    for (final item in sliced) {
+      final keyStr = '${item.id}';
+      if (result.containsKey(keyStr)) continue;
+      final candidates = _cardAnchorKeys[item.id];
+      if (candidates == null || candidates.isEmpty) continue;
+      for (final candidate in candidates) {
+        final rect = _measureAnchorKey(candidate, activeRoute);
+        if (rect != null) {
+          result[keyStr] = rect;
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
   /// Opens the native `ArtworkPagerViewController` directly from any Flutter
   /// card or list (Quick View, Search Results, Bookmarks, Novel/Series links,
   /// etc.), eliminating all legacy Flutter `IllustLightingPage` routes on iOS.
   static Future<void> openArtworkPager({
     required List<Illusts> illusts,
     required int initialIndex,
+    GlobalKey? sourceKey,
+    double? sourceCornerRadius,
   }) async {
     if (!Platform.isIOS || illusts.isEmpty) return;
+    final clampedIndex = initialIndex.clamp(0, illusts.length - 1);
+    // Serialize only a fast ±20 window around the tapped card so opening from deep
+    // Search Results / QuickView lists is instant (zero Dart UI-thread hitch).
+    const halfWindow = 20;
+    final start = (clampedIndex - halfWindow).clamp(0, illusts.length - 1);
+    final end = (clampedIndex + halfWindow + 1).clamp(start + 1, illusts.length);
+    final sliced = illusts.sublist(start, end);
+    final localIndex = clampedIndex - start;
+    final sourceRects = _collectVisibleSourceRects(
+      sliced,
+      tappedId: sliced[localIndex].id,
+      sourceKey: sourceKey,
+    );
     final items = [
-      for (final item in illusts) NativeFeedBridge.serializeArtwork(item),
+      for (final item in sliced) NativeFeedBridge.serializeArtwork(item),
     ];
-    final clampedIndex = initialIndex.clamp(0, items.length - 1);
+
+    // Best-effort instant local disk cache lookup for the tapped card (and visible siblings)
+    // so the native zoom anchor displays the exact artwork on frame 0 with zero blank flash.
+    final cm = pixivCacheManager;
+    if (cm != null && sourceRects.isNotEmpty) {
+      final lookupFutures = <Future<void>>[];
+      for (var i = 0; i < sliced.length; i++) {
+        final map = items[i];
+        if (map['imagePath'] != null) continue;
+        final idStr = '${sliced[i].id}';
+        if (i != localIndex && !sourceRects.containsKey(idStr)) continue;
+        final url = map['imageUrl'];
+        if (url is! String || url.isEmpty) continue;
+        lookupFutures.add(() async {
+          try {
+            final info = await cm
+                .getFileFromCache(url)
+                .timeout(const Duration(milliseconds: 25));
+            final path = info?.file.path;
+            if (path != null && path.isNotEmpty) {
+              map['imagePath'] = path;
+            }
+          } catch (_) {}
+        }());
+      }
+      if (lookupFutures.isNotEmpty) {
+        await Future.wait(lookupFutures);
+      }
+    }
+
     await _rootShellChannel.invokeMethod<void>('openArtworkPager', {
       'items': items,
-      'initialIndex': clampedIndex,
+      'initialIndex': localIndex,
       'nsfwMode': userSetting.nsfwDisplayMode.name,
+      if (sourceRects.isNotEmpty) 'sourceRects': sourceRects,
+      if (sourceCornerRadius != null) 'sourceCornerRadius': sourceCornerRadius,
     });
   }
 
@@ -201,9 +348,26 @@ class NativeArtworkDetailBridge {
         return null;
 
       case 'fetchRelated':
-        final id = call.arguments;
-        if (id is int) return _fetchRelated(id);
-        return const <Map<String, Object?>>[];
+        final args = call.arguments;
+        if (args is int) {
+          return _fetchRelated(id: args);
+        } else if (args is Map) {
+          final id = int.tryParse('${args['id']}') ?? 0;
+          final nextUrl =
+              args['nextUrl'] is String ? args['nextUrl'] as String : null;
+          final force = args['force'] == true;
+          final isAI = args['isAI'] == true;
+          return _fetchRelated(
+            id: id,
+            nextUrl: nextUrl,
+            force: force,
+            isAI: isAI,
+          );
+        }
+        return const <String, Object?>{
+          'items': <Map<String, Object?>>[],
+          'nextUrl': null,
+        };
 
       case 'fetchSpotlightArticle':
         final args = call.arguments;
@@ -222,6 +386,16 @@ class NativeArtworkDetailBridge {
       case 'fetchHistory':
         final word = call.arguments is String ? (call.arguments as String).trim() : '';
         return _fetchHistory(word: word);
+
+      case 'searchSauceNao':
+        final path = call.arguments is String ? call.arguments as String : '';
+        if (path.isNotEmpty) {
+          return _searchSauceNao(path);
+        }
+        return const <String, Object?>{
+          'error': 'Invalid image path',
+          'results': <Map<String, Object?>>[],
+        };
 
       case 'deleteHistoryItem':
         final id = call.arguments;
@@ -512,19 +686,32 @@ class NativeArtworkDetailBridge {
       unawaited(History.insertIllust(illust).catchError((_) {}));
 
       final isManga = illust.type == 'manga';
+      final selectedQuality =
+          isManga ? userSetting.mangaQuality : userSetting.pictureQuality;
       final pages = <Map<String, Object?>>[];
       if (illust.metaPages.isNotEmpty) {
         for (var i = 0; i < illust.metaPages.length; i++) {
           final page = illust.metaPages[i];
+          final urls = page.imageUrls;
           final detailUrl = isManga
               ? illust.managaDetailImageUrl(i)
               : illust.illustDetailImageUrl(i);
-          final lowPreviewUrl =
-              i == 0 ? illust.cardPreviewUrl : (page.imageUrls?.medium ?? detailUrl);
-          final origUrl = page.imageUrls?.original ?? detailUrl;
+          // Load strictly one tier lower than the user's selected quality first
+          // (skip if the user already selected the lowest tier = 0 / medium).
+          String? lowerTierUrl;
+          if (selectedQuality >= 2) {
+            lowerTierUrl = urls?.large ?? urls?.medium;
+          } else if (selectedQuality == 1) {
+            lowerTierUrl = urls?.medium;
+          }
+          if (lowerTierUrl == detailUrl) {
+            lowerTierUrl = null;
+          }
+          final origUrl = urls?.original ?? detailUrl;
           pages.add({
-            'lowPreviewPath': _localDemoAsset(lowPreviewUrl),
-            'lowPreviewUrl': lowPreviewUrl,
+            'lowPreviewPath':
+                lowerTierUrl == null ? null : _localDemoAsset(lowerTierUrl),
+            'lowPreviewUrl': lowerTierUrl,
             'previewPath': _localDemoAsset(detailUrl),
             'previewUrl': detailUrl,
             'originalPath': _localDemoAsset(origUrl),
@@ -536,11 +723,20 @@ class NativeArtworkDetailBridge {
       } else {
         final detailUrl =
             isManga ? illust.managaDetailUrl : illust.illustDetailUrl;
-        final lowPreviewUrl = illust.cardPreviewUrl;
+        String? lowerTierUrl;
+        if (selectedQuality >= 2) {
+          lowerTierUrl = illust.imageUrls.large;
+        } else if (selectedQuality == 1) {
+          lowerTierUrl = illust.imageUrls.medium;
+        }
+        if (lowerTierUrl == detailUrl) {
+          lowerTierUrl = null;
+        }
         final origUrl = illust.metaSinglePage?.originalImageUrl ?? detailUrl;
         pages.add({
-          'lowPreviewPath': _localDemoAsset(lowPreviewUrl),
-          'lowPreviewUrl': lowPreviewUrl,
+          'lowPreviewPath':
+              lowerTierUrl == null ? null : _localDemoAsset(lowerTierUrl),
+          'lowPreviewUrl': lowerTierUrl,
           'previewPath': _localDemoAsset(detailUrl),
           'previewUrl': detailUrl,
           'originalPath': _localDemoAsset(origUrl),
@@ -601,17 +797,172 @@ class NativeArtworkDetailBridge {
     }
   }
 
-  static Future<List<Map<String, Object?>>> _fetchRelated(int id) async {
-    try {
-      final relatedResp = await apiClient.getIllustRelated(id);
-      final relatedIllusts = Recommend.fromJson(relatedResp.data).illusts;
-      return [
-        for (final rel in relatedIllusts.take(12))
-          if (!rel.hateByUser()) NativeFeedBridge.serializeArtwork(rel),
-      ];
-    } catch (_) {
-      return const <Map<String, Object?>>[];
+  static ({List<Illusts> illusts, String? nextUrl}) _parseRelatedPayload(
+    dynamic rawData,
+  ) {
+    final body = rawData is String ? jsonDecode(rawData) : rawData;
+    if (body is! Map) {
+      throw const FormatException('Invalid related response payload');
     }
+    final map = Map<String, dynamic>.from(body);
+    final rawNext = map['next_url'];
+    final parsedNextUrl =
+        rawNext is String && rawNext.isNotEmpty ? rawNext : null;
+    final rawList = map['illusts'];
+    final illusts = <Illusts>[];
+    if (rawList is List) {
+      for (final entry in rawList) {
+        if (entry is! Map) continue;
+        try {
+          illusts.add(Illusts.fromJson(Map<String, dynamic>.from(entry)));
+        } catch (_) {
+          // Parse defensively item-by-item so one malformed illust never drops the page.
+        }
+      }
+    }
+    return (illusts: illusts, nextUrl: parsedNextUrl);
+  }
+
+  static Future<Map<String, Object?>> _fetchRelated({
+    required int id,
+    String? nextUrl,
+    bool force = false,
+    bool isAI = false,
+  }) async {
+    if (id <= 0 && (nextUrl == null || nextUrl.isEmpty)) {
+      return const <String, Object?>{
+        'items': <Map<String, Object?>>[],
+        'nextUrl': null,
+      };
+    }
+
+    Future<({List<Illusts> illusts, String? nextUrl})> requestPage({
+      String? pageUrl,
+      required bool forceRefresh,
+    }) async {
+      final relatedResp = (pageUrl != null && pageUrl.isNotEmpty)
+          ? await apiClient.getNext(pageUrl)
+          : await apiClient.getIllustRelated(id, force: forceRefresh);
+      return _parseRelatedPayload(relatedResp.data);
+    }
+
+    try {
+      final isFirstPage = nextUrl == null || nextUrl.isEmpty;
+      ({List<Illusts> illusts, String? nextUrl}) parsed;
+      try {
+        parsed = await requestPage(pageUrl: nextUrl, forceRefresh: force);
+        if (isFirstPage && !force && parsed.illusts.isEmpty) {
+          // Stale or empty cache entry: bypass cache once with CachePolicy.noCache.
+          parsed = await requestPage(pageUrl: null, forceRefresh: true);
+        }
+      } catch (_) {
+        // Retry once bypassing Dio cache if the cached/initial call threw.
+        parsed = await requestPage(pageUrl: nextUrl, forceRefresh: true);
+      }
+
+      var currentIsAI =
+          isAI || (id > 0 && NativeFeedBridge.cachedIllust(id)?.illustAIType == 2);
+      if (!currentIsAI &&
+          id > 0 &&
+          NativeFeedBridge.cachedIllust(id) == null &&
+          muteStore.banAIIllust &&
+          parsed.illusts.any((e) => e.illustAIType == 2)) {
+        final source = await _resolveIllust(id);
+        if (source?.illustAIType == 2) {
+          currentIsAI = true;
+        }
+      }
+
+      List<Map<String, Object?>> filterPage(List<Illusts> items) =>
+          <Map<String, Object?>>[
+            for (final rel in items)
+              if (!rel.hateByUser(ai: currentIsAI))
+                NativeFeedBridge.serializeArtwork(rel),
+          ];
+
+      var filtered = filterPage(parsed.illusts);
+      var currentNextUrl = parsed.nextUrl;
+      var extraPagesFollowed = 0;
+
+      // If client-side filtering (e.g. muted tags/users/AI) dropped all items on this
+      // page while Pixiv still has a next_url, follow up to 2 additional pages so
+      // related recommendations aren't prematurely empty.
+      while (filtered.isEmpty &&
+          currentNextUrl != null &&
+          currentNextUrl.isNotEmpty &&
+          extraPagesFollowed < 2) {
+        extraPagesFollowed++;
+        try {
+          final nextParsed = await requestPage(
+            pageUrl: currentNextUrl,
+            forceRefresh: true,
+          );
+          currentNextUrl = nextParsed.nextUrl;
+          if (nextParsed.illusts.isEmpty) break;
+          filtered = filterPage(nextParsed.illusts);
+        } catch (_) {
+          break;
+        }
+      }
+
+      return {
+        'nextUrl': currentNextUrl,
+        'items': filtered,
+      };
+    } catch (_) {
+      return const <String, Object?>{
+        'items': <Map<String, Object?>>[],
+        'nextUrl': null,
+      };
+    }
+  }
+
+  static Map<String, Object?> _serializeInterviewBlock(InterviewBlock block) {
+    final imgUrl = block.imageUrl ?? '';
+    final avatarUrl = block.avatarUrl ?? '';
+    final imgPath = imgUrl.isEmpty ? null : _localDemoAsset(imgUrl);
+    final avatarPath = avatarUrl.isEmpty ? null : _localDemoAsset(avatarUrl);
+    final cachedIllust = (block.illustId != null && block.illustId! > 0)
+        ? NativeFeedBridge.cachedIllust(block.illustId!)
+        : null;
+    return {
+      'type': block.type,
+      if (block.text != null && block.text!.isNotEmpty) 'text': block.text,
+      if (block.title != null && block.title!.isNotEmpty) 'title': block.title,
+      if (block.caption != null && block.caption!.isNotEmpty)
+        'caption': block.caption,
+      if (imgPath != null) 'imagePath': imgPath,
+      if (imgPath == null && imgUrl.isNotEmpty) 'imageUrl': imgUrl,
+      if (avatarPath != null) 'avatarPath': avatarPath,
+      if (avatarPath == null && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
+      if (block.speakerName != null && block.speakerName!.isNotEmpty)
+        'speakerName': block.speakerName,
+      if (block.bio != null && block.bio!.isNotEmpty) 'bio': block.bio,
+      if (block.userId != null && block.userId! > 0) 'userId': block.userId,
+      if (block.links.isNotEmpty)
+        'links': [for (final link in block.links) link.toMap()],
+      if (block.illustId != null && block.illustId! > 0)
+        'illustId': block.illustId,
+      if (block.authorName != null && block.authorName!.isNotEmpty)
+        'authorName': block.authorName,
+      if (block.authorId != null && block.authorId! > 0)
+        'authorId': block.authorId,
+      if (cachedIllust != null) 'width': cachedIllust.width,
+      if (cachedIllust != null) 'height': cachedIllust.height,
+      if (block.articleId != null && block.articleId! > 0)
+        'articleId': block.articleId,
+      if (block.articleUrl != null && block.articleUrl!.isNotEmpty)
+        'articleUrl': block.articleUrl,
+      if (block.publishDate != null && block.publishDate!.isNotEmpty)
+        'publishDate': block.publishDate,
+      if (block.category != null && block.category!.isNotEmpty)
+        'category': block.category,
+      if (block.subcategoryLabel != null && block.subcategoryLabel!.isNotEmpty)
+        'subcategoryLabel': block.subcategoryLabel,
+      if (block.tags.isNotEmpty) 'tags': block.tags,
+      if (block.videoUrl != null && block.videoUrl!.isNotEmpty)
+        'videoUrl': block.videoUrl,
+    };
   }
 
   static Future<Map<String, Object?>?> _fetchSpotlightArticle(String url) async {
@@ -639,6 +990,7 @@ class NativeArtworkDetailBridge {
             ) ??
             0;
         if (artId <= 0) continue;
+        final cached = NativeFeedBridge.cachedIllust(artId);
         final imgUrl = am.showImage ?? '';
         final avatarUrl = am.userImage ?? '';
         works.add({
@@ -646,17 +998,66 @@ class NativeArtworkDetailBridge {
           'title': am.title ?? '',
           'authorName': am.user ?? '',
           'authorId': userId,
+          'width': cached?.width ?? 1000,
+          'height': cached?.height ?? (artId % 3 == 0 ? 1280 : (artId % 2 == 0 ? 820 : 1080)),
           'imagePath': _localDemoAsset(imgUrl),
           'imageUrl': imgUrl,
           'avatarPath': _localDemoAsset(avatarUrl),
           'avatarUrl': avatarUrl,
         });
       }
+      final collectionArticles = <Map<String, Object?>>[
+        for (final entry in store.collectionArticles)
+          {
+            'id': entry.id,
+            'title': entry.title,
+            'articleUrl': entry.articleUrl,
+            if (entry.publishDate != null && entry.publishDate!.isNotEmpty)
+              'publishDate': entry.publishDate,
+            if (entry.category != null && entry.category!.isNotEmpty)
+              'category': entry.category,
+            if (entry.subcategoryLabel != null &&
+                entry.subcategoryLabel!.isNotEmpty)
+              'subcategoryLabel': entry.subcategoryLabel,
+            if (_localDemoAsset(entry.thumbnail) != null)
+              'thumbnailPath': _localDemoAsset(entry.thumbnail),
+            if (_localDemoAsset(entry.thumbnail) == null &&
+                entry.thumbnail.isNotEmpty)
+              'thumbnailUrl': entry.thumbnail,
+            if (entry.sectionHeading != null &&
+                entry.sectionHeading!.isNotEmpty)
+              'sectionHeading': entry.sectionHeading,
+            if (entry.tags.isNotEmpty) 'tags': entry.tags,
+          },
+      ];
+      final interviewBlocks = <Map<String, Object?>>[
+        for (final block in store.interviewBlocks)
+          _serializeInterviewBlock(block),
+      ];
+      final hydratedCoverPath = store.articleCoverUrl == null
+          ? null
+          : _localDemoAsset(store.articleCoverUrl!);
       return {
+        if (store.articleTitle != null && store.articleTitle!.isNotEmpty)
+          'title': store.articleTitle,
+        if (store.articlePublishDate != null &&
+            store.articlePublishDate!.isNotEmpty)
+          'publishDate': store.articlePublishDate,
+        if (store.articleCategory != null && store.articleCategory!.isNotEmpty)
+          'category': store.articleCategory,
+        if (hydratedCoverPath != null) 'coverPath': hydratedCoverPath,
+        if (hydratedCoverPath == null &&
+            store.articleCoverUrl != null &&
+            store.articleCoverUrl!.isNotEmpty)
+          'coverUrl': store.articleCoverUrl,
         'description': (store.description ?? '').trim(),
+        'tags': store.articleTags,
         'loadFailed': store.loadFailed,
         'nsfwMode': userSetting.nsfwDisplayMode.name,
+        'isInterview': store.isInterview,
+        'interviewBlocks': interviewBlocks,
         'works': works,
+        'collectionArticles': collectionArticles,
       };
     } catch (_) {
       return null;
@@ -706,6 +1107,223 @@ class NativeArtworkDetailBridge {
           },
       ],
     };
+  }
+
+  static Future<Map<String, Object?>> _searchSauceNao(String path) async {
+    if (DemoMode.active) {
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      final catalog = DemoCatalog.instance;
+      const demoMatches = [
+        (1, '96.4%'),
+        (4, '91.8%'),
+        (6, '88.2%'),
+        (12, '83.5%'),
+      ];
+      final results = <Map<String, Object?>>[];
+      for (final (artId, sim) in demoMatches) {
+        final illust = Illusts.fromJson(catalog.work(artId));
+        final card = NativeFeedBridge.serializeArtwork(illust);
+        results.add({
+          'similarity': sim,
+          'card': card,
+        });
+      }
+      return {'results': results};
+    }
+
+    try {
+      Uint8List? bytes;
+      try {
+        bytes = await const MethodChannel(
+          'pixez/sauceNaoImage',
+        ).invokeMethod<Uint8List>('prepare', path);
+      } catch (_) {}
+      bytes ??= await File(path).readAsBytes();
+      if (bytes.isEmpty) {
+        return {'error': '无法读取所选图片文件', 'results': const <Map<String, Object?>>[]};
+      }
+
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://saucenao.com',
+          connectTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 25),
+        ),
+      );
+      final formData = FormData.fromMap({
+        'file': MultipartFile.fromBytes(
+          bytes,
+          filename: 'image.jpg',
+          contentType: DioMediaType('image', 'jpeg'),
+        ),
+      });
+      final response = await dio.post<dynamic>('/search.php', data: formData);
+      final rawMatches = _parseSauceNaoRaw(response.data);
+      if (rawMatches.isEmpty) {
+        return {'results': const <Map<String, Object?>>[]};
+      }
+
+      // Enrich top matches in parallel with `apiClient.getIllustDetail` so
+      // thumbnails use Pixiv's authenticated cache/mirror host and opening any
+      // match flies straight into `ArtworkPagerViewController` in 0ms!
+      final enriched = await Future.wait(
+        rawMatches.take(12).map((m) async {
+          final illust = await _resolveIllust(m.illustId);
+          if (illust != null) {
+            return <String, Object?>{
+              'similarity': m.similarity,
+              'card': NativeFeedBridge.serializeArtwork(illust),
+            };
+          }
+          return <String, Object?>{
+            'similarity': m.similarity,
+            'card': {
+              'id': m.illustId,
+              'title': m.title ?? 'Pixiv #${m.illustId}',
+              'authorName': m.author ?? '',
+              'authorId': m.authorId ?? 0,
+              if (m.thumbnail != null && m.thumbnail!.isNotEmpty)
+                'imageUrl': m.thumbnail,
+              'width': 1000,
+              'height': 1000,
+              'pageCount': 1,
+              'isBookmarked': false,
+              'isAI': false,
+              'isUgoira': false,
+              'isMuted': false,
+              'isNsfw': false,
+              'tags': const <String>[],
+            },
+          };
+        }),
+      );
+      return {'results': enriched};
+    } on DioException catch (e) {
+      return {
+        'error': e.message ?? 'SauceNAO 网络请求失败，请稍后重试',
+        'results': const <Map<String, Object?>>[],
+      };
+    } catch (e) {
+      return {
+        'error': e.toString(),
+        'results': const <Map<String, Object?>>[],
+      };
+    }
+  }
+
+  static List<({int illustId, String? similarity, String? title, String? author, int? authorId, String? thumbnail})>
+      _parseSauceNaoRaw(dynamic raw) {
+    final results = <({int illustId, String? similarity, String? title, String? author, int? authorId, String? thumbnail})>[];
+    final seen = <int>{};
+
+    int? extractPixivIdFromUrl(String link) {
+      if (!link.contains('pixiv.net')) return null;
+      final uri = Uri.tryParse(link);
+      if (uri == null) return null;
+      final fromQuery = uri.queryParameters['illust_id'];
+      if (fromQuery != null) return int.tryParse(fromQuery);
+      final match = RegExp(r'artworks/(\d+)').firstMatch(link);
+      if (match != null) return int.tryParse(match.group(1)!);
+      return null;
+    }
+
+    int? extractUserIdFromUrl(String link) {
+      if (!link.contains('pixiv.net')) return null;
+      final uri = Uri.tryParse(link);
+      final q = uri?.queryParameters['id'];
+      if (q != null) return int.tryParse(q);
+      final m = RegExp(r'users/(\d+)').firstMatch(link);
+      if (m != null) return int.tryParse(m.group(1)!);
+      return null;
+    }
+
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : (raw is Map ? raw : null);
+      if (decoded is Map && decoded['results'] is List) {
+        for (final item in decoded['results'] as List) {
+          if (item is! Map) continue;
+          final header = item['header'];
+          final data = item['data'];
+          if (data is! Map) continue;
+          int? illustId;
+          final pixivId = data['pixiv_id'];
+          if (pixivId is int) {
+            illustId = pixivId;
+          } else if (pixivId is String) {
+            illustId = int.tryParse(pixivId);
+          } else if (data['ext_urls'] is List) {
+            for (final u in data['ext_urls'] as List) {
+              illustId = extractPixivIdFromUrl(u?.toString() ?? '');
+              if (illustId != null) break;
+            }
+          }
+          if (illustId == null || !seen.add(illustId)) continue;
+          final simRaw = header is Map ? header['similarity']?.toString() : null;
+          final sim = simRaw == null
+              ? null
+              : (simRaw.contains('%') ? simRaw : '$simRaw%');
+          results.add((
+            illustId: illustId,
+            similarity: sim,
+            title: data['title']?.toString(),
+            author: (data['member_name'] ?? data['author_name'] ?? data['author'])?.toString(),
+            authorId: int.tryParse('${data['member_id'] ?? ''}'),
+            thumbnail: header is Map ? header['thumbnail']?.toString() : null,
+          ));
+        }
+        if (results.isNotEmpty) return results;
+      }
+    } catch (_) {}
+
+    if (raw is String) {
+      final document = html_parser.parse(raw);
+      final nodes = document.querySelectorAll('.result');
+      for (final node in nodes) {
+        int? illustId;
+        int? authorId;
+        String? author;
+        for (final anchor in node.querySelectorAll('a')) {
+          final link = anchor.attributes['href'] ?? '';
+          if (illustId == null) {
+            illustId = extractPixivIdFromUrl(link);
+          }
+          if (authorId == null && (link.contains('member.php') || link.contains('/users/'))) {
+            authorId = extractUserIdFromUrl(link);
+            author = anchor.text.trim();
+          }
+        }
+        if (illustId == null || !seen.add(illustId)) continue;
+        final thumb = node.querySelector('.resultimage img')?.attributes['src'] ??
+            node.querySelector('img')?.attributes['src'];
+        final sim = node.querySelector('.resultsimilarityinfo')?.text.trim();
+        final title = node.querySelector('.resulttitle')?.text.trim();
+        results.add((
+          illustId: illustId,
+          similarity: sim,
+          title: title,
+          author: author,
+          authorId: authorId,
+          thumbnail: thumb,
+        ));
+      }
+      if (results.isNotEmpty) return results;
+
+      for (final anchor in document.querySelectorAll('a')) {
+        final link = anchor.attributes['href'] ?? '';
+        final illustId = extractPixivIdFromUrl(link);
+        if (illustId == null || !seen.add(illustId)) continue;
+        final imgEl = anchor.querySelector('img') ?? anchor.parent?.querySelector('img');
+        results.add((
+          illustId: illustId,
+          similarity: null,
+          title: null,
+          author: null,
+          authorId: null,
+          thumbnail: imgEl?.attributes['src'],
+        ));
+      }
+    }
+    return results;
   }
 
   static final _demoImagePattern = RegExp(r'^http://127\.0\.0\.1:\d+/demo/(\d{1,2})\.png$');

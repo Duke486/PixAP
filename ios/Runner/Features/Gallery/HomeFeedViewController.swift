@@ -77,6 +77,7 @@ final class HomeFeedViewController: UIViewController,
             guard let self else { result(nil); return }
             self.handle(call, result: result)
         }
+        restoreSnapshotIfAvailable()
     }
 
     @available(*, unavailable)
@@ -94,10 +95,37 @@ final class HomeFeedViewController: UIViewController,
         additionalSafeAreaInsets.left = railInset
         configureCollectionView()
         applyContentInsets()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
     }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            collectionView.reloadData()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    private var pendingTranslationReload = false
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if pendingTranslationReload {
+            pendingTranslationReload = false
+            collectionView.reloadData()
+        }
         // Keep navigation/tab bars observing this scroll view so the native
         // iPhone tab bar minimizes and re-expands in sync with the feed.
         setContentScrollView(collectionView, for: .all)
@@ -195,6 +223,13 @@ final class HomeFeedViewController: UIViewController,
         if waterfallLayout.sectionInsets != sectionInsets {
             waterfallLayout.sectionInsets = sectionInsets
             waterfallLayout.invalidateLayout()
+            for cell in collectionView.visibleCells {
+                if let spot = cell as? SpotlightCarouselCell {
+                    spot.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
+                } else if let strip = cell as? RecommendedUserStripCell {
+                    strip.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
+                }
+            }
         }
     }
 
@@ -213,9 +248,27 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
+    private func restoreSnapshotIfAvailable() {
+        guard let data = NativeFeedDiskCache.loadData(slot: "home"),
+              let payload = try? JSONDecoder().decode(UpdatePayload.self, from: data),
+              !(payload.artworks ?? []).isEmpty else {
+            return
+        }
+        applyDecodedPayload(payload, fromCache: true)
+    }
+
     private func applyUpdate(arguments: Any?) {
         refreshControl.endRefreshing()
         guard let payload = decodePayload(from: arguments) else { return }
+        if let dict = arguments as? [String: Any], !(payload.artworks ?? []).isEmpty {
+            NativeFeedDiskCache.saveJSONObject(dict, slot: "home")
+        }
+        applyDecodedPayload(payload, fromCache: false)
+    }
+
+    private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool) {
+        let oldArtworkIDs = artworks.map(\.id)
+        let hadPreviousItems = !oldArtworkIDs.isEmpty
 
         spotlights = payload.spotlights ?? []
         users = payload.users ?? []
@@ -230,13 +283,31 @@ final class HomeFeedViewController: UIViewController,
         waterfallLayout.defaultColumns = max(1, config.columns)
         waterfallLayout.columnSpacing = isPad ? 14 : 10
         waterfallLayout.rowSpacing = isPad ? 14 : 10
-        waterfallLayout.invalidateLayout()
 
         isWaitingForLoadMore = false
-        collectionView.reloadData()
+        let newArtworkIDs = artworks.map(\.id)
+        let isPaginationAppend = hadPreviousItems
+            && newArtworkIDs.count > oldArtworkIDs.count
+            && Array(newArtworkIDs.prefix(oldArtworkIDs.count)) == oldArtworkIDs
+
+        if isViewLoaded {
+            waterfallLayout.invalidateLayout()
+            if !fromCache && hadPreviousItems && !isPaginationAppend && newArtworkIDs != oldArtworkIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                UIView.transition(
+                    with: collectionView,
+                    duration: 0.26,
+                    options: [.transitionCrossDissolve, .allowUserInteraction]
+                ) {
+                    self.collectionView.reloadData()
+                }
+            } else {
+                collectionView.reloadData()
+            }
+            applyContentInsets()
+        }
+
         activePager?.updateItems(artworks)
-        applyContentInsets()
-        if !hasContent {
+        if !hasContent && !artworks.isEmpty {
             hasContent = true
             onContentReady?()
         }
@@ -304,17 +375,26 @@ final class HomeFeedViewController: UIViewController,
     }
 
     private func makeHighlightCell(at indexPath: IndexPath) -> UICollectionViewCell {
+        let leadPad = waterfallLayout.sectionInsets.left
+        let trailPad = waterfallLayout.sectionInsets.right
         if !spotlights.isEmpty, indexPath.item == 0 {
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: SpotlightCarouselCell.reuseIdentifier,
                 for: indexPath
             ) as! SpotlightCarouselCell
+            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
             cell.configure(spotlights: spotlights, title: spotlightTitle, moreTitle: moreTitle)
             cell.onOpenMore = { [weak self] in
                 guard let self else { return }
                 let listVC = SpotlightListViewController(initialArticles: self.spotlights, messenger: self.messenger)
                 let nav = UINavigationController(rootViewController: listVC)
-                nav.modalPresentationStyle = .pageSheet
+                if self.isPad {
+                    // Requirement #6: Slightly narrower iPad Spotlight "更多" modal sheet, always 2 columns.
+                    nav.modalPresentationStyle = .formSheet
+                    nav.preferredContentSize = CGSize(width: 620, height: 700)
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                }
                 self.present(nav, animated: true)
             }
             cell.onSelectSpotlight = { [weak self] spotlight, sourceView in
@@ -336,6 +416,7 @@ final class HomeFeedViewController: UIViewController,
             withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier,
             for: indexPath
         ) as! RecommendedUserStripCell
+        cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
         cell.configure(users: users, title: recommendTitle)
         cell.onSelectUser = { [weak self] user in
             guard let self else { return }
@@ -348,7 +429,8 @@ final class HomeFeedViewController: UIViewController,
             )
             let nav = UINavigationController(rootViewController: profileVC)
             nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .fullScreen
+            nav.modalPresentationStyle = .overFullScreen
+            nav.modalPresentationCapturesStatusBarAppearance = true
             self.present(nav, animated: true)
         }
         return cell
@@ -447,6 +529,14 @@ final class HomeFeedViewController: UIViewController,
         channel.invokeMethod("loadMore", arguments: nil)
     }
 
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
     // MARK: - WaterfallLayoutDelegate
 
     func waterfallLayout(
@@ -479,6 +569,10 @@ final class HomeFeedViewController: UIViewController,
         guard let feedSection = FeedSection(rawValue: section) else { return 0 }
         return feedSection == .highlights ? 1 : 0
     }
+
+    func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool {
+        FeedSection(rawValue: section) == .highlights
+    }
 }
 
 // MARK: - Spotlight header
@@ -500,11 +594,11 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     }
 
     private static func cardHeight(isPad: Bool) -> CGFloat {
-        isPad ? 150 : 124
+        isPad ? 168 : 144
     }
 
     private static func cardWidth(isPad: Bool) -> CGFloat {
-        isPad ? 260 : 220
+        isPad ? 276 : 236
     }
 
     var onOpenMore: (() -> Void)?
@@ -515,6 +609,18 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     private let carouselLayout = UICollectionViewFlowLayout()
     private lazy var carousel = UICollectionView(frame: .zero, collectionViewLayout: carouselLayout)
     private var spotlights: [SpotlightItem] = []
+    private var titleLeadingConstraint: NSLayoutConstraint?
+    private var moreTrailingConstraint: NSLayoutConstraint?
+
+    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
+        titleLeadingConstraint?.constant = leading
+        moreTrailingConstraint?.constant = -trailing
+        let targetInset = UIEdgeInsets(top: 0, left: leading, bottom: 0, right: trailing)
+        if carouselLayout.sectionInset != targetInset {
+            carouselLayout.sectionInset = targetInset
+            carouselLayout.invalidateLayout()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -611,13 +717,18 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         contentView.addSubview(moreButton)
         contentView.addSubview(carousel)
 
+        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        titleLeadingConstraint = titleLead
+        moreTrailingConstraint = moreTrail
+
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            titleLead,
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.topInset),
             titleLabel.heightAnchor.constraint(equalToConstant: Self.titleHeight),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
 
-            moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            moreTrail,
             moreButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             carousel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -649,6 +760,14 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         let sourceView = collectionView.cellForItem(at: indexPath)?.contentView
         onSelectSpotlight?(spotlights[indexPath.item], sourceView)
     }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? SpotlightCardCell)?.cancelTranslation()
+    }
 }
 
 /// Rounded spotlight card showing the thumbnail with a legible title overlay.
@@ -657,15 +776,19 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
     private let imageView = UIImageView()
     private let captionGradientView = UIImageView()
+    private let textStack = UIStackView()
     private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
     private var imageToken: UUID?
+    private var headlineTranslationHandle: TranslationHandle?
+    private var subtitleTranslationHandle: TranslationHandle?
     private var representedItem: SpotlightItem?
 
     /// Static, softly fading scrim rendered once into a bitmap. Preferring a
     /// rendered gradient over a live blur keeps the caption crisp and avoids
     /// the hard cut-off line a backdrop blur leaves behind.
     private static let captionGradientImage: UIImage = {
-        let size = CGSize(width: 1, height: 128)
+        let size = CGSize(width: 1, height: 148)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
@@ -673,12 +796,13 @@ private final class SpotlightCardCell: UICollectionViewCell {
             let cgContext = context.cgContext
             let colors = [
                 UIColor.black.withAlphaComponent(0).cgColor,
-                UIColor.black.withAlphaComponent(0.68).cgColor
+                UIColor.black.withAlphaComponent(0.32).cgColor,
+                UIColor.black.withAlphaComponent(0.80).cgColor
             ] as CFArray
             guard let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(),
                 colors: colors,
-                locations: [0, 1]
+                locations: [0.0, 0.42, 1.0]
             ) else { return }
             cgContext.drawLinearGradient(
                 gradient,
@@ -701,17 +825,66 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        cancelTranslation()
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         representedItem = nil
         imageView.image = nil
         titleLabel.text = nil
+        subtitleLabel.text = nil
+        subtitleLabel.isHidden = true
+    }
+
+    func cancelTranslation() {
+        headlineTranslationHandle?.cancel()
+        headlineTranslationHandle = nil
+        subtitleTranslationHandle?.cancel()
+        subtitleTranslationHandle = nil
+        TranslationRevealAnimator.cancelAnimations(on: titleLabel)
+        TranslationRevealAnimator.cancelAnimations(on: subtitleLabel)
     }
 
     func configure(with item: SpotlightItem) {
         representedItem = item
-        titleLabel.text = item.title
-        accessibilityLabel = item.title
+        let parsed = item.parsedTitles
+        titleLabel.text = parsed.headline
+        if let sub = parsed.subtitle, !sub.isEmpty {
+            subtitleLabel.text = sub
+            subtitleLabel.isHidden = false
+            accessibilityLabel = "\(parsed.headline)，\(sub)"
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.isHidden = true
+            accessibilityLabel = parsed.headline
+        }
+
+        cancelTranslation()
+        if TranslationService.shared.canTranslate {
+            if !parsed.headline.isEmpty {
+                headlineTranslationHandle = TranslationService.shared.translate(
+                    text: parsed.headline,
+                    priority: .high,
+                    debounceMs: 180
+                ) { [weak self] result in
+                    guard let self, self.representedItem == item else { return }
+                    if case .translated(let out, let fromCache) = result, out != parsed.headline {
+                        TranslationRevealAnimator.applyMagicSweep(to: self.titleLabel, newText: out, animated: !fromCache)
+                    }
+                }
+            }
+            if let sub = parsed.subtitle, !sub.isEmpty {
+                subtitleTranslationHandle = TranslationService.shared.translate(
+                    text: sub,
+                    priority: .high,
+                    debounceMs: 180
+                ) { [weak self] result in
+                    guard let self, self.representedItem == item else { return }
+                    if case .translated(let out, let fromCache) = result, out != sub {
+                        TranslationRevealAnimator.applyMagicSweep(to: self.subtitleLabel, newText: out, animated: !fromCache)
+                    }
+                }
+            }
+        }
 
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
@@ -750,13 +923,25 @@ private final class SpotlightCardCell: UICollectionViewCell {
         captionGradientView.isUserInteractionEnabled = false
         contentView.addSubview(captionGradientView)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .preferredFont(forTextStyle: .subheadline)
-        titleLabel.adjustsFontForContentSizeCategory = true
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
         titleLabel.textColor = .white
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(titleLabel)
+
+        subtitleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.86)
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.isHidden = true
+
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+        contentView.addSubview(textStack)
 
         NSLayoutConstraint.activate([
             imageView.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -767,11 +952,12 @@ private final class SpotlightCardCell: UICollectionViewCell {
             captionGradientView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             captionGradientView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             captionGradientView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            captionGradientView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.55),
+            captionGradientView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.68),
 
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10)
+            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12)
         ])
     }
 }
@@ -791,6 +977,15 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     private let stackView = UIStackView()
     private var users: [RecommendedUserItem] = []
     private var avatarTokens: [UUID] = []
+    private var titleLeadingConstraint: NSLayoutConstraint?
+
+    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
+        titleLeadingConstraint?.constant = leading
+        let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailing)
+        if scrollView.contentInset != targetInset {
+            scrollView.contentInset = targetInset
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -845,8 +1040,11 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
         contentView.addSubview(titleLabel)
         contentView.addSubview(scrollView)
 
+        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        titleLeadingConstraint = titleLead
+
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            titleLead,
             titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 104),
 

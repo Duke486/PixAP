@@ -16,8 +16,6 @@ import 'package:flutter/cupertino.dart' as Apple;
  *
  */
 
-import 'package:file_picker/file_picker.dart';
-import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/component/ipad_surface.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -36,14 +34,13 @@ import 'package:pixez/main.dart';
 import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/tags.dart';
 import 'package:pixez/models/trend_tags.dart';
+import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/picture/illust_lighting_page.dart';
 import 'package:pixez/page/preview/preview_page.dart';
 import 'package:pixez/page/saucenao/sauce_nao_modal.dart';
-import 'package:pixez/page/saucenao/saucenao_page.dart';
 import 'package:pixez/page/search/result_page.dart';
 import 'package:pixez/page/search/search_bar.dart';
 import 'package:pixez/page/search/suggest/search_suggestion_page.dart';
-import 'package:pixez/page/search/suggest/suggestion_store.dart';
 import 'package:pixez/page/search/trend_tags_store.dart';
 import 'package:pixez/page/soup/soup_page.dart';
 import 'package:pixez/page/user/users_page.dart';
@@ -71,9 +68,8 @@ class SearchPageState extends State<SearchPage>
   int _searchReset = 0;
   int _gridRefresh = 0;
 
-  bool _pickingSauceNaoImage = false;
-
-  late final SuggestionStore _suggestionStore;
+  Timer? _suggestionDebounce;
+  int _suggestionSeq = 0;
   Map<String, Object?>? _pendingNativeUpdate;
   String? _pendingNativeSignature;
   String? _lastNativeSignature;
@@ -81,13 +77,8 @@ class SearchPageState extends State<SearchPage>
 
   Future<void> _imageSearch(BuildContext context) async {
     if (Platform.isIOS) {
-      if (_pickingSauceNaoImage) return;
-      _pickingSauceNaoImage = true;
-      try {
-        await SauceNaoModal.showFromPicker(context);
-      } finally {
-        _pickingSauceNaoImage = false;
-      }
+      await const MethodChannel('pixez/rootShell')
+          .invokeMethod<void>('openImageSearch', 'none');
     } else if (userSetting.useSaunceNaoWebview) {
       Leader.push(context, SauncenaoWebview());
     } else {
@@ -95,53 +86,14 @@ class SearchPageState extends State<SearchPage>
     }
   }
 
-  /// Runs a SauceNAO search straight from the Photos or Files source chosen in
-  /// the native camera menu, skipping the intermediate source popover.
+  /// Runs a SauceNAO search via the completely rewritten native Reverse Image Search UI.
   Future<void> _imageSearchFromSource(BuildContext context, String source) async {
-    if (!Platform.isIOS) {
-      await _imageSearch(context);
+    if (Platform.isIOS) {
+      await const MethodChannel('pixez/rootShell')
+          .invokeMethod<void>('openImageSearch', source);
       return;
     }
-    if (_pickingSauceNaoImage) return;
-    _pickingSauceNaoImage = true;
-    try {
-      final picked = source == 'photos'
-          ? await FilePicker.pickFile(
-              type: FileType.image,
-              darwinOptions: const DarwinOptions(
-                assetRepresentationMode: DarwinAssetRepresentationMode.compatible,
-              ),
-            )
-          : await FilePicker.pickFile(
-              type: FileType.custom,
-              allowedExtensions: const [
-                'jpg',
-                'jpeg',
-                'png',
-                'heic',
-                'heif',
-                'webp',
-                'gif',
-                'tif',
-                'tiff',
-                'bmp',
-                'avif',
-                'dng',
-              ],
-            );
-      final path = picked?.path;
-      if (path == null || !mounted || !context.mounted) return;
-      _pushNativeRoute(SauceNaoPage(path: path));
-    } on PlatformException {
-      if (context.mounted) {
-        await NativeFeedback.showText(
-          text: I18n.of(context).saucenao_image_error,
-          kind: 'error',
-        );
-      }
-    } finally {
-      _pickingSauceNaoImage = false;
-    }
+    await _imageSearch(context);
   }
 
   late TrendTagsStore _trendTagsStore;
@@ -165,7 +117,6 @@ class SearchPageState extends State<SearchPage>
     animation = Tween(begin: 0.0, end: 0.25).animate(_animationController);
 
     _trendTagsStore = TrendTagsStore();
-    _suggestionStore = SuggestionStore();
     if (NativeFeedBridge.supported) {
       NativeFeedBridge.searchChannel.setMethodCallHandler(_handleNativeCall);
     }
@@ -212,16 +163,6 @@ class SearchPageState extends State<SearchPage>
           NativeFeedBridge.serializeTrendTag(tag),
       ],
       'history': [for (final tag in tagHistoryStore.tags) tag.name],
-      'suggestions': [
-        for (final suggestion
-            in _suggestionStore.autoWords?.tags ?? const <Tags>[])
-          {
-            'tag': suggestion.name,
-            if (suggestion.translated_name != null &&
-                suggestion.translated_name!.isNotEmpty)
-              'translatedName': suggestion.translated_name,
-          },
-      ],
       'historyTitle': I18n.of(context).history,
       'clearHistoryTitle': I18n.of(context).clear,
       'idArtworkLabel': I18n.of(context).illust_id,
@@ -258,11 +199,43 @@ class SearchPageState extends State<SearchPage>
     switch (call.method) {
       case 'refresh':
         await _trendTagsStore.fetch();
+        // Force-send an `update` snapshot back to Native `SearchViewController`
+        // even when the trending tags payload is unchanged so `UIRefreshControl`
+        // ends smoothly instead of snapping back immediately!
+        _lastNativeSignature = null;
+        if (mounted) _scheduleNativeUpdate(context);
         break;
       case 'queryChanged':
         final text = call.arguments;
+        _suggestionDebounce?.cancel();
+        _suggestionSeq++;
+        final seq = _suggestionSeq;
         if (text is String && text.trim().isNotEmpty) {
-          await _suggestionStore.fetch(text.trim());
+          final query = text.trim();
+          _suggestionDebounce = Timer(const Duration(milliseconds: 70), () async {
+            if (!mounted || seq != _suggestionSeq) return;
+            try {
+              final autoWords =
+                  await apiClient.getSearchAutoCompleteKeywords(query);
+              if (!mounted || seq != _suggestionSeq) return;
+              final items = [
+                for (final suggestion in autoWords.tags)
+                  {
+                    'tag': suggestion.name,
+                    if (suggestion.translated_name != null &&
+                        suggestion.translated_name!.isNotEmpty)
+                      'translatedName': suggestion.translated_name,
+                  },
+              ];
+              await NativeFeedBridge.searchChannel.invokeMethod<void>(
+                'updateSuggestions',
+                {
+                  'query': query,
+                  'suggestions': items,
+                },
+              );
+            } catch (_) {}
+          });
         }
         break;
       case 'submit':
@@ -360,6 +333,7 @@ class SearchPageState extends State<SearchPage>
 
   @override
   void dispose() {
+    _suggestionDebounce?.cancel();
     if (NativeFeedBridge.supported) {
       NativeFeedBridge.searchChannel.setMethodCallHandler(null);
     }

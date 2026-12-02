@@ -89,6 +89,10 @@ final class PixezDataBridge {
         }
         bindRankDatePicker(engineBridge)
         bindSauceNaoImagePreparation(engineBridge)
+        let translationMessenger = engineBridge.applicationRegistrar.messenger()
+        Task { @MainActor in
+            TranslationService.shared.bindBridge(translationMessenger)
+        }
         let historyChannel = FlutterMethodChannel(
             name: "pixez/historyPrivacy",
             binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -116,13 +120,9 @@ final class PixezDataBridge {
             name: "pixez/sauceNaoImage",
             binaryMessenger: engineBridge.applicationRegistrar.messenger()
         )
-        channel.setMethodCallHandler { [weak self] call, result in
+        channel.setMethodCallHandler { call, result in
             if call.method == "pickSource" {
-                guard let self else {
-                    result(nil)
-                    return
-                }
-                self.presentSauceNaoSource(call.arguments, result: result)
+                result(nil)
                 return
             }
             guard call.method == "prepare" else {
@@ -150,32 +150,6 @@ final class PixezDataBridge {
         }
     }
 
-    private func presentSauceNaoSource(_ arguments: Any?, result: @escaping FlutterResult) {
-        guard let args = arguments as? [String: Any],
-              let x = args["x"] as? Double, let y = args["y"] as? Double,
-              let width = args["width"] as? Double, let height = args["height"] as? Double,
-              let photos = args["photos"] as? String, let files = args["files"] as? String,
-              let presenter = AppRootCoordinator.visibleViewController(),
-              let sourceView = presenter.viewIfLoaded, let window = sourceView.window,
-              presenter.presentedViewController == nil
-        else {
-            result(FlutterError(code: "picker_unavailable", message: nil, details: nil))
-            return
-        }
-        let picker = SauceNaoSourcePopover(photos: photos, files: files, hint: args["hint"] as? String ?? "", result: result)
-        picker.modalPresentationStyle = .popover
-        let popover = picker.popoverPresentationController
-        popover?.sourceView = sourceView
-        let anchor = CGRect(x: x, y: y, width: width, height: height).intersection(window.bounds)
-        let windowRect = anchor.isEmpty
-            ? CGRect(x: window.bounds.midX, y: window.safeAreaInsets.top, width: 1, height: 1)
-            : anchor
-        popover?.sourceRect = sourceView.convert(windowRect, from: window)
-        popover?.permittedArrowDirections = [.up, .down]
-        popover?.delegate = picker
-        presenter.present(picker, animated: true)
-    }
-
     private static func prepareThumbnailJPEG(at url: URL, maxPixelSize: Int, compressionQuality: CGFloat) -> Data? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -189,6 +163,40 @@ final class PixezDataBridge {
         return UIImage(cgImage: image).jpegData(compressionQuality: compressionQuality)
     }
 
+    private static func presentSafelyAfterMenuDismissal(
+        _ controller: UIViewController,
+        from root: UIViewController,
+        attemptsLeft: Int = 18,
+        onFailed: (() -> Void)? = nil
+    ) {
+        // Walk ONLY public, non-dismissing modal presenters (NEVER private `_UIContextMenu...` controllers!)
+        var presenter: UIViewController = root
+        while let presented = presenter.presentedViewController {
+            let typeName = String(describing: type(of: presented))
+            if presented.isBeingDismissed || typeName.hasPrefix("_UIContextMenu") || typeName.contains("ContextMenu") {
+                if attemptsLeft > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        presentSafelyAfterMenuDismissal(
+                            controller,
+                            from: root,
+                            attemptsLeft: attemptsLeft - 1,
+                            onFailed: onFailed
+                        )
+                    }
+                } else {
+                    onFailed?()
+                }
+                return
+            }
+            presenter = presented
+        }
+        guard presenter.viewIfLoaded?.window != nil else {
+            onFailed?()
+            return
+        }
+        presenter.present(controller, animated: true)
+    }
+
     private func bindRankDatePicker(_ engineBridge: FlutterImplicitEngineBridge) {
         let channel = FlutterMethodChannel(name: "pixez/rankDatePicker",
                                            binaryMessenger: engineBridge.applicationRegistrar.messenger())
@@ -199,27 +207,21 @@ final class PixezDataBridge {
             }
             let foregroundWindow = UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
-                .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil })?.keyWindow
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad
-            let anchorView = RankingHeaderBar.activeMenuAnchor
-            let usePopover = isPad && anchorView?.window != nil
+                .flatMap { $0.windows }
+                .first(where: { $0.isKeyWindow }) ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first
             guard let args = call.arguments as? [String: Any],
-                  var presenter = foregroundWindow?.rootViewController ?? AppRootCoordinator.visibleViewController(),
-                  presenter.viewIfLoaded?.window != nil,
-                  let picker = RankDatePickerController(arguments: args, isPopover: usePopover, result: result) else {
+                  let root = foregroundWindow?.rootViewController ?? AppRootCoordinator.visibleViewController(),
+                  let picker = RankDatePickerController(arguments: args, result: result) else {
                 result(FlutterError(code: "picker_unavailable", message: nil, details: nil))
                 return
             }
-            while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
-                presenter = presented
+            picker.configureSheetIfNeeded()
+            Self.presentSafelyAfterMenuDismissal(picker, from: root) {
+                result(nil)
             }
-            if usePopover, let pop = picker.popoverPresentationController, let anchor = anchorView {
-                pop.sourceView = anchor
-                pop.sourceRect = anchor.bounds
-                pop.permittedArrowDirections = [.up, .any]
-                pop.delegate = picker
-            }
-            presenter.present(picker, animated: true)
         }
     }
 

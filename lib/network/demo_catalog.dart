@@ -10,22 +10,42 @@ class DemoCatalog extends Interceptor {
   static final instance = DemoCatalog();
   static const names = ['晴川', '小舟', '山野手记', '林间来信', '海盐', '谷雨', '白岸', '晚风'];
   static const subjects = [
-    '湖边的早晨',
-    '山间散步',
-    '海岸日记',
-    '林中的光',
-    '城市一角',
+    '雨後の午後',
+    '星降る夜の散歩道',
+    '夏の入道雲と自転車',
+    '路地裏の小さな喫茶店',
+    '春の桜並木と朝霧',
+    '花と光の記録',
+    '海辺の手紙',
+    '森の呼吸',
+    'Autumn Sketchbook',
     '午后花园',
     '风经过旷野',
     '雨后街道',
-    '远山来信',
-    '树影之间',
-    '旅途片段',
-    '黄昏时分',
     '清晨的植物观察 · Morning Botanical Notes',
     '沿着海岸线的速写 · Sketching Along the Coastline',
     '窗边与远山的季节记录 · Seasonal Notes from the Window',
     '雨後の午後 · Afternoon Walk Along the Quiet Lakeside Path & Botanical Garden Sketchbook',
+  ];
+  static const demoForeignTags = [
+    'オリジナル',
+    '風景',
+    '落書き',
+    '桜',
+    '夏休み',
+    'rkgk',
+    '夕焼け',
+    '海辺',
+    '星空',
+    '喫茶店',
+    'スケッチ',
+    '創作',
+  ];
+  static const demoCaptions = [
+    '雨上がりの湖畔を歩きながら描いた風景スケッチです。\n光が水面に反射する瞬間を水彩風にまとめました。',
+    '週末の散歩で出会った花や空の色を少しずつ描いています。\n無断転載禁止 / Skeb受付中',
+    '季節の移ろいと静かな街角を描くのが好きです。rkgk多めです。',
+    '水彩とデジタルで風景イラストを描いています。いつもいいねありがとうございます！',
   ];
   static const themes = [
     '日常',
@@ -82,9 +102,9 @@ class DemoCatalog extends Interceptor {
     'name': names[(id - 1) % names.length],
     'account': 'studio$id',
     'comment': const [
-      '散步时记录四季的颜色。',
-      '喜欢去海边看日落。',
-      '闲下来就往山里走。',
+      '週末の散歩で出会った花や空の色を少しずつ描いています。\n無断転載禁止 / Skeb受付中',
+      '季節の移ろいと静かな街角を描くのが好きです。rkgk多めです。',
+      '水彩とデジタルで風景イラストを描いています。いつもいいねありがとうございます！',
       '收集旅途中遇到的小故事。',
       '在街角找灵感。',
       '写一点花草和天气。',
@@ -132,12 +152,13 @@ class DemoCatalog extends Interceptor {
             : _illustSize(id);
     final image = photo(id, width, height);
     final subject = subjects[id % subjects.length];
-    final primaryTag = themes[id % themes.length];
-    final secondaryTag = themes[(id + 7) % themes.length];
+    final primaryTag = demoForeignTags[id % demoForeignTags.length];
+    final secondaryTag = demoForeignTags[(id + 5) % demoForeignTags.length];
+    final captionText = demoCaptions[id % demoCaptions.length];
     return {
       'id': id,
       'title': title(id),
-      'caption': '这一篇记录的是$subject。',
+      'caption': captionText,
       'type': ugoira ? 'ugoira' : 'illust',
       'user': user(author(id)),
       'image_urls': {
@@ -148,16 +169,16 @@ class DemoCatalog extends Interceptor {
       'tags': [
         {
           'name': primaryTag,
-          'translated_name': '日常',
+          'translated_name': null,
           'added_by_uploaded_user': true,
         },
         {
-          'name': subject,
-          'translated_name': '风景',
+          'name': secondaryTag,
+          'translated_name': null,
           'added_by_uploaded_user': false,
         },
         {
-          'name': secondaryTag,
+          'name': themes[(id + 7) % themes.length],
           'translated_name': '插画',
           'added_by_uploaded_user': false,
         },
@@ -290,32 +311,38 @@ class DemoCatalog extends Interceptor {
     final collection = novel ? 'novels' : 'illusts';
     if (path.endsWith('/autocomplete')) {
       final word = params['word']?.toString().trim().toLowerCase() ?? '';
+      final pool = [...demoForeignTags, ...themes];
       final matched = word.isEmpty
-          ? themes
+          ? pool
           : [
-              ...themes.where((tag) => tag.toLowerCase().contains(word)),
+              ...pool.where((tag) => tag.toLowerCase().contains(word)),
               ...subjects.where((tag) => tag.toLowerCase().contains(word)),
             ];
-      final suggestions = matched.isEmpty ? themes.take(10) : matched;
+      final suggestions = matched.isEmpty ? pool.take(10) : matched;
       return {
         'tags': [
           for (final name in suggestions.take(12))
-            {'name': name, 'translated_name': '主题'},
+            {
+              'name': name,
+              'translated_name': demoForeignTags.contains(name) ? null : '主题',
+            },
         ],
       };
     }
-    if (path.contains('trending-tags'))
+    if (path.contains('trending-tags')) {
+      final trendPool = [...demoForeignTags, ...themes];
       return {
         'trend_tags': [
-          for (var i = 0; i < themes.length; i++)
+          for (var i = 0; i < trendPool.length; i++)
             {
-              'tag': themes[i],
-              'translated_name': '主题',
+              'tag': trendPool[i],
+              'translated_name': i < demoForeignTags.length ? null : '主题',
               'illust': work(ids[i % ids.length]),
               'novel': work(ids[i % ids.length], novel: true),
             },
         ],
       };
+    }
     if (path.contains('/bookmark/add') || path.contains('/bookmark/delete')) {
       if (path.endsWith('/add')) {
         saved.add(id);
@@ -337,10 +364,11 @@ class DemoCatalog extends Interceptor {
         '$novel/$id',
         () => [
           for (final (index, text) in const [
-            '很喜欢这里的光线。',
-            '这个角度拍得真好。',
-            '路过这里的时候也看到过这样的景色。',
-            '配色看起来很舒服。',
+            '光の表現がとても綺麗ですね！色がすごく好きです。',
+            '空気感が最高すぎます…ずっと眺めていたいです！',
+            'The soft watercolor lighting feels so peaceful!',
+            '色使いが優しくて癒されました、ありがとうございます！',
+            '構図が神がかってる！保存しました。',
           ].indexed)
             {
               'id': index + 1,
@@ -414,6 +442,22 @@ class DemoCatalog extends Interceptor {
             k: '',
         },
       };
+    if (path.contains('illust/related')) {
+      final offset = int.tryParse('${params['offset'] ?? 0}') ?? 0;
+      const pageSize = 24;
+      final pool = [
+        for (final i in ids)
+          if (i != id) i,
+      ];
+      final slice = pool.skip(offset).take(pageSize).toList();
+      final nextOffset = offset + slice.length;
+      return {
+        'illusts': [for (final i in slice) work(i)],
+        'next_url': nextOffset < pool.length
+            ? 'https://app-api.pixiv.net/v2/illust/related?illust_id=$id&offset=$nextOffset'
+            : null,
+      };
+    }
     if (path.endsWith('/illust/detail')) return {'illust': work(id)};
     if (path.endsWith('/novel/detail')) return {'novel': work(id, novel: true)};
     if (path.contains('/webview/')) {
@@ -434,14 +478,55 @@ class DemoCatalog extends Interceptor {
       };
       return '<html><script>var data = {novel: ${jsonEncode(data)}};</script></html>';
     }
-    if (path.contains('spotlight'))
+    if (path.contains('spotlight')) {
+      const demoSpotlights = [
+        ('小心大灰狼！', '小红帽插画特辑'),
+        ('听见雨落的声音', '雨后风景插画特辑'),
+        ('在窗边读一页诗', '午后阳光插画特辑'),
+        ('沿着海岸线远行', '夏日潮汐插画特辑'),
+        ('微风吹过山野', '森林散步插画特辑'),
+        ('街角的温暖灯光', '黄昏城市插画特辑'),
+      ];
       return {
         'spotlight_articles': [
-          for (final i in ids.take(18))
+          {
+            'id': 1,
+            'title': '${demoSpotlights[0].$1} - ${demoSpotlights[0].$2} -',
+            'pure_title': demoSpotlights[0].$2,
+            'category': 'spotlight',
+            'subcategory_label': '插画特辑',
+            'thumbnail': photo(1, 764, 400),
+            'article_url': 'https://www.pixivision.net/zh/a/1',
+            'publish_date': date,
+          },
+          {
+            'id': 12288,
+            'title': '迎冬之时不容错过的特辑♡ - 热门插画特辑合集 -',
+            'pure_title': '热门插画特辑合集',
+            'category': 'spotlight',
+            'subcategory_label': '特辑合集',
+            'thumbnail': photo(2, 764, 400),
+            'article_url': 'https://www.pixivision.net/zh/a/12288',
+            'publish_date': date,
+          },
+          {
+            'id': 12176,
+            'title': '揭秘插画创作过程！ - 插画师晴川老师的色彩灵感与风景创作专访 -',
+            'pure_title': '插画师晴川老师的色彩灵感与风景创作专访',
+            'category': 'inspiration',
+            'subcategory_label': '专访',
+            'thumbnail': photo(3, 764, 400),
+            'article_url': 'https://www.pixivision.net/zh/a/12176',
+            'publish_date': date,
+          },
+          for (final i in ids.skip(1).take(16))
             {
               'id': i,
-              'title': title(i),
-              'pure_title': title(i),
+              'title':
+                  '${demoSpotlights[(i - 1) % demoSpotlights.length].$1} - ${demoSpotlights[(i - 1) % demoSpotlights.length].$2} -',
+              'pure_title': demoSpotlights[(i - 1) % demoSpotlights.length].$2,
+              'category': 'spotlight',
+              'subcategory_label': '插画特辑',
               'thumbnail': photo(i, 764, 400),
               'article_url': 'https://www.pixivision.net/zh/a/$i',
               'publish_date': date,
@@ -449,6 +534,7 @@ class DemoCatalog extends Interceptor {
         ],
         'next_url': null,
       };
+    }
     if (path.contains('bookmark-tags'))
       return {
         'bookmark_tags': [

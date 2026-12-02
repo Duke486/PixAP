@@ -27,9 +27,14 @@ class PainterList extends StatefulWidget {
   final FutureGet futureGet;
   final bool isNovel;
   final Widget? header;
+  final String? cacheKey;
 
   const PainterList(
-      {Key? key, required this.futureGet, this.isNovel = false, this.header})
+      {Key? key,
+      required this.futureGet,
+      this.isNovel = false,
+      this.header,
+      this.cacheKey})
       : super(key: key);
 
   @override
@@ -46,8 +51,12 @@ class _PainterListState extends State<PainterList> {
     _scrollController = ScrollController();
     _easyRefreshController = EasyRefreshController(
         controlFinishLoad: true, controlFinishRefresh: true);
-    _painterListStore =
-        PainterListStore(_easyRefreshController, widget.futureGet);
+    _painterListStore = PainterListStore(
+      _easyRefreshController,
+      widget.futureGet,
+    )
+      ..cacheKey = widget.cacheKey
+      ..restoreCacheIfAvailable();
     super.initState();
     _painterListStore.fetch();
   }
@@ -55,8 +64,11 @@ class _PainterListState extends State<PainterList> {
   @override
   void didUpdateWidget(PainterList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.futureGet != widget.futureGet) {
+    if (oldWidget.futureGet != widget.futureGet ||
+        oldWidget.cacheKey != widget.cacheKey) {
       _painterListStore.source = widget.futureGet;
+      _painterListStore.cacheKey = widget.cacheKey;
+      _painterListStore.restoreCacheIfAvailable();
       _easyRefreshController.resetFooter();
       _painterListStore.fetch();
       if (_painterListStore.users.isNotEmpty && _scrollController.hasClients)

@@ -28,6 +28,7 @@ import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/illust.dart';
+import 'package:pixez/page/picture/illust_store.dart';
 import 'package:waterfall_flow/waterfall_flow.dart';
 
 class WaterFallLoading extends StatefulWidget {
@@ -83,6 +84,7 @@ class _LightingListState extends State<LightingList> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source != widget.source) {
       _store.source = widget.source;
+      _store.restoreCacheIfAvailable();
       _fetch();
     }
   }
@@ -124,8 +126,6 @@ class _LightingListState extends State<LightingList> {
     super.dispose();
   }
 
-  bool backToTopVisible = false;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -137,49 +137,42 @@ class _LightingListState extends State<LightingList> {
 
   late EasyRefreshController _refreshController;
 
-  Widget _buildWithoutHeader(context) {
-    _store.iStores.removeWhere((element) {
-      if (element.illusts!.hateByUser(ai: _ai)) return true;
-      if (widget.filter != null && !widget.filter!(element.illusts!)) {
-        return true;
+  List<IllustStore> _visibleStores() {
+    return _store.iStores.where((element) {
+      final illust = element.illusts;
+      if (illust == null) return false;
+      if (illust.hateByUser(ai: _ai)) return false;
+      if (widget.filter != null && !widget.filter!(illust)) {
+        return false;
       }
-      return false;
-    });
-    return NotificationListener<ScrollNotification>(
-        onNotification: (ScrollNotification notification) {
-          if (widget.isNested == true) {
-            return true;
-          }
-          ScrollMetrics metrics = notification.metrics;
-          if (backToTopVisible == metrics.atEdge && mounted) {
-            setState(() {
-              backToTopVisible = !backToTopVisible;
-            });
-          }
-          return true;
+      return true;
+    }).toList(growable: false);
+  }
+
+  Widget _buildWithoutHeader(BuildContext context, List<IllustStore> visibleStores) {
+    return EasyRefresh.builder(
+      controller: _refreshController,
+      header: PixezDefault.header(context),
+      footer: PixezDefault.footer(context),
+      scrollController: _scrollController,
+      onRefresh: () {
+        _store.fetch(force: true);
+      },
+      onLoad: () {
+        _store.fetchNext();
+      },
+      childBuilder: (context, physics) => WaterfallFlow.builder(
+        physics: physics,
+        controller: widget.isNested ?? false ? null : _scrollController,
+        cacheExtent: 1200,
+        padding: EdgeInsets.fromLTRB(5, 5 + widget.topInset, 5, 5),
+        itemCount: visibleStores.length,
+        itemBuilder: (context, index) {
+          return _buildItem(visibleStores, index);
         },
-        child: EasyRefresh.builder(
-          controller: _refreshController,
-          header: PixezDefault.header(context),
-          footer: PixezDefault.footer(context),
-          scrollController: _scrollController,
-          onRefresh: () {
-            _store.fetch(force: true);
-          },
-          onLoad: () {
-            _store.fetchNext();
-          },
-          childBuilder: (context, physics) => WaterfallFlow.builder(
-            physics: physics,
-            controller: widget.isNested ?? false ? null : _scrollController,
-            padding: EdgeInsets.fromLTRB(5, 5 + widget.topInset, 5, 5),
-            itemCount: _store.iStores.length,
-            itemBuilder: (context, index) {
-              return _buildItem(index);
-            },
-            gridDelegate: _buildGridDelegate(),
-          ),
-        ));
+        gridDelegate: _buildGridDelegate(),
+      ),
+    );
   }
 
   bool needToBan(Illusts illust) {
@@ -212,9 +205,19 @@ class _LightingListState extends State<LightingList> {
       }
       // Keep pagination available when a batch is empty or locally filtered.
     }
-    return widget.header != null
-        ? _buildWithHeader(context)
-        : _buildWithoutHeader(context);
+    final visibleStores = _visibleStores();
+    final listBody = widget.header != null
+        ? _buildWithHeader(context, visibleStores)
+        : _buildWithoutHeader(context, visibleStores);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      child: KeyedSubtree(
+        key: ValueKey<int>(_store.snapshotVersion),
+        child: listBody,
+      ),
+    );
   }
 
   Widget _buildErrorContent(context) {
@@ -255,68 +258,48 @@ class _LightingListState extends State<LightingList> {
         : '$errorMessage';
   }
 
-  Widget _buildWithHeader(BuildContext context) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: (ScrollNotification notification) {
-        ScrollMetrics metrics = notification.metrics;
-        if (backToTopVisible == metrics.atEdge && mounted) {
-          setState(() {
-            backToTopVisible = !backToTopVisible;
-          });
-        }
-        return true;
+  Widget _buildWithHeader(
+      BuildContext context, List<IllustStore> visibleStores) {
+    return EasyRefresh.builder(
+      controller: _refreshController,
+      scrollController: _scrollController,
+      header: PixezDefault.header(context),
+      footer:
+          PixezDefault.footer(context, position: IndicatorPosition.locator),
+      onRefresh: () {
+        _store.fetch(force: true);
       },
-      child: EasyRefresh.builder(
-        controller: _refreshController,
-        scrollController: _scrollController,
-        header: PixezDefault.header(context),
-        footer:
-            PixezDefault.footer(context, position: IndicatorPosition.locator),
-        onRefresh: () {
-          _store.fetch(force: true);
-        },
-        onLoad: () {
-          _store.fetchNext();
-        },
-        childBuilder: ((context, physics) {
-          return CustomScrollView(
-            physics: physics,
-            controller: widget.isNested ?? false ? null : _scrollController,
-            slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.only(top: widget.topInset),
-                  child: widget.header,
-                ),
+      onLoad: () {
+        _store.fetchNext();
+      },
+      childBuilder: ((context, physics) {
+        return CustomScrollView(
+          physics: physics,
+          controller: widget.isNested ?? false ? null : _scrollController,
+          cacheExtent: 1200,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(top: widget.topInset),
+                child: widget.header,
               ),
-              SliverWaterfallFlow(
-                gridDelegate: _buildGridDelegate(),
-                delegate: _buildSliverChildBuilderDelegate(context),
-              ),
-              const FooterLocator.sliver(),
-            ],
-          );
-        }),
-      ),
+            ),
+            SliverWaterfallFlow(
+              gridDelegate: _buildGridDelegate(),
+              delegate: _buildSliverChildBuilderDelegate(context, visibleStores),
+            ),
+            const FooterLocator.sliver(),
+          ],
+        );
+      }),
     );
   }
 
   SliverChildBuilderDelegate _buildSliverChildBuilderDelegate(
-      BuildContext context) {
-    _store.iStores.removeWhere((element) {
-      if (element.illusts!.hateByUser(ai: _ai)) return true;
-      if (widget.filter != null && !widget.filter!(element.illusts!)) {
-        return true;
-      }
-      return false;
-    });
+      BuildContext context, List<IllustStore> visibleStores) {
     return SliverChildBuilderDelegate((BuildContext context, int index) {
-      return IllustCard(
-        lightingStore: _store,
-        store: _store.iStores[index],
-        iStores: _store.iStores,
-      );
-    }, childCount: _store.iStores.length);
+      return _buildItem(visibleStores, index);
+    }, childCount: visibleStores.length);
   }
 
   SliverWaterfallFlowDelegate _buildGridDelegate() {
@@ -348,11 +331,13 @@ class _LightingListState extends State<LightingList> {
     return result;
   }
 
-  Widget _buildItem(int index) {
+  Widget _buildItem(List<IllustStore> visibleStores, int index) {
+    final itemStore = visibleStores[index];
     return IllustCard(
-      store: _store.iStores[index],
+      key: ValueKey<int>(itemStore.illusts?.id ?? itemStore.id),
+      store: itemStore,
       lightingStore: _store,
-      iStores: _store.iStores,
+      iStores: visibleStores,
     );
   }
 }

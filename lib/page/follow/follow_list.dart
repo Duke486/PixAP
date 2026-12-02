@@ -93,6 +93,7 @@ class _FollowListState extends State<FollowList> {
         PainterList(
           futureGet: futureGet,
           isNovel: _isNovel,
+          cacheKey: 'follow.${widget.id}.${_isFollowMe ? 'follower' : 'following'}.${widget.restrict}',
           header: Container(
             height:
                 widget.topInset +

@@ -338,8 +338,12 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let progressBar = NonLinearHorizontalProgressBar(style: .viewer)
+    private var progressCenterYConstraint: NSLayoutConstraint!
+    private var progressBottomConstraint: NSLayoutConstraint!
     private var imageToken: UUID?
+    private var fallbackToken: UUID?
+    private var hasTargetImage = false
 
     init(page: ArtworkDetailPayload.PageImage, pageIndex: Int, preferOriginal: Bool) {
         self.page = page
@@ -355,6 +359,7 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
 
     deinit {
         NativeArtworkImageLoader.shared.cancel(imageToken)
+        NativeArtworkImageLoader.shared.cancel(fallbackToken)
     }
 
     override func viewDidLoad() {
@@ -375,13 +380,22 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         imageView.clipsToBounds = true
         scrollView.addSubview(imageView)
 
-        spinner.color = .white
-        spinner.hidesWhenStopped = true
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(spinner)
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+        progressBar.isHidden = true
+        view.addSubview(progressBar)
+
+        progressCenterYConstraint = progressBar.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+        progressBottomConstraint = progressBar.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+            constant: -78
+        )
+        progressBottomConstraint.isActive = false
+
         NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            progressBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            progressBar.widthAnchor.constraint(equalToConstant: 112),
+            progressBar.heightAnchor.constraint(equalToConstant: 3.5),
+            progressCenterYConstraint,
         ])
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
@@ -411,9 +425,28 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         loadImage()
     }
 
+    private func updateProgressBarPlacement(hasPreviewImage: Bool) {
+        progressCenterYConstraint.isActive = !hasPreviewImage
+        progressBottomConstraint.isActive = hasPreviewImage
+    }
+
     private func loadImage() {
         NativeArtworkImageLoader.shared.cancel(imageToken)
+        NativeArtworkImageLoader.shared.cancel(fallbackToken)
         imageToken = nil
+        fallbackToken = nil
+        hasTargetImage = false
+
+        let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
+        let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl) {
+            hasTargetImage = true
+            imageView.image = cached
+            progressBar.stopAnimating(animated: false)
+            layoutImageToFit()
+            return
+        }
 
         // Frame-0 cached preview immediately so there is never a black flash.
         if let preview = NativeArtworkImageLoader.shared.cachedImage(path: page.previewPath, url: page.previewUrl)
@@ -422,26 +455,40 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
             layoutImageToFit()
         }
 
-        let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
-        let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+        let hasPreview = imageView.image != nil
+        updateProgressBarPlacement(hasPreviewImage: hasPreview)
+        progressBar.startAnimating()
 
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl) {
-            imageView.image = cached
-            spinner.stopAnimating()
-            layoutImageToFit()
-            return
+        // If no image is visible yet and a lower-res preview exists, load it concurrently
+        // so the viewer populates quickly while the full target image downloads.
+        if !hasPreview {
+            let quickPath = preferOriginal ? (page.previewPath ?? page.lowPreviewPath) : page.lowPreviewPath
+            let quickUrl = preferOriginal ? (page.previewUrl ?? page.lowPreviewUrl) : page.lowPreviewUrl
+            let isDifferent = (quickPath != targetPath || quickUrl != targetUrl)
+            if isDifferent && ((quickPath?.isEmpty == false) || (quickUrl?.isEmpty == false)) {
+                fallbackToken = NativeArtworkImageLoader.shared.loadImage(
+                    path: quickPath,
+                    url: quickUrl,
+                    priority: true
+                ) { [weak self] quickImage in
+                    guard let self, !self.hasTargetImage, let quickImage else { return }
+                    self.imageView.setArtworkImage(quickImage, animated: true)
+                    if self.scrollView.zoomScale == 1.0 {
+                        self.layoutImageToFit()
+                    }
+                    self.updateProgressBarPlacement(hasPreviewImage: true)
+                }
+            }
         }
 
-        if imageView.image == nil || preferOriginal {
-            spinner.startAnimating()
-        }
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: targetPath,
             url: targetUrl,
             priority: true
         ) { [weak self] image in
             guard let self else { return }
-            self.spinner.stopAnimating()
+            self.hasTargetImage = true
+            self.progressBar.stopAnimating(animated: true)
             guard let image else { return }
             self.imageView.setArtworkImage(image, animated: true)
             if self.scrollView.zoomScale == 1.0 {

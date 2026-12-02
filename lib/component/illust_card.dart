@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:flutter/cupertino.dart' as Apple;
 import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
+import 'package:pixez/bridge/native_translation_bridge.dart';
+import 'package:pixez/exts.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/bridge/native_feedback.dart';
 import 'package:pixez/page/picture/artwork_edge_back.dart';
@@ -51,6 +53,7 @@ class IllustCard extends StatefulWidget {
   final LightingStore lightingStore;
 
   IllustCard({
+    super.key,
     required this.store,
     required this.lightingStore,
     this.iStores,
@@ -67,6 +70,23 @@ class _IllustCardState extends State<IllustCard> {
   late List<IllustStore>? iStores;
   late String tag;
   late LightingStore _lightingStore;
+  final GlobalKey _imageAnchorKey = GlobalKey();
+  int? _registeredAnchorId;
+
+  void _syncAnchorRegistration() {
+    final nextId = store.illusts?.id;
+    if (_registeredAnchorId == nextId) return;
+    if (_registeredAnchorId != null) {
+      NativeArtworkDetailBridge.unregisterCardAnchor(
+        _registeredAnchorId!,
+        _imageAnchorKey,
+      );
+    }
+    _registeredAnchorId = nextId;
+    if (nextId != null) {
+      NativeArtworkDetailBridge.registerCardAnchor(nextId, _imageAnchorKey);
+    }
+  }
 
   @override
   void initState() {
@@ -75,6 +95,7 @@ class _IllustCardState extends State<IllustCard> {
     _lightingStore = widget.lightingStore;
     tag = this.hashCode.toString();
     super.initState();
+    _syncAnchorRegistration();
   }
 
   @override
@@ -83,6 +104,19 @@ class _IllustCardState extends State<IllustCard> {
     store = widget.store;
     iStores = widget.iStores;
     _lightingStore = widget.lightingStore;
+    _syncAnchorRegistration();
+  }
+
+  @override
+  void dispose() {
+    if (_registeredAnchorId != null) {
+      NativeArtworkDetailBridge.unregisterCardAnchor(
+        _registeredAnchorId!,
+        _imageAnchorKey,
+      );
+      _registeredAnchorId = null;
+    }
+    super.dispose();
   }
 
   @override
@@ -146,6 +180,7 @@ class _IllustCardState extends State<IllustCard> {
         Column(
           children: <Widget>[
             AspectRatio(
+              key: _imageAnchorKey,
               aspectRatio: radio,
               child: Stack(
                 children: [
@@ -193,10 +228,12 @@ class _IllustCardState extends State<IllustCard> {
                     },
                     behavior: HitTestBehavior.opaque,
                     child: Container(
-                      margin: EdgeInsets.only(left: tablet ? 12 : 8, bottom: 4),
+                      margin: EdgeInsets.only(left: tablet ? 12 : 8, right: tablet ? 12 : 8, bottom: 4),
                       alignment: Alignment.centerLeft,
                       child: Text(
                         '${store.illusts?.series?.title ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
@@ -275,17 +312,22 @@ class _IllustCardState extends State<IllustCard> {
   Future<void> _buildInkTap(BuildContext context, String heroTag) async {
     HapticUtil.selectionClick();
     if (Platform.isIOS) {
+      final cornerRadius = usesAppleControls(context) ? 22.0 : 8.0;
       final list = iStores?.map((s) => s.illusts).whereType<Illusts>().toList();
       if (list != null && list.isNotEmpty) {
         final idx = list.indexWhere((e) => e.id == store.illusts?.id);
         await NativeArtworkDetailBridge.openArtworkPager(
           illusts: list,
           initialIndex: idx < 0 ? 0 : idx,
+          sourceKey: _imageAnchorKey,
+          sourceCornerRadius: cornerRadius,
         );
       } else if (store.illusts != null) {
         await NativeArtworkDetailBridge.openArtworkPager(
           illusts: [store.illusts!],
           initialIndex: 0,
+          sourceKey: _imageAnchorKey,
+          sourceCornerRadius: cornerRadius,
         );
       }
       return;
@@ -312,32 +354,51 @@ class _IllustCardState extends State<IllustCard> {
   }
 
   Widget _buildBottom(BuildContext context) {
-    return Container(
+    final tablet = usesAppleControls(context);
+    final titleStyle = tablet
+        ? Theme.of(context).textTheme.titleSmall
+        : Theme.of(context).textTheme.bodyMedium;
+    final authorStyle = Theme.of(context).textTheme.bodySmall;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final scaledTitle = textScaler.scale(titleStyle?.fontSize ?? 14.0);
+    final scaledAuthor = textScaler.scale(authorStyle?.fontSize ?? 12.0);
+    final baseHeight = tablet ? 58.0 : 56.0;
+    final neededHeight =
+        (scaledTitle * 1.45 + scaledAuthor * 1.4 + 14.0).ceilToDouble();
+    final footerHeight = neededHeight > baseHeight ? neededHeight : baseHeight;
+
+    return SizedBox(
+      height: footerHeight,
       child: Stack(
+        alignment: Alignment.centerLeft,
         children: <Widget>[
           Padding(
             padding: EdgeInsets.only(
-              left: usesAppleControls(context) ? 12.0 : 8.0,
-              right: 36.0,
-              top: usesAppleControls(context) ? 6 : 4,
+              left: tablet ? 12.0 : 8.0,
+              right: 40.0,
+              top: tablet ? 6 : 4,
               bottom: 4,
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                NativeTranslatedText(
                   store.illusts!.title,
+                  tags: [for (final t in store.illusts!.tags) t.name],
+                  isR18: store.illusts!.isNsfw,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: usesAppleControls(context) ? Theme.of(context).textTheme.titleSmall : Theme.of(context).textTheme.bodyMedium,
-                  strutStyle: StrutStyle(forceStrutHeight: true, leading: 0),
+                  style: titleStyle,
+                  strutStyle: const StrutStyle(forceStrutHeight: true, leading: 0),
                 ),
                 Text(
                   store.illusts!.user.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  strutStyle: StrutStyle(forceStrutHeight: true, leading: 0),
+                  style: authorStyle,
+                  strutStyle: const StrutStyle(forceStrutHeight: true, leading: 0),
                 ),
               ],
             ),

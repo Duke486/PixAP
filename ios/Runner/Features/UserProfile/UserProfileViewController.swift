@@ -13,6 +13,7 @@ import UIKit
 final class UserProfileViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
+    UIGestureRecognizerDelegate,
     WaterfallLayoutDelegate,
     ArtworkZoomSourceProviding {
 
@@ -69,6 +70,22 @@ final class UserProfileViewController: UIViewController,
     private var bookmarksLoaded = false
     private var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
+    private var translatedBio: String?
+    private var showingOriginalBio = false
+    private var bioTranslationHandle: TranslationHandle?
+    private var lastTranslatedBioSource = ""
+
+    // Left-edge swipe-back gesture for modal root presentation (Issue #1)
+    private lazy var leftEdgePan: UIScreenEdgePanGestureRecognizer = {
+        let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleLeftEdgePan(_:)))
+        gesture.edges = .left
+        gesture.cancelsTouchesInView = true
+        gesture.delaysTouchesBegan = false
+        gesture.delegate = self
+        return gesture
+    }()
+    private var isDismissingViaEdgePan = false
+    private var edgeDismissDimmingView: UIView?
 
     private var activeArtworks: [ArtworkCardItem] {
         primaryTab == 0 ? worksItems : (primaryTab == 1 ? bookmarkItems : [])
@@ -128,7 +145,22 @@ final class UserProfileViewController: UIViewController,
         view.backgroundColor = .systemGroupedBackground
         buildCollectionView()
         buildFloatingTopBar()
+        installLeftEdgeBackGesture()
         fetchProfile()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let nav = navigationController, nav.viewControllers.count > 1,
+           let pop = nav.interactivePopGestureRecognizer {
+            pop.isEnabled = true
+            pop.delegate = self
+        }
+    }
+
+    private func installLeftEdgeBackGesture() {
+        view.addGestureRecognizer(leftEdgePan)
+        collectionView.panGestureRecognizer.require(toFail: leftEdgePan)
     }
 
     private func buildCollectionView() {
@@ -286,10 +318,49 @@ final class UserProfileViewController: UIViewController,
                 self.bookmarkItems = books
                 self.bookmarksLoaded = true
             }
+            self.triggerBioTranslationIfNeeded()
             self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
             self.activePager?.updateItems(self.activeArtworks)
+        }
+    }
+
+    deinit {
+        bioTranslationHandle?.cancel()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        bioTranslationHandle?.cancel()
+        bioTranslationHandle = nil
+        if navigationController?.interactivePopGestureRecognizer?.delegate === self {
+            navigationController?.interactivePopGestureRecognizer?.delegate = nil
+        }
+    }
+
+    private func triggerBioTranslationIfNeeded() {
+        let rawBio = profile.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawBio.isEmpty, TranslationService.shared.canTranslate else { return }
+        guard rawBio != lastTranslatedBioSource else { return }
+        lastTranslatedBioSource = rawBio
+        bioTranslationHandle?.cancel()
+        bioTranslationHandle = TranslationService.shared.translateLongText(
+            text: rawBio,
+            context: .none
+        ) { [weak self] translated, fromCache, _ in
+            guard let self, self.profile.comment.trimmingCharacters(in: .whitespacesAndNewlines) == rawBio else { return }
+            self.translatedBio = translated
+            if self.primaryTab == 2 {
+                let bioPath = IndexPath(item: 0, section: Section.content.rawValue)
+                if let cell = self.collectionView.cellForItem(at: bioPath) as? ProfileBioCell {
+                    cell.updateTranslation(translated: translated, original: rawBio, showingOriginal: self.showingOriginalBio, animated: !fromCache)
+                }
+                UIView.animate(springDuration: 0.34, bounce: 0.0) {
+                    self.waterfallLayout.invalidateLayout()
+                    self.collectionView.layoutIfNeeded()
+                }
+            }
         }
     }
 
@@ -330,6 +401,134 @@ final class UserProfileViewController: UIViewController,
         } else {
             dismiss(animated: true)
         }
+    }
+
+    // MARK: - Left-Edge Interactive Dismiss (Issue #1)
+
+    @objc private func handleLeftEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard (navigationController?.viewControllers.count ?? 1) <= 1 else { return }
+        let targetView: UIView = navigationController?.view ?? view
+        let containerView = targetView.superview ?? targetView
+        let translation = gesture.translation(in: containerView)
+        let velocity = gesture.velocity(in: containerView)
+        let dx = max(0, translation.x)
+        let width = max(1, targetView.bounds.width)
+        let progress = min(1, dx / width)
+
+        switch gesture.state {
+        case .began:
+            isDismissingViaEdgePan = false
+            // Cancel any highlighted cells so left-edge swipe never triggers artwork tap
+            if let selected = collectionView.indexPathsForSelectedItems {
+                for indexPath in selected {
+                    collectionView.deselectItem(at: indexPath, animated: false)
+                }
+            }
+            prepareEdgeDismissAppearance(on: targetView)
+
+        case .changed:
+            targetView.transform = CGAffineTransform(translationX: dx, y: 0)
+            edgeDismissDimmingView?.alpha = max(0, 1 - progress)
+            targetView.layer.shadowOpacity = Float(0.22 * (1 - progress * 0.6))
+
+        case .ended, .cancelled, .failed:
+            let shouldDismiss = gesture.state == .ended && (dx > width * 0.28 || velocity.x > 650)
+            if shouldDismiss {
+                isDismissingViaEdgePan = true
+                UIView.animate(
+                    withDuration: 0.24,
+                    delay: 0,
+                    options: [.curveEaseOut]
+                ) {
+                    targetView.transform = CGAffineTransform(translationX: width, y: 0)
+                    self.edgeDismissDimmingView?.alpha = 0
+                    targetView.layer.shadowOpacity = 0
+                } completion: { [weak self, weak targetView] _ in
+                    guard let self else {
+                        targetView?.transform = .identity
+                        return
+                    }
+                    let cleanup = {
+                        self.resetEdgeDismissAppearance(on: targetView)
+                        self.isDismissingViaEdgePan = false
+                    }
+                    if self.presentingViewController != nil || self.navigationController?.presentingViewController != nil {
+                        self.dismiss(animated: false, completion: cleanup)
+                    } else {
+                        cleanup()
+                    }
+                }
+            } else {
+                UIView.animate(
+                    withDuration: 0.34,
+                    delay: 0,
+                    usingSpringWithDamping: 0.88,
+                    initialSpringVelocity: 0.4,
+                    options: [.curveEaseOut, .allowUserInteraction]
+                ) {
+                    targetView.transform = .identity
+                    self.edgeDismissDimmingView?.alpha = 0
+                    targetView.layer.shadowOpacity = 0
+                } completion: { [weak self, weak targetView] _ in
+                    self?.resetEdgeDismissAppearance(on: targetView)
+                    self?.isDismissingViaEdgePan = false
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func prepareEdgeDismissAppearance(on targetView: UIView) {
+        if edgeDismissDimmingView == nil, let superview = targetView.superview {
+            let dim = UIView(frame: superview.bounds)
+            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            dim.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+            dim.isUserInteractionEnabled = false
+            superview.insertSubview(dim, belowSubview: targetView)
+            edgeDismissDimmingView = dim
+        }
+        edgeDismissDimmingView?.alpha = 1
+
+        view.layer.cornerRadius = 20
+        view.layer.cornerCurve = .continuous
+        view.clipsToBounds = true
+
+        targetView.backgroundColor = .clear
+        targetView.layer.masksToBounds = false
+        targetView.layer.shadowColor = UIColor.black.cgColor
+        targetView.layer.shadowOpacity = 0.22
+        targetView.layer.shadowRadius = 18
+        targetView.layer.shadowOffset = CGSize(width: -4, height: 0)
+        targetView.layer.shadowPath = UIBezierPath(roundedRect: targetView.bounds, cornerRadius: 20).cgPath
+    }
+
+    private func resetEdgeDismissAppearance(on targetView: UIView?) {
+        edgeDismissDimmingView?.removeFromSuperview()
+        edgeDismissDimmingView = nil
+
+        view.layer.cornerRadius = 0
+        view.clipsToBounds = false
+
+        targetView?.transform = .identity
+        targetView?.layer.shadowOpacity = 0
+        targetView?.layer.shadowRadius = 0
+        targetView?.layer.shadowPath = nil
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === leftEdgePan {
+            return (navigationController?.viewControllers.count ?? 1) <= 1
+                && presentedViewController == nil
+                && !isDismissingViaEdgePan
+        }
+        if gestureRecognizer === navigationController?.interactivePopGestureRecognizer {
+            return (navigationController?.viewControllers.count ?? 1) > 1
+        }
+        return true
     }
 
     @objc private func handleShare() {
@@ -425,7 +624,23 @@ final class UserProfileViewController: UIViewController,
                     withReuseIdentifier: ProfileBioCell.reuseIdentifier,
                     for: indexPath
                 ) as! ProfileBioCell
-                cell.configure(profile: profile)
+                cell.configure(
+                    profile: profile,
+                    translatedBio: translatedBio,
+                    showingOriginal: showingOriginalBio,
+                    onToggleTranslation: { [weak self, weak cell] in
+                        guard let self else { return }
+                        self.showingOriginalBio.toggle()
+                        let raw = self.profile.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                        cell?.updateTranslation(
+                            translated: self.translatedBio,
+                            original: raw.isEmpty ? "暂无个人简介" : raw,
+                            showingOriginal: self.showingOriginalBio,
+                            animated: true
+                        )
+                        self.waterfallLayout.invalidateLayout()
+                    }
+                )
                 return cell
             }
             let cell = collectionView.dequeueReusableCell(
@@ -443,8 +658,18 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        if isDismissingViaEdgePan || leftEdgePan.state == .began || leftEdgePan.state == .changed {
+            return false
+        }
+        return true
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
+        guard !isDismissingViaEdgePan,
+              leftEdgePan.state != .began,
+              leftEdgePan.state != .changed else { return }
         guard Section(rawValue: indexPath.section) == .content, primaryTab != 2 else { return }
         let items = activeArtworks
         guard items.indices.contains(indexPath.item) else { return }
@@ -463,6 +688,14 @@ final class UserProfileViewController: UIViewController,
         }
         activePager = pager
         present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -495,7 +728,15 @@ final class UserProfileViewController: UIViewController,
             return ProfileHeaderCell.preferredHeight(showsSubFilter: showsSub)
         case .content:
             if primaryTab == 2 {
-                return ProfileBioCell.preferredHeight(profile: profile, width: min(width, 720))
+                let effectiveBio: String = {
+                    if !showingOriginalBio,
+                       TranslationService.shared.isFeatureAvailable,
+                       let tr = translatedBio, !tr.isEmpty {
+                        return tr
+                    }
+                    return profile.comment
+                }()
+                return ProfileBioCell.preferredHeight(profile: profile, bioText: effectiveBio, width: min(width, 720))
             }
             let items = activeArtworks
             guard items.indices.contains(indexPath.item) else { return width }
@@ -808,20 +1049,43 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 private final class ProfileBioCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileBioCell"
 
-    static func preferredHeight(profile: UserProfileViewController.ProfilePayload, width: CGFloat) -> CGFloat {
-        let text = profile.comment.isEmpty ? "暂无个人简介" : profile.comment
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: max(120, width - 32), height: 4000),
+    static func metaText(for profile: UserProfileViewController.ProfilePayload) -> String {
+        var extra: [String] = profile.account.isEmpty ? ["ID \(profile.id)"] : ["账号 @\(profile.account)"]
+        if let region = profile.region, !region.isEmpty { extra.append("地区：\(region)") }
+        if let web = profile.webpage, !web.isEmpty { extra.append("主页：\(web)") }
+        if let tw = profile.twitterUrl, !tw.isEmpty { extra.append("社交：\(tw)") }
+        return extra.joined(separator: "\n")
+    }
+
+    static func preferredHeight(
+        profile: UserProfileViewController.ProfilePayload,
+        bioText: String,
+        width: CGFloat
+    ) -> CGFloat {
+        let text = bioText.isEmpty ? "暂无个人简介" : bioText
+        let bioWidth = max(120, width - 64)
+        let bioRect = (text as NSString).boundingRect(
+            with: CGSize(width: bioWidth, height: 6000),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: UIFont.preferredFont(forTextStyle: .body)],
             context: nil
         )
-        return max(140, ceil(rect.height) + 110)
+        let meta = metaText(for: profile)
+        let metaRect = (meta as NSString).boundingRect(
+            with: CGSize(width: max(120, width - 32), height: 2000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: UIFont.preferredFont(forTextStyle: .footnote)],
+            context: nil
+        )
+        // Top/bottom card insets (12) + inner padding (32) + spacing (14) + safety margin (12)
+        return max(140, ceil(bioRect.height) + ceil(metaRect.height) + 70)
     }
 
     private let card = UIView()
     private let bioLabel = UILabel()
+    private let translateToggleButton = TranslationRevealAnimator.makeToggleButton(accessibilityLabel: "切换简介原文与译文")
     private let metaLabel = UILabel()
+    private var onToggleTranslation: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -836,13 +1100,22 @@ private final class ProfileBioCell: UICollectionViewCell {
         bioLabel.font = .preferredFont(forTextStyle: .body)
         bioLabel.textColor = .label
         bioLabel.numberOfLines = 0
+        bioLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        bioLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        translateToggleButton.isHidden = true
+        translateToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+        translateToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        translateToggleButton.addTarget(self, action: #selector(handleToggleTranslation), for: .touchUpInside)
 
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
         metaLabel.font = .preferredFont(forTextStyle: .footnote)
         metaLabel.textColor = .secondaryLabel
         metaLabel.numberOfLines = 0
+        metaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         card.addSubview(bioLabel)
+        card.addSubview(translateToggleButton)
         card.addSubview(metaLabel)
 
         let stretch = card.widthAnchor.constraint(equalTo: contentView.widthAnchor)
@@ -855,13 +1128,18 @@ private final class ProfileBioCell: UICollectionViewCell {
             stretch,
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
 
+            translateToggleButton.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            translateToggleButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            translateToggleButton.widthAnchor.constraint(equalToConstant: 30),
+            translateToggleButton.heightAnchor.constraint(equalToConstant: 30),
+
             bioLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
             bioLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            bioLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            bioLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -48),
 
-            metaLabel.topAnchor.constraint(equalTo: bioLabel.bottomAnchor, constant: 12),
-            metaLabel.leadingAnchor.constraint(equalTo: bioLabel.leadingAnchor),
-            metaLabel.trailingAnchor.constraint(equalTo: bioLabel.trailingAnchor),
+            metaLabel.topAnchor.constraint(equalTo: bioLabel.bottomAnchor, constant: 14),
+            metaLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            metaLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             metaLabel.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -16),
         ])
     }
@@ -871,12 +1149,35 @@ private final class ProfileBioCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(profile: UserProfileViewController.ProfilePayload) {
-        bioLabel.text = profile.comment.isEmpty ? "暂无个人简介" : profile.comment
-        var extra: [String] = profile.account.isEmpty ? ["ID \(profile.id)"] : ["账号 @\(profile.account)"]
-        if let region = profile.region, !region.isEmpty { extra.append("地区：\(region)") }
-        if let web = profile.webpage, !web.isEmpty { extra.append("主页：\(web)") }
-        if let tw = profile.twitterUrl, !tw.isEmpty { extra.append("社交：\(tw)") }
-        metaLabel.text = extra.joined(separator: "\n")
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        TranslationRevealAnimator.cancelAnimations(on: bioLabel)
+        onToggleTranslation = nil
+    }
+
+    func configure(
+        profile: UserProfileViewController.ProfilePayload,
+        translatedBio: String?,
+        showingOriginal: Bool,
+        onToggleTranslation: @escaping () -> Void
+    ) {
+        self.onToggleTranslation = onToggleTranslation
+        let rawBio = profile.comment.isEmpty ? "暂无个人简介" : profile.comment
+        updateTranslation(translated: translatedBio, original: rawBio, showingOriginal: showingOriginal, animated: false)
+        metaLabel.text = Self.metaText(for: profile)
+    }
+
+    func updateTranslation(translated: String?, original: String, showingOriginal: Bool, animated: Bool) {
+        let hasTranslation = TranslationService.shared.isFeatureAvailable
+            && (translated?.isEmpty == false)
+            && translated != original
+        translateToggleButton.isHidden = !hasTranslation
+        TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
+        let targetText = (hasTranslation && !showingOriginal) ? (translated ?? original) : original
+        TranslationRevealAnimator.applyMagicSweep(to: bioLabel, newText: targetText, animated: animated)
+    }
+
+    @objc private func handleToggleTranslation() {
+        onToggleTranslation?()
     }
 }

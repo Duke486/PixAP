@@ -511,7 +511,7 @@ class ApiClient {
     "/v2/illust/related?filter=for_android",
     options: options
         .copyWith(
-          policy: force ? CachePolicy.refresh : null,
+          policy: force ? CachePolicy.noCache : null,
           maxStale: Duration(days: 1),
         )
         .toOptions(),

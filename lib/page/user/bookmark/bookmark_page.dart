@@ -77,6 +77,7 @@ class _BookmarkPageState extends State<BookmarkPage> {
   void _setSource(String restrict) {
     futureGet = ApiForceSource(
       futureGet: (_) => apiClient.getBookmarksIllust(widget.id, restrict, null),
+      cacheKey: 'bookmark.${widget.id}.$restrict',
     );
   }
 
