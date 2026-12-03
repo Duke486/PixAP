@@ -6,6 +6,7 @@ import UIKit
 // MARK: - Single-Layer Liquid Glass Segmented Bar for SwiftUI
 // 铁律（AGENTS.md）：全项目所有悬浮分页器与切换器统一使用单层真液态玻璃
 // `LiquidGlassSegmentedControl`，严禁退回裸 `Picker(.segmented)` 或双层套壳。
+// 用户决策：小说收藏公开/私密切换保持单层液态玻璃胶囊。
 
 struct LiquidGlassSegmentedBar: UIViewRepresentable {
     let titles: [String]
@@ -374,7 +375,7 @@ enum NovelFontChoice: String, CaseIterable, Identifiable {
         case .kaiti:
             return ["STKaitiSC-Regular", "KaitiSC-Regular"]
         case .fangsong:
-            return ["STFangsong", "FangSong"]
+            return ["STFangsong", "STFangsong-Regular", "FangSong"]
         case .rounded:
             return ["STYuanti-SC-Regular", "YuantiSC-Regular"]
         }
@@ -389,7 +390,7 @@ enum NovelFontChoice: String, CaseIterable, Identifiable {
         case .kaiti:
             return ["STKaitiSC-Bold", "KaitiSC-Bold", "STKaitiSC-Regular"]
         case .fangsong:
-            return ["STFangsong", "FangSong"]
+            return ["STFangsong", "STFangsong-Regular", "FangSong"]
         case .rounded:
             return ["STYuanti-SC-Bold", "YuantiSC-Bold", "STYuanti-SC-Regular"]
         }
@@ -419,8 +420,12 @@ enum NovelFontChoice: String, CaseIterable, Identifiable {
 final class NovelFontManager: ObservableObject {
     static let shared = NovelFontManager()
 
+    private static let persistedDownloadedKey = "pixap.novel.downloaded_font_choices"
+
     @Published private(set) var installedChoices: Set<NovelFontChoice> = [.system]
     @Published private(set) var downloadingProgress: [NovelFontChoice: Double] = [:]
+    @Published private(set) var reactivatingChoices: Set<NovelFontChoice> = []
+    @Published private(set) var persistedDownloadedChoices: Set<NovelFontChoice> = []
     @Published private(set) var fontRevision: Int = 0
 
     private nonisolated static let coverageCacheLock = NSLock()
@@ -429,7 +434,22 @@ final class NovelFontManager: ObservableObject {
     private nonisolated static let simplifiedChineseProbeScalars: [UTF32Char] = "这说们为个国学书时来".unicodeScalars.map(\.value)
 
     private init() {
+        persistedDownloadedChoices = loadPersistedDownloadedChoices()
         refreshInstalledChoices()
+        reactivatePersistedFontsIfNeeded()
+    }
+
+    private func loadPersistedDownloadedChoices() -> Set<NovelFontChoice> {
+        let rawValues = UserDefaults.standard.stringArray(forKey: Self.persistedDownloadedKey) ?? []
+        return Set(rawValues.compactMap { NovelFontChoice(rawValue: $0) }.filter { $0 != .system })
+    }
+
+    private func markPersistedDownloaded(_ choice: NovelFontChoice) {
+        guard choice != .system else { return }
+        if persistedDownloadedChoices.insert(choice).inserted {
+            let sorted = persistedDownloadedChoices.map(\.rawValue).sorted()
+            UserDefaults.standard.set(sorted, forKey: Self.persistedDownloadedKey)
+        }
     }
 
     nonisolated static func hasFullCJKCoverage(postScriptName: String) -> Bool {
@@ -443,13 +463,20 @@ final class NovelFontManager: ObservableObject {
         // Verify the font is actually registered/installed (not a synthetic fallback descriptor).
         let attrs = [kCTFontNameAttribute: postScriptName] as CFDictionary
         let desc = CTFontDescriptorCreateWithAttributes(attrs)
-        guard let matched = CTFontDescriptorCreateMatchingFontDescriptor(desc, nil) else {
+        let ctFont: CTFont
+        if let matched = CTFontDescriptorCreateMatchingFontDescriptor(desc, nil) {
+            ctFont = CTFontCreateWithFontDescriptor(matched, 16, nil)
+        } else if let uiFont = UIFont(name: postScriptName, size: 16) {
+            ctFont = uiFont as CTFont
+        } else {
             return false
         }
-        let ctFont = CTFontCreateWithFontDescriptor(matched, 16, nil)
         let actualName = CTFontCopyPostScriptName(ctFont) as String
+        let normalizedExpected = postScriptName.lowercased().replacingOccurrences(of: "-", with: "")
+        let normalizedActual = actualName.lowercased().replacingOccurrences(of: "-", with: "")
         guard actualName.caseInsensitiveCompare(postScriptName) == .orderedSame
-                || actualName.lowercased().contains(postScriptName.lowercased().replacingOccurrences(of: "-", with: "")) else {
+                || normalizedActual == normalizedExpected
+                || normalizedActual.contains(normalizedExpected) else {
             return false
         }
         let charset = CTFontCopyCharacterSet(ctFont)
@@ -484,6 +511,7 @@ final class NovelFontManager: ObservableObject {
         for choice in NovelFontChoice.allCases where choice != .system {
             if Self.resolveInstalledFontName(for: choice, bold: false) != nil {
                 next.insert(choice)
+                markPersistedDownloaded(choice)
             }
         }
         installedChoices = next
@@ -493,14 +521,91 @@ final class NovelFontManager: ObservableObject {
         installedChoices.contains(choice)
     }
 
+    func isReactivating(_ choice: NovelFontChoice) -> Bool {
+        reactivatingChoices.contains(choice)
+    }
+
     func isDownloading(_ choice: NovelFontChoice) -> Bool {
         downloadingProgress[choice] != nil
+    }
+
+    /// Re-registers CoreText on-demand fonts cached on disk by iOS MobileAsset into the current app process
+    /// so cold launches never lose previously downloaded fonts or flash cloud download icons.
+    func reactivatePersistedFontsIfNeeded() {
+        var targets = persistedDownloadedChoices
+        let savedFamily = PixAPRuntime.shared.settings.novelReaderFontFamily
+        if let savedChoice = NovelFontChoice(rawValue: savedFamily), savedChoice != .system {
+            targets.insert(savedChoice)
+        }
+        for choice in targets {
+            reactivateIfNeeded(choice)
+        }
+    }
+
+    /// Silently reactivates a single CoreText on-demand font from local MobileAsset storage if not yet
+    /// registered in this process. Only surfaces download progress if iOS actually purged the asset cache.
+    func reactivateIfNeeded(_ choice: NovelFontChoice) {
+        guard choice != .system,
+              !isInstalled(choice),
+              !reactivatingChoices.contains(choice),
+              downloadingProgress[choice] == nil else {
+            return
+        }
+        let names = choice.downloadableDescriptorNames
+        guard !names.isEmpty else { return }
+
+        reactivatingChoices.insert(choice)
+        let descriptors = names.map { name in
+            CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
+        } as CFArray
+
+        var didComplete = false
+        CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
+            let dict = progressParameter as NSDictionary
+            let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
+            switch state {
+            case .downloading:
+                Task { @MainActor in
+                    self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
+                }
+            case .didFinishDownloading:
+                Task { @MainActor in
+                    if self.downloadingProgress[choice] != nil {
+                        self.downloadingProgress[choice] = 0.98
+                    }
+                }
+            case .didFailWithError:
+                guard !didComplete else { return true }
+                didComplete = true
+                Task { @MainActor in
+                    self.reactivatingChoices.remove(choice)
+                    self.downloadingProgress.removeValue(forKey: choice)
+                }
+            case .didFinish:
+                guard !didComplete else { return true }
+                didComplete = true
+                Task { @MainActor in
+                    self.reactivatingChoices.remove(choice)
+                    self.downloadingProgress.removeValue(forKey: choice)
+                    Self.clearCoverageCache(for: choice)
+                    self.refreshInstalledChoices()
+                    if self.isInstalled(choice) {
+                        self.markPersistedDownloaded(choice)
+                        self.fontRevision &+= 1
+                    }
+                }
+            default:
+                break
+            }
+            return true
+        }
     }
 
     /// Downloads an Apple-hosted Simplified Chinese font on demand via CoreText if not yet present.
     func ensureInstalled(_ choice: NovelFontChoice, completion: @escaping @MainActor (Bool) -> Void) {
         refreshInstalledChoices()
         if isInstalled(choice) {
+            markPersistedDownloaded(choice)
             completion(true)
             return
         }
@@ -517,6 +622,7 @@ final class NovelFontManager: ObservableObject {
         } as CFArray
 
         var didComplete = false
+        var didActuallyDownload = false
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
             let dict = progressParameter as NSDictionary
             let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
@@ -526,10 +632,12 @@ final class NovelFontManager: ObservableObject {
                     self.downloadingProgress[choice] = max(0.08, percent / 100.0)
                 }
             case .downloading:
+                didActuallyDownload = true
                 Task { @MainActor in
                     self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
                 }
             case .didFinishDownloading:
+                didActuallyDownload = true
                 Task { @MainActor in
                     self.downloadingProgress[choice] = 0.98
                 }
@@ -537,6 +645,7 @@ final class NovelFontManager: ObservableObject {
                 guard !didComplete else { return true }
                 didComplete = true
                 Task { @MainActor in
+                    self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
                     NativeHUD.showError("「\(choice.title)」字体下载失败，请检查网络连接")
                     completion(false)
@@ -544,15 +653,18 @@ final class NovelFontManager: ObservableObject {
             case .didFinish:
                 guard !didComplete else { return true }
                 didComplete = true
+                let downloaded = didActuallyDownload
                 Task { @MainActor in
+                    self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
                     Self.clearCoverageCache(for: choice)
                     self.refreshInstalledChoices()
                     let ok = self.isInstalled(choice)
                     if ok {
+                        self.markPersistedDownloaded(choice)
                         self.fontRevision &+= 1
                         PixAPHaptics.notification(.success)
-                        NativeHUD.showSuccess("已下载并切换为\(choice.title)")
+                        NativeHUD.showSuccess(downloaded ? "已下载并切换为\(choice.title)" : "已切换为\(choice.title)")
                     } else {
                         NativeHUD.showError("当前系统暂不可用「\(choice.title)」字体")
                     }
@@ -998,6 +1110,7 @@ final class NovelPresenter {
         let hub = NovelHubViewController()
         let nav = UINavigationController(rootViewController: hub)
         nav.setNavigationBarHidden(true, animated: false)
+        nav.enableSystemEdgeSwipeBack()
         nav.modalPresentationStyle = .fullScreen
         presentedNav = nav
         presenter.present(nav, animated: true)
@@ -1010,6 +1123,7 @@ final class NovelPresenter {
         } else {
             let nav = UINavigationController(rootViewController: vc)
             nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
             nav.modalPresentationStyle = .fullScreen
             presenter.present(nav, animated: true)
         }
@@ -1022,6 +1136,7 @@ final class NovelPresenter {
         } else {
             let nav = UINavigationController(rootViewController: vc)
             nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
             nav.modalPresentationStyle = .fullScreen
             presenter.present(nav, animated: true)
         }

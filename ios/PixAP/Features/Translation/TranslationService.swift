@@ -340,7 +340,10 @@ final class TranslationService {
     }
 
     func handleCircuitBreakNotice(message: String) {
-        let friendly = "AI 翻译暂停：API Key 无效或余额不足，请在设置中检查"
+        let hasAppleOffline = settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack
+        let friendly = hasAppleOffline
+            ? "AI API 鉴权异常，已自动切换为 Apple 系统离线翻译"
+            : "AI 翻译暂停：API Key 无效或余额不足，请在设置中检查"
         settings.circuitBrokenMessage = message.isEmpty ? friendly : message
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })

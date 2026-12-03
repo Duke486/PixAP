@@ -148,6 +148,7 @@ final class TranslationSettingsStore: ObservableObject {
         static let baseURL = "pixap.ai_tr.base_url"
         static let model = "pixap.ai_tr.model"
         static let maxConcurrency = "pixap.ai_tr.max_concurrency"
+        static let appleNativeFallback = "pixap.ai_tr.apple_native_fallback"
     }
 
     static let defaultNovelMemoryRetentionDays = 14
@@ -220,9 +221,20 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
+    // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+    @Published var appleNativeFallbackEnabled: Bool {
+        didSet {
+            guard oldValue != appleNativeFallbackEnabled else { return }
+            defaults.set(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
+            broadcastStateChange()
+        }
+    }
+
     @Published private(set) var currentLanguage: AppLanguagePolicy
     @Published private(set) var isDemoMode: Bool
     @Published private(set) var hasAPIKey: Bool
+    @Published private(set) var hasInstalledAppleOfflinePack: Bool = false
+    @Published private(set) var applePairStatuses: [String: AppleLanguagePackStatus] = [:]
 
     /// Set when a 401/402 error trips the circuit breaker; cleared when the user updates Key or passes test.
     @Published var circuitBrokenMessage: String?
@@ -264,6 +276,12 @@ final class TranslationSettingsStore: ObservableObject {
             ? min(max(savedConc, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
             : TranslationConfigSnapshot.defaultMaxConcurrency
 
+        if defaults.object(forKey: Keys.appleNativeFallback) != nil {
+            self.appleNativeFallbackEnabled = defaults.bool(forKey: Keys.appleNativeFallback)
+        } else {
+            self.appleNativeFallbackEnabled = true
+        }
+
         let center = NotificationCenter.default
         let settingsObserver = center.addObserver(
             forName: .pixapSettingsDidChange,
@@ -293,6 +311,10 @@ final class TranslationSettingsStore: ObservableObject {
             }
         }
         self.observers = [settingsObserver, demoObserver, defaultsObserver]
+
+        Task { @MainActor [weak self] in
+            await self?.refreshAppleOfflineAvailability()
+        }
     }
 
     deinit {
@@ -316,8 +338,25 @@ final class TranslationSettingsStore: ObservableObject {
             maxConcurrency: maxConcurrency,
             targetLanguage: currentLanguage,
             apiKey: cachedAPIKey,
-            isDemoMode: isDemoMode
+            isDemoMode: isDemoMode,
+            appleNativeFallbackEnabled: appleNativeFallbackEnabled,
+            hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack
         )
+    }
+
+    func refreshAppleOfflineAvailability() async {
+        let targetLang = currentLanguage
+        let statuses = await AppleNativeTranslationEngine.shared.checkStatuses(for: targetLang)
+        let anyInstalled = statuses.values.contains(.installed)
+        let changed = (statuses != applePairStatuses) || (anyInstalled != hasInstalledAppleOfflinePack)
+        applePairStatuses = statuses
+        hasInstalledAppleOfflinePack = anyInstalled
+        if anyInstalled && appleNativeFallbackEnabled && !isEnabled && defaults.object(forKey: Keys.enabled) == nil {
+            isEnabled = true
+        }
+        if changed {
+            broadcastStateChange()
+        }
     }
 
     func updateAPIKey(_ newKey: String) {
@@ -343,8 +382,10 @@ final class TranslationSettingsStore: ObservableObject {
         let latestDemo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         var changed = false
 
+        var langChanged = false
         if latestLang != currentLanguage {
             currentLanguage = latestLang
+            langChanged = true
             changed = true
         }
         if latestDemo != isDemoMode {
@@ -353,6 +394,11 @@ final class TranslationSettingsStore: ObservableObject {
                 isEnabled = true
             }
             changed = true
+        }
+        if langChanged {
+            Task { @MainActor [weak self] in
+                await self?.refreshAppleOfflineAvailability()
+            }
         }
         if changed {
             broadcastStateChange()

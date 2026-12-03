@@ -52,6 +52,27 @@ enum AppLanguagePolicy: Int, CaseIterable, Sendable {
     var isChinese: Bool {
         self == .zhCN || self == .zhTW
     }
+
+    /// Maps PixAP's target `AppLanguage` to Foundation's `Locale.Language` for Apple's on-device `Translation` framework.
+    var localeLanguage: Locale.Language {
+        switch self {
+        case .enUS: return Locale.Language(identifier: "en")
+        case .zhCN: return Locale.Language(identifier: "zh-Hans")
+        case .zhTW: return Locale.Language(identifier: "zh-Hant")
+        case .ja: return Locale.Language(identifier: "ja")
+        case .ko: return Locale.Language(identifier: "ko")
+        }
+    }
+
+    var shortTargetDisplayName: String {
+        switch self {
+        case .enUS: return "English"
+        case .zhCN: return "中文"
+        case .zhTW: return "繁體中文"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        }
+    }
 }
 
 /// Scheduling priority matching PixAP UX latency expectations:
@@ -185,22 +206,66 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     let targetLanguage: AppLanguagePolicy
     let apiKey: String
     let isDemoMode: Bool
+    // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+    let appleNativeFallbackEnabled: Bool
+    let hasInstalledAppleOfflinePack: Bool
+
+    init(
+        isEnabled: Bool,
+        translateComments: Bool,
+        novelAdvancedTranslationEnabled: Bool,
+        novelMemoryRetentionDays: Int,
+        baseURL: String,
+        model: String,
+        maxConcurrency: Int,
+        targetLanguage: AppLanguagePolicy,
+        apiKey: String,
+        isDemoMode: Bool,
+        appleNativeFallbackEnabled: Bool = true,
+        hasInstalledAppleOfflinePack: Bool = false
+    ) {
+        self.isEnabled = isEnabled
+        self.translateComments = translateComments
+        self.novelAdvancedTranslationEnabled = novelAdvancedTranslationEnabled
+        self.novelMemoryRetentionDays = novelMemoryRetentionDays
+        self.baseURL = baseURL
+        self.model = model
+        self.maxConcurrency = maxConcurrency
+        self.targetLanguage = targetLanguage
+        self.apiKey = apiKey
+        self.isDemoMode = isDemoMode
+        self.appleNativeFallbackEnabled = appleNativeFallbackEnabled
+        self.hasInstalledAppleOfflinePack = hasInstalledAppleOfflinePack
+    }
 
     var isFeatureAvailable: Bool {
         !targetLanguage.isJapanese
     }
 
-    /// True when either a real API key is configured or DemoMode offline simulation is active.
+    var hasAPIKey: Bool {
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// True when translating directly via Apple's on-device `Translation` framework with zero API key.
+    var usesAppleNativeOnly: Bool {
+        !usesDemoMock && !hasAPIKey && appleNativeFallbackEnabled && hasInstalledAppleOfflinePack
+    }
+
+    /// True when a real API key is configured, DemoMode offline simulation is active,
+    /// OR Apple's on-device offline translation language pack is installed and enabled.
     var canTranslate: Bool {
         guard isFeatureAvailable, isEnabled else { return false }
-        if !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if hasAPIKey {
             return true
         }
-        return isDemoMode
+        if isDemoMode {
+            return true
+        }
+        return appleNativeFallbackEnabled && hasInstalledAppleOfflinePack
     }
 
     var usesDemoMock: Bool {
-        isDemoMode && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isDemoMode && !hasAPIKey
     }
 
     var resolvedEndpointURL: URL? {

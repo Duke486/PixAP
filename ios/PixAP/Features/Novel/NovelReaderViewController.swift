@@ -57,6 +57,8 @@ final class NovelReaderViewModel: ObservableObject {
     @Published var isBoldText: Bool
     @Published var firstLineIndent: Bool
     @Published var keepScreenAwake: Bool
+    // 用户决策：小说阅读器支持双语对照阅读模式（译文+原文逐段对照），统一使用阅读器字体族并适配单/双栏分页。
+    @Published var isBilingualMode: Bool
     @Published var currentPageIndex: Int = 0
     /// `false` = Novel Detail surface (cover, tags, caption, TOC, Start Reading);
     /// `true` = Pure immersive reading surface (prose only, Apple Books theme & chrome).
@@ -183,6 +185,7 @@ final class NovelReaderViewModel: ObservableObject {
     private var completedProseBlockIDs: Set<Int> = []
     private var activeProseBlockIDs: Set<Int> = []
     private var activeProseHandle: TranslationHandle?
+    private var proseTranslationGeneration: UInt64 = 0
     private var translationHandles: [TranslationHandle] = []
     private var lastTranslationAdvancedMode: Bool = false
     private var lastProseEmitTimeByBlock: [Int: CFAbsoluteTime] = [:]
@@ -209,12 +212,15 @@ final class NovelReaderViewModel: ObservableObject {
         self.fontSize = settings.novelFontSize
         self.lineSpacing = settings.novelLineSpacing
         let savedFamily = settings.novelReaderFontFamily
-        if let choice = NovelFontChoice(rawValue: savedFamily),
-           choice != .system,
-           NovelFontManager.resolveInstalledFontName(for: choice, bold: false) == nil {
-            self.fontFamily = "system"
+        if let choice = NovelFontChoice(rawValue: savedFamily) {
+            self.fontFamily = choice.rawValue
+            if choice != .system {
+                let fontMgr = NovelFontManager.shared
+                fontMgr.reactivatePersistedFontsIfNeeded()
+                fontMgr.reactivateIfNeeded(choice)
+            }
         } else {
-            self.fontFamily = savedFamily
+            self.fontFamily = NovelFontChoice.system.rawValue
         }
         self.readingMode = settings.novelReadingMode
         let defaults = UserDefaults.standard
@@ -223,6 +229,7 @@ final class NovelReaderViewModel: ObservableObject {
         self.isBoldText = defaults.bool(forKey: ExtraPrefKeys.bold)
         self.firstLineIndent = defaults.bool(forKey: ExtraPrefKeys.firstLineIndent)
         self.keepScreenAwake = defaults.bool(forKey: ExtraPrefKeys.keepScreenAwake)
+        self.isBilingualMode = settings.novelBilingualMode
     }
 
     deinit {
@@ -360,20 +367,56 @@ final class NovelReaderViewModel: ObservableObject {
             headerPenalty = 0
         }
 
+        let bilingualActive = showTranslation && isBilingualMode
+
         func estimateLines(for block: NovelRenderBlock) -> Double {
             switch block {
-            case .chapter(_, let title, _):
-                let wrapped = max(1.0, ceil(Double(max(1, title.count)) / max(8.0, charsPerLine * 0.78)))
-                return wrapped * 1.45 + 1.4
+            case .chapter(let id, let title, _):
+                let primaryTitle = (showTranslation ? translatedChapters[id] : nil) ?? title
+                let wrapped = max(1.0, ceil(Double(max(1, primaryTitle.count)) / max(8.0, charsPerLine * 0.78)))
+                let base = wrapped * 1.45 + 1.4
+                if bilingualActive {
+                    let origWrapped = max(1.0, ceil(Double(max(1, title.count)) / max(8.0, charsPerLine * 0.92)))
+                    return base + origWrapped * 0.95 + 0.45
+                }
+                return base
             case .pageBreak:
                 return 0
-            case .prose(_, _, let plain):
-                let text = NovelTypography.formatProse(plain, firstLineIndent: firstLineIndent)
+            case .prose(let id, _, let plain):
+                let primaryText = (showTranslation ? translatedBlocks[id] : nil) ?? plain
+                let text = NovelTypography.formatProse(primaryText, firstLineIndent: firstLineIndent)
                 let lines = text.components(separatedBy: "\n")
                 var total = 0.0
                 for line in lines {
                     let c = max(1, line.count)
                     total += ceil(Double(c) / charsPerLine)
+                }
+                if bilingualActive {
+                    // Reserve vertical budget for paragraph-by-paragraph interleaved original prose
+                    // rendered beneath each translated paragraph with a 2pt left accent bar.
+                    let origFontSize = max(12.0, fontSize - 2.0)
+                    let origCharsPerLine = max(12.0, Double(max(180, usableWidth - 12)) / (origFontSize * 1.05))
+                    let origFormatted = NovelTypography.formatProse(plain, firstLineIndent: false)
+                    let origLines = origFormatted.components(separatedBy: "\n")
+                    var origTotal = 0.0
+                    for line in origLines {
+                        let c = max(1, line.count)
+                        origTotal += ceil(Double(c) / origCharsPerLine)
+                    }
+                    let origLineHeightPt = origFontSize * max(1.2, lineSpacing - 0.05)
+                    let scale = origLineHeightPt / max(14.0, lineHeightPt)
+                    let pairCount: Int
+                    if let translated = translatedBlocks[id] {
+                        let pairs = NovelProseBlockRow.bilingualPairs(translated: translated, original: plain)
+                        pairCount = max(1, pairs.count)
+                    } else {
+                        let nonEmptyOrig = origLines.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                        pairCount = max(1, nonEmptyOrig)
+                    }
+                    // Each pair adds 5pt gap between translation & original, plus 12pt between pairs.
+                    let perPairSpacingPt = Double(pairCount) * 5.0 + Double(max(0, pairCount - 1)) * 12.0
+                    let spacingLines = perPairSpacingPt / max(14.0, lineHeightPt)
+                    total += origTotal * scale + spacingLines + 0.6
                 }
                 return total + 0.9
             case .pixivImage, .uploadedImage:
@@ -488,6 +531,9 @@ final class NovelReaderViewModel: ObservableObject {
             if !userManuallyDisabledTranslation && TranslationService.shared.canTranslate {
                 lastTranslationAdvancedMode = TranslationService.shared.settings.novelAdvancedTranslationEnabled
                 showTranslation = true
+                if isBilingualMode && isPagedMode {
+                    rebuildRenderedPages(preservingPosition: true)
+                }
                 scheduleViewportTranslation(immediate: true)
             }
         } catch {
@@ -540,6 +586,9 @@ final class NovelReaderViewModel: ObservableObject {
         if s.novelReadingMode != readingMode {
             s.novelReadingMode = readingMode
         }
+        if s.novelBilingualMode != isBilingualMode {
+            s.novelBilingualMode = isBilingualMode
+        }
         let defaults = UserDefaults.standard
         defaults.set(readerTheme.rawValue, forKey: ExtraPrefKeys.theme)
         if readerTheme != .night {
@@ -556,14 +605,18 @@ final class NovelReaderViewModel: ObservableObject {
     }
 
     func selectFont(_ choice: NovelFontChoice) {
-        if NovelFontManager.shared.isInstalled(choice) {
+        let fontMgr = NovelFontManager.shared
+        if fontMgr.isInstalled(choice) || fontMgr.isReactivating(choice) {
             fontFamily = choice.rawValue
             PixAPHaptics.selection()
             persistTypography(repaginate: false)
+            if !fontMgr.isInstalled(choice) {
+                fontMgr.reactivateIfNeeded(choice)
+            }
             return
         }
         PixAPHaptics.impact(.light)
-        NovelFontManager.shared.ensureInstalled(choice) { [weak self] success in
+        fontMgr.ensureInstalled(choice) { [weak self] success in
             guard let self, success else { return }
             self.fontFamily = choice.rawValue
             self.persistTypography(repaginate: false)
@@ -581,6 +634,24 @@ final class NovelReaderViewModel: ObservableObject {
             readerTheme = .night
         }
         persistTypography(repaginate: false)
+    }
+
+    func toggleBilingualMode() {
+        PixAPHaptics.selection()
+        isBilingualMode.toggle()
+        if isBilingualMode && !showTranslation {
+            if TranslationService.shared.canTranslate {
+                userManuallyDisabledTranslation = false
+                showTranslation = true
+            } else {
+                isBilingualMode = false
+                NativeHUD.showInfo("请先在「更多 → 翻译」中启用翻译")
+            }
+        }
+        persistTypography(repaginate: isPagedMode)
+        if isBilingualMode && showTranslation && TranslationService.shared.canTranslate {
+            scheduleViewportTranslation(immediate: true)
+        }
     }
 
     func toggleTwoColumnSpread() {
@@ -841,15 +912,21 @@ final class NovelReaderViewModel: ObservableObject {
     }
 
     func toggleAITranslation() {
+        PixAPHaptics.selection()
         guard TranslationService.shared.isFeatureAvailable else { return }
         if !TranslationService.shared.canTranslate {
-            NativeHUD.showInfo("请先在「更多 → AI 翻译」中启用并配置模型")
+            isTranslating = false
+            NativeHUD.showInfo("请先在「更多 → 翻译」中启用翻译")
             return
         }
         if showTranslation {
             userManuallyDisabledTranslation = true
             showTranslation = false
             pauseActiveProseTranslation()
+            if isPagedMode {
+                rebuildRenderedPages(preservingPosition: true)
+            }
+            NativeHUD.showInfo("已切换为原文")
             return
         }
         userManuallyDisabledTranslation = false
@@ -861,7 +938,11 @@ final class NovelReaderViewModel: ObservableObject {
             lastTranslationAdvancedMode = currentAdv
         }
         showTranslation = true
+        if isPagedMode {
+            rebuildRenderedPages(preservingPosition: true)
+        }
         scheduleViewportTranslation(immediate: true)
+        NativeHUD.showInfo(isTranslating ? "正在翻译当前内容…" : "已切换为译文")
     }
 
     /// Schedules viewport-bounded translation. During rapid scrolling (`immediate == false`),
@@ -918,7 +999,10 @@ final class NovelReaderViewModel: ObservableObject {
 
     /// Called when turning pages in paged mode, switching reading mode, or after scrolling settles.
     func translateVisibleContentIfNeeded() {
-        guard showTranslation, TranslationService.shared.canTranslate else { return }
+        guard showTranslation, TranslationService.shared.canTranslate else {
+            isTranslating = false
+            return
+        }
         let ctx = TranslationContext(
             artworkTitle: novel?.title,
             knownTags: novel?.tags.map(\.name) ?? [],
@@ -1002,7 +1086,9 @@ final class NovelReaderViewModel: ObservableObject {
         let candidateProse = windowSlice.filter { !completedProseBlockIDs.contains($0.id) }
 
         guard !candidateProse.isEmpty else {
-            if activeProseHandle == nil {
+            if activeProseHandle == nil || activeProseBlockIDs.isSubset(of: completedProseBlockIDs) {
+                activeProseHandle = nil
+                activeProseBlockIDs.removeAll()
                 isTranslating = false
             }
             return
@@ -1014,6 +1100,8 @@ final class NovelReaderViewModel: ObservableObject {
             return
         }
 
+        proseTranslationGeneration &+= 1
+        let generation = proseTranslationGeneration
         isTranslating = true
         lastTranslationAdvancedMode = TranslationService.shared.settings.novelAdvancedTranslationEnabled
         let metadata = NovelTranslationMetadata(
@@ -1027,12 +1115,14 @@ final class NovelReaderViewModel: ObservableObject {
         )
 
         activeProseHandle?.cancel()
+        activeProseHandle = nil
         activeProseBlockIDs = targetIDs
-        activeProseHandle = TranslationService.shared.translateNovelBlocks(
+        var finishedSynchronously = false
+        let handle = TranslationService.shared.translateNovelBlocks(
             candidateProse,
             metadata: metadata,
             onBlockUpdate: { [weak self] blockID, text, isFinal in
-                guard let self else { return }
+                guard let self, self.proseTranslationGeneration == generation else { return }
                 let now = CFAbsoluteTimeGetCurrent()
                 if isFinal {
                     self.lastProseEmitTimeByBlock.removeValue(forKey: blockID)
@@ -1047,7 +1137,8 @@ final class NovelReaderViewModel: ObservableObject {
                 }
             },
             onAllFinished: { [weak self] in
-                guard let self else { return }
+                finishedSynchronously = true
+                guard let self, self.proseTranslationGeneration == generation else { return }
                 self.activeProseHandle = nil
                 self.activeProseBlockIDs.removeAll()
                 self.isTranslating = false
@@ -1067,6 +1158,9 @@ final class NovelReaderViewModel: ObservableObject {
                 }
             }
         )
+        if !finishedSynchronously && proseTranslationGeneration == generation {
+            activeProseHandle = handle
+        }
     }
 
     func onBlockAppeared(_ blockID: Int) {
@@ -1111,6 +1205,7 @@ final class NovelReaderViewModel: ObservableObject {
     }
 
     func pauseActiveProseTranslation() {
+        proseTranslationGeneration &+= 1
         scrollDebounceTask?.cancel()
         scrollDebounceTask = nil
         activeProseHandle?.cancel()
@@ -1120,6 +1215,7 @@ final class NovelReaderViewModel: ObservableObject {
     }
 
     func cancelTranslations() {
+        proseTranslationGeneration &+= 1
         scrollDebounceTask?.cancel()
         scrollDebounceTask = nil
         activeProseHandle?.cancel()
@@ -1422,6 +1518,7 @@ final class NovelReaderViewController: UIViewController {
         let vc = UserProfileViewController(userId: userId)
         let nav = UINavigationController(rootViewController: vc)
         nav.setNavigationBarHidden(true, animated: false)
+        nav.enableSystemEdgeSwipeBack()
         nav.modalPresentationStyle = .overFullScreen
         present(nav, animated: true)
     }
@@ -1638,6 +1735,7 @@ private struct NovelReaderRootView: View {
             if !viewModel.isReadingModeActive || !chromeHidden {
                 topFloatingChrome
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(21)
             }
 
             if viewModel.isReadingModeActive && !viewModel.isLoading && viewModel.errorMessage == nil && !chromeHidden {
@@ -1646,6 +1744,7 @@ private struct NovelReaderRootView: View {
                     bottomReaderDock
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(20)
             }
 
             if let feedback = pageTurnFeedback, viewModel.isReadingModeActive, chromeHidden {
@@ -1683,6 +1782,7 @@ private struct NovelReaderRootView: View {
                 .onAppear {
                     screenBrightness = readCurrentScreenBrightness()
                     fontManager.refreshInstalledChoices()
+                    fontManager.reactivatePersistedFontsIfNeeded()
                 }
         }
         .sheet(isPresented: $showTOCSheet) {
@@ -1724,8 +1824,10 @@ private struct NovelReaderRootView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 40, height: 40)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(Circle())
             .glassEffect(.regular.interactive(), in: .circle)
 
             if viewModel.isReadingModeActive, let novel = viewModel.novel {
@@ -1743,6 +1845,7 @@ private struct NovelReaderRootView: View {
             Spacer(minLength: 4)
 
             if viewModel.canShowAITranslate && !viewModel.isLoading && viewModel.errorMessage == nil {
+                let isActive = viewModel.showTranslation
                 Button {
                     viewModel.toggleAITranslation()
                 } label: {
@@ -1750,23 +1853,36 @@ private struct NovelReaderRootView: View {
                         if viewModel.isTranslating {
                             ProgressView()
                                 .controlSize(.mini)
+                                .tint(Color.accentColor)
                         } else {
                             Image(systemName: "translate")
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         if isWide {
-                            Text(viewModel.showTranslation ? "原文" : "AI 译")
+                            Text(isActive ? "译文" : "AI 译")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                     }
-                    .foregroundStyle(viewModel.showTranslation ? Color.accentColor : .primary)
+                    .foregroundStyle(isActive ? Color.accentColor : .primary)
                     .padding(.horizontal, isWide ? 12 : 0)
                     .frame(minWidth: 40, minHeight: 40)
+                    .background(
+                        isActive ? Color.accentColor.opacity(0.16) : Color.clear,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(isActive ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                    )
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .contentShape(Capsule())
                 .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityLabel(isActive ? "切换为原文" : "开启翻译")
+                .accessibilityValue(isActive ? "已开启" : "已关闭")
             }
 
             HStack(spacing: 2) {
@@ -1785,6 +1901,7 @@ private struct NovelReaderRootView: View {
                             }
                         }
                         .frame(width: 34, height: 36)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isUpdatingCloudMarker)
@@ -1834,6 +1951,7 @@ private struct NovelReaderRootView: View {
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 34, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -1844,6 +1962,7 @@ private struct NovelReaderRootView: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle((viewModel.novel?.isBookmarked ?? false) ? .pink : .primary)
                             .frame(width: 34, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -1866,6 +1985,7 @@ private struct NovelReaderRootView: View {
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 34, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -1897,7 +2017,8 @@ private struct NovelReaderRootView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(viewModel.currentPageIndex > 0 ? .primary : .tertiary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.currentPageIndex <= 0)
@@ -1937,7 +2058,8 @@ private struct NovelReaderRootView: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(canGoNext ? .primary : .tertiary)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!canGoNext)
@@ -2300,7 +2422,7 @@ private struct NovelReaderRootView: View {
                         }
                     }
                     .frame(maxWidth: 1280, maxHeight: .infinity)
-                    .id("spread-\(viewModel.currentPageIndex)-\(fontManager.fontRevision)")
+                    .id("spread-\(viewModel.currentPageIndex)-\(fontManager.fontRevision)-\(viewModel.showTranslation)-\(viewModel.isBilingualMode)")
                 } else if let leftPage {
                     bookPageColumn(
                         page: leftPage,
@@ -2310,7 +2432,7 @@ private struct NovelReaderRootView: View {
                     )
                     .padding(.horizontal, hPad)
                     .frame(maxWidth: 740, maxHeight: .infinity, alignment: .topLeading)
-                    .id("page-\(viewModel.currentPageIndex)-\(fontManager.fontRevision)")
+                    .id("page-\(viewModel.currentPageIndex)-\(fontManager.fontRevision)-\(viewModel.showTranslation)-\(viewModel.isBilingualMode)")
                 }
 
                 // Subtle bottom page number footer (unified reader font)
@@ -2366,6 +2488,8 @@ private struct NovelReaderRootView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
+                        // Yield left-edge horizontal drags to system edge swipe-back instead of turning pages.
+                        guard value.startLocation.x >= 28 else { return }
                         let dx = value.translation.width
                         let dy = value.translation.height
                         guard abs(dx) > abs(dy) * 1.35, abs(dx) >= 40 else { return }
@@ -2417,11 +2541,20 @@ private struct NovelReaderRootView: View {
     }
 
     private func readerBookTitleHeader(novel: PixivNovel, theme: NovelReaderTheme) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text((viewModel.showTranslation ? viewModel.translatedTitle : nil) ?? novel.title)
+        let translated = viewModel.showTranslation ? viewModel.translatedTitle : nil
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(translated ?? novel.title)
                 .font(NovelTypography.swiftUIFont(size: min(26, viewModel.fontSize + 5), family: viewModel.fontFamily, bold: true))
                 .foregroundStyle(theme.primaryTextColor)
                 .textSelection(.enabled)
+            if viewModel.showTranslation && viewModel.isBilingualMode,
+               let tr = translated,
+               tr.trimmingCharacters(in: .whitespacesAndNewlines) != novel.title.trimmingCharacters(in: .whitespacesAndNewlines) {
+                Text(novel.title)
+                    .font(NovelTypography.swiftUIFont(size: max(12, viewModel.fontSize - 1.5), family: viewModel.fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor)
+                    .textSelection(.enabled)
+            }
             Text(novel.user.name)
                 .font(NovelTypography.swiftUIFont(size: max(12.5, viewModel.fontSize - 3.5), family: viewModel.fontFamily, bold: false))
                 .foregroundStyle(theme.secondaryTextColor)
@@ -2601,12 +2734,21 @@ private struct NovelReaderRootView: View {
     private func renderBlock(_ block: NovelRenderBlock) -> some View {
         switch block {
         case let .chapter(id, title, _):
-            let displayTitle = (viewModel.showTranslation ? viewModel.translatedChapters[id] : nil) ?? title
+            let translatedChapter = viewModel.showTranslation ? viewModel.translatedChapters[id] : nil
+            let displayTitle = translatedChapter ?? title
             VStack(alignment: .leading, spacing: 6) {
                 Text(displayTitle)
                     .font(NovelTypography.swiftUIFont(size: min(26, viewModel.fontSize + 4), family: viewModel.fontFamily, bold: true))
                     .foregroundStyle(viewModel.readerTheme.primaryTextColor)
                     .textSelection(.enabled)
+                if viewModel.showTranslation && viewModel.isBilingualMode,
+                   let tr = translatedChapter,
+                   tr.trimmingCharacters(in: .whitespacesAndNewlines) != title.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    Text(title)
+                        .font(NovelTypography.swiftUIFont(size: max(12, viewModel.fontSize - 2), family: viewModel.fontFamily, bold: false))
+                        .foregroundStyle(viewModel.readerTheme.secondaryTextColor)
+                        .textSelection(.enabled)
+                }
                 Rectangle()
                     .fill(Color.accentColor.opacity(0.35))
                     .frame(width: 44, height: 2.5)
@@ -2630,6 +2772,7 @@ private struct NovelReaderRootView: View {
                 segments: segments,
                 plainText: plainText,
                 translatedOverride: viewModel.showTranslation ? viewModel.translatedBlocks[id] : nil,
+                isBilingualMode: viewModel.isBilingualMode,
                 fontSize: viewModel.fontSize,
                 lineSpacing: viewModel.lineSpacing,
                 fontFamily: viewModel.fontFamily,
@@ -2846,11 +2989,16 @@ private struct NovelReaderRootView: View {
                     Text("主题与排版")
                         .font(.system(size: 16, weight: .bold))
                     Spacer()
-                    Button("恢复默认") {
+                    Button {
                         viewModel.resetTypographyDefaults()
+                    } label: {
+                        Text("恢复默认")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                     }
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
 
                     Button {
@@ -2859,9 +3007,11 @@ private struct NovelReaderRootView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 22))
                             .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.leading, 8)
+                    .padding(.leading, 4)
                 }
                 .padding(.top, 4)
 
@@ -2900,6 +3050,7 @@ private struct NovelReaderRootView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .frame(width: 40, height: 34)
                             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.fontSize <= 12)
@@ -2927,6 +3078,7 @@ private struct NovelReaderRootView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .frame(width: 40, height: 34)
                             .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.fontSize >= 32)
@@ -2944,6 +3096,7 @@ private struct NovelReaderRootView: View {
                                 viewModel.isBoldText ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
                                 in: Circle()
                             )
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("粗体正文")
@@ -2982,6 +3135,7 @@ private struct NovelReaderRootView: View {
                                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                             }
                             .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -2995,6 +3149,7 @@ private struct NovelReaderRootView: View {
                         ForEach(NovelFontChoice.allCases) { choice in
                             let selected = viewModel.fontFamily == choice.rawValue
                             let installed = fontManager.isInstalled(choice)
+                            let reactivating = fontManager.isReactivating(choice)
                             let dlProgress = fontManager.downloadingProgress[choice]
                             Button {
                                 viewModel.selectFont(choice)
@@ -3028,20 +3183,24 @@ private struct NovelReaderRootView: View {
                                             .progressViewStyle(.circular)
                                             .controlSize(.mini)
                                             .padding(4)
-                                    } else if !installed {
+                                    } else if !installed && !reactivating {
                                         Image(systemName: "icloud.and.arrow.down")
                                             .font(.system(size: 10, weight: .semibold))
                                             .foregroundStyle(.secondary)
                                             .padding(5)
                                     }
                                 }
+                                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
                     }
 
-                    if !fontManager.installedChoices.isSuperset(of: Set(NovelFontChoice.allCases)) {
-                        Text("带云朵图标的字体为 Apple 官方中文字体，轻点即可自动下载，全篇统一无混字。")
+                    let hasDownloadableFonts = NovelFontChoice.allCases.contains {
+                        !fontManager.isInstalled($0) && !fontManager.isReactivating($0)
+                    }
+                    if hasDownloadableFonts {
+                        Text("带云朵图标的字体轻点即可下载")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 2)
@@ -3096,7 +3255,7 @@ private struct NovelReaderRootView: View {
 
                     Divider()
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         readerToggleChip(
                             title: "首行缩进",
                             icon: "increase.indent",
@@ -3116,6 +3275,17 @@ private struct NovelReaderRootView: View {
                             PixAPHaptics.selection()
                             viewModel.persistTypography(repaginate: false)
                         }
+
+                        if viewModel.canShowAITranslate {
+                            readerToggleChip(
+                                title: "双语对照",
+                                icon: "rectangle.split.1x2",
+                                isOn: viewModel.isBilingualMode
+                            ) {
+                                viewModel.toggleBilingualMode()
+                            }
+                            .accessibilityIdentifier("novel-reader-bilingual-toggle")
+                        }
                     }
                 }
                 .padding(12)
@@ -3129,13 +3299,16 @@ private struct NovelReaderRootView: View {
 
     private func readerToggleChip(title: String, icon: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundStyle(isOn ? Color.accentColor : .primary)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .background(
@@ -3146,6 +3319,7 @@ private struct NovelReaderRootView: View {
                 Capsule()
                     .strokeBorder(isOn ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
             )
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -3402,6 +3576,7 @@ private struct NovelProseBlockRow: View, Equatable {
     let segments: [NovelParsedSegment]
     let plainText: String
     let translatedOverride: String?
+    let isBilingualMode: Bool
     let fontSize: Double
     let lineSpacing: Double
     let fontFamily: String
@@ -3415,6 +3590,7 @@ private struct NovelProseBlockRow: View, Equatable {
         lhs.blockID == rhs.blockID
             && lhs.plainText == rhs.plainText
             && lhs.translatedOverride == rhs.translatedOverride
+            && lhs.isBilingualMode == rhs.isBilingualMode
             && lhs.fontSize == rhs.fontSize
             && lhs.lineSpacing == rhs.lineSpacing
             && lhs.fontFamily == rhs.fontFamily
@@ -3435,18 +3611,96 @@ private struct NovelProseBlockRow: View, Equatable {
         }
     }
 
+    static func bilingualPairs(translated: String, original: String) -> [(translated: String, original: String)] {
+        let tParas = translated
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let oParas = original
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !tParas.isEmpty, !oParas.isEmpty else { return [] }
+        guard tParas.joined(separator: "\n") != oParas.joined(separator: "\n") else { return [] }
+
+        let tCount = tParas.count
+        let oCount = oParas.count
+        if tCount == oCount {
+            return zip(tParas, oParas).map { (translated: $0, original: $1) }
+        }
+        var pairs: [(translated: String, original: String)] = []
+        if tCount < oCount {
+            pairs.reserveCapacity(tCount)
+            for i in 0..<tCount {
+                let start = (i * oCount) / tCount
+                let end = ((i + 1) * oCount) / tCount
+                let origSlice = oParas[start..<end].joined(separator: "\n")
+                pairs.append((translated: tParas[i], original: origSlice))
+            }
+        } else {
+            pairs.reserveCapacity(oCount)
+            for i in 0..<oCount {
+                let start = (i * tCount) / oCount
+                let end = ((i + 1) * tCount) / oCount
+                let transSlice = tParas[start..<end].joined(separator: "\n")
+                pairs.append((translated: transSlice, original: oParas[i]))
+            }
+        }
+        return pairs
+    }
+
     var body: some View {
         let extraLineSpacing = CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15))
         let font = NovelTypography.swiftUIFont(size: fontSize, family: fontFamily, bold: isBoldText)
         if let translated = translatedOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
            !translated.isEmpty {
-            Text(NovelTypography.formatProse(translated, firstLineIndent: firstLineIndent))
-                .font(font)
-                .foregroundStyle(theme.primaryTextColor)
-                .lineSpacing(extraLineSpacing)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            let pairs = isBilingualMode ? Self.bilingualPairs(translated: translated, original: plainText) : []
+            if isBilingualMode && !pairs.isEmpty {
+                let origFontSize = max(12.0, fontSize - 2.0)
+                let origFont = NovelTypography.swiftUIFont(size: origFontSize, family: fontFamily, bold: false)
+                let origLineSpacing = CGFloat(origFontSize) * CGFloat(max(0.12, lineSpacing - 1.2))
+                // 用户决策：双语对照采用逐段交错排版（每段译文紧跟对应原文），避免长块译文把原文顶出屏幕。
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(NovelTypography.formatProse(pair.translated, firstLineIndent: firstLineIndent))
+                                .font(font)
+                                .foregroundStyle(theme.primaryTextColor)
+                                .lineSpacing(extraLineSpacing)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+
+                            if pair.translated != pair.original {
+                                Text(NovelTypography.formatProse(pair.original, firstLineIndent: false))
+                                    .font(origFont)
+                                    .foregroundStyle(theme.secondaryTextColor)
+                                    .lineSpacing(origLineSpacing)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                                    .padding(.leading, 10)
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                            .fill(theme.secondaryTextColor.opacity(0.28))
+                                            .frame(width: 2)
+                                            .padding(.vertical, 2)
+                                    }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(NovelTypography.formatProse(translated, firstLineIndent: firstLineIndent))
+                    .font(font)
+                    .foregroundStyle(theme.primaryTextColor)
+                    .lineSpacing(extraLineSpacing)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
         } else if !hasRichInlineSegments {
             Text(NovelTypography.formatProse(plainText, firstLineIndent: firstLineIndent))
                 .font(font)

@@ -207,10 +207,28 @@ actor TranslationScheduler {
             }
         }
 
-        // Circuit breaker active for 401/402? Don't hammer the API.
-        if isCircuitBroken && !config.usesDemoMock {
-            completion(.fallbackOriginal)
-            return
+        // Circuit breaker active for 401/402? Degrade to Apple on-device offline translation if installed.
+        var effectiveConfig = config
+        if isCircuitBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
+            if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
+                effectiveConfig = TranslationConfigSnapshot(
+                    isEnabled: config.isEnabled,
+                    translateComments: config.translateComments,
+                    novelAdvancedTranslationEnabled: config.novelAdvancedTranslationEnabled,
+                    novelMemoryRetentionDays: config.novelMemoryRetentionDays,
+                    baseURL: config.baseURL,
+                    model: config.model,
+                    maxConcurrency: config.maxConcurrency,
+                    targetLanguage: config.targetLanguage,
+                    apiKey: "",
+                    isDemoMode: false,
+                    appleNativeFallbackEnabled: true,
+                    hasInstalledAppleOfflinePack: true
+                )
+            } else {
+                completion(.fallbackOriginal)
+                return
+            }
         }
 
         // 2) Coalesce duplicate in-flight / queued / staged requests with identical cacheKey!
@@ -224,7 +242,7 @@ actor TranslationScheduler {
             text: text,
             protected: protected,
             cacheKey: cacheKey,
-            targetLanguage: config.targetLanguage,
+            targetLanguage: effectiveConfig.targetLanguage,
             priority: priority,
             context: context,
             subscribers: [sub]
@@ -232,14 +250,14 @@ actor TranslationScheduler {
 
         let batchKey = BatchKey(
             priority: priority,
-            targetLanguage: config.targetLanguage,
+            targetLanguage: effectiveConfig.targetLanguage,
             contextFingerprint: context.fingerprint,
             isR18: context.isR18
         )
 
         // P0 (critical) bypasses micro-batching and dispatches immediately for minimum latency.
         if priority == .critical {
-            let batch = QueuedBatch(key: batchKey, context: context, config: config, items: [pending])
+            let batch = QueuedBatch(key: batchKey, context: context, config: effectiveConfig, items: [pending])
             readyQueue.append(batch)
             pumpQueue()
             return
@@ -251,7 +269,7 @@ actor TranslationScheduler {
             let wouldExceedChars = existing.totalChars + protected.masked.count > Self.maxMicroBatchChars
             if wouldExceedItems || wouldExceedChars {
                 flushStaging(for: batchKey)
-                let next = QueuedBatch(key: batchKey, context: context, config: config, items: [pending])
+                let next = QueuedBatch(key: batchKey, context: context, config: effectiveConfig, items: [pending])
                 stagingByKey[batchKey] = next
                 scheduleStagingFlush(for: batchKey)
             } else {
@@ -261,7 +279,7 @@ actor TranslationScheduler {
                 }
             }
         } else {
-            let batch = QueuedBatch(key: batchKey, context: context, config: config, items: [pending])
+            let batch = QueuedBatch(key: batchKey, context: context, config: effectiveConfig, items: [pending])
             stagingByKey[batchKey] = batch
             if protected.masked.count >= Self.maxMicroBatchChars {
                 flushStaging(for: batchKey)
