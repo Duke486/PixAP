@@ -356,9 +356,16 @@ final class NativeMangaFeedViewController: UIViewController,
     private func applyLayoutMetrics() {
         let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
         let side: CGFloat = pad ? 16 : 12
-        waterfall.columnSpacing = pad ? 14 : 10
-        waterfall.rowSpacing = pad ? 14 : 10
-        waterfall.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        let spacing: CGFloat = pad ? 14 : 10
+        let targetInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        if waterfall.columnSpacing != spacing
+            || waterfall.rowSpacing != spacing
+            || waterfall.sectionInsets != targetInsets {
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
+            waterfall.sectionInsets = targetInsets
+            waterfall.invalidateLayout()
+        }
         let topInset: CGFloat = 56
         if abs(collectionView.contentInset.top - topInset) > 0.5 {
             collectionView.contentInset.top = topInset
@@ -567,10 +574,11 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isLoading, let cursor = nextUrl, !cursor.isEmpty else { return }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
-        if remaining < 600 { fetch(reset: false) }
+        if remaining < 650 { fetch(reset: false) }
     }
 
     private func toggleBookmark(id: Int, isPrivate: Bool) {

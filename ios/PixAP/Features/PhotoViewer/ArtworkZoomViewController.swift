@@ -80,6 +80,7 @@ final class ArtworkZoomViewController: UIViewController,
     private var ugoiraTimer: Timer?
     private var ugoiraLoadTask: Task<Void, Never>?
     private var ugoiraImageTokens: [UUID] = []
+    private var ugoiraLoadGeneration = 0
 
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
@@ -140,13 +141,22 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     deinit {
-        stopUgoiraTimer()
-        ugoiraLoadTask?.cancel()
-        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        releaseUgoiraResources()
         mangaTipDismissWorkItem?.cancel()
         if let observer = settingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+
+    private func releaseUgoiraResources() {
+        stopUgoiraTimer()
+        ugoiraLoadGeneration += 1
+        ugoiraLoadTask?.cancel()
+        ugoiraLoadTask = nil
+        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        ugoiraImageTokens.removeAll()
+        ugoiraImages.removeAll(keepingCapacity: false)
+        ugoiraDelays.removeAll(keepingCapacity: false)
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
@@ -373,6 +383,16 @@ final class ArtworkZoomViewController: UIViewController,
         stopUgoiraTimer()
         mangaTipDismissWorkItem?.cancel()
         mangaTipDismissWorkItem = nil
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || isMovingFromParent {
+            releaseUgoiraResources()
+            for child in pageVC.viewControllers ?? [] {
+                (child as? ZoomableImagePageController)?.releaseResourcesOnDismiss()
+            }
+        }
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -732,48 +752,54 @@ final class ArtworkZoomViewController: UIViewController,
     private func fetchAndDecodeUgoiraFrames() {
         guard isUgoira, artworkID > 0 else { return }
         ugoiraLoadTask?.cancel()
+        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        ugoiraImageTokens.removeAll()
+        ugoiraLoadGeneration += 1
+        let gen = ugoiraLoadGeneration
         let id = artworkID
         ugoiraLoadTask = Task { @MainActor [weak self] in
             guard let self else { return }
             guard let assets = try? await PixAPRuntime.shared.ugoira.loadFrames(illustId: id),
                   !Task.isCancelled,
+                  self.ugoiraLoadGeneration == gen,
                   assets.count >= 2 else {
                 return
             }
 
             var buffer = Array<UIImage?>(repeating: nil, count: assets.count)
-            let group = DispatchGroup()
+            var remaining = assets.count
+            let frameMaxPx: CGFloat = 1440
             for (idx, asset) in assets.enumerated() {
-                group.enter()
                 if let token = NativeArtworkImageLoader.shared.loadImage(
                     path: asset.path,
                     url: nil,
                     priority: true,
-                    completion: { image in
+                    maxPixelDimension: frameMaxPx,
+                    completion: { [weak self] image in
+                        guard let self, self.ugoiraLoadGeneration == gen else { return }
                         buffer[idx] = image
-                        group.leave()
+                        remaining -= 1
+                        guard remaining == 0 else { return }
+                        self.ugoiraImageTokens.removeAll()
+                        let loadedImages = buffer.compactMap { $0 }
+                        guard loadedImages.count >= 2 else { return }
+                        let delays = assets.prefix(loadedImages.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
+                        self.ugoiraImages = loadedImages
+                        self.ugoiraDelays = delays
+                        self.ugoiraCurrentFrameIndex = 0
+                        self.ugoiraIsPlaying = true
+                        self.ugoiraSlider.isEnabled = true
+                        self.ugoiraPlayPauseButton.isEnabled = true
+                        self.ugoiraSlider.minimumValue = 0
+                        self.ugoiraSlider.maximumValue = Float(loadedImages.count - 1)
+                        self.displayUgoiraFrame(at: 0)
+                        self.updateUgoiraControls()
+                        if !self.ugoiraIsScrubbing && self.view.window != nil {
+                            self.scheduleNextUgoiraFrame()
+                        }
                     }
                 ) {
                     self.ugoiraImageTokens.append(token)
-                }
-            }
-            group.notify(queue: .main) { [weak self] in
-                guard let self else { return }
-                let loadedImages = buffer.compactMap { $0 }
-                guard loadedImages.count >= 2 else { return }
-                let delays = assets.prefix(loadedImages.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
-                self.ugoiraImages = loadedImages
-                self.ugoiraDelays = delays
-                self.ugoiraCurrentFrameIndex = 0
-                self.ugoiraIsPlaying = true
-                self.ugoiraSlider.isEnabled = true
-                self.ugoiraPlayPauseButton.isEnabled = true
-                self.ugoiraSlider.minimumValue = 0
-                self.ugoiraSlider.maximumValue = Float(loadedImages.count - 1)
-                self.displayUgoiraFrame(at: 0)
-                self.updateUgoiraControls()
-                if !self.ugoiraIsScrubbing && self.view.window != nil {
-                    self.scheduleNextUgoiraFrame()
                 }
             }
         }
@@ -1082,6 +1108,11 @@ final class ArtworkZoomViewController: UIViewController,
         previousViewControllers: [UIViewController],
         transitionCompleted completed: Bool
     ) {
+        if completed {
+            for previous in previousViewControllers {
+                (previous as? ZoomableImagePageController)?.cancelPendingLoads()
+            }
+        }
         guard completed,
               let current = pageViewController.viewControllers?.first as? ZoomableImagePageController else {
             return
@@ -1237,6 +1268,32 @@ private final class ZoomableImagePageController: UIViewController,
         }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if !hasTargetImage && !hasUgoiraFrame && imageToken == nil {
+            loadImage()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        cancelPendingLoads()
+    }
+
+    func cancelPendingLoads() {
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        NativeArtworkImageLoader.shared.cancel(fallbackToken)
+        imageToken = nil
+        fallbackToken = nil
+    }
+
+    func releaseResourcesOnDismiss() {
+        cancelPendingLoads()
+        hideProgressIndicator(animated: false)
+        initialUgoiraFrame = nil
+        imageView.image = nil
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if scrollView.zoomScale == 1.0 {
@@ -1387,9 +1444,10 @@ private final class ZoomableImagePageController: UIViewController,
             return
         }
 
-        // Frame-0 cached preview immediately so there is never a black flash.
-        if let preview = NativeArtworkImageLoader.shared.cachedImage(path: page.previewPath, url: page.previewUrl)
-            ?? NativeArtworkImageLoader.shared.cachedImage(path: page.lowPreviewPath, url: page.lowPreviewUrl) {
+        // Frame-0 cached preview immediately so there is never a black flash
+        // (checks downsampled detail buckets too while keeping full-res target untouched).
+        if let preview = NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.previewPath, url: page.previewUrl)
+            ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.lowPreviewPath, url: page.lowPreviewUrl) {
             imageView.image = preview
             layoutImageToFit()
         }

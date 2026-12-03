@@ -29,6 +29,11 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(coverToken)
+        translationHandle?.cancel()
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         generation += 1
@@ -152,12 +157,24 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
         viewLatestButton.isHidden = item.latestContentId <= 0
 
         NativeArtworkImageLoader.shared.cancel(coverToken)
-        coverToken = NativeArtworkImageLoader.shared.loadImage(
+        coverToken = nil
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.coverPath,
-            url: item.coverUrl
-        ) { [weak self] image in
-            guard let self, self.generation == gen else { return }
-            self.coverView.image = image
+            url: item.coverUrl,
+            maxPixelDimension: 512
+        ) {
+            coverView.setArtworkImage(cached, animated: false)
+        } else {
+            coverView.image = nil
+            coverView.alpha = 0
+            coverToken = NativeArtworkImageLoader.shared.loadImage(
+                path: item.coverPath,
+                url: item.coverUrl,
+                maxPixelDimension: 512
+            ) { [weak self] image in
+                guard let self, self.generation == gen else { return }
+                self.coverView.setArtworkImage(image, animated: true)
+            }
         }
 
         translationHandle?.cancel()
@@ -767,12 +784,23 @@ final class QuickViewViewController: UIViewController,
     private func applyLayoutMetrics() {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
-        waterfallLayout.columnSpacing = pad ? 14 : 10
-        waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side + railInset, bottom: 20, right: side)
-        waterfallLayout.invalidateLayout()
+        let spacing: CGFloat = pad ? 14 : 10
+        let targetCols = max(1, config.columns)
+        let targetInsets = UIEdgeInsets(top: 10, left: side + railInset, bottom: 20, right: side)
+        if waterfallLayout.defaultColumns != targetCols
+            || waterfallLayout.columnSpacing != spacing
+            || waterfallLayout.rowSpacing != spacing
+            || waterfallLayout.sectionInsets != targetInsets {
+            waterfallLayout.defaultColumns = targetCols
+            waterfallLayout.columnSpacing = spacing
+            waterfallLayout.rowSpacing = spacing
+            waterfallLayout.sectionInsets = targetInsets
+            waterfallLayout.invalidateLayout()
+        }
 
-        listLayout.sectionInset = UIEdgeInsets(top: 10, left: side + railInset, bottom: 20, right: side)
+        if listLayout.sectionInset != targetInsets {
+            listLayout.sectionInset = targetInsets
+        }
 
         let hasSecondRow = headerStack.axis == .vertical && !currentTab.filterTitles.isEmpty
         let topInset: CGFloat = hasSecondRow ? 94 : 52
@@ -895,8 +923,9 @@ final class QuickViewViewController: UIViewController,
         artworkCollectionView.isHidden = !isArtworkTab
         listCollectionView.isHidden = isArtworkTab
         if isArtworkTab {
-            artworkCollectionView.reloadData()
+            waterfallLayout.defaultColumns = max(1, config.columns)
             waterfallLayout.invalidateLayout()
+            artworkCollectionView.reloadData()
         } else {
             listCollectionView.reloadData()
         }
@@ -1128,7 +1157,15 @@ final class QuickViewViewController: UIViewController,
             }
 
             if self.currentTab == tab {
-                self.updateActiveListVisibility()
+                if reset {
+                    self.updateActiveListVisibility()
+                } else if tab == .bookmark || tab == .activity {
+                    self.waterfallLayout.defaultColumns = max(1, self.config.columns)
+                    self.waterfallLayout.invalidateLayout()
+                    self.artworkCollectionView.reloadData()
+                } else {
+                    self.listCollectionView.reloadData()
+                }
                 if tab == .bookmark || tab == .activity {
                     self.activePager?.updateItems(self.activeArtworks)
                 }
@@ -1422,6 +1459,16 @@ final class QuickViewViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !loadingTabs.contains(currentTab) else { return }
+        let hasMore: Bool = {
+            switch currentTab {
+            case .bookmark: return bookmarkNextUrl != nil
+            case .activity: return activityNextUrl != nil
+            case .watchlist: return watchlistNextUrl != nil
+            case .following: return followingNextUrl != nil
+            }
+        }()
+        guard hasMore else { return }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
@@ -2045,10 +2092,11 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isLoading, let cursor = nextUrl, !cursor.isEmpty else { return }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
-        if remaining < 600 { fetch(reset: false) }
+        if remaining < 650 { fetch(reset: false) }
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {

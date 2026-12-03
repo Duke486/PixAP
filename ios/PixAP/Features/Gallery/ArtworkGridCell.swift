@@ -31,6 +31,8 @@ final class ArtworkGridCell: UICollectionViewCell {
     private var loadGeneration = 0
     private var representedID: Int?
     private var bookmarked = false
+    private var lastShadowBounds: CGRect = .zero
+    private var lastBadgeHeight: CGFloat = -1
     var onToggleBookmark: (() -> Void)?
 
     /// Exposed for Phase 4's native zoom transition source view provider.
@@ -41,11 +43,19 @@ final class ArtworkGridCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         buildView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateCardElevation()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        titleTranslationHandle?.cancel()
+        NativeArtworkImageLoader.shared.cancel(imageToken)
     }
 
     override func prepareForReuse() {
@@ -56,10 +66,13 @@ final class ArtworkGridCell: UICollectionViewCell {
         cancelTranslation()
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
+        artworkView.layer.removeAllAnimations()
         artworkView.image = nil
         artworkView.alpha = 1
         artworkView.isHidden = false
+        footerGlowView.layer.removeAllAnimations()
         footerGlowView.image = nil
+        footerGlowView.alpha = traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.21
         nsfwOverlay.reset()
         representedID = nil
         onToggleBookmark = nil
@@ -132,9 +145,15 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        badgeEffectView.layer.cornerRadius = badgeEffectView.bounds.height / 2
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: contentView.layer.cornerRadius).cgPath
-        updateCardElevation()
+        let badgeH = badgeEffectView.bounds.height
+        if abs(badgeH - lastBadgeHeight) > 0.5 {
+            lastBadgeHeight = badgeH
+            badgeEffectView.layer.cornerRadius = badgeH / 2
+        }
+        if bounds != lastShadowBounds {
+            lastShadowBounds = bounds
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: contentView.layer.cornerRadius).cgPath
+        }
     }
 
     private func updateCardElevation() {
@@ -223,10 +242,12 @@ final class ArtworkGridCell: UICollectionViewCell {
             return
         }
 
+        let maxPixelDim = targetMaxPixelDimension(for: item)
         if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.imagePath,
             url: item.imageUrl,
-            blurred: needsBlur
+            blurred: needsBlur,
+            maxPixelDimension: maxPixelDim
         ) {
             artworkView.setArtworkImage(cached, animated: false)
             applyFooterGlow(from: cached, item: item, generation: generation, animated: false)
@@ -239,13 +260,29 @@ final class ArtworkGridCell: UICollectionViewCell {
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
             url: item.imageUrl,
-            blurred: needsBlur
+            blurred: needsBlur,
+            maxPixelDimension: maxPixelDim
         ) { [weak self] image in
             guard let self, self.loadGeneration == generation, self.representedID == item.id else { return }
             guard let image else { return }
             self.artworkView.setArtworkImage(image, animated: true)
             self.applyFooterGlow(from: image, item: item, generation: generation, animated: true)
         }
+    }
+
+    /// Computes a deterministic ImageIO downsample target for this waterfall card so
+    /// 4K source previews decode into a ~2MB Retina thumbnail instead of a 48MB RGBA bitmap.
+    private func targetMaxPixelDimension(for item: ArtworkCardItem) -> CGFloat {
+        let cardWidth = bounds.width > 20 ? bounds.width : (UIDevice.current.isPadOrMac ? 240 : 185)
+        let ratio = min(max(CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1)), 0.4), 3.0)
+        let cardHeight = cardWidth * ratio
+        let scale = max(traitCollection.displayScale, 2.0)
+        let rawMax = ceil(max(cardWidth, cardHeight) * scale * 1.15)
+        // Quantize to clean buckets so pre-layout and post-layout configures hit the exact same cache key.
+        if rawMax <= 512 { return 512 }
+        if rawMax <= 768 { return 768 }
+        if rawMax <= 1024 { return 1024 }
+        return 1440
     }
 
     private func applyFooterGlow(from image: UIImage, item: ArtworkCardItem, generation: Int, animated: Bool) {
@@ -273,13 +310,29 @@ final class ArtworkGridCell: UICollectionViewCell {
         }
     }
 
+    private static var cachedTitleFontCategory: UIContentSizeCategory?
+    private static var cachedTitleFontValue: UIFont?
+    private static let footerHeightCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
     static func footerHeight(for title: String, cardWidth: CGFloat, pureImageMode: Bool) -> CGFloat {
         guard !pureImageMode else { return 0 }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 54 }
+        let font = Self.titleFont // Also refreshes cache if Dynamic Type category changed
+        let quantizedWidth = Int(cardWidth.rounded())
+        let cacheKey = "\(quantizedWidth)|\(trimmed)" as NSString
+        if let cached = footerHeightCache.object(forKey: cacheKey) {
+            return CGFloat(cached.doubleValue)
+        }
         let textWidth = max(60, cardWidth - 54)
-        let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: Self.titleFont]).width)
-        return singleLineWidth > textWidth ? 72 : 54
+        let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: font]).width)
+        let height: CGFloat = singleLineWidth > textWidth ? 72 : 54
+        footerHeightCache.setObject(NSNumber(value: Double(height)), forKey: cacheKey)
+        return height
     }
 
     static func preferredHeight(for item: ArtworkCardItem, width: CGFloat, pureImageMode: Bool) -> CGFloat {
@@ -516,11 +569,21 @@ final class ArtworkGridCell: UICollectionViewCell {
     }
 
     private static var titleFont: UIFont {
+        let category = UIApplication.shared.preferredContentSizeCategory
+        if category == cachedTitleFontCategory, let font = cachedTitleFontValue {
+            return font
+        }
+        if cachedTitleFontCategory != nil {
+            footerHeightCache.removeAllObjects()
+        }
         let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .subheadline)
             .addingAttributes([
                 .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]
             ])
-        return UIFont(descriptor: descriptor, size: 0)
+        let font = UIFont(descriptor: descriptor, size: 0)
+        cachedTitleFontCategory = category
+        cachedTitleFontValue = font
+        return font
     }
 }
 

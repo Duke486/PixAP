@@ -538,7 +538,7 @@ final class HomeFeedViewController: UIViewController,
         let newArtworkIDs = artworks.map(\.id)
         let isPaginationAppend = hadPreviousItems
             && newArtworkIDs.count > oldArtworkIDs.count
-            && Array(newArtworkIDs.prefix(oldArtworkIDs.count)) == oldArtworkIDs
+            && zip(oldArtworkIDs, newArtworkIDs).allSatisfy(==)
 
         if isViewLoaded {
             waterfallLayout.invalidateLayout()
@@ -553,7 +553,9 @@ final class HomeFeedViewController: UIViewController,
             } else {
                 collectionView.reloadData()
             }
-            applyContentInsets()
+            if !isPaginationAppend {
+                applyContentInsets()
+            }
         }
 
         activePager?.updateItems(artworks)
@@ -783,13 +785,26 @@ final class HomeFeedViewController: UIViewController,
         (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         (cell as? SpotlightCarouselCell)?.ensureVisibleTranslationsIfNeeded()
         guard FeedSection(rawValue: indexPath.section) == .artworks,
+              !isFetching,
               !isWaitingForLoadMore,
+              nextUrl != nil,
               !artworks.isEmpty else {
             return
         }
-        let threshold = max(artworks.count - Self.loadMoreThreshold, 0)
+        let prefetchCount = isPad ? 12 : Self.loadMoreThreshold
+        let threshold = max(artworks.count - prefetchCount, 0)
         guard indexPath.item >= threshold else { return }
         fetchFeed(reset: false)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isFetching, !isWaitingForLoadMore, let cursor = nextUrl, !cursor.isEmpty else { return }
+        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        guard scrolled > 0 else { return }
+        let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
+        if remaining < 700 {
+            fetchFeed(reset: false)
+        }
     }
 
     func collectionView(
@@ -894,6 +909,8 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    deinit {}
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -1103,6 +1120,12 @@ private final class SpotlightCardCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        headlineTranslationHandle?.cancel()
+        subtitleTranslationHandle?.cancel()
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         hasResolvedHeadline = false
@@ -1203,7 +1226,11 @@ private final class SpotlightCardCell: UICollectionViewCell {
 
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.thumbnailPath, url: item.thumbnailUrl) {
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: item.thumbnailPath,
+            url: item.thumbnailUrl,
+            maxPixelDimension: 768
+        ) {
             imageView.setArtworkImage(cached, animated: false)
             return
         }
@@ -1211,7 +1238,8 @@ private final class SpotlightCardCell: UICollectionViewCell {
         imageView.alpha = 0
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.thumbnailPath,
-            url: item.thumbnailUrl
+            url: item.thumbnailUrl,
+            maxPixelDimension: 768
         ) { [weak self] image in
             guard let self, self.representedItem == item, let image else { return }
             self.imageView.setArtworkImage(image, animated: true)
@@ -1323,6 +1351,10 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        avatarTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
     }
 
     override func prepareForReuse() {
@@ -1451,13 +1483,18 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
             avatarView.centerXAnchor.constraint(equalTo: container.centerXAnchor)
         ])
 
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: user.avatarPath, url: user.avatarUrl) {
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: user.avatarPath,
+            url: user.avatarUrl,
+            maxPixelDimension: 256
+        ) {
             avatarView.image = cached
             avatarView.tintColor = nil
             avatarView.contentMode = .scaleAspectFill
         } else if let token = NativeArtworkImageLoader.shared.loadImage(
             path: user.avatarPath,
             url: user.avatarUrl,
+            maxPixelDimension: 256,
             completion: { [weak avatarView] image in
                 guard let avatarView, let image else { return }
                 UIView.transition(

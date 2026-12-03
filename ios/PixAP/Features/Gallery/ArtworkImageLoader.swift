@@ -1,4 +1,5 @@
 import CoreImage
+import ImageIO
 import PixAPCore
 import UIKit
 
@@ -33,11 +34,32 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private var activeTokens = Set<UUID>()
 
     private var memoryWarningObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private let foregroundCacheCostLimit: Int
+    private let foregroundCacheCountLimit = 300
+    private let backgroundCacheCostLimit = 32 * 1024 * 1024
+    private let backgroundCacheCountLimit = 40
+
+    /// Deterministic quantization buckets for ImageIO thumbnail downsampling so
+    /// feed/detail cards share high cache hit rates while never polluting the
+    /// full-resolution zoom viewer cache (`nil` bucket).
+    private static let downsampleBuckets: [Int] = [256, 512, 768, 1024, 1440, 1920, 2560]
+
+    static func quantizedPixelBucket(for maxPixelDimension: CGFloat?) -> Int? {
+        guard let raw = maxPixelDimension, raw.isFinite, raw > 0 else { return nil }
+        let requested = Int(ceil(raw))
+        for bucket in downsampleBuckets where requested <= bucket {
+            return bucket
+        }
+        return nil
+    }
 
     private init() {
         let isLargeRAM = ProcessInfo.processInfo.physicalMemory >= 6 * 1024 * 1024 * 1024
-        cache.countLimit = 300
-        cache.totalCostLimit = (isLargeRAM ? 256 : 144) * 1024 * 1024
+        foregroundCacheCostLimit = (isLargeRAM ? 256 : 144) * 1024 * 1024
+        cache.countLimit = foregroundCacheCountLimit
+        cache.totalCostLimit = foregroundCacheCostLimit
         blurCache.countLimit = 150
         blurCache.totalCostLimit = 48 * 1024 * 1024
         footerGlowCache.countLimit = 260
@@ -55,11 +77,31 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         ) { [weak self] _ in
             self?.handleMemoryWarning()
         }
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleDidEnterBackground()
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleWillEnterForeground()
+        }
     }
 
     deinit {
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+        if let backgroundObserver {
+            NotificationCenter.default.removeObserver(backgroundObserver)
+        }
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
         }
     }
 
@@ -69,6 +111,23 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         edgeReflectionCache.removeAllObjects()
         ambientBackdropCache.removeAllObjects()
         cache.removeAllObjects()
+    }
+
+    private func handleDidEnterBackground() {
+        // Trim secondary effect caches immediately and cap the primary image cache
+        // on background entry to minimize iOS Jetsam pressure while keeping visible
+        // cards warm on resume.
+        blurCache.removeAllObjects()
+        footerGlowCache.removeAllObjects()
+        edgeReflectionCache.removeAllObjects()
+        ambientBackdropCache.removeAllObjects()
+        cache.countLimit = backgroundCacheCountLimit
+        cache.totalCostLimit = backgroundCacheCostLimit
+    }
+
+    private func handleWillEnterForeground() {
+        cache.countLimit = foregroundCacheCountLimit
+        cache.totalCostLimit = foregroundCacheCostLimit
     }
 
     private static func imageByteCost(_ image: UIImage) -> Int {
@@ -89,36 +148,80 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     }
 
     /// Returns an already loaded image synchronously without starting a request.
-    func cachedImage(path: String?, url: String?, blurred: Bool = false) -> UIImage? {
-        let key = cacheKey(path: path, url: url) as NSString
-        return blurred ? blurCache.object(forKey: key) : cache.object(forKey: key)
+    /// When `maxPixelDimension` is specified, a full-resolution cached image can satisfy
+    /// the lookup directly; when `maxPixelDimension` is `nil`, downsampled thumbnails
+    /// are never returned so full-res viewers always receive full resolution.
+    func cachedImage(
+        path: String?,
+        url: String?,
+        blurred: Bool = false,
+        maxPixelDimension: CGFloat? = nil
+    ) -> UIImage? {
+        let baseKey = cacheKey(path: path, url: url)
+        if blurred {
+            return blurCache.object(forKey: baseKey as NSString)
+        }
+        if let full = cache.object(forKey: baseKey as NSString) {
+            return full
+        }
+        if let bucket = Self.quantizedPixelBucket(for: maxPixelDimension) {
+            let dsKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+            return cache.object(forKey: dsKey as NSString)
+        }
+        return nil
+    }
+
+    /// Returns the highest-resolution representation already resident in RAM
+    /// (full-resolution first, then descending downsample buckets). Strictly intended
+    /// for frame-0 placeholder/transition seeds, never as a final full-res target.
+    func cachedBestAvailableImage(path: String?, url: String?) -> UIImage? {
+        let baseKey = cacheKey(path: path, url: url)
+        if let full = cache.object(forKey: baseKey as NSString) {
+            return full
+        }
+        for bucket in Self.downsampleBuckets.reversed() {
+            let dsKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+            if let img = cache.object(forKey: dsKey as NSString) {
+                return img
+            }
+        }
+        return nil
     }
 
     /// Returns an in-memory cached image or decodes a local file/asset synchronously once
-    /// (used by Flutter zoom-transition anchors so frame 0 renders the exact artwork immediately).
-    func cachedOrLocalImage(path: String?, url: String?, blurred: Bool = false) -> UIImage? {
-        let key = cacheKey(path: path, url: url) as NSString
+    /// (used by zoom-transition anchors so frame 0 renders the exact artwork immediately).
+    func cachedOrLocalImage(
+        path: String?,
+        url: String?,
+        blurred: Bool = false,
+        maxPixelDimension: CGFloat? = nil
+    ) -> UIImage? {
+        let baseKey = cacheKey(path: path, url: url)
+        let bucket = Self.quantizedPixelBucket(for: maxPixelDimension)
+        let storageKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
         if blurred {
-            if let existingBlur = blurCache.object(forKey: key) {
+            if let existingBlur = blurCache.object(forKey: baseKey as NSString) {
                 return existingBlur
             }
-            if let base = cache.object(forKey: key) ?? ((path != nil && !path!.isEmpty) ? localImage(at: path!) : nil) {
-                cache.setObject(base, forKey: key, cost: Self.imageByteCost(base))
+            let cachedBase = cache.object(forKey: baseKey as NSString)
+                ?? (bucket != nil ? cache.object(forKey: storageKey as NSString) : nil)
+            if let base = cachedBase ?? ((path != nil && !path!.isEmpty) ? localImage(at: path!, maxPixelBucket: bucket) : nil) {
+                cache.setObject(base, forKey: storageKey as NSString, cost: Self.imageByteCost(base))
                 if let rendered = makeGaussianBlur(from: base) {
-                    blurCache.setObject(rendered, forKey: key, cost: Self.imageByteCost(rendered))
+                    blurCache.setObject(rendered, forKey: baseKey as NSString, cost: Self.imageByteCost(rendered))
                     return rendered
                 }
                 return base
             }
             return nil
         }
-        if let existing = cache.object(forKey: key) {
+        if let existing = cachedImage(path: path, url: url, blurred: false, maxPixelDimension: maxPixelDimension) {
             return existing
         }
-        guard let path, !path.isEmpty, let decoded = localImage(at: path) else {
+        guard let path, !path.isEmpty, let decoded = localImage(at: path, maxPixelBucket: bucket) else {
             return nil
         }
-        cache.setObject(decoded, forKey: key, cost: Self.imageByteCost(decoded))
+        cache.setObject(decoded, forKey: storageKey as NSString, cost: Self.imageByteCost(decoded))
         return decoded
     }
 
@@ -131,6 +234,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         for item: ArtworkCardItem,
         blurred: Bool = false,
         priority: Bool = false,
+        maxPixelDimension: CGFloat? = nil,
         completion: @escaping (UIImage?) -> Void
     ) -> UUID? {
         loadImage(
@@ -138,13 +242,14 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             url: item.imageUrl,
             blurred: blurred,
             priority: priority,
+            maxPixelDimension: maxPixelDimension,
             completion: completion
         )
     }
 
     /// Loads `path` when possible, otherwise fetches `url`. The completion and
     /// optional progress callback are always delivered on the main queue. The
-    /// returned token identifies the in-flight network task, if any, and is safe
+    /// returned token identifies the in-flight task, if any, and is safe
     /// to pass to `cancel(_:)`.
     @discardableResult
     func loadImage(
@@ -152,21 +257,23 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         url: String?,
         blurred: Bool = false,
         priority: Bool = false,
+        maxPixelDimension: CGFloat? = nil,
         onProgress: ((Double?) -> Void)? = nil,
         completion: @escaping (UIImage?) -> Void
     ) -> UUID? {
-        let keyString = cacheKey(path: path, url: url)
-        let key = keyString as NSString
-        if blurred, let cachedBlur = blurCache.object(forKey: key) {
+        let baseKey = cacheKey(path: path, url: url)
+        let bucket = Self.quantizedPixelBucket(for: maxPixelDimension)
+        let storageKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+        if blurred, let cachedBlur = blurCache.object(forKey: baseKey as NSString) {
             DispatchQueue.main.async {
                 onProgress?(1.0)
                 completion(cachedBlur)
             }
             return nil
         }
-        if let cached = cache.object(forKey: key) {
+        if let cached = cachedImage(path: path, url: url, blurred: false, maxPixelDimension: maxPixelDimension) {
             if blurred {
-                deliverBlurred(cached, forKey: keyString, priority: priority, completion: completion)
+                deliverBlurred(cached, forKey: baseKey, priority: priority, completion: completion)
             } else {
                 DispatchQueue.main.async {
                     onProgress?(1.0)
@@ -182,24 +289,24 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
             let decodeQueue = priority ? highPriorityDecodeQueue : blurQueue
             decodeQueue.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.isTokenActive(token) else { return }
                 self.decodeLimiter.wait()
                 defer { self.decodeLimiter.signal() }
 
                 guard self.isTokenActive(token) else { return }
 
-                guard let decoded = self.localImage(at: localPath) else {
+                guard let decoded = self.localImage(at: localPath, maxPixelBucket: bucket) else {
                     if self.consumeActiveToken(token) {
                         DispatchQueue.main.async { completion(nil) }
                     }
                     return
                 }
                 let prepared = decoded.preparingForDisplay() ?? decoded
-                self.cache.setObject(prepared, forKey: keyString as NSString, cost: Self.imageByteCost(prepared))
+                self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
                 guard self.consumeActiveToken(token) else { return }
 
                 if blurred {
-                    self.deliverBlurred(prepared, forKey: keyString, priority: priority, completion: completion)
+                    self.deliverBlurred(prepared, forKey: baseKey, priority: priority, completion: completion)
                 } else {
                     DispatchQueue.main.async {
                         onProgress?(1.0)
@@ -244,27 +351,27 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                     for: urlString,
                     onProgress: pipelineProgress
                 )
-                guard self.isTokenActive(token) else { return }
+                guard self.removeSwiftTaskAndCheckActive(token) else { return }
 
                 decodeQueue.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.isTokenActive(token) else { return }
                     self.decodeLimiter.wait()
                     defer { self.decodeLimiter.signal() }
 
                     guard self.isTokenActive(token) else { return }
 
-                    if let decoded = self.localImage(at: fileURL.path) {
+                    if let decoded = self.localImage(at: fileURL.path, maxPixelBucket: bucket) {
                         let image = decoded.preparingForDisplay() ?? decoded
-                        guard self.finishSwiftTask(token) else { return }
+                        guard self.consumeActiveToken(token) else { return }
 
-                        self.cache.setObject(image, forKey: keyString as NSString, cost: Self.imageByteCost(image))
+                        self.cache.setObject(image, forKey: storageKey as NSString, cost: Self.imageByteCost(image))
                         if blurred {
-                            self.deliverBlurred(image, forKey: keyString, priority: priority, completion: completion)
+                            self.deliverBlurred(image, forKey: baseKey, priority: priority, completion: completion)
                         } else {
                             DispatchQueue.main.async { completion(image) }
                         }
                     } else {
-                        if self.finishSwiftTask(token) {
+                        if self.consumeActiveToken(token) {
                             DispatchQueue.main.async { completion(nil) }
                         }
                     }
@@ -282,7 +389,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 self.fallbackURLSessionLoad(
                     remoteURL: remoteURL,
                     token: token,
-                    keyString: keyString,
+                    baseKey: baseKey,
+                    storageKey: storageKey,
+                    maxPixelBucket: bucket,
                     blurred: blurred,
                     priority: priority,
                     onProgress: onProgress,
@@ -395,7 +504,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private func fallbackURLSessionLoad(
         remoteURL: URL,
         token: UUID,
-        keyString: String,
+        baseKey: String,
+        storageKey: String,
+        maxPixelBucket: Int?,
         blurred: Bool,
         priority: Bool,
         onProgress: ((Double?) -> Void)? = nil,
@@ -416,28 +527,39 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
         let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
             guard let self else { return }
-            guard self.finishURLSessionTask(token) else { return }
+            guard self.detachURLSessionTaskIfActive(token) else { return }
 
             guard let data else {
-                DispatchQueue.main.async { completion(nil) }
+                if self.consumeActiveToken(token) {
+                    DispatchQueue.main.async { completion(nil) }
+                }
                 return
             }
             if let onProgress {
-                DispatchQueue.main.async { onProgress(1.0) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isTokenActive(token) else { return }
+                    onProgress(1.0)
+                }
             }
             let decodeQueue = priority ? self.highPriorityDecodeQueue : self.blurQueue
             decodeQueue.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.isTokenActive(token) else { return }
                 self.decodeLimiter.wait()
                 defer { self.decodeLimiter.signal() }
-                guard let decoded = UIImage(data: data) else {
-                    DispatchQueue.main.async { completion(nil) }
+
+                guard self.isTokenActive(token) else { return }
+                guard let decoded = self.decodedImage(from: data, maxPixelBucket: maxPixelBucket) else {
+                    if self.consumeActiveToken(token) {
+                        DispatchQueue.main.async { completion(nil) }
+                    }
                     return
                 }
                 let image = decoded.preparingForDisplay() ?? decoded
-                self.cache.setObject(image, forKey: keyString as NSString, cost: Self.imageByteCost(image))
+                guard self.consumeActiveToken(token) else { return }
+
+                self.cache.setObject(image, forKey: storageKey as NSString, cost: Self.imageByteCost(image))
                 if blurred {
-                    self.deliverBlurred(image, forKey: keyString, priority: priority, completion: completion)
+                    self.deliverBlurred(image, forKey: baseKey, priority: priority, completion: completion)
                 } else {
                     DispatchQueue.main.async { completion(image) }
                 }
@@ -810,13 +932,6 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
     }
 
-    private func finishSwiftTask(_ token: UUID) -> Bool {
-        stateLock.withLock {
-            swiftTasks.removeValue(forKey: token)
-            return activeTokens.remove(token) != nil
-        }
-    }
-
     private func removeSwiftTaskAndCheckActive(_ token: UUID) -> Bool {
         stateLock.withLock {
             swiftTasks.removeValue(forKey: token)
@@ -825,19 +940,26 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     }
 
     private func storeSwiftTask(_ task: Task<Void, Never>, for token: UUID) {
-        stateLock.withLock {
+        let shouldCancel = stateLock.withLock { () -> Bool in
+            guard activeTokens.contains(token) else { return true }
             swiftTasks[token] = task
+            return false
+        }
+        if shouldCancel {
+            task.cancel()
         }
     }
 
-    private func finishURLSessionTask(_ token: UUID) -> Bool {
-        let (observation, wasActive): (NSKeyValueObservation?, Bool) = stateLock.withLock {
+    /// Detaches URLSession task/progress state while keeping `token` in `activeTokens`
+    /// so post-download off-main-thread decoding can still observe `cancel(_:)`.
+    private func detachURLSessionTaskIfActive(_ token: UUID) -> Bool {
+        let (observation, isActive): (NSKeyValueObservation?, Bool) = stateLock.withLock {
             tasks.removeValue(forKey: token)
             let obs = progressObservations.removeValue(forKey: token)
-            return (obs, activeTokens.remove(token) != nil)
+            return (obs, activeTokens.contains(token))
         }
         observation?.invalidate()
-        return wasActive
+        return isActive
     }
 
     private func storeURLSessionTaskIfActive(
@@ -862,11 +984,58 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         return "url:" + (url ?? "")
     }
 
-    private func localImage(at path: String?) -> UIImage? {
-        guard let path, !path.isEmpty else { return nil }
-        if let demoPath = DemoAssetBundle.filePath(for: path) {
-            return UIImage(contentsOfFile: demoPath)
+    private func storageCacheKey(baseKey: String, bucket: Int?) -> String {
+        if let bucket {
+            return "ds:\(bucket):\(baseKey)"
         }
-        return UIImage(contentsOfFile: path)
+        return baseKey
+    }
+
+    private func localImage(at path: String?, maxPixelBucket: Int? = nil) -> UIImage? {
+        guard let path, !path.isEmpty else { return nil }
+        let resolvedPath = DemoAssetBundle.filePath(for: path) ?? path
+        if let bucket = maxPixelBucket {
+            let fileURL = URL(fileURLWithPath: resolvedPath)
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithURL(fileURL as CFURL, sourceOptions as CFDictionary),
+               let downsampled = downsampleImageSource(source, maxPixelBucket: bucket) {
+                return downsampled
+            }
+        }
+        return UIImage(contentsOfFile: resolvedPath)
+    }
+
+    private func decodedImage(from data: Data, maxPixelBucket: Int?) -> UIImage? {
+        if let bucket = maxPixelBucket {
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
+               let downsampled = downsampleImageSource(source, maxPixelBucket: bucket) {
+                return downsampled
+            }
+        }
+        return UIImage(data: data)
+    }
+
+    /// True ImageIO downsampling: decodes 4000x3000 JPEGs/PNGs directly into a
+    /// bounded thumbnail without ever allocating the full 48MB uncompressed bitmap.
+    /// Returns `nil` when the source is already <= `maxPixelBucket` so callers fall
+    /// back to native decode without upscaling.
+    private func downsampleImageSource(_ source: CGImageSource, maxPixelBucket: Int) -> UIImage? {
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let pxW = props[kCGImagePropertyPixelWidth] as? Int,
+           let pxH = props[kCGImagePropertyPixelHeight] as? Int,
+           max(pxW, pxH) <= maxPixelBucket {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelBucket,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 }
