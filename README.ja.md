@@ -95,6 +95,15 @@ Xcode プロジェクトは [Flutter ビルドスクリプト](ios/Flutter/build
 
 PixAP は Apple、pixiv、派生元プロジェクトの公式アプリではありません。ソースコードは [GNU GPL v3](LICENSE) で公開しています。元の著作権表示とライセンス表示はソースおよびサードパーティーコンポーネントのディレクトリに記載されています。
 
+### 謝辞と参考プロジェクト
+
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**（[Perol_Notsfsssf](https://github.com/Notsfsssf)）：PixAP の派生元プロジェクトおよび基盤。
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**（[Eslzzyl](https://github.com/Eslzzyl)）：多軸のコンテンツフィルター、統一された閲覧体験、Apple ネイティブな操作感の設計において大きな着想を得ました。
+- **[Hanairo](https://github.com/youshen2/Hanairo)**（[youshen2](https://github.com/youshen2)）：Liquid Glass の表現、Keychain 認証、滑らかな Apple クライアントのインタラクション設計を参考にしました。
+- **[LINUX DO コミュニティ](https://linux.do/)**：コミュニティの皆さまの支援とフィードバックに感謝します。
+
+> 注記：Pixiv-SwiftUI および Hanairo への謝辞は製品アイデアや体験設計の着想に限られ、PixAP はそれらのソースコードを一切コピー・流用・派生しておらず、すべての機能を独自アーキテクチャ上で独立実装しています。
+
 ### 派生元の作者とコントリビューター
 
 PixEz Flutter の作者と、プロジェクトに貢献した皆さまに感謝します。

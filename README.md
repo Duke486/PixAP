@@ -95,6 +95,15 @@ Xcode 工程使用 [Flutter 构建脚本](ios/Flutter/build_with_xcode.sh)。Rel
 
 项目与 Apple、pixiv 及上游项目无官方关联。源码按 [GNU GPL v3](LICENSE) 发布。原有版权与许可声明保存在源码和第三方组件目录中。
 
+### 致谢与灵感来源
+
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**（[Perol_Notsfsssf](https://github.com/Notsfsssf)）：PixAP 的上游项目基线与核心设计起点。
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**（[Eslzzyl](https://github.com/Eslzzyl)）：在多维内容过滤、统一浏览体验与 Apple 原生操作习惯上给予了重要启发。
+- **[Hanairo](https://github.com/youshen2/Hanairo)**（[youshen2](https://github.com/youshen2)）：在 Liquid Glass 视觉质感、Keychain 凭证管理与流畅的 Apple 客户端交互架构上提供了宝贵参考。
+- **[LINUX DO 社区](https://linux.do/)**：感谢社区伙伴的支持与反馈。
+
+> 说明：对 Pixiv-SwiftUI 与 Hanairo 的致谢仅限于产品创意与体验方向上的启发，PixAP 未复制、引用或派生上述项目的任何源码，所有功能均基于 PixAP 自身架构独立实现。
+
 ### 上游作者与贡献者
 
 感谢 PixEz Flutter 的原作者和各位贡献者。
@@ -110,7 +119,5 @@ Xcode 工程使用 [Flutter 构建脚本](ios/Flutter/build_with_xcode.sh)。Rel
     <td align="center"><a href="https://github.com/ReikiAigawara"><img src="https://avatars1.githubusercontent.com/u/66962815?v=4" width="100px;" alt=""/><br /><sub><b>Reiki Aigawara</b></sub></a><br />🌍</td>
   </tr>
 </table>
-
-也感谢 [LINUX DO 社区](https://linux.do/)。
 
 [上游常见问题](https://github.com/Notsfsssf/pixez-flutter/blob/master/.github/FAQ.md)

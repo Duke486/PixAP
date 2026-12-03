@@ -7,6 +7,35 @@ public extension Notification.Name {
     static let pixapDemoModeRestartRequested = Notification.Name("com.duke486.pixap.demoModeRestartRequested")
 }
 
+/// Categorizes which domain of `AppSettingsStore` changed so UI observers can update
+/// local layout/appearance without triggering unnecessary Pixiv API network refetches.
+public struct AppSettingsChangeCategory: OptionSet, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let appearance    = AppSettingsChangeCategory(rawValue: 1 << 0)
+    public static let layout        = AppSettingsChangeCategory(rawValue: 1 << 1)
+    public static let language      = AppSettingsChangeCategory(rawValue: 1 << 2)
+    public static let network       = AppSettingsChangeCategory(rawValue: 1 << 3)
+    public static let contentFilter = AppSettingsChangeCategory(rawValue: 1 << 4)
+    public static let rankingModes  = AppSettingsChangeCategory(rawValue: 1 << 5)
+    public static let novelReader   = AppSettingsChangeCategory(rawValue: 1 << 6)
+    public static let other         = AppSettingsChangeCategory(rawValue: 1 << 7)
+
+    /// True only when a setting change can alter server-returned feed payloads or visibility filters.
+    public var requiresFeedRefetch: Bool {
+        !isDisjoint(with: [.language, .network, .contentFilter])
+    }
+
+    /// True when local grid columns, card badges, NSFW overlay style, or theme colors changed.
+    public var requiresLayoutRefresh: Bool {
+        !isDisjoint(with: [.layout, .appearance])
+    }
+}
+
 public enum NetworkMode: String, Codable, CaseIterable, Sendable {
     case standard = "standard"
     case compat = "compat"
@@ -22,6 +51,24 @@ public enum NsfwDisplayMode: String, Codable, CaseIterable, Sendable {
     case mask = "mask"
     case replace = "replace"
     case show = "show"
+}
+
+/// 4-dimension content display / filtering rule inspired by Pixiv-SwiftUI while
+/// preserving PixAP's native `NsfwStarMaskView` (`mask` starry blur & `replace` placeholder).
+public enum ContentFilterRule: String, Codable, CaseIterable, Sendable {
+    case show = "show"
+    case mask = "mask"
+    case replace = "replace"
+    case hide = "hide"
+    case only = "only"
+}
+
+/// Evaluated display decision for an artwork under active content filter rules.
+public enum ContentFilterDecision: String, Codable, Equatable, Sendable {
+    case show = "show"
+    case mask = "mask"
+    case replace = "replace"
+    case hide = "hide"
 }
 
 public enum AppLanguage: Int, Codable, CaseIterable, Sendable {
@@ -104,7 +151,6 @@ public final class AppSettingsStore: @unchecked Sendable {
     public static let defaultImageHost = "i.pximg.net"
     public static let mirrorImageHost = "i.pixiv.re"
     public static let defaultSaveFormat = "{illust_id}_p{part}"
-    public static let defaultCopyInfoText = "title:{title}\npainter:{user_name}\nillust id:{illust_id}"
     public static let defaultSeedColorARGB: Int = 0xFF42A5F5
 
     public static let allRankingModeKeys: [String] = [
@@ -121,6 +167,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     public let isDemoMode: Bool
     public let isPadDevice: Bool
     private let prefix: String
+    private let lock = NSLock()
 
     public init(
         defaults: UserDefaults = .standard,
@@ -140,10 +187,23 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    public static let changeCategoryUserInfoKey = "category"
+
+    public static func changeCategory(from notification: Notification) -> AppSettingsChangeCategory {
+        if let raw = notification.userInfo?[changeCategoryUserInfoKey] as? Int {
+            return AppSettingsChangeCategory(rawValue: raw)
+        }
+        return .other
+    }
+
     private func k(_ raw: String) -> String { prefix + raw }
 
-    private func notifyChange() {
-        NotificationCenter.default.post(name: .pixapSettingsDidChange, object: self)
+    private func notifyChange(_ category: AppSettingsChangeCategory = .other) {
+        NotificationCenter.default.post(
+            name: .pixapSettingsDidChange,
+            object: self,
+            userInfo: [Self.changeCategoryUserInfoKey: category.rawValue]
+        )
     }
 
     // MARK: - Demo Mode Toggle & Snapshot
@@ -169,50 +229,54 @@ public final class AppSettingsStore: @unchecked Sendable {
     // MARK: - Migrations (1:1 parity with `UserSetting`)
 
     private func runMigrationsIfNeeded() {
-        // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni`
-        let apiKey = k("network_mode_app_api_pixiv_net")
-        let oauthKey = k("network_mode_oauth_secure_pixiv_net")
-        if defaults.string(forKey: apiKey) == nil || defaults.string(forKey: oauthKey) == nil {
-            let legacyMode = defaults.string(forKey: k("network_mode"))
-            let migrated: NetworkMode
-            if let legacyMode, let parsed = NetworkMode(rawValue: legacyMode) {
-                migrated = parsed
-            } else if defaults.object(forKey: k("disable_bypass_sni")) != nil {
-                let disabled = defaults.bool(forKey: k("disable_bypass_sni"))
-                migrated = disabled ? .standard : .ech
-            } else {
-                migrated = .standard
+        lock.withLock {
+            // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni`
+            let apiKey = k("network_mode_app_api_pixiv_net")
+            let oauthKey = k("network_mode_oauth_secure_pixiv_net")
+            if defaults.string(forKey: apiKey) == nil || defaults.string(forKey: oauthKey) == nil {
+                let legacyMode = defaults.string(forKey: k("network_mode"))
+                let migrated: NetworkMode
+                if let legacyMode, let parsed = NetworkMode(rawValue: legacyMode) {
+                    migrated = parsed
+                } else if defaults.object(forKey: k("disable_bypass_sni")) != nil {
+                    let disabled = defaults.bool(forKey: k("disable_bypass_sni"))
+                    migrated = disabled ? .standard : .ech
+                } else {
+                    migrated = .standard
+                }
+                if defaults.string(forKey: apiKey) == nil {
+                    defaults.set(migrated.rawValue, forKey: apiKey)
+                }
+                if defaults.string(forKey: oauthKey) == nil {
+                    defaults.set(migrated.rawValue, forKey: oauthKey)
+                }
+                defaults.removeObject(forKey: k("network_mode"))
+                defaults.removeObject(forKey: k("disable_bypass_sni"))
             }
-            if defaults.string(forKey: apiKey) == nil {
-                defaults.set(migrated.rawValue, forKey: apiKey)
-            }
-            if defaults.string(forKey: oauthKey) == nil {
-                defaults.set(migrated.rawValue, forKey: oauthKey)
-            }
-            defaults.removeObject(forKey: k("network_mode"))
-            defaults.removeObject(forKey: k("disable_bypass_sni"))
-        }
 
-        // 2) Welcome page normalization
-        if let legacyNum = defaults.object(forKey: k("welcome_page_num")) as? Int,
-           defaults.string(forKey: k("welcome_page_type")) == nil {
-            let mapped: String
-            switch legacyNum {
-            case 1: mapped = "rank"
-            case 2: mapped = "quick_view"
-            case 3: mapped = "search"
-            default: mapped = "home"
+            // 2) Welcome page normalization
+            if let legacyNum = defaults.object(forKey: k("welcome_page_num")) as? Int,
+               defaults.string(forKey: k("welcome_page_type")) == nil {
+                let mapped: String
+                switch legacyNum {
+                case 1: mapped = "rank"
+                case 2: mapped = "quick_view"
+                case 3: mapped = "search"
+                default: mapped = "home"
+                }
+                defaults.set(mapped, forKey: k("welcome_page_type"))
+                defaults.removeObject(forKey: k("welcome_page_num"))
+                defaults.removeObject(forKey: k("welcome_page_num_ios_migration_v2"))
             }
-            defaults.set(mapped, forKey: k("welcome_page_type"))
-            defaults.removeObject(forKey: k("welcome_page_num"))
-            defaults.removeObject(forKey: k("welcome_page_num_ios_migration_v2"))
         }
     }
 
     private func seedDemoDefaultsIfNeeded() {
-        if !defaults.bool(forKey: k("demo_rank_seeded")) {
-            defaults.set(Self.demoRankingModeKeys, forKey: k("mode_list"))
-            defaults.set(true, forKey: k("demo_rank_seeded"))
+        lock.withLock {
+            if !defaults.bool(forKey: k("demo_rank_seeded")) {
+                defaults.set(Self.demoRankingModeKeys, forKey: k("mode_list"))
+                defaults.set(true, forKey: k("demo_rank_seeded"))
+            }
         }
     }
 
@@ -225,8 +289,10 @@ public final class AppSettingsStore: @unchecked Sendable {
             return (0...4).contains(v) ? v : AppLanguage.zhCN.rawValue
         }
         set {
-            defaults.set(min(max(0, newValue), 4), forKey: k("language_num"))
-            notifyChange()
+            let clamped = min(max(0, newValue), 4)
+            guard clamped != languageNum else { return }
+            defaults.set(clamped, forKey: k("language_num"))
+            notifyChange(.language)
         }
     }
 
@@ -244,7 +310,11 @@ public final class AppSettingsStore: @unchecked Sendable {
             default: return "home"
             }
         }
-        set { defaults.set(newValue, forKey: k("welcome_page_type")); notifyChange() }
+        set {
+            guard newValue != welcomePageType else { return }
+            defaults.set(newValue, forKey: k("welcome_page_type"))
+            notifyChange(.other)
+        }
     }
 
     public var welcomeTabIndex: Int {
@@ -258,22 +328,38 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var zoomQuality: Int {
         get { defaults.object(forKey: k("zoom_quality")) != nil ? defaults.integer(forKey: k("zoom_quality")) : 1 }
-        set { defaults.set(newValue, forKey: k("zoom_quality")); notifyChange() }
+        set {
+            guard newValue != zoomQuality else { return }
+            defaults.set(newValue, forKey: k("zoom_quality"))
+            notifyChange(.other)
+        }
     }
 
     public var feedPreviewQuality: Int {
         get { defaults.object(forKey: k("feed_preview_quality")) != nil ? defaults.integer(forKey: k("feed_preview_quality")) : 1 }
-        set { defaults.set(newValue, forKey: k("feed_preview_quality")); notifyChange() }
+        set {
+            guard newValue != feedPreviewQuality else { return }
+            defaults.set(newValue, forKey: k("feed_preview_quality"))
+            notifyChange(.layout)
+        }
     }
 
     public var pictureQuality: Int {
         get { defaults.object(forKey: k("picture_quality")) != nil ? defaults.integer(forKey: k("picture_quality")) : 2 }
-        set { defaults.set(newValue, forKey: k("picture_quality")); notifyChange() }
+        set {
+            guard newValue != pictureQuality else { return }
+            defaults.set(newValue, forKey: k("picture_quality"))
+            notifyChange(.other)
+        }
     }
 
     public var mangaQuality: Int {
         get { defaults.object(forKey: k("manga_quality")) != nil ? defaults.integer(forKey: k("manga_quality")) : 2 }
-        set { defaults.set(newValue, forKey: k("manga_quality")); notifyChange() }
+        set {
+            guard newValue != mangaQuality else { return }
+            defaults.set(newValue, forKey: k("manga_quality"))
+            notifyChange(.other)
+        }
     }
 
     public var crossCount: Int {
@@ -283,7 +369,12 @@ public final class AppSettingsStore: @unchecked Sendable {
             }
             return isPadDevice ? 3 : 2
         }
-        set { defaults.set(max(1, newValue), forKey: k("cross_count")); notifyChange() }
+        set {
+            let clamped = max(1, newValue)
+            guard clamped != crossCount else { return }
+            defaults.set(clamped, forKey: k("cross_count"))
+            notifyChange(.layout)
+        }
     }
 
     public var hCrossCount: Int {
@@ -293,12 +384,21 @@ public final class AppSettingsStore: @unchecked Sendable {
             }
             return isPadDevice ? 4 : 3
         }
-        set { defaults.set(max(1, newValue), forKey: k("h_cross_count")); notifyChange() }
+        set {
+            let clamped = max(1, newValue)
+            guard clamped != hCrossCount else { return }
+            defaults.set(clamped, forKey: k("h_cross_count"))
+            notifyChange(.layout)
+        }
     }
 
     public var crossAdapt: Bool {
         get { defaults.bool(forKey: k("cross_adapt")) }
-        set { defaults.set(newValue, forKey: k("cross_adapt")); notifyChange() }
+        set {
+            guard newValue != crossAdapt else { return }
+            defaults.set(newValue, forKey: k("cross_adapt"))
+            notifyChange(.layout)
+        }
     }
 
     public var crossAdaptWidth: Int {
@@ -306,12 +406,21 @@ public final class AppSettingsStore: @unchecked Sendable {
             guard defaults.object(forKey: k("cross_adapt_width")) != nil else { return 100 }
             return min(max(defaults.integer(forKey: k("cross_adapt_width")), 50), 2160)
         }
-        set { defaults.set(min(max(newValue, 50), 2160), forKey: k("cross_adapt_width")); notifyChange() }
+        set {
+            let clamped = min(max(newValue, 50), 2160)
+            guard clamped != crossAdaptWidth else { return }
+            defaults.set(clamped, forKey: k("cross_adapt_width"))
+            notifyChange(.layout)
+        }
     }
 
     public var hCrossAdapt: Bool {
         get { defaults.bool(forKey: k("h_cross_adapt")) }
-        set { defaults.set(newValue, forKey: k("h_cross_adapt")); notifyChange() }
+        set {
+            guard newValue != hCrossAdapt else { return }
+            defaults.set(newValue, forKey: k("h_cross_adapt"))
+            notifyChange(.layout)
+        }
     }
 
     public var hCrossAdaptWidth: Int {
@@ -319,7 +428,12 @@ public final class AppSettingsStore: @unchecked Sendable {
             guard defaults.object(forKey: k("h_cross_adapt_width")) != nil else { return 100 }
             return min(max(defaults.integer(forKey: k("h_cross_adapt_width")), 50), 2160)
         }
-        set { defaults.set(min(max(newValue, 50), 2160), forKey: k("h_cross_adapt_width")); notifyChange() }
+        set {
+            let clamped = min(max(newValue, 50), 2160)
+            guard clamped != hCrossAdaptWidth else { return }
+            defaults.set(clamped, forKey: k("h_cross_adapt_width"))
+            notifyChange(.layout)
+        }
     }
 
     public func effectiveColumns(isLandscape: Bool, containerWidth: Double) -> Int {
@@ -338,7 +452,12 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var themeMode: Int {
         get { defaults.integer(forKey: k("theme_mode")) }
-        set { defaults.set(min(max(0, newValue), 2), forKey: k("theme_mode")); notifyChange() }
+        set {
+            let clamped = min(max(0, newValue), 2)
+            guard clamped != themeMode else { return }
+            defaults.set(clamped, forKey: k("theme_mode"))
+            notifyChange(.appearance)
+        }
     }
 
     public var appearanceName: String {
@@ -354,34 +473,58 @@ public final class AppSettingsStore: @unchecked Sendable {
             guard defaults.object(forKey: k("seed_color")) != nil else { return Self.defaultSeedColorARGB }
             return defaults.integer(forKey: k("seed_color"))
         }
-        set { defaults.set(newValue, forKey: k("seed_color")); notifyChange() }
+        set {
+            guard newValue != seedColorARGB else { return }
+            defaults.set(newValue, forKey: k("seed_color"))
+            notifyChange(.appearance)
+        }
     }
 
     public var isAMOLED: Bool {
         get { defaults.bool(forKey: k("is_amoled")) }
-        set { defaults.set(newValue, forKey: k("is_amoled")); notifyChange() }
+        set {
+            guard newValue != isAMOLED else { return }
+            defaults.set(newValue, forKey: k("is_amoled"))
+            notifyChange(.appearance)
+        }
     }
 
     public var isTopMode: Bool {
         get { defaults.bool(forKey: k("is_top_mode")) }
-        set { defaults.set(newValue, forKey: k("is_top_mode")); notifyChange() }
+        set {
+            guard newValue != isTopMode else { return }
+            defaults.set(newValue, forKey: k("is_top_mode"))
+            notifyChange(.layout)
+        }
     }
 
     public var padMode: Int {
         get { defaults.integer(forKey: k("pad_mode")) }
-        set { defaults.set(newValue, forKey: k("pad_mode")); notifyChange() }
+        set {
+            guard newValue != padMode else { return }
+            defaults.set(newValue, forKey: k("pad_mode"))
+            notifyChange(.layout)
+        }
     }
 
     // MARK: - Network Settings
 
     public var networkMode: NetworkMode {
         get { NetworkMode(rawValue: defaults.string(forKey: k("network_mode_app_api_pixiv_net")) ?? "") ?? .standard }
-        set { defaults.set(newValue.rawValue, forKey: k("network_mode_app_api_pixiv_net")); notifyChange() }
+        set {
+            guard newValue != networkMode else { return }
+            defaults.set(newValue.rawValue, forKey: k("network_mode_app_api_pixiv_net"))
+            notifyChange(.network)
+        }
     }
 
     public var oauthNetworkMode: NetworkMode {
         get { NetworkMode(rawValue: defaults.string(forKey: k("network_mode_oauth_secure_pixiv_net")) ?? "") ?? .standard }
-        set { defaults.set(newValue.rawValue, forKey: k("network_mode_oauth_secure_pixiv_net")); notifyChange() }
+        set {
+            guard newValue != oauthNetworkMode else { return }
+            defaults.set(newValue.rawValue, forKey: k("network_mode_oauth_secure_pixiv_net"))
+            notifyChange(.network)
+        }
     }
 
     public var rawPictureSource: String {
@@ -391,8 +534,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaults.set(trimmed.isEmpty ? Self.defaultImageHost : trimmed, forKey: k("picture_source"))
-            notifyChange()
+            let resolved = trimmed.isEmpty ? Self.defaultImageHost : trimmed
+            guard resolved != rawPictureSource else { return }
+            defaults.set(resolved, forKey: k("picture_source"))
+            notifyChange(.network)
         }
     }
 
@@ -416,31 +561,164 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var nsfwDisplayMode: NsfwDisplayMode {
         get {
-            if let raw = defaults.string(forKey: k("nsfw_display_mode")), let mode = NsfwDisplayMode(rawValue: raw) {
-                return mode
+            lock.withLock {
+                if let raw = defaults.string(forKey: k("nsfw_display_mode")), let mode = NsfwDisplayMode(rawValue: raw) {
+                    return mode
+                }
+                if defaults.object(forKey: k("h_is_not_allow")) != nil {
+                    return defaults.bool(forKey: k("h_is_not_allow")) ? .replace : .show
+                }
+                return .mask
             }
-            if defaults.object(forKey: k("h_is_not_allow")) != nil {
-                return defaults.bool(forKey: k("h_is_not_allow")) ? .replace : .show
-            }
-            return .mask
         }
         set {
-            defaults.set(newValue.rawValue, forKey: k("nsfw_display_mode"))
-            // Keep `flutter.nsfw_display_mode` synced in live mode (and also mirror when in demo so UI controllers reading `UserDefaults` see instant changes).
-            defaults.set(newValue.rawValue, forKey: "flutter.nsfw_display_mode")
-            notifyChange()
+            let changed = lock.withLock { () -> Bool in
+                let old = nsfwDisplayModeUnlocked()
+                guard old != newValue else { return false }
+                defaults.set(newValue.rawValue, forKey: k("nsfw_display_mode"))
+                // Keep `flutter.nsfw_display_mode` synced in live mode (and also mirror when in demo so UI controllers reading `UserDefaults` see instant changes).
+                defaults.set(newValue.rawValue, forKey: "flutter.nsfw_display_mode")
+                defaults.set(newValue.rawValue, forKey: k("filter_rule_r18"))
+                return true
+            }
+            if changed {
+                notifyChange(.layout)
+            }
         }
     }
 
     public var nsfwAppSwitcherMask: Bool {
         get { defaults.bool(forKey: k("nsfw_mask")) }
         set {
+            guard newValue != nsfwAppSwitcherMask else { return }
             defaults.set(newValue, forKey: k("nsfw_mask"))
-            if isDemoMode {
-                // SceneDelegate checks `flutter.nsfw_mask`; keep demo isolated unless live.
-            }
-            notifyChange()
+            notifyChange(.other)
         }
+    }
+
+    // MARK: - 4-Dimension Content Filtering (R-18, R-18G, Spoiler, AI)
+
+    public var r18FilterRule: ContentFilterRule {
+        get {
+            lock.withLock {
+                if let raw = defaults.string(forKey: k("filter_rule_r18")),
+                   let rule = ContentFilterRule(rawValue: raw) {
+                    return rule
+                }
+                // Migrate smoothly from legacy `nsfwDisplayMode`
+                switch nsfwDisplayModeUnlocked() {
+                case .mask: return .mask
+                case .replace: return .replace
+                case .show: return .show
+                }
+            }
+        }
+        set {
+            guard newValue != r18FilterRule else { return }
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: k("filter_rule_r18"))
+                switch newValue {
+                case .mask:
+                    defaults.set(NsfwDisplayMode.mask.rawValue, forKey: k("nsfw_display_mode"))
+                    defaults.set(NsfwDisplayMode.mask.rawValue, forKey: "flutter.nsfw_display_mode")
+                case .replace:
+                    defaults.set(NsfwDisplayMode.replace.rawValue, forKey: k("nsfw_display_mode"))
+                    defaults.set(NsfwDisplayMode.replace.rawValue, forKey: "flutter.nsfw_display_mode")
+                case .show, .only:
+                    defaults.set(NsfwDisplayMode.show.rawValue, forKey: k("nsfw_display_mode"))
+                    defaults.set(NsfwDisplayMode.show.rawValue, forKey: "flutter.nsfw_display_mode")
+                case .hide:
+                    defaults.set(NsfwDisplayMode.replace.rawValue, forKey: k("nsfw_display_mode"))
+                    defaults.set(NsfwDisplayMode.replace.rawValue, forKey: "flutter.nsfw_display_mode")
+                }
+            }
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    public var r18gFilterRule: ContentFilterRule {
+        get {
+            lock.withLock {
+                if let raw = defaults.string(forKey: k("filter_rule_r18g")),
+                   let rule = ContentFilterRule(rawValue: raw) {
+                    return rule
+                }
+                switch nsfwDisplayModeUnlocked() {
+                case .mask: return .mask
+                case .replace: return .replace
+                case .show: return .show
+                }
+            }
+        }
+        set {
+            guard newValue != r18gFilterRule else { return }
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: k("filter_rule_r18g"))
+            }
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    public var spoilerFilterRule: ContentFilterRule {
+        get {
+            lock.withLock {
+                if let raw = defaults.string(forKey: k("filter_rule_spoiler")),
+                   let rule = ContentFilterRule(rawValue: raw) {
+                    return rule
+                }
+                return .show
+            }
+        }
+        set {
+            guard newValue != spoilerFilterRule else { return }
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: k("filter_rule_spoiler"))
+            }
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    public var aiFilterRule: ContentFilterRule {
+        get {
+            lock.withLock {
+                if let raw = defaults.string(forKey: k("filter_rule_ai")),
+                   let rule = ContentFilterRule(rawValue: raw) {
+                    return rule
+                }
+                return defaults.bool(forKey: k("ban_ai_illust")) ? .hide : .show
+            }
+        }
+        set {
+            guard newValue != aiFilterRule else { return }
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: k("filter_rule_ai"))
+                defaults.set(newValue == .hide, forKey: k("ban_ai_illust"))
+            }
+            notifyChange([.contentFilter, .layout])
+        }
+    }
+
+    private func nsfwDisplayModeUnlocked() -> NsfwDisplayMode {
+        if let raw = defaults.string(forKey: k("nsfw_display_mode")), let mode = NsfwDisplayMode(rawValue: raw) {
+            return mode
+        }
+        if defaults.object(forKey: k("h_is_not_allow")) != nil {
+            return defaults.bool(forKey: k("h_is_not_allow")) ? .replace : .show
+        }
+        return .mask
+    }
+
+    // MARK: - Global App Lock (Biometrics / Passcode)
+
+    public var appLockEnabled: Bool {
+        get { defaults.bool(forKey: k("app_lock_enabled")) }
+        set { defaults.set(newValue, forKey: k("app_lock_enabled")); notifyChange() }
+    }
+
+    /// Re-lock grace period in seconds after entering background (`0` = immediate, `60` = 1m, `300` = 5m).
+    public var appLockTimeoutSeconds: Int {
+        get { max(0, defaults.integer(forKey: k("app_lock_timeout_seconds"))) }
+        set { defaults.set(max(0, newValue), forKey: k("app_lock_timeout_seconds")); notifyChange() }
     }
 
     // MARK: - Save & Download Behavior
@@ -510,12 +788,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: k("illust_detail_save_skip_long_press")); notifyChange() }
     }
 
-    // MARK: - Interaction, Copy, Badges & Haptics
-
-    public var copyInfoText: String {
-        get { defaults.string(forKey: k("copy_info_text")) ?? Self.defaultCopyInfoText }
-        set { defaults.set(newValue, forKey: k("copy_info_text")); notifyChange() }
-    }
+    // MARK: - Interaction, Badges & Haptics
 
     public var swipeChangeArtwork: Bool {
         get { defaults.object(forKey: k("swipe_change_artwork")) != nil ? defaults.bool(forKey: k("swipe_change_artwork")) : true }
@@ -529,7 +802,11 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var feedAIBadge: Bool {
         get { defaults.object(forKey: k("feed_ai_badge")) != nil ? defaults.bool(forKey: k("feed_ai_badge")) : true }
-        set { defaults.set(newValue, forKey: k("feed_ai_badge")); notifyChange() }
+        set {
+            guard newValue != feedAIBadge else { return }
+            defaults.set(newValue, forKey: k("feed_ai_badge"))
+            notifyChange(.layout)
+        }
     }
 
     public var hapticFeedback: Bool {
@@ -555,11 +832,12 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var banAIIllust: Bool {
-        get { defaults.bool(forKey: k("ban_ai_illust")) }
+        get { aiFilterRule == .hide }
         set {
+            guard newValue != banAIIllust else { return }
             defaults.set(newValue, forKey: k("ban_ai_illust"))
-            NotificationCenter.default.post(name: .pixapMuteDidChange, object: self)
-            notifyChange()
+            defaults.set((newValue ? ContentFilterRule.hide : ContentFilterRule.show).rawValue, forKey: k("filter_rule_ai"))
+            notifyChange([.contentFilter, .layout])
         }
     }
 
@@ -569,8 +847,11 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var bookTagList: [String] {
-        get { defaults.stringArray(forKey: k("book_tag_list")) ?? [] }
-        set { defaults.set(newValue, forKey: k("book_tag_list")); notifyChange() }
+        get { lock.withLock { defaults.stringArray(forKey: k("book_tag_list")) ?? [] } }
+        set {
+            lock.withLock { defaults.set(newValue, forKey: k("book_tag_list")) }
+            notifyChange()
+        }
     }
 
     public func exportBookTagsJSON() throws -> Data {
@@ -580,12 +861,15 @@ public final class AppSettingsStore: @unchecked Sendable {
     public func importBookTagsJSON(_ data: Data) throws {
         let payload = try JSONDecoder().decode(ExportTagHistoryPayload.self, from: data)
         guard let imported = payload.bookTags else { return }
-        var current = bookTagList
-        let existing = Set(current)
-        for tag in imported where !existing.contains(tag) {
-            current.append(tag)
+        lock.withLock {
+            var current = defaults.stringArray(forKey: k("book_tag_list")) ?? []
+            var existing = Set(current)
+            for tag in imported where existing.insert(tag).inserted {
+                current.append(tag)
+            }
+            defaults.set(current, forKey: k("book_tag_list"))
         }
-        bookTagList = current
+        notifyChange()
     }
 
     public var rankingModeList: [String] {
@@ -594,7 +878,11 @@ public final class AppSettingsStore: @unchecked Sendable {
             if !stored.isEmpty { return stored }
             return isDemoMode ? Self.demoRankingModeKeys : Self.allRankingModeKeys
         }
-        set { defaults.set(newValue, forKey: k("mode_list")); notifyChange() }
+        set {
+            guard newValue != rankingModeList else { return }
+            defaults.set(newValue, forKey: k("mode_list"))
+            notifyChange(.rankingModes)
+        }
     }
 
     public var guideCompleted: Bool {
@@ -610,11 +898,13 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     public var widgetIllustType: String {
-        get { defaults.string(forKey: k("widget_illust_type")) ?? "recom" }
+        get { lock.withLock { defaults.string(forKey: k("widget_illust_type")) ?? "recom" } }
         set {
-            defaults.set(newValue, forKey: k("widget_illust_type"))
-            if !isDemoMode {
-                appGroupDefaults?.set(newValue, forKey: "widget_illust_type")
+            lock.withLock {
+                defaults.set(newValue, forKey: k("widget_illust_type"))
+                if !isDemoMode {
+                    appGroupDefaults?.set(newValue, forKey: "widget_illust_type")
+                }
             }
             notifyChange()
         }
@@ -633,8 +923,10 @@ public final class AppSettingsStore: @unchecked Sendable {
             return min(max(v, 12.0), 32.0)
         }
         set {
-            defaults.set(min(max(newValue, 12.0), 32.0), forKey: k("novel_font_size"))
-            notifyChange()
+            let clamped = min(max(newValue, 12.0), 32.0)
+            guard abs(clamped - novelFontSize) > 0.001 else { return }
+            defaults.set(clamped, forKey: k("novel_font_size"))
+            notifyChange(.novelReader)
         }
     }
 
@@ -646,40 +938,54 @@ public final class AppSettingsStore: @unchecked Sendable {
             return min(max(v, 1.2), 2.2)
         }
         set {
-            defaults.set(min(max(newValue, 1.2), 2.2), forKey: k("novel_line_spacing"))
-            notifyChange()
+            let clamped = min(max(newValue, 1.2), 2.2)
+            guard abs(clamped - novelLineSpacing) > 0.001 else { return }
+            defaults.set(clamped, forKey: k("novel_line_spacing"))
+            notifyChange(.novelReader)
         }
     }
 
-    /// Novel reader font family: `"system"`, `"serif"`, or `"rounded"`.
+    /// Novel reader font family: `"system"`, `"serif"`, `"kaiti"`, or `"rounded"`.
     public var novelReaderFontFamily: String {
         get { defaults.string(forKey: k("novel_font_family")) ?? "system" }
-        set { defaults.set(newValue, forKey: k("novel_font_family")); notifyChange() }
+        set {
+            guard newValue != novelReaderFontFamily else { return }
+            defaults.set(newValue, forKey: k("novel_font_family"))
+            notifyChange(.novelReader)
+        }
     }
 
     /// Novel reading layout mode: `"scroll"` or `"paged"`.
     public var novelReadingMode: String {
         get { defaults.string(forKey: k("novel_reading_mode")) ?? "scroll" }
-        set { defaults.set(newValue, forKey: k("novel_reading_mode")); notifyChange() }
+        set {
+            guard newValue != novelReadingMode else { return }
+            defaults.set(newValue, forKey: k("novel_reading_mode"))
+            notifyChange(.novelReader)
+        }
     }
 
     /// Exact double-underscore legacy keys (`illust_search_result__*`).
     public var searchFilterPreferences: SearchFilterPreferences {
         get {
-            SearchFilterPreferences(
-                rememberSelection: defaults.bool(forKey: k("illust_search_result_record_remember_current_selection")),
-                sort: defaults.string(forKey: k("illust_search_result__search_sort")) ?? "date_desc",
-                searchTarget: defaults.string(forKey: k("illust_search_result__search_target")) ?? "partial_match_for_tags",
-                ugoiraFilter: defaults.integer(forKey: k("illust_search_result__ugoira_filter")),
-                searchAIType: defaults.integer(forKey: k("illust_search_result__search_ai_type"))
-            )
+            lock.withLock {
+                SearchFilterPreferences(
+                    rememberSelection: defaults.bool(forKey: k("illust_search_result_record_remember_current_selection")),
+                    sort: defaults.string(forKey: k("illust_search_result__search_sort")) ?? "date_desc",
+                    searchTarget: defaults.string(forKey: k("illust_search_result__search_target")) ?? "partial_match_for_tags",
+                    ugoiraFilter: defaults.integer(forKey: k("illust_search_result__ugoira_filter")),
+                    searchAIType: defaults.integer(forKey: k("illust_search_result__search_ai_type"))
+                )
+            }
         }
         set {
-            defaults.set(newValue.rememberSelection, forKey: k("illust_search_result_record_remember_current_selection"))
-            defaults.set(newValue.sort, forKey: k("illust_search_result__search_sort"))
-            defaults.set(newValue.searchTarget, forKey: k("illust_search_result__search_target"))
-            defaults.set(newValue.ugoiraFilter, forKey: k("illust_search_result__ugoira_filter"))
-            defaults.set(newValue.searchAIType, forKey: k("illust_search_result__search_ai_type"))
+            lock.withLock {
+                defaults.set(newValue.rememberSelection, forKey: k("illust_search_result_record_remember_current_selection"))
+                defaults.set(newValue.sort, forKey: k("illust_search_result__search_sort"))
+                defaults.set(newValue.searchTarget, forKey: k("illust_search_result__search_target"))
+                defaults.set(newValue.ugoiraFilter, forKey: k("illust_search_result__ugoira_filter"))
+                defaults.set(newValue.searchAIType, forKey: k("illust_search_result__search_ai_type"))
+            }
         }
     }
 }

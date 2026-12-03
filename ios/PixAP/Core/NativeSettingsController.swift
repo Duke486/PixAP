@@ -1,0 +1,247 @@
+import Foundation
+import PixAPCore
+import SafariServices
+import UIKit
+import UniformTypeIdentifiers
+
+/// Slim UIKit presentation helper for Settings flows that require system view controllers
+/// (`UIDocumentPickerViewController`, `ThemeColorPicker`, `UIAlertController`,
+/// `SFSafariViewController`, `UIActivityViewController`).
+@MainActor
+final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
+    private var pendingImportCompletion: ((Data) -> Void)?
+    private var activeColorPicker: ThemeColorPicker?
+
+    func presentColorPicker(currentARGB: Int, onSelect: @escaping (Int) -> Void) {
+        guard let presenter = AppRootCoordinator.visibleViewController(),
+              !(presenter is UIColorPickerViewController) else { return }
+        let picker = ThemeColorPicker()
+        picker.onSelectARGB = { [weak self] rgb in
+            self?.activeColorPicker = nil
+            if let rgb {
+                onSelect(rgb)
+            }
+        }
+        picker.delegate = picker
+        picker.supportsAlpha = false
+        let u = UInt32(bitPattern: Int32(truncatingIfNeeded: currentARGB))
+        picker.selectedColor = UIColor(
+            red: CGFloat((u >> 16) & 255) / 255,
+            green: CGFloat((u >> 8) & 255) / 255,
+            blue: CGFloat(u & 255) / 255,
+            alpha: 1
+        )
+        picker.modalPresentationStyle = .pageSheet
+        picker.presentationController?.delegate = picker
+        activeColorPicker = picker
+        presenter.present(picker, animated: true)
+    }
+
+    func presentMacSaveFolderOptions(
+        isEnglish _: Bool,
+        cancelTitle: String,
+        onUpdate: @escaping () -> Void
+    ) {
+        presentMacSaveFolderOptions(
+            language: PixAPRuntime.shared.settings.language,
+            cancelTitle: cancelTitle,
+            onUpdate: onUpdate
+        )
+    }
+
+    func presentMacSaveFolderOptions(
+        language: AppLanguage,
+        cancelTitle: String,
+        onUpdate: @escaping () -> Void
+    ) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        let sheet = UIAlertController(
+            title: PixAPL10n.text("save_destination", language: language),
+            message: MacFinderSaveManager.shared.folderDisplayName.map {
+                PixAPL10n.format("current_finder_folder_format", language: language, $0)
+            } ?? PixAPL10n.text("currently_saving_to_photos", language: language),
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: PixAPL10n.text("choose_finder_folder", language: language), style: .default) { _ in
+            guard let host = AppRootCoordinator.visibleViewController() else { return }
+            MacFinderSaveManager.shared.presentFolderPicker(from: host) { url in
+                if let url {
+                    NativeHUD.showSuccess(
+                        PixAPL10n.format("saving_to_folder_format", language: language, url.lastPathComponent)
+                    )
+                }
+                onUpdate()
+            }
+        })
+        if MacFinderSaveManager.shared.hasConfiguredFolder {
+            sheet.addAction(UIAlertAction(title: PixAPL10n.text("use_photos_library", language: language), style: .destructive) { _ in
+                MacFinderSaveManager.shared.clearFolderBookmark()
+                NativeHUD.showSuccess(PixAPL10n.text("restored_photos_library", language: language))
+                onUpdate()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
+        anchorPopover(of: sheet, to: presenter)
+        presenter.present(sheet, animated: true)
+    }
+
+    func presentAIShowSettingsSheet(
+        title: String,
+        showTitle: String,
+        partiallyHiddenTitle: String,
+        cancelTitle: String,
+        errorTitle: String
+    ) {
+        Task {
+            do {
+                let current = try await PixAPRuntime.shared.api.getUserAIShowSettings()
+                guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+                let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+                let showOption = (current ? "✓ " : "") + showTitle
+                let hideOption = (!current ? "✓ " : "") + partiallyHiddenTitle
+                sheet.addAction(UIAlertAction(title: showOption, style: .default) { _ in
+                    Task {
+                        try? await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: true)
+                        await MainActor.run { NativeHUD.showSuccess(showTitle) }
+                    }
+                })
+                sheet.addAction(UIAlertAction(title: hideOption, style: .default) { _ in
+                    Task {
+                        try? await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: false)
+                        await MainActor.run { NativeHUD.showSuccess(partiallyHiddenTitle) }
+                    }
+                })
+                sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
+                self.anchorPopover(of: sheet, to: presenter)
+                presenter.present(sheet, animated: true)
+            } catch {
+                NativeHUD.showError(errorTitle)
+            }
+        }
+    }
+
+    func presentRestrictedModeSettingsSheet(
+        title: String,
+        enabledTitle: String,
+        disabledTitle: String,
+        cancelTitle: String,
+        errorTitle: String
+    ) {
+        Task {
+            do {
+                let current = try await PixAPRuntime.shared.api.getUserRestrictedModeSettings()
+                guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+                let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
+                let onOption = (current ? "✓ " : "") + enabledTitle
+                let offOption = (!current ? "✓ " : "") + disabledTitle
+                sheet.addAction(UIAlertAction(title: onOption, style: .default) { _ in
+                    Task {
+                        try? await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: true)
+                        await MainActor.run { NativeHUD.showSuccess(enabledTitle) }
+                    }
+                })
+                sheet.addAction(UIAlertAction(title: offOption, style: .default) { _ in
+                    Task {
+                        try? await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: false)
+                        await MainActor.run { NativeHUD.showSuccess(disabledTitle) }
+                    }
+                })
+                sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
+                self.anchorPopover(of: sheet, to: presenter)
+                presenter.present(sheet, animated: true)
+            } catch {
+                NativeHUD.showError(errorTitle)
+            }
+        }
+    }
+
+    func confirmDestructive(
+        title: String,
+        message: String?,
+        actionTitle: String,
+        cancelTitle: String,
+        onConfirm: @escaping () -> Void
+    ) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
+        alert.addAction(UIAlertAction(title: actionTitle, style: .destructive) { _ in onConfirm() })
+        presenter.present(alert, animated: true)
+    }
+
+    func presentAlert(title: String, message: String, okTitle: String) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: okTitle, style: .default))
+        presenter.present(alert, animated: true)
+    }
+
+    func openExternalURL(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        if url.scheme == "http" || url.scheme == "https",
+           let presenter = AppRootCoordinator.visibleViewController() {
+            let safari = SFSafariViewController(url: url)
+            presenter.present(safari, animated: true)
+        } else {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    func shareActivityItems(_ items: [Any]) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        anchorPopover(of: vc, to: presenter)
+        presenter.present(vc, animated: true)
+    }
+
+    func shareExportedData(_ data: Data, fileName: String) {
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+            shareActivityItems([fileURL])
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    func pickJSONFile(completion: @escaping (Data) -> Void) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        pendingImportCompletion = completion
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .plainText, .data], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        presenter.present(picker, animated: true)
+    }
+
+    // MARK: - UIDocumentPickerDelegate
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try? Data(contentsOf: url)
+        Task { @MainActor in
+            let cb = self.pendingImportCompletion
+            self.pendingImportCompletion = nil
+            if let data { cb?(data) }
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            self.pendingImportCompletion = nil
+        }
+    }
+
+    private func anchorPopover(of controller: UIViewController, to presenter: UIViewController) {
+        if let pop = controller.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+        }
+    }
+}

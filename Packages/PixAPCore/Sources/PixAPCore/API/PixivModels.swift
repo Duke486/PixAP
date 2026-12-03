@@ -265,13 +265,89 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
 
     // MARK: - Domain Helpers (1:1 parity with `lib/exts.dart` & `lib/models/illust.dart`)
 
+    private static let spoilerTagKeywords: [String] = [
+        "ネタバレ", "spoiler", "剧透", "劇透", "スポイラー", "스포일러", "バレ注意", "ネタバレ注意",
+    ]
+
+    public var isR18G: Bool {
+        xRestrict >= 2 || tags.contains { $0.name.caseInsensitiveCompare("R-18G") == .orderedSame }
+    }
+
+    public var isR18Only: Bool {
+        !isR18G && (xRestrict == 1 || tags.contains { $0.name.hasPrefix("R-18") })
+    }
+
     public var isNsfw: Bool {
-        xRestrict > 0 || tags.contains { $0.name.hasPrefix("R-18") }
+        isR18Only || isR18G
+    }
+
+    public var isSpoiler: Bool {
+        tags.contains { tag in
+            let name = tag.name.lowercased()
+            let tr = tag.translatedName?.lowercased() ?? ""
+            return Self.spoilerTagKeywords.contains { kw in
+                name.contains(kw) || tr.contains(kw)
+            }
+        }
     }
 
     public var isAI: Bool { illustAIType == 2 }
     public var isUgoira: Bool { type == "ugoira" }
     public var isManga: Bool { type == "manga" }
+
+    /// Evaluates the 4-dimension content filter rules (`R-18`, `R-18G`, `Spoiler`, `AI`).
+    /// Returns `.hide` to exclude from feeds, `.replace` to hide media with placeholder,
+    /// `.mask` to render starry blur overlay, or `.show` to display normally.
+    public func evaluateContentFilter(
+        r18Rule: ContentFilterRule,
+        r18gRule: ContentFilterRule,
+        spoilerRule: ContentFilterRule,
+        aiRule: ContentFilterRule,
+        allowAI: Bool = false
+    ) -> ContentFilterDecision {
+        // 1) `.only` constraints: if any active dimension is set to `.only`, the artwork must match at least one `.only` category.
+        var hasOnlyConstraint = false
+        var matchesOnlyConstraint = false
+        if r18Rule == .only {
+            hasOnlyConstraint = true
+            if isR18Only { matchesOnlyConstraint = true }
+        }
+        if r18gRule == .only {
+            hasOnlyConstraint = true
+            if isR18G { matchesOnlyConstraint = true }
+        }
+        if spoilerRule == .only {
+            hasOnlyConstraint = true
+            if isSpoiler { matchesOnlyConstraint = true }
+        }
+        if !allowAI && aiRule == .only {
+            hasOnlyConstraint = true
+            if isAI { matchesOnlyConstraint = true }
+        }
+        if hasOnlyConstraint && !matchesOnlyConstraint {
+            return .hide
+        }
+
+        // 2) Apply per-category hide/replace/mask rules (most restrictive wins: hide > replace > mask > show)
+        var decision: ContentFilterDecision = .show
+        func escalate(_ rule: ContentFilterRule) {
+            switch rule {
+            case .hide:
+                decision = .hide
+            case .replace:
+                if decision != .hide { decision = .replace }
+            case .mask:
+                if decision == .show { decision = .mask }
+            case .show, .only:
+                break
+            }
+        }
+        if isR18G { escalate(r18gRule) }
+        if isR18Only { escalate(r18Rule) }
+        if isSpoiler { escalate(spoilerRule) }
+        if isAI && !allowAI { escalate(aiRule) }
+        return decision
+    }
 
     public var shortCreateDate: String {
         createDate.count >= 10 ? String(createDate.prefix(10)) : createDate
@@ -880,6 +956,186 @@ public struct PixivUgoiraMetadataResponse: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case ugoiraMetadata = "ugoira_metadata"
     }
+}
+
+// MARK: - Bookmark Detail (Tag Editor), Official Mute List, Novel Markers & Comment Stamps
+
+public struct PixivBookmarkDetailTag: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var isRegistered: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case isRegistered = "is_registered"
+    }
+
+    public init(name: String, isRegistered: Bool) {
+        self.name = name
+        self.isRegistered = isRegistered
+    }
+}
+
+public struct PixivBookmarkDetail: Codable, Equatable, Sendable {
+    public var isBookmarked: Bool
+    public var tags: [PixivBookmarkDetailTag]
+    public var restrict: String
+
+    enum CodingKeys: String, CodingKey {
+        case isBookmarked = "is_bookmarked"
+        case tags
+        case restrict
+    }
+
+    public init(isBookmarked: Bool, tags: [PixivBookmarkDetailTag], restrict: String = "public") {
+        self.isBookmarked = isBookmarked
+        self.tags = tags
+        self.restrict = restrict
+    }
+}
+
+public struct PixivBookmarkDetailResponse: Codable, Sendable {
+    public var bookmarkDetail: PixivBookmarkDetail
+
+    enum CodingKeys: String, CodingKey {
+        case bookmarkDetail = "bookmark_detail"
+    }
+
+    public init(bookmarkDetail: PixivBookmarkDetail) {
+        self.bookmarkDetail = bookmarkDetail
+    }
+}
+
+public struct PixivMutedTag: Codable, Equatable, Sendable {
+    public var name: String
+
+    public init(name: String) {
+        self.name = name
+    }
+}
+
+public struct PixivMutedUser: Codable, Equatable, Sendable {
+    public var user: PixivUser
+
+    public init(user: PixivUser) {
+        self.user = user
+    }
+}
+
+public struct PixivMuteListResponse: Codable, Equatable, Sendable {
+    public var mutedTags: [PixivMutedTag]
+    public var mutedUsers: [PixivMutedUser]
+    public var mutedTagsCount: Int
+    public var mutedUsersCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case mutedTags = "muted_tags"
+        case mutedUsers = "muted_users"
+        case mutedTagsCount = "muted_tags_count"
+        case mutedUsersCount = "muted_users_count"
+    }
+
+    public init(
+        mutedTags: [PixivMutedTag] = [],
+        mutedUsers: [PixivMutedUser] = [],
+        mutedTagsCount: Int? = nil,
+        mutedUsersCount: Int? = nil
+    ) {
+        self.mutedTags = mutedTags
+        self.mutedUsers = mutedUsers
+        self.mutedTagsCount = mutedTagsCount ?? mutedTags.count
+        self.mutedUsersCount = mutedUsersCount ?? mutedUsers.count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.mutedTags = try c.decodeIfPresent([PixivMutedTag].self, forKey: .mutedTags) ?? []
+        self.mutedUsers = try c.decodeIfPresent([PixivMutedUser].self, forKey: .mutedUsers) ?? []
+        self.mutedTagsCount = try c.decodeIfPresent(Int.self, forKey: .mutedTagsCount) ?? self.mutedTags.count
+        self.mutedUsersCount = try c.decodeIfPresent(Int.self, forKey: .mutedUsersCount) ?? self.mutedUsers.count
+    }
+}
+
+public struct PixivNovelMarkerInfo: Codable, Equatable, Sendable {
+    public var page: Int
+
+    public init(page: Int) {
+        self.page = page
+    }
+}
+
+public struct PixivMarkedNovel: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int { novel.id }
+    public var novel: PixivNovel
+    public var novelMarker: PixivNovelMarkerInfo
+
+    enum CodingKeys: String, CodingKey {
+        case novel
+        case novelMarker = "novel_marker"
+    }
+
+    public init(novel: PixivNovel, novelMarker: PixivNovelMarkerInfo) {
+        self.novel = novel
+        self.novelMarker = novelMarker
+    }
+}
+
+public struct PixivNovelMarkersResponse: Codable, Sendable {
+    public var markedNovels: [PixivMarkedNovel]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case markedNovels = "marked_novels"
+        case nextUrl = "next_url"
+    }
+
+    public init(markedNovels: [PixivMarkedNovel] = [], nextUrl: String? = nil) {
+        self.markedNovels = markedNovels
+        self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.markedNovels = try c.decodeIfPresent([PixivMarkedNovel].self, forKey: .markedNovels) ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+    }
+}
+
+/// Official Pixiv comment stamp definitions (`stamp_id` 301...310, 401...410).
+public struct PixivOfficialStamp: Equatable, Sendable, Identifiable {
+    public let id: Int
+    public let label: String
+    public var urlString: String {
+        "https://s.pximg.net/common/images/stamp/generated-stamps/\(id)_s.jpg"
+    }
+
+    public init(id: Int, label: String) {
+        self.id = id
+        self.label = label
+    }
+
+    public static let catalog: [PixivOfficialStamp] = [
+        PixivOfficialStamp(id: 301, label: "👍"),
+        PixivOfficialStamp(id: 302, label: "❤️"),
+        PixivOfficialStamp(id: 303, label: "✨"),
+        PixivOfficialStamp(id: 304, label: "😊"),
+        PixivOfficialStamp(id: 305, label: "😭"),
+        PixivOfficialStamp(id: 306, label: "😮"),
+        PixivOfficialStamp(id: 307, label: "🎉"),
+        PixivOfficialStamp(id: 308, label: "🔥"),
+        PixivOfficialStamp(id: 309, label: "👏"),
+        PixivOfficialStamp(id: 310, label: "🙏"),
+        PixivOfficialStamp(id: 401, label: "🌸"),
+        PixivOfficialStamp(id: 402, label: "⭐"),
+        PixivOfficialStamp(id: 403, label: "💕"),
+        PixivOfficialStamp(id: 404, label: "😆"),
+        PixivOfficialStamp(id: 405, label: "😳"),
+        PixivOfficialStamp(id: 406, label: "😍"),
+        PixivOfficialStamp(id: 407, label: "🎵"),
+        PixivOfficialStamp(id: 408, label: "🌟"),
+        PixivOfficialStamp(id: 409, label: "💫"),
+        PixivOfficialStamp(id: 410, label: "🙌"),
+    ]
 }
 
 private struct EmptyDecodable: Decodable {}

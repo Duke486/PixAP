@@ -103,13 +103,21 @@ public actor DemoCatalog {
     ]
 
     private var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
+    private var bookmarkRestrictByIllust: [Int: String] = [:]
+    private var bookmarkTagsByIllust: [Int: [String]] = [
+        1: ["日常", "风景"],
+        3: ["晴空"],
+        5: ["海边"],
+    ]
     private var novelBookmarks: Set<Int> = [101, 103, 105, 108]
+    private var novelMarkersById: [Int: Int] = [101: 2]
     private var following: Set<Int> = [2, 3, 4, 6, 8]
     private var watchedSeries: Set<Int> = [1, 2, 4, 5, 7]
     private var watchedNovelSeries: Set<Int> = [201, 202]
     private var restrictedMode = false
     private var showAI = true
     private var commentsByIllust: [Int: [PixivComment]] = [:]
+    private var repliesByComment: [Int: [PixivComment]] = [:]
     private var commentsByNovel: [Int: [PixivComment]] = [:]
     private var nextCommentId = 90_000
 
@@ -190,6 +198,9 @@ public actor DemoCatalog {
             PixivTag(name: foreign2, translatedName: nil),
             PixivTag(name: theme, translatedName: "插画"),
         ]
+        if clampedId % 18 == 0 {
+            tags.append(PixivTag(name: "ネタバレ", translatedName: "剧透"))
+        }
         if forceNsfw {
             tags.append(PixivTag(name: "R-18", translatedName: "R-18"))
         }
@@ -245,6 +256,31 @@ public actor DemoCatalog {
         return PixivIllustsResponse(
             illusts: slice,
             nextUrl: nextOffset < ids.count ? "demo://manga?offset=\(nextOffset)" : nil
+        )
+    }
+
+    public func newIllusts(contentType: String = "illust", offset: Int = 0, limit: Int = 24) -> PixivIllustsResponse {
+        let allIds = Array((1...72).reversed())
+        let ids = contentType == "manga" ? allIds.filter { $0 % 2 == 0 } : allIds
+        let slice = Array(ids.dropFirst(offset).prefix(limit)).map { id -> PixivIllust in
+            var item = buildIllust(id: id)
+            if contentType == "manga" { item.type = "manga" }
+            return item
+        }
+        let nextOffset = offset + slice.count
+        return PixivIllustsResponse(
+            illusts: slice,
+            nextUrl: nextOffset < ids.count ? "demo://new?type=\(contentType)&offset=\(nextOffset)" : nil
+        )
+    }
+
+    public func myPixivIllusts(offset: Int = 0, limit: Int = 24) -> PixivIllustsResponse {
+        let ids = (1...72).filter { $0 % 3 == 0 }
+        let slice = Array(ids.dropFirst(offset).prefix(limit)).map { buildIllust(id: $0) }
+        let nextOffset = offset + slice.count
+        return PixivIllustsResponse(
+            illusts: slice,
+            nextUrl: nextOffset < ids.count ? "demo://mypixiv?offset=\(nextOffset)" : nil
         )
     }
 
@@ -307,29 +343,72 @@ public actor DemoCatalog {
         return PixivUserDetailResponse(user: user, profile: profile)
     }
 
-    public func userIllusts(userId: Int, type: String) -> PixivIllustsResponse {
-        let ids = (1...72).filter { (($0 - 1) % Self.names.count) + 1 == ((userId - 1) % Self.names.count) + 1 }
-        let items = ids.map { id -> PixivIllust in
+    public func userIllusts(userId: Int, type: String, offset: Int = 0, limit: Int = 12) -> PixivIllustsResponse {
+        let baseIds = (1...72).filter { (($0 - 1) % Self.names.count) + 1 == ((userId - 1) % Self.names.count) + 1 }
+        // Provide 18 works per demo artist so multi-page pagination is visibly testable in DemoMode.
+        let expanded = baseIds + baseIds.map { $0 + 72 }
+        let slice = Array(expanded.dropFirst(offset).prefix(limit)).map { id -> PixivIllust in
             var ill = buildIllust(id: id)
             if type == "manga" { ill.type = "manga" }
             return ill
         }
-        return PixivIllustsResponse(illusts: items, nextUrl: nil)
+        let nextOffset = offset + slice.count
+        return PixivIllustsResponse(
+            illusts: slice,
+            nextUrl: nextOffset < expanded.count ? "demo://user_illusts?user_id=\(userId)&type=\(type)&offset=\(nextOffset)" : nil
+        )
     }
 
-    public func userBookmarks(restrict: String, tag: String?) -> PixivIllustsResponse {
+    public func userBookmarks(restrict: String, tag: String?, offset: Int = 0, limit: Int = 12) -> PixivIllustsResponse {
         let sorted = bookmarks.sorted()
         var items = sorted.map { buildIllust(id: $0) }
         if let tag, !tag.isEmpty {
             items = items.filter { ill in
-                ill.tags.contains { $0.name == tag || $0.translatedName == tag }
+                let savedTags = bookmarkTagsByIllust[ill.id] ?? []
+                return savedTags.contains(tag) || ill.tags.contains { $0.name == tag || $0.translatedName == tag }
             }
         }
-        return PixivIllustsResponse(illusts: items, nextUrl: nil)
+        let slice = Array(items.dropFirst(offset).prefix(limit))
+        let nextOffset = offset + slice.count
+        return PixivIllustsResponse(
+            illusts: slice,
+            nextUrl: nextOffset < items.count ? "demo://bookmarks?restrict=\(restrict)&offset=\(nextOffset)" : nil
+        )
     }
 
     public func bookmarkTags() -> [PixivBookmarkTag] {
-        [PixivBookmarkTag(name: "日常", count: bookmarks.count)]
+        var counts: [String: Int] = ["日常": max(1, bookmarks.count), "风景": 4, "晴空": 3, "海边": 2]
+        for tags in bookmarkTagsByIllust.values {
+            for t in tags { counts[t, default: 0] += 1 }
+        }
+        return counts
+            .map { PixivBookmarkTag(name: $0.key, count: $0.value) }
+            .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
+    }
+
+    public func illustBookmarkDetail(id: Int) -> PixivBookmarkDetail {
+        let ill = buildIllust(id: id)
+        let saved = Set(bookmarkTagsByIllust[id] ?? [])
+        var seen = Set<String>()
+        var tags: [PixivBookmarkDetailTag] = []
+        for t in ill.tags.map(\.name) where seen.insert(t).inserted {
+            tags.append(PixivBookmarkDetailTag(name: t, isRegistered: saved.contains(t)))
+        }
+        for t in saved where seen.insert(t).inserted {
+            tags.append(PixivBookmarkDetailTag(name: t, isRegistered: true))
+        }
+        return PixivBookmarkDetail(
+            isBookmarked: bookmarks.contains(id),
+            tags: tags,
+            restrict: bookmarkRestrictByIllust[id] ?? "public"
+        )
+    }
+
+    public func officialMuteList() -> PixivMuteListResponse {
+        PixivMuteListResponse(
+            mutedTags: [PixivMutedTag(name: "演示官方屏蔽词")],
+            mutedUsers: [PixivMutedUser(user: buildUser(id: 7))]
+        )
     }
 
     public func followIllusts(restrict: String, offset: Int = 0) -> PixivIllustsResponse {
@@ -422,17 +501,7 @@ public actor DemoCatalog {
                 articleUrl: "https://www.pixivision.net/zh/a/1",
                 publishDate: "2026-12-01",
                 category: "spotlight",
-                subcategoryLabel: "插画特辑"
-            ),
-            PixivSpotlightArticle(
-                id: 12288,
-                title: "2026 年度治愈系风景插画特辑合集",
-                pureTitle: "治愈系风景特辑合集",
-                thumbnail: Self.photoPath(5),
-                articleUrl: "https://www.pixivision.net/zh/a/12288",
-                publishDate: "2026-11-28",
-                category: "spotlight",
-                subcategoryLabel: "特辑合集"
+                subcategoryLabel: "插画"
             ),
             PixivSpotlightArticle(
                 id: 12176,
@@ -440,21 +509,101 @@ public actor DemoCatalog {
                 pureTitle: "画师晴川专访",
                 thumbnail: Self.photoPath(9),
                 articleUrl: "https://www.pixivision.net/zh/a/12176",
-                publishDate: "2026-11-20",
-                category: "interview",
+                publishDate: "2026-11-30",
+                category: "inspiration",
                 subcategoryLabel: "专访"
             ),
+            PixivSpotlightArticle(
+                id: 12231,
+                title: "「担心冷门题材没人看？」保持热爱与节奏的创作随笔",
+                pureTitle: "创作者咨询专栏",
+                thumbnail: Self.photoPath(14),
+                articleUrl: "https://www.pixivision.net/zh/a/12231",
+                publishDate: "2026-11-29",
+                category: "inspiration",
+                subcategoryLabel: "专栏"
+            ),
+            PixivSpotlightArticle(
+                id: 12259,
+                title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！",
+                pureTitle: "11月百科浏览排行榜",
+                thumbnail: Self.photoPath(16),
+                articleUrl: "https://www.pixivision.net/zh/a/12259",
+                publishDate: "2026-11-29",
+                category: "inspiration",
+                subcategoryLabel: "趣闻"
+            ),
+            PixivSpotlightArticle(
+                id: 11634,
+                title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -",
+                pureTitle: "汉化漫画作品特辑",
+                thumbnail: Self.photoPath(3),
+                articleUrl: "https://www.pixivision.net/zh/a/11634",
+                publishDate: "2026-11-28",
+                category: "spotlight",
+                subcategoryLabel: "漫画"
+            ),
+            PixivSpotlightArticle(
+                id: 9567,
+                title: "竟然这么简单！？ - 只需五步的水彩绘画教程特辑 -",
+                pureTitle: "五步水彩教程",
+                thumbnail: Self.photoPath(7),
+                articleUrl: "https://www.pixivision.net/zh/a/9567",
+                publishDate: "2026-11-27",
+                category: "tutorial",
+                subcategoryLabel: "画法教程"
+            ),
+            PixivSpotlightArticle(
+                id: 9502,
+                title: "上色小讲座！ - 透明水彩创作过程特辑 -",
+                pureTitle: "透明水彩创作过程",
+                thumbnail: Self.photoPath(11),
+                articleUrl: "https://www.pixivision.net/zh/a/9502",
+                publishDate: "2026-11-26",
+                category: "tutorial",
+                subcategoryLabel: "创作过程"
+            ),
+            PixivSpotlightArticle(
+                id: 9599,
+                title: "为故事增添花样 - 花元素小说封面素材特辑 -",
+                pureTitle: "花元素封面素材",
+                thumbnail: Self.photoPath(13),
+                articleUrl: "https://www.pixivision.net/zh/a/9599",
+                publishDate: "2026-11-25",
+                category: "tutorial",
+                subcategoryLabel: "素材"
+            ),
+            PixivSpotlightArticle(
+                id: 539,
+                title: "【小说封面】清晨星海封面作家特辑",
+                pureTitle: "小说封面作家特辑",
+                thumbnail: Self.photoPath(15),
+                articleUrl: "https://www.pixivision.net/zh/a/539",
+                publishDate: "2026-11-24",
+                category: "spotlight",
+                subcategoryLabel: "小说"
+            ),
+            PixivSpotlightArticle(
+                id: 12288,
+                title: "2026 年度治愈系风景插画特辑合集",
+                pureTitle: "治愈系风景特辑合集",
+                thumbnail: Self.photoPath(5),
+                articleUrl: "https://www.pixivision.net/zh/a/12288",
+                publishDate: "2026-11-23",
+                category: "spotlight",
+                subcategoryLabel: "特辑合集"
+            ),
         ]
-        for idx in 2...17 {
+        for idx in 2...10 {
             list.append(PixivSpotlightArticle(
                 id: idx,
                 title: "\(Self.subjects[(idx - 1) % Self.subjects.count]) - 插画特辑 -",
                 pureTitle: Self.subjects[(idx - 1) % Self.subjects.count],
                 thumbnail: Self.photoPath(idx),
                 articleUrl: "https://www.pixivision.net/zh/a/\(idx)",
-                publishDate: "2026-11-\(String(format: "%02d", max(1, 20 - idx)))",
+                publishDate: "2026-11-\(String(format: "%02d", max(1, 22 - idx)))",
                 category: "spotlight",
-                subcategoryLabel: "插画特辑"
+                subcategoryLabel: "插画"
             ))
         }
         return PixivSpotlightResponse(spotlightArticles: list, nextUrl: nil)
@@ -540,10 +689,60 @@ public actor DemoCatalog {
         return seeded
     }
 
+    public func commentsPage(for illustId: Int, offset: Int = 0, limit: Int = 5) -> PixivCommentsResponse {
+        let all = comments(for: illustId)
+        let slice = Array(all.dropFirst(offset).prefix(limit))
+        let nextOffset = offset + slice.count
+        return PixivCommentsResponse(
+            comments: slice,
+            nextUrl: nextOffset < all.count ? "demo://comments?illust_id=\(illustId)&offset=\(nextOffset)" : nil,
+            totalComments: all.count
+        )
+    }
+
+    public func commentReplies(for commentId: Int) -> PixivCommentsResponse {
+        if let existing = repliesByComment[commentId] {
+            return PixivCommentsResponse(comments: existing, nextUrl: nil, totalComments: existing.count)
+        }
+        let seeded: [PixivComment] = [
+            PixivComment(
+                id: commentId * 10 + 1,
+                comment: "ありがとうございます！海辺の光は何度も塗り直しました。",
+                date: "2026-04-18",
+                user: buildUser(id: 1),
+                hasReplies: false
+            ),
+            PixivComment(
+                id: commentId * 10 + 2,
+                comment: "同感です！雲の質感が最高ですね。",
+                date: "2026-04-18",
+                user: buildUser(id: 5),
+                hasReplies: false
+            ),
+        ]
+        repliesByComment[commentId] = seeded
+        return PixivCommentsResponse(comments: seeded, nextUrl: nil, totalComments: seeded.count)
+    }
+
     // MARK: - Interactive Demo Mutations
 
-    public func setBookmark(illustId: Int, bookmarked: Bool) {
-        if bookmarked { bookmarks.insert(illustId) } else { bookmarks.remove(illustId) }
+    public func setBookmark(
+        illustId: Int,
+        bookmarked: Bool,
+        restrict: String = "public",
+        tags: [String]? = nil
+    ) {
+        if bookmarked {
+            bookmarks.insert(illustId)
+            bookmarkRestrictByIllust[illustId] = restrict
+            if let tags {
+                bookmarkTagsByIllust[illustId] = tags
+            }
+        } else {
+            bookmarks.remove(illustId)
+            bookmarkRestrictByIllust.removeValue(forKey: illustId)
+            bookmarkTagsByIllust.removeValue(forKey: illustId)
+        }
     }
 
     public func isBookmarked(_ illustId: Int) -> Bool {
@@ -558,18 +757,56 @@ public actor DemoCatalog {
         if add { watchedSeries.insert(seriesId) } else { watchedSeries.remove(seriesId) }
     }
 
-    public func postComment(illustId: Int, text: String) {
-        var list = comments(for: illustId)
+    public func postComment(
+        illustId: Int,
+        text: String,
+        parentCommentId: Int? = nil,
+        stampId: Int? = nil
+    ) {
         nextCommentId += 1
+        let stamp = stampId.map { id in
+            PixivCommentStamp(
+                stampId: id,
+                stampUrl: PixivOfficialStamp.catalog.first(where: { $0.id == id })?.urlString
+            )
+        }
         let item = PixivComment(
             id: nextCommentId,
             comment: text,
             date: "2026-04-18",
             user: buildUser(id: 1),
-            hasReplies: false
+            hasReplies: false,
+            stamp: stamp
         )
-        list.insert(item, at: 0)
-        commentsByIllust[illustId] = list
+        if let parentCommentId {
+            var replies = commentReplies(for: parentCommentId).comments
+            replies.append(item)
+            repliesByComment[parentCommentId] = replies
+            var list = comments(for: illustId)
+            if let idx = list.firstIndex(where: { $0.id == parentCommentId }) {
+                list[idx].hasReplies = true
+                commentsByIllust[illustId] = list
+            }
+        } else {
+            var list = comments(for: illustId)
+            list.insert(item, at: 0)
+            commentsByIllust[illustId] = list
+        }
+    }
+
+    public func novelMarkers() -> PixivNovelMarkersResponse {
+        let items = novelMarkersById.sorted(by: { $0.key < $1.key }).map { (nid, page) in
+            PixivMarkedNovel(novel: buildNovel(id: nid), novelMarker: PixivNovelMarkerInfo(page: page))
+        }
+        return PixivNovelMarkersResponse(markedNovels: items, nextUrl: nil)
+    }
+
+    public func setNovelMarker(novelId: Int, page: Int) {
+        novelMarkersById[novelId] = max(1, page)
+    }
+
+    public func deleteNovelMarker(novelId: Int) {
+        novelMarkersById.removeValue(forKey: novelId)
     }
 
     public func getShowAI() -> Bool { showAI }
@@ -838,13 +1075,40 @@ public actor DemoCatalog {
         return seeded
     }
 
-    public func postNovelComment(novelId: Int, text: String) {
-        var list = novelComments(for: novelId)
+    public func postNovelComment(
+        novelId: Int,
+        text: String,
+        parentCommentId: Int? = nil,
+        stampId: Int? = nil
+    ) {
         nextCommentId += 1
-        list.insert(
-            PixivComment(id: nextCommentId, comment: text, date: "2026-04-18", user: buildUser(id: 1), hasReplies: false),
-            at: 0
+        let stamp = stampId.map { id in
+            PixivCommentStamp(
+                stampId: id,
+                stampUrl: PixivOfficialStamp.catalog.first(where: { $0.id == id })?.urlString
+            )
+        }
+        let item = PixivComment(
+            id: nextCommentId,
+            comment: text,
+            date: "2026-04-18",
+            user: buildUser(id: 1),
+            hasReplies: false,
+            stamp: stamp
         )
-        commentsByNovel[novelId] = list
+        if let parentCommentId {
+            var replies = commentReplies(for: parentCommentId).comments
+            replies.append(item)
+            repliesByComment[parentCommentId] = replies
+            var list = novelComments(for: novelId)
+            if let idx = list.firstIndex(where: { $0.id == parentCommentId }) {
+                list[idx].hasReplies = true
+                commentsByNovel[novelId] = list
+            }
+        } else {
+            var list = novelComments(for: novelId)
+            list.insert(item, at: 0)
+            commentsByNovel[novelId] = list
+        }
     }
 }

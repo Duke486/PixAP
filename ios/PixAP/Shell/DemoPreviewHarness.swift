@@ -1,0 +1,309 @@
+#if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+import PixAPCore
+import UIKit
+
+extension PhoneTabShellController {
+    func runSimulatorDemoPreviewIfNeeded() {
+        guard !reportedStartup, view.window?.rootViewController === self else { return }
+        reportedStartup = true
+        NSLog("PixAP pure-native shell ready (zero FlutterEngine): %@, %ld destinations", String(describing: type(of: self)), tabs.count)
+
+        guard PixAPRuntime.shared.isDemoMode,
+              let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] else {
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self else { return }
+            if ["home", "ranking", "quick", "search", "more", "quality", "theme", "shield", "data", "about", "translation"].contains(preview) {
+                let targetIndex: Int
+                switch preview {
+                case "home": targetIndex = 0
+                case "ranking": targetIndex = 1
+                case "quick": targetIndex = 2
+                case "search": targetIndex = 3
+                default: targetIndex = 4
+                }
+                if targetIndex == 4 && preview != "more" {
+                    self.moreModel.selected = preview
+                    self.moreModel.path = [preview]
+                }
+                self.select(targetIndex)
+                if preview == "search", ProcessInfo.processInfo.environment["PIXAP_DEMO_FOCUS"] == "1" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        self.searchFeed.triggerEditingForDemo()
+                    }
+                }
+            } else if preview == "spotlight_list" {
+                let listVC = SpotlightListViewController(initialArticles: [])
+                let nav = UINavigationController(rootViewController: listVC)
+                nav.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(nav, animated: false)
+            } else if ["spotlight", "spotlight_interview", "spotlight_column", "spotlight_news"].contains(preview) {
+                let item: SpotlightItem
+                switch preview {
+                case "spotlight_interview":
+                    item = SpotlightItem(
+                        id: 12176,
+                        title: "【Artist's Spotlight】画师晴川专访：用光影定格海风与午后",
+                        pureTitle: "画师晴川专访",
+                        publishDate: "2026-11-30",
+                        category: "inspiration",
+                        subcategoryLabel: "专访",
+                        thumbnailPath: "assets/demo/landscape-9.png",
+                        thumbnailUrl: nil,
+                        articleUrl: "https://www.pixivision.net/zh/a/12176"
+                    )
+                case "spotlight_column":
+                    item = SpotlightItem(
+                        id: 12231,
+                        title: "「担心冷门题材没人看？」保持热爱与节奏的创作随笔",
+                        pureTitle: "创作者咨询专栏",
+                        publishDate: "2026-11-29",
+                        category: "inspiration",
+                        subcategoryLabel: "专栏",
+                        thumbnailPath: "assets/demo/landscape-14.png",
+                        thumbnailUrl: nil,
+                        articleUrl: "https://www.pixivision.net/zh/a/12231"
+                    )
+                case "spotlight_news":
+                    item = SpotlightItem(
+                        id: 12259,
+                        title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！",
+                        pureTitle: "11月百科浏览排行榜",
+                        publishDate: "2026-11-29",
+                        category: "inspiration",
+                        subcategoryLabel: "趣闻",
+                        thumbnailPath: "assets/demo/landscape-16.png",
+                        thumbnailUrl: nil,
+                        articleUrl: "https://www.pixivision.net/zh/a/12259"
+                    )
+                default:
+                    item = SpotlightItem(
+                        id: 1,
+                        title: "小心大灰狼！ - 小红帽插画特辑 -",
+                        pureTitle: "小红帽插画特辑",
+                        publishDate: "2026-12-01",
+                        category: "spotlight",
+                        subcategoryLabel: "插画",
+                        thumbnailPath: "assets/demo/landscape-1.png",
+                        thumbnailUrl: nil,
+                        articleUrl: "https://www.pixivision.net/zh/a/1"
+                    )
+                }
+                let reader = SpotlightArticleViewController(spotlight: item)
+                reader.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(reader, animated: false)
+            } else if preview == "detail" || preview == "detail_tall" || preview == "detail_series" {
+                let isTall = preview == "detail_tall"
+                let isSeries = preview == "detail_series"
+                let card = ArtworkCardItem(
+                    id: isSeries ? 9 : (isTall ? 3 : 2),
+                    title: isSeries ? "四季手记 · 9" : (isTall ? "山间散步 · 1" : "海岸日记 · 1"),
+                    authorName: isTall ? "山野手记" : "小舟",
+                    authorId: isTall ? 3 : 2,
+                    imagePath: isSeries ? "assets/demo/landscape-9.png" : (isTall ? "assets/demo/landscape-3.png" : "assets/demo/landscape-2.png"),
+                    imageUrl: nil,
+                    width: isTall ? 800 : 900,
+                    height: isTall ? 2600 : 900,
+                    pageCount: isTall ? 3 : 1,
+                    isBookmarked: false,
+                    isAI: false,
+                    isUgoira: false,
+                    isMuted: false,
+                    isNsfw: false,
+                    tags: ["日常", "风景", "插画"]
+                )
+                let pager = ArtworkPagerViewController(
+                    items: [card],
+                    initialIndex: 0,
+                    nsfwMode: "show",
+                    zoomSource: nil
+                )
+                pager.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(pager, animated: false)
+                if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                   let scrollY = Double(scrollYStr) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        if let detailVC = (pager.children.first as? UIPageViewController)?.viewControllers?.first {
+                            for sub in detailVC.view.subviews {
+                                if let sv = sub as? UIScrollView, !sv.isHidden {
+                                    sv.setContentOffset(CGPoint(x: 0, y: scrollY), animated: false)
+                                    detailVC.view.setNeedsLayout()
+                                    detailVC.view.layoutIfNeeded()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if preview == "datepicker" {
+                self.select(1)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    self.rankingFeed.presentDatePicker()
+                }
+            } else if preview == "search_detail" {
+                self.select(3)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self.searchFeed.selectTagForDemo("日常")
+                }
+            } else if preview == "reverse_search" || preview == "reverse_search_results" {
+                let vc = ReverseImageSearchViewController(initialSource: .none)
+                let nav = UINavigationController(rootViewController: vc)
+                if UIDevice.current.isPadOrMac {
+                    nav.modalPresentationStyle = .formSheet
+                    nav.preferredContentSize = CGSize(width: 860, height: 680)
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                    if let sheet = nav.sheetPresentationController {
+                        sheet.detents = [.large()]
+                        sheet.prefersGrabberVisible = true
+                    }
+                }
+                self.topMostPresenter().present(nav, animated: false)
+                if preview == "reverse_search_results" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vc.triggerDemoPreviewSearch()
+                    }
+                }
+            } else if preview == "history" || preview == "jobs" || preview == "board" {
+                self.moreModel.selected = preview
+                self.select(4)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    self.moreModel.path = [preview]
+                }
+            } else if preview == "manga" {
+                let vc = NativeMangaFeedViewController()
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(nav, animated: false)
+            } else if preview == "search_result" || preview == "search_artists" || preview == "search_novels" {
+                let vc = SearchResultViewController(word: "風景")
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(nav, animated: false)
+                if preview == "search_artists" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vc.selectDemoTab(3)
+                    }
+                } else if preview == "search_novels" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        vc.selectDemoTab(2)
+                    }
+                }
+            } else if preview == "quick_following" || preview == "quick_watchlist" {
+                self.select(2)
+                let subIndex = preview == "quick_watchlist" ? 2 : 3
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    self.quickViewFeed.selectDemoSubTab(subIndex)
+                }
+            } else if preview == "comments" {
+                let commentsVC = ArtworkCommentsSheetController(
+                    artworkID: 1,
+                    translationContext: .none
+                )
+                let nav = UINavigationController(rootViewController: commentsVC)
+                nav.view.backgroundColor = .clear
+                if UIDevice.current.isPadOrMac {
+                    let transition = PadBottomGlassSheetTransition(preferredWidth: 520)
+                    self.demoCommentsTransition = transition
+                    nav.modalPresentationStyle = .custom
+                    nav.transitioningDelegate = transition
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                    if let sheet = nav.sheetPresentationController {
+                        sheet.detents = [.medium(), .large()]
+                        sheet.prefersGrabberVisible = true
+                        sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+                        sheet.preferredCornerRadius = 28
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    self.topMostPresenter().present(nav, animated: false)
+                }
+            } else if preview == "profile" {
+                let vc = UserProfileViewController(userId: 2)
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .overFullScreen
+                self.topMostPresenter().present(nav, animated: false)
+            } else if preview == "login" {
+                self.presentNativeLogin()
+            } else if preview == "oobe" {
+                self.presentNativeOOBE()
+            } else if preview == "novel" {
+                NovelPresenter.shared.present(from: self.topMostPresenter())
+            } else if preview == "novel_reader" {
+                NovelPresenter.shared.presentReader(novelId: 101, preloadedNovel: nil, from: self.topMostPresenter())
+            } else if preview == "novel_reader_spread" || preview == "novel_reader_settings" {
+                if preview == "novel_reader_spread" {
+                    PixAPRuntime.shared.settings.novelReadingMode = "paged_two_col"
+                } else {
+                    PixAPRuntime.shared.settings.novelReadingMode = "paged"
+                }
+                let vc = NovelReaderViewController(
+                    novelId: 101,
+                    preloadedNovel: nil,
+                    startInReader: true,
+                    startWithSettingsSheet: preview == "novel_reader_settings"
+                )
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(nav, animated: false)
+            } else if preview == "novel_series" {
+                NovelPresenter.shared.presentSeries(seriesId: 201, from: self.topMostPresenter())
+            }
+
+            if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",
+               let limits = self.view.window?.windowScene?.sizeRestrictions {
+                limits.minimumSize = CGSize(width: 320, height: 480)
+                limits.maximumSize = CGSize(width: 560, height: 1200)
+            }
+            if let direction = ProcessInfo.processInfo.environment["PIXAP_DEMO_ORIENTATION"] {
+                self.view.window?.windowScene?.requestGeometryUpdate(.iOS(
+                    interfaceOrientations: direction == "landscape" ? .landscapeRight : .portrait
+                ))
+            }
+
+            #if targetEnvironment(macCatalyst) && DEBUG
+            if let snapshotName = ProcessInfo.processInfo.environment["PIXAP_DEMO_SNAPSHOT_NAME"],
+               !snapshotName.isEmpty,
+               PixAPRuntime.shared.isDemoMode {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                    let activeWindow = self?.view.window
+                        ?? UIApplication.shared.connectedScenes
+                            .compactMap { $0 as? UIWindowScene }
+                            .flatMap(\.windows)
+                            .first(where: \.isKeyWindow)
+                        ?? UIApplication.shared.connectedScenes
+                            .compactMap { $0 as? UIWindowScene }
+                            .flatMap(\.windows)
+                            .first
+                    guard PixAPRuntime.shared.isDemoMode,
+                          let win = activeWindow,
+                          win.bounds.width > 0, win.bounds.height > 0 else {
+                        exit(0)
+                    }
+                    let renderer = UIGraphicsImageRenderer(bounds: win.bounds)
+                    let image = renderer.image { _ in
+                        win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
+                    }
+                    if let png = image.pngData() {
+                        let payload = "PIXAP_DEMO_PNG_BEGIN\n" + png.base64EncodedString() + "\nPIXAP_DEMO_PNG_END\n"
+                        if let data = payload.data(using: .utf8) {
+                            FileHandle.standardOutput.write(data)
+                        }
+                    }
+                    fflush(stdout)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        exit(0)
+                    }
+                }
+            }
+            #endif
+        }
+    }
+}
+#endif

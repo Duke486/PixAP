@@ -1,0 +1,528 @@
+import PixAPCore
+import UIKit
+
+/// Content-level card. No glass effect or reflection is layered over artwork;
+/// the only material is the small dark badge pill required for legibility.
+final class ArtworkGridCell: UICollectionViewCell {
+    static let reuseIdentifier = "ArtworkGridCell"
+
+    private let artworkPlaceholder = UIView()
+    private let artworkMediaContainer = UIView()
+    private let artworkView = UIImageView()
+    private let nsfwOverlay = NsfwStarMaskView()
+    private let infoContainer = UIView()
+    private let footerGlowView = UIImageView()
+    private let textStack = UIStackView()
+    private let titleLabel = UILabel()
+    private let authorLabel = UILabel()
+    private let bookmarkButton = UIButton(type: .system)
+    private let badgeEffectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let badgeStack = UIStackView()
+    private let pageBadge = UIStackView()
+    private let pageLabel = UILabel()
+    private let ugoiraBadge = UIStackView()
+    private let aiBadge = UIStackView()
+
+    private var infoHeightConstraint: NSLayoutConstraint!
+    private var imageToken: UUID?
+    private var titleTranslationHandle: TranslationHandle?
+    private var pendingTranslationParams: (id: Int, title: String, isR18: Bool, priority: TranslationPriority, debounceMs: Int)?
+    private var hasResolvedTranslation = false
+    private var loadGeneration = 0
+    private var representedID: Int?
+    private var bookmarked = false
+    var onToggleBookmark: (() -> Void)?
+
+    /// Exposed for Phase 4's native zoom transition source view provider.
+    /// Wraps both `artworkView` and `nsfwOverlay` so masked NSFW cards retain
+    /// their starry privacy mask seamlessly on frame 0 when dismissing back.
+    var transitionImageView: UIView { artworkMediaContainer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadGeneration += 1
+        pendingTranslationParams = nil
+        hasResolvedTranslation = false
+        cancelTranslation()
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        imageToken = nil
+        artworkView.image = nil
+        artworkView.alpha = 1
+        artworkView.isHidden = false
+        footerGlowView.image = nil
+        nsfwOverlay.reset()
+        representedID = nil
+        onToggleBookmark = nil
+        titleLabel.text = nil
+        authorLabel.text = nil
+        bookmarkButton.transform = .identity
+    }
+
+    func cancelTranslation() {
+        titleTranslationHandle?.cancel()
+        titleTranslationHandle = nil
+        TranslationRevealAnimator.cancelAnimations(on: titleLabel)
+    }
+
+    /// Re-triggers title translation if a previous request was cancelled by `didEndDisplaying`
+    /// (e.g. during prefetching, initial offset adjustment, or bounce scrolling) and the cell
+    /// is now displayed without a fresh `cellForItemAt` call.
+    func ensureTranslationIfNeeded() {
+        guard !infoContainer.isHidden,
+              !hasResolvedTranslation,
+              titleTranslationHandle == nil,
+              let params = pendingTranslationParams,
+              representedID == params.id,
+              !params.title.isEmpty,
+              TranslationService.shared.canTranslate else {
+            return
+        }
+
+        let expectedID = params.id
+        let originalTitle = params.title
+        // Share batch key & cache across feed cards so visible titles pack into 1-2 SSE-streamed calls.
+        let ctx = TranslationContext(artworkTitle: nil, knownTags: [], isR18: params.isR18)
+        var completedSynchronously = false
+        let handle = TranslationService.shared.translate(
+            text: originalTitle,
+            priority: params.priority,
+            context: ctx,
+            debounceMs: params.debounceMs
+        ) { [weak self] result in
+            completedSynchronously = true
+            guard let self, self.representedID == expectedID else { return }
+            self.titleTranslationHandle = nil
+            switch result {
+            case .translated(let translated, let fromCache):
+                self.hasResolvedTranslation = true
+                if translated != originalTitle {
+                    let w = self.bounds.width > 20 ? self.bounds.width : 175
+                    self.infoHeightConstraint.constant = Self.footerHeight(
+                        for: translated,
+                        cardWidth: w,
+                        pureImageMode: self.infoContainer.isHidden
+                    )
+                    TranslationRevealAnimator.applyMagicSweep(
+                        to: self.titleLabel,
+                        newText: translated,
+                        animated: !fromCache
+                    )
+                }
+            case .skipped:
+                self.hasResolvedTranslation = true
+            case .fallbackOriginal:
+                // Leave `hasResolvedTranslation = false` so returning from detail or retrying later can recover.
+                break
+            }
+        }
+        if !completedSynchronously {
+            titleTranslationHandle = handle
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        badgeEffectView.layer.cornerRadius = badgeEffectView.bounds.height / 2
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: contentView.layer.cornerRadius).cgPath
+        updateCardElevation()
+    }
+
+    private func updateCardElevation() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        layer.shadowOpacity = dark ? 0.30 : 0.09
+        footerGlowView.alpha = dark ? 0.28 : 0.21
+        contentView.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.05)).cgColor
+    }
+
+    func configure(
+        with item: ArtworkCardItem,
+        config: FeedDisplayConfig,
+        translationPriority: TranslationPriority = .normal,
+        translationDebounceMs: Int = 200,
+        onToggleBookmark: (() -> Void)? = nil
+    ) {
+        configure(
+            with: item,
+            pureImageMode: config.pureImageMode,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: config.effectiveNsfwMode,
+            translationPriority: translationPriority,
+            translationDebounceMs: translationDebounceMs,
+            onToggleBookmark: onToggleBookmark
+        )
+    }
+
+    func configure(
+        with item: ArtworkCardItem,
+        pureImageMode: Bool,
+        showAIBadge: Bool,
+        nsfwMode: String = "mask",
+        translationPriority: TranslationPriority = .normal,
+        translationDebounceMs: Int = 200,
+        onToggleBookmark: (() -> Void)? = nil
+    ) {
+        representedID = item.id
+        self.onToggleBookmark = onToggleBookmark
+        bookmarked = item.isBookmarked
+        accessibilityIdentifier = "artwork-cell-\(item.id)"
+
+        titleLabel.text = item.title
+        titleLabel.isHidden = item.title.isEmpty
+        authorLabel.text = item.authorName
+        authorLabel.isHidden = item.authorName.isEmpty
+        updateBookmarkAppearance()
+
+        infoContainer.isHidden = pureImageMode
+        let cardW = bounds.width > 20 ? bounds.width : 175
+        infoHeightConstraint.constant = Self.footerHeight(for: item.title, cardWidth: cardW, pureImageMode: pureImageMode)
+
+        cancelTranslation()
+        hasResolvedTranslation = false
+        pendingTranslationParams = (!pureImageMode && !item.title.isEmpty)
+            ? (id: item.id, title: item.title, isR18: item.isNsfw ?? false, priority: translationPriority, debounceMs: translationDebounceMs)
+            : nil
+        ensureTranslationIfNeeded()
+
+        let showsPages = item.pageCount > 1
+        pageLabel.text = "\(item.pageCount)"
+        pageBadge.isHidden = !showsPages
+        ugoiraBadge.isHidden = !item.isUgoira
+        aiBadge.isHidden = !(item.isAI && showAIBadge)
+        let showsBadge = showsPages || item.isUgoira || (item.isAI && showAIBadge)
+        badgeEffectView.isHidden = !showsBadge
+
+        loadGeneration += 1
+        let generation = loadGeneration
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        imageToken = nil
+
+        // 4-dimension content masking (R-18, R-18G, Spoiler, AI) with legacy NSFW fallback.
+        // `show` leaves the overlay fully hidden, so no blur, no emitter, and no extra cost.
+        let effectiveMode = item.effectiveOverlayMode(fallbackNsfwMode: nsfwMode)
+        let replacesArtwork = effectiveMode == "replace"
+        let needsBlur = effectiveMode == "mask"
+        artworkView.isHidden = replacesArtwork
+        nsfwOverlay.apply(mode: effectiveMode, seed: item.id)
+
+        guard !replacesArtwork else {
+            artworkView.image = nil
+            footerGlowView.image = nil
+            return
+        }
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur
+        ) {
+            artworkView.setArtworkImage(cached, animated: false)
+            applyFooterGlow(from: cached, item: item, generation: generation, animated: false)
+            return
+        }
+
+        artworkView.image = nil
+        artworkView.alpha = 0
+        footerGlowView.image = nil
+        imageToken = NativeArtworkImageLoader.shared.loadImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur
+        ) { [weak self] image in
+            guard let self, self.loadGeneration == generation, self.representedID == item.id else { return }
+            guard let image else { return }
+            self.artworkView.setArtworkImage(image, animated: true)
+            self.applyFooterGlow(from: image, item: item, generation: generation, animated: true)
+        }
+    }
+
+    private func applyFooterGlow(from image: UIImage, item: ArtworkCardItem, generation: Int, animated: Bool) {
+        guard !infoContainer.isHidden else { return }
+        if let cachedGlow = NativeArtworkImageLoader.shared.cachedFooterGlow(path: item.imagePath, url: item.imageUrl) {
+            footerGlowView.image = cachedGlow
+            return
+        }
+        NativeArtworkImageLoader.shared.loadAmbientFooterGlow(
+            from: image,
+            path: item.imagePath,
+            url: item.imageUrl
+        ) { [weak self] glow in
+            guard let self, self.loadGeneration == generation, self.representedID == item.id, let glow else { return }
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                let targetAlpha = self.traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.21
+                self.footerGlowView.alpha = 0
+                self.footerGlowView.image = glow
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                    self.footerGlowView.alpha = targetAlpha
+                }
+            } else {
+                self.footerGlowView.image = glow
+            }
+        }
+    }
+
+    static func footerHeight(for title: String, cardWidth: CGFloat, pureImageMode: Bool) -> CGFloat {
+        guard !pureImageMode else { return 0 }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 54 }
+        let textWidth = max(60, cardWidth - 54)
+        let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: Self.titleFont]).width)
+        return singleLineWidth > textWidth ? 72 : 54
+    }
+
+    static func preferredHeight(for item: ArtworkCardItem, width: CGFloat, pureImageMode: Bool) -> CGFloat {
+        let safeWidth = max(width, 1)
+        let ratio = CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1))
+        let cappedRatio = min(ratio, 3)
+        return safeWidth * cappedRatio + footerHeight(for: item.title, cardWidth: safeWidth, pureImageMode: pureImageMode)
+    }
+
+    private func buildView() {
+        backgroundColor = .clear
+        layer.masksToBounds = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowRadius = 10
+        layer.shadowOffset = CGSize(width: 0, height: 4)
+
+        contentView.backgroundColor = .pixapCardBackground
+        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
+        contentView.layer.cornerCurve = .continuous
+        contentView.layer.borderWidth = 0.5
+        contentView.clipsToBounds = true
+        updateCardElevation()
+        addInteraction(UIPointerInteraction(delegate: self))
+
+        artworkPlaceholder.backgroundColor = .tertiarySystemFill
+        artworkPlaceholder.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(artworkPlaceholder)
+
+        artworkMediaContainer.backgroundColor = .clear
+        artworkMediaContainer.clipsToBounds = true
+        artworkMediaContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(artworkMediaContainer)
+
+        artworkView.contentMode = .scaleAspectFill
+        artworkView.clipsToBounds = true
+        artworkView.backgroundColor = .clear
+        artworkView.translatesAutoresizingMaskIntoConstraints = false
+        artworkMediaContainer.addSubview(artworkView)
+
+        nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
+        artworkMediaContainer.addSubview(nsfwOverlay)
+
+        infoContainer.backgroundColor = .pixapCardBackground
+        infoContainer.clipsToBounds = true
+        infoContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(infoContainer)
+
+        footerGlowView.contentMode = .scaleToFill
+        footerGlowView.isUserInteractionEnabled = false
+        footerGlowView.translatesAutoresizingMaskIntoConstraints = false
+        infoContainer.addSubview(footerGlowView)
+
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.distribution = .fill
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = Self.titleFont
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        authorLabel.font = .preferredFont(forTextStyle: .caption1)
+        authorLabel.adjustsFontForContentSizeCategory = true
+        authorLabel.textColor = .secondaryLabel
+        authorLabel.numberOfLines = 1
+        authorLabel.lineBreakMode = .byTruncatingTail
+        authorLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        authorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        authorLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(authorLabel)
+        infoContainer.addSubview(textStack)
+
+        bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
+        bookmarkButton.tintColor = .secondaryLabel
+        bookmarkButton.setContentHuggingPriority(.required, for: .horizontal)
+        bookmarkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        bookmarkButton.addTarget(self, action: #selector(toggleBookmark), for: .touchUpInside)
+        infoContainer.addSubview(bookmarkButton)
+
+        buildBadges()
+        contentView.addSubview(badgeEffectView)
+
+        infoHeightConstraint = infoContainer.heightAnchor.constraint(equalToConstant: 54)
+        NSLayoutConstraint.activate([
+            artworkPlaceholder.topAnchor.constraint(equalTo: contentView.topAnchor),
+            artworkPlaceholder.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            artworkPlaceholder.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            artworkPlaceholder.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
+
+            artworkMediaContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            artworkMediaContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            artworkMediaContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            artworkMediaContainer.bottomAnchor.constraint(equalTo: infoContainer.topAnchor),
+
+            artworkView.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
+            artworkView.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            artworkView.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            artworkView.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
+
+            nsfwOverlay.topAnchor.constraint(equalTo: artworkMediaContainer.topAnchor),
+            nsfwOverlay.leadingAnchor.constraint(equalTo: artworkMediaContainer.leadingAnchor),
+            nsfwOverlay.trailingAnchor.constraint(equalTo: artworkMediaContainer.trailingAnchor),
+            nsfwOverlay.bottomAnchor.constraint(equalTo: artworkMediaContainer.bottomAnchor),
+
+            infoContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            infoContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            infoContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            infoHeightConstraint,
+
+            footerGlowView.topAnchor.constraint(equalTo: infoContainer.topAnchor),
+            footerGlowView.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor),
+            footerGlowView.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor),
+            footerGlowView.bottomAnchor.constraint(equalTo: infoContainer.bottomAnchor),
+
+            textStack.leadingAnchor.constraint(equalTo: infoContainer.leadingAnchor, constant: 10),
+            textStack.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
+            textStack.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -2),
+
+            bookmarkButton.trailingAnchor.constraint(equalTo: infoContainer.trailingAnchor, constant: -4),
+            bookmarkButton.centerYAnchor.constraint(equalTo: infoContainer.centerYAnchor),
+            bookmarkButton.widthAnchor.constraint(equalToConstant: 38),
+            bookmarkButton.heightAnchor.constraint(equalToConstant: 40),
+
+            badgeEffectView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            badgeEffectView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8)
+        ])
+    }
+
+    private func buildBadges() {
+        badgeEffectView.translatesAutoresizingMaskIntoConstraints = false
+        badgeEffectView.clipsToBounds = true
+        badgeEffectView.overrideUserInterfaceStyle = .dark
+
+        badgeStack.axis = .horizontal
+        badgeStack.alignment = .center
+        badgeStack.spacing = 6
+        badgeStack.translatesAutoresizingMaskIntoConstraints = false
+        badgeEffectView.contentView.addSubview(badgeStack)
+
+        pageBadge.axis = .horizontal
+        pageBadge.alignment = .center
+        pageBadge.spacing = 2
+        pageBadge.addArrangedSubview(badgeIcon("square.stack.fill"))
+        pageLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        pageLabel.textColor = .white
+        pageBadge.addArrangedSubview(pageLabel)
+
+        ugoiraBadge.axis = .horizontal
+        ugoiraBadge.alignment = .center
+        ugoiraBadge.addArrangedSubview(badgeIcon("play.fill"))
+
+        aiBadge.axis = .horizontal
+        aiBadge.alignment = .center
+        let aiLabel = UILabel()
+        aiLabel.text = "AI"
+        aiLabel.font = .systemFont(ofSize: 10, weight: .bold)
+        aiLabel.textColor = .white
+        aiBadge.addArrangedSubview(aiLabel)
+
+        [pageBadge, ugoiraBadge, aiBadge].forEach { badgeStack.addArrangedSubview($0) }
+        badgeEffectView.isHidden = true
+
+        NSLayoutConstraint.activate([
+            badgeStack.leadingAnchor.constraint(equalTo: badgeEffectView.leadingAnchor, constant: 7),
+            badgeStack.trailingAnchor.constraint(equalTo: badgeEffectView.trailingAnchor, constant: -7),
+            badgeStack.topAnchor.constraint(equalTo: badgeEffectView.topAnchor, constant: 4),
+            badgeStack.bottomAnchor.constraint(equalTo: badgeEffectView.bottomAnchor, constant: -4)
+        ])
+    }
+
+    private func badgeIcon(_ name: String) -> UIImageView {
+        let imageView = UIImageView(image: UIImage(systemName: name))
+        imageView.tintColor = .white
+        imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        imageView.setContentHuggingPriority(.required, for: .horizontal)
+        return imageView
+    }
+
+    private func updateBookmarkAppearance() {
+        bookmarkButton.setImage(
+            UIImage(systemName: bookmarked ? "heart.fill" : "heart"),
+            for: .normal
+        )
+        bookmarkButton.tintColor = bookmarked ? .systemPink : .secondaryLabel
+        let lang = PixAPRuntime.shared.settings.language
+        bookmarkButton.accessibilityLabel = bookmarked
+            ? PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+            : PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+    }
+
+    @objc private func toggleBookmark() {
+        bookmarked.toggle()
+        updateBookmarkAppearance()
+        PixAPHaptics.notification(.success)
+        UIView.animate(
+            springDuration: 0.32,
+            bounce: 0.25,
+            initialSpringVelocity: 0,
+            delay: 0,
+            options: [],
+            animations: {
+                self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+            },
+            completion: { _ in
+                UIView.animate(
+                    springDuration: 0.32,
+                    bounce: 0.25,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [],
+                    animations: {
+                        self.bookmarkButton.transform = .identity
+                    },
+                    completion: nil
+                )
+            }
+        )
+        onToggleBookmark?()
+    }
+
+    private static var titleFont: UIFont {
+        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .subheadline)
+            .addingAttributes([
+                .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]
+            ])
+        return UIFont(descriptor: descriptor, size: 0)
+    }
+}
+
+extension ArtworkGridCell: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        let params = UIPreviewParameters()
+        params.visiblePath = UIBezierPath(
+            roundedRect: contentView.bounds,
+            cornerRadius: contentView.layer.cornerRadius
+        )
+        let preview = UITargetedPreview(view: contentView, parameters: params)
+        return UIPointerStyle(effect: .hover(preview, preferredTintMode: .none, prefersShadow: true, prefersScaledContent: false))
+    }
+}
+

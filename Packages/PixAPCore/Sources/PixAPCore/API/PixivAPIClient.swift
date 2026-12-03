@@ -79,6 +79,8 @@ public actor PixivAPIClient {
     private var illustCache: [Int: PixivIllust] = [:]
     private var illustCacheOrder: [Int] = []
     private var estimatedSessions: [String: EstimatedSession] = [:]
+    private var inFlightGETs: [String: Task<Data, Error>] = [:]
+    private var rateLimitedUntil: Date?
 
     private let decoder = JSONDecoder()
 
@@ -190,6 +192,45 @@ public actor PixivAPIClient {
         return resp
     }
 
+    /// Everyone's newest artworks (`/v1/illust/new`, `content_type`: `"illust"` or `"manga"`).
+    public func getNewIllusts(contentType: String = "illust", nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.newIllusts(contentType: contentType, offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/illust/new",
+                query: ["filter": "for_ios", "content_type": contentType]
+            )
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    /// MyPixiv (好 P 友) feed (`/v2/illust/mypixiv`).
+    public func getMyPixivIllusts(nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.myPixivIllusts(offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(path: "/v2/illust/mypixiv", query: ["filter": "for_ios"])
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
     public func getIllustRanking(mode: String, date: String? = nil, nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
@@ -258,8 +299,8 @@ public actor PixivAPIClient {
 
     public func getIllustComments(illustId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
         if settings.isDemoMode {
-            let list = await demo.comments(for: illustId)
-            return PixivCommentsResponse(comments: list, nextUrl: nil, totalComments: list.count)
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            return await demo.commentsPage(for: illustId, offset: offset)
         }
         if let nextURL, !nextURL.isEmpty {
             return try await getNext(nextURL)
@@ -267,16 +308,24 @@ public actor PixivAPIClient {
         return try await getJSON(path: "/v3/illust/comments", query: ["illust_id": String(illustId)])
     }
 
-    public func getIllustCommentReplies(commentId: Int) async throws -> PixivCommentsResponse {
+    public func getIllustCommentReplies(commentId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
         if settings.isDemoMode {
-            return PixivCommentsResponse(comments: [], nextUrl: nil, totalComments: 0)
+            return await demo.commentReplies(for: commentId)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
         }
         return try await getJSON(path: "/v2/illust/comment/replies", query: ["comment_id": String(commentId)])
     }
 
-    public func postIllustComment(illustId: Int, comment: String, parentCommentId: Int? = nil) async throws {
+    public func postIllustComment(
+        illustId: Int,
+        comment: String,
+        parentCommentId: Int? = nil,
+        stampId: Int? = nil
+    ) async throws {
         if settings.isDemoMode {
-            await demo.postComment(illustId: illustId, text: comment)
+            await demo.postComment(illustId: illustId, text: comment, parentCommentId: parentCommentId, stampId: stampId)
             return
         }
         var body: [String: String] = [
@@ -286,14 +335,28 @@ public actor PixivAPIClient {
         if let parentCommentId {
             body["parent_comment_id"] = String(parentCommentId)
         }
+        if let stampId {
+            body["stamp_id"] = String(stampId)
+        }
         _ = try await postForm(path: "/v1/illust/comment/add", form: body)
     }
 
     // MARK: - Bookmarks & Follows
 
+    public func getIllustBookmarkDetail(id: Int) async throws -> PixivBookmarkDetail {
+        if settings.isDemoMode {
+            return await demo.illustBookmarkDetail(id: id)
+        }
+        let resp: PixivBookmarkDetailResponse = try await getJSON(
+            path: "/v2/illust/bookmark/detail",
+            query: ["illust_id": String(id)]
+        )
+        return resp.bookmarkDetail
+    }
+
     public func postLikeIllust(id: Int, restrict: String = "public", tags: [String]? = nil) async throws {
         if settings.isDemoMode {
-            await demo.setBookmark(illustId: id, bookmarked: true)
+            await demo.setBookmark(illustId: id, bookmarked: true, restrict: restrict, tags: tags)
             updateCachedBookmark(illustId: id, bookmarked: true)
             return
         }
@@ -326,7 +389,8 @@ public actor PixivAPIClient {
         nextURL: String? = nil
     ) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
-            let resp = await demo.userBookmarks(restrict: restrict, tag: tag)
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.userBookmarks(restrict: restrict, tag: tag, offset: offset)
             cacheIllusts(resp.illusts)
             return resp
         }
@@ -388,7 +452,8 @@ public actor PixivAPIClient {
         nextURL: String? = nil
     ) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
-            let resp = await demo.userIllusts(userId: userId, type: type)
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.userIllusts(userId: userId, type: type, offset: offset)
             cacheIllusts(resp.illusts)
             return resp
         }
@@ -699,6 +764,29 @@ public actor PixivAPIClient {
         )
     }
 
+    public func getOfficialMuteList() async throws -> PixivMuteListResponse {
+        if settings.isDemoMode {
+            return await demo.officialMuteList()
+        }
+        return try await getJSON(path: "/v1/mute/list", query: [:])
+    }
+
+    public func editOfficialMuteList(
+        addUserIds: [Int] = [],
+        deleteUserIds: [Int] = [],
+        addTags: [String] = [],
+        deleteTags: [String] = []
+    ) async throws {
+        if settings.isDemoMode { return }
+        var form: [String: String] = [:]
+        if !addUserIds.isEmpty { form["add_user_ids[]"] = addUserIds.map(String.init).joined(separator: ",") }
+        if !deleteUserIds.isEmpty { form["delete_user_ids[]"] = deleteUserIds.map(String.init).joined(separator: ",") }
+        if !addTags.isEmpty { form["add_tags[]"] = addTags.joined(separator: ",") }
+        if !deleteTags.isEmpty { form["delete_tags[]"] = deleteTags.joined(separator: ",") }
+        guard !form.isEmpty else { return }
+        _ = try await postForm(path: "/v1/mute/edit", form: form)
+    }
+
     public func getNext<T: Decodable>(_ nextURLString: String) async throws -> T {
         guard let url = URL(string: nextURLString) else {
             throw PixAPTransportError.invalidURL(nextURLString)
@@ -830,13 +918,28 @@ public actor PixivAPIClient {
         // (includes uploaded inline images, embedded pixivimage metadata, and series navigation).
         if var comps = URLComponents(string: Self.baseURL + "/webview/v2/novel") {
             comps.queryItems = [URLQueryItem(name: "id", value: String(id))]
-            if let url = comps.url,
-               let data = try? await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: true),
-               let html = String(data: data, encoding: .utf8),
-               let jsonString = NovelMarkupParser.extractNovelWebJSON(fromHTML: html),
-               let jsonData = jsonString.data(using: .utf8),
-               let parsed = try? decode(PixivNovelWebResponse.self, from: jsonData) {
-                return parsed
+            if let url = comps.url {
+                do {
+                    let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: true)
+                    if let html = String(data: data, encoding: .utf8),
+                       let jsonString = NovelMarkupParser.extractNovelWebJSON(fromHTML: html),
+                       let jsonData = jsonString.data(using: .utf8),
+                       let parsed = try? decode(PixivNovelWebResponse.self, from: jsonData) {
+                        return parsed
+                    }
+                } catch let apiErr as PixivAPIError {
+                    switch apiErr {
+                    case .notLoggedIn:
+                        throw apiErr
+                    case .apiError(let code, _) where code == 429 || code == 401 || code == 403:
+                        // Never hammer `/v1/novel/text` when Pixiv is rate-limiting or rejecting auth.
+                        throw apiErr
+                    default:
+                        break
+                    }
+                } catch {
+                    // Fall through to `/v1/novel/text` for transient webview parse/format mismatches
+                }
             }
         }
         // Fallback: App API `/v1/novel/text`
@@ -907,6 +1010,38 @@ public actor PixivAPIClient {
         }
     }
 
+    public func getNovelMarkers(nextURL: String? = nil) async throws -> PixivNovelMarkersResponse {
+        if settings.isDemoMode {
+            return await demo.novelMarkers()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v2/novel/markers", query: [:])
+    }
+
+    public func addNovelMarker(novelId: Int, page: Int) async throws {
+        if settings.isDemoMode {
+            await demo.setNovelMarker(novelId: novelId, page: max(1, page))
+            return
+        }
+        _ = try await postForm(
+            path: "/v1/novel/marker/add",
+            form: ["novel_id": String(novelId), "page": String(max(1, page))]
+        )
+    }
+
+    public func deleteNovelMarker(novelId: Int) async throws {
+        if settings.isDemoMode {
+            await demo.deleteNovelMarker(novelId: novelId)
+            return
+        }
+        _ = try await postForm(
+            path: "/v1/novel/marker/delete",
+            form: ["novel_id": String(novelId)]
+        )
+    }
+
     public func getNovelComments(novelId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
         if settings.isDemoMode {
             return PixivCommentsResponse(comments: await demo.novelComments(for: novelId), nextUrl: nil)
@@ -919,7 +1054,7 @@ public actor PixivAPIClient {
 
     public func getNovelCommentReplies(commentId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
         if settings.isDemoMode {
-            return PixivCommentsResponse(comments: [], nextUrl: nil)
+            return await demo.commentReplies(for: commentId)
         }
         if let nextURL, !nextURL.isEmpty {
             return try await getNext(nextURL)
@@ -927,13 +1062,19 @@ public actor PixivAPIClient {
         return try await getJSON(path: "/v2/novel/comment/replies", query: ["comment_id": String(commentId)])
     }
 
-    public func addNovelComment(novelId: Int, comment: String, parentCommentId: Int? = nil) async throws {
+    public func addNovelComment(
+        novelId: Int,
+        comment: String,
+        parentCommentId: Int? = nil,
+        stampId: Int? = nil
+    ) async throws {
         if settings.isDemoMode {
-            await demo.postNovelComment(novelId: novelId, text: comment)
+            await demo.postNovelComment(novelId: novelId, text: comment, parentCommentId: parentCommentId, stampId: stampId)
             return
         }
         var form: [String: String] = ["novel_id": String(novelId), "comment": comment]
         if let parentCommentId { form["parent_comment_id"] = String(parentCommentId) }
+        if let stampId { form["stamp_id"] = String(stampId) }
         _ = try await postForm(path: "/v1/novel/comment/add", form: form)
     }
 
@@ -978,6 +1119,55 @@ public actor PixivAPIClient {
         contentType: String?,
         requiresAuth: Bool
     ) async throws -> Data {
+        if let until = rateLimitedUntil {
+            let remaining = until.timeIntervalSinceNow
+            if remaining > 0 {
+                let secs = max(1, Int(ceil(remaining)))
+                throw PixivAPIError.apiError(
+                    statusCode: 429,
+                    message: "Rate limit exceeded. Cooling down (\(secs)s)."
+                )
+            }
+            rateLimitedUntil = nil
+        }
+
+        // Single-flight deduplication for identical concurrent GET requests so rapid UI events
+        // can never stampede Pixiv with duplicate calls to the exact same endpoint.
+        if method == "GET", body == nil {
+            let dedupKey = "\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
+            if let existing = inFlightGETs[dedupKey] {
+                return try await existing.value
+            }
+            let task = Task<Data, Error> {
+                try await self.performAuthorizedRequest(
+                    method: method,
+                    url: url,
+                    body: nil,
+                    contentType: contentType,
+                    requiresAuth: requiresAuth
+                )
+            }
+            inFlightGETs[dedupKey] = task
+            defer { inFlightGETs.removeValue(forKey: dedupKey) }
+            return try await task.value
+        }
+
+        return try await performAuthorizedRequest(
+            method: method,
+            url: url,
+            body: body,
+            contentType: contentType,
+            requiresAuth: requiresAuth
+        )
+    }
+
+    private func performAuthorizedRequest(
+        method: String,
+        url: URL,
+        body: Data?,
+        contentType: String?,
+        requiresAuth: Bool
+    ) async throws -> Data {
         var didRefreshToken = false
         var transientRetries = 0
 
@@ -1010,7 +1200,17 @@ public actor PixivAPIClient {
             }
 
             if (200..<300).contains(resp.statusCode) {
+                rateLimitedUntil = nil
                 return resp.data
+            }
+
+            if resp.statusCode == 429 {
+                let retryAfterHeader = resp.headers.first(where: { $0.key.caseInsensitiveCompare("Retry-After") == .orderedSame })?.value
+                let parsedRetry = retryAfterHeader.flatMap(Double.init) ?? 5.0
+                let cooldown = min(max(parsedRetry, 3.0), 15.0)
+                rateLimitedUntil = Date().addingTimeInterval(cooldown)
+                let msg = Self.extractPixivErrorMessage(from: resp.data)
+                throw PixivAPIError.apiError(statusCode: 429, message: msg)
             }
 
             // Handle Pixiv expired OAuth token (HTTP 400 with "OAuth" in error.message, or HTTP 401)

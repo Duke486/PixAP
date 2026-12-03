@@ -1,0 +1,722 @@
+import LocalAuthentication
+import PixAPCore
+import SwiftUI
+import UIKit
+
+/// Redesigned modern native Apple browsing history screen (Requirement #14).
+///
+/// - Clean search bar filtering by title, artist, or artwork ID.
+/// - Chronological grouping (今天 / 昨天 / 更早) with modern luminous cards,
+///   smooth `0.22s` image fade-in, context-menu delete & author jump, and a
+///   navigation-bar Clear All confirmation action (zero floating trash FAB!).
+/// - Tapping any history item opens Native `ArtworkPagerViewController` with
+///   physics-driven `UIViewController.Transition.zoom` ("一镜到底").
+final class HistoryViewController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    UITextFieldDelegate,
+    ArtworkZoomSourceProviding {
+
+    private struct HistoryGroup {
+        let title: String
+        let items: [HistoryEntry]
+    }
+
+    private var collectionView: UICollectionView!
+    private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let searchField = UITextField()
+    private let lockContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private var didApplyInitialOffset = false
+
+    private var groups: [HistoryGroup] = []
+    private var flatCards: [ArtworkCardItem] = []
+    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var searchQuery: String = ""
+    private var searchDebounce: DispatchWorkItem?
+    // Requirement #13: ALWAYS start locked (fail-closed) until Face ID / biometric auth succeeds!
+    private var isUnlocked: Bool = false
+    private var isAuthenticating: Bool = false
+    private let lockTitleLabel = UILabel()
+    private let lockSubtitleLabel = UILabel()
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        buildCollectionView()
+        buildSearchHeader()
+        buildBiometricLockCard()
+        lockHistory(clearData: true)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        collectionView.reloadData()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyScrollInsets()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyScrollInsets()
+        if !didApplyInitialOffset && collectionView.contentInset.top > 0 {
+            didApplyInitialOffset = true
+            collectionView.contentOffset = CGPoint(x: 0, y: -collectionView.contentInset.top)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        setContentScrollView(collectionView, for: .all)
+        if isUnlocked {
+            fetchHistory(word: searchQuery)
+        } else {
+            authenticateBiometrics()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Re-lock whenever the user navigates away from History (but keep unlocked
+        // while presenting an artwork detail modal on top of History).
+        if presentedViewController == nil {
+            lockHistory(clearData: true)
+        }
+    }
+
+    @objc private func handleAppResignActive() {
+        lockHistory(clearData: true)
+    }
+
+    private func applyScrollInsets() {
+        guard isViewLoaded else { return }
+        let safe = view.safeAreaInsets
+        let target = UIEdgeInsets(top: safe.top + 58, left: 0, bottom: safe.bottom + 18, right: 0)
+        if collectionView.contentInset != target {
+            let wasAtTop = abs(collectionView.contentOffset.y + collectionView.contentInset.top) < 4
+            collectionView.contentInset = target
+            if wasAtTop {
+                collectionView.contentOffset = CGPoint(x: 0, y: -target.top)
+            }
+        }
+        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
+            top: safe.top + 54,
+            left: 0,
+            bottom: safe.bottom,
+            right: 0
+        )
+    }
+
+    private func buildSearchHeader() {
+        searchCapsule.translatesAutoresizingMaskIntoConstraints = false
+        searchCapsule.cornerConfiguration = .capsule()
+
+        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
+        icon.tintColor = .secondaryLabel
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchField.placeholder = "搜索标题、画师或作品"
+        searchField.font = .preferredFont(forTextStyle: .body)
+        searchField.returnKeyType = .search
+        searchField.clearButtonMode = .whileEditing
+        searchField.autocorrectionType = .no
+        searchField.spellCheckingType = .no
+        searchField.delegate = self
+        searchField.addTarget(self, action: #selector(handleSearchTextChanged), for: .editingChanged)
+
+        searchCapsule.contentView.addSubview(icon)
+        searchCapsule.contentView.addSubview(searchField)
+        view.addSubview(searchCapsule)
+
+        NSLayoutConstraint.activate([
+            searchCapsule.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            searchCapsule.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+            searchCapsule.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            searchCapsule.heightAnchor.constraint(equalToConstant: 42),
+
+            icon.leadingAnchor.constraint(equalTo: searchCapsule.contentView.leadingAnchor, constant: 14),
+            icon.centerYAnchor.constraint(equalTo: searchCapsule.contentView.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 17),
+            icon.heightAnchor.constraint(equalToConstant: 17),
+
+            searchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            searchField.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -12),
+            searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
+            searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
+        ])
+    }
+
+    private func buildCollectionView() {
+        let layout = UICollectionViewCompositionalLayout { [weak self] _, env in
+            let width = env.container.effectiveContentSize.width
+            let isPad = UIDevice.current.isPadOrMac
+            let cols: Int
+            if width >= 880 {
+                cols = 4
+            } else if width >= 580 {
+                cols = 3
+            } else {
+                cols = isPad ? 3 : 2
+            }
+            let spacing: CGFloat = isPad ? 14 : 10
+            let horizontalInset: CGFloat = 14
+            let available = max(120, width - horizontalInset * 2 - CGFloat(cols - 1) * spacing)
+            let cardW = floor(available / CGFloat(cols))
+            let cardH = floor(cardW * 1.06 + 54)
+
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0 / CGFloat(cols)),
+                heightDimension: .absolute(cardH)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+
+            let groupSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .absolute(cardH)
+            )
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: cols)
+            group.interItemSpacing = .fixed(spacing)
+
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = spacing
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: 6,
+                leading: horizontalInset,
+                bottom: 18,
+                trailing: horizontalInset
+            )
+
+            let headerSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(34)
+            )
+            let header = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: headerSize,
+                elementKind: UICollectionView.elementKindSectionHeader,
+                alignment: .top
+            )
+            if (self?.groups.count ?? 0) > 0 {
+                section.boundarySupplementaryItems = [header]
+            }
+            return section
+        }
+
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .clear
+        collectionView.alwaysBounceVertical = true
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.keyboardDismissMode = .onDrag
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.bottomEdgeEffect.style = .soft
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(
+            ArtworkGridCell.self,
+            forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
+        )
+        collectionView.register(
+            HistorySectionHeaderView.self,
+            forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+            withReuseIdentifier: HistorySectionHeaderView.reuseIdentifier
+        )
+        view.addSubview(collectionView)
+        setContentScrollView(collectionView, for: .all)
+
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func buildBiometricLockCard() {
+        lockContainer.cornerConfiguration = .corners(radius: 26)
+        lockContainer.isHidden = false
+        lockContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(lockContainer)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView(image: UIImage(systemName: "faceid"))
+        icon.tintColor = .systemBlue
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .medium)
+
+        lockTitleLabel.text = "浏览历史受 Face ID 保护"
+        lockTitleLabel.font = .preferredFont(forTextStyle: .headline)
+        lockTitleLabel.textColor = .label
+        lockTitleLabel.textAlignment = .center
+        lockTitleLabel.numberOfLines = 0
+
+        lockSubtitleLabel.text = "请完成面容 ID 或设备认证以查看浏览记录"
+        lockSubtitleLabel.font = .preferredFont(forTextStyle: .footnote)
+        lockSubtitleLabel.textColor = .secondaryLabel
+        lockSubtitleLabel.textAlignment = .center
+        lockSubtitleLabel.numberOfLines = 0
+
+        let btn = UIButton(type: .system)
+        var cfg = UIButton.Configuration.prominentGlass()
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = .systemBlue
+        cfg.baseForegroundColor = .white
+        cfg.title = "使用 Face ID 解锁"
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 22, bottom: 10, trailing: 22)
+        btn.configuration = cfg
+        btn.addTarget(self, action: #selector(authenticateBiometrics), for: .touchUpInside)
+
+        [icon, lockTitleLabel, lockSubtitleLabel, btn].forEach { stack.addArrangedSubview($0) }
+        lockContainer.contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            lockContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            lockContainer.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            lockContainer.widthAnchor.constraint(equalToConstant: 300),
+
+            stack.topAnchor.constraint(equalTo: lockContainer.contentView.topAnchor, constant: 26),
+            stack.leadingAnchor.constraint(equalTo: lockContainer.contentView.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: lockContainer.contentView.trailingAnchor, constant: -22),
+            stack.bottomAnchor.constraint(equalTo: lockContainer.contentView.bottomAnchor, constant: -26),
+        ])
+    }
+
+    private func lockHistory(clearData: Bool) {
+        isUnlocked = false
+        collectionView.isHidden = true
+        searchCapsule.isHidden = true
+        searchField.resignFirstResponder()
+        lockContainer.isHidden = false
+        contentUnavailableConfiguration = nil
+        if clearData {
+            groups = []
+            flatCards = []
+            collectionView.reloadData()
+        }
+    }
+
+    @objc private func authenticateBiometrics() {
+        guard !isUnlocked, !isAuthenticating else { return }
+        isAuthenticating = true
+
+        let ctx = LAContext()
+        var bioError: NSError?
+        var ownerError: NSError?
+
+        // Requirement #13: Strictly enforce Face ID / Biometrics (fail-closed!).
+        // Never bypass authentication when biometry fails, is cancelled, or is unavailable.
+        if ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioError) {
+            ctx.localizedFallbackTitle = ""
+            ctx.evaluatePolicy(
+                .deviceOwnerAuthenticationWithBiometrics,
+                localizedReason: "使用 Face ID 解锁浏览历史记录"
+            ) { [weak self] ok, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isAuthenticating = false
+                    if ok {
+                        self.unlockAndLoad()
+                    } else {
+                        self.lockSubtitleLabel.text = "验证未通过，请点击下方按钮重试 Face ID"
+                    }
+                }
+            }
+        } else if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerError) {
+            ctx.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: "验证设备身份以解锁浏览历史记录"
+            ) { [weak self] ok, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isAuthenticating = false
+                    if ok {
+                        self.unlockAndLoad()
+                    } else {
+                        self.lockSubtitleLabel.text = "身份验证未通过，无法查看浏览记录"
+                    }
+                }
+            }
+        } else {
+            // Fail closed: never expose browsing history when Face ID / device auth is unavailable!
+            isAuthenticating = false
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            if PixAPRuntime.shared.isDemoMode {
+                unlockAndLoad()
+                return
+            }
+            #endif
+            lockSubtitleLabel.text = "设备未启用 Face ID 或锁屏密码，为保护隐私已锁定历史记录"
+        }
+    }
+
+    private func unlockAndLoad() {
+        isUnlocked = true
+        lockContainer.isHidden = true
+        searchCapsule.isHidden = false
+        collectionView.isHidden = false
+        fetchHistory(word: searchQuery)
+    }
+
+    func confirmClearAll() {
+        guard isUnlocked, !flatCards.isEmpty else { return }
+        let sheet = UIAlertController(
+            title: "清空历史记录",
+            message: "确定要删除本地保存的全部浏览记录吗？此操作无法撤销。",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "清空全部记录", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            NativeCoreService.shared.clearHistory()
+            PixAPHaptics.notification(.success)
+            self.fetchHistory(word: self.searchQuery)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.width - 44, y: 12, width: 32, height: 32)
+        }
+        present(sheet, animated: true)
+    }
+
+    private func fetchHistory(word: String) {
+        guard isUnlocked else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isUnlocked else { return }
+            let snapshot = await NativeCoreService.shared.fetchHistory(query: word)
+            guard self.isUnlocked else { return }
+            self.config = snapshot.config
+            self.rebuildGroups(from: snapshot.items)
+            self.updateEmptyState()
+            self.collectionView.reloadData()
+        }
+    }
+
+    private func rebuildGroups(from items: [HistoryEntry]) {
+        flatCards = items.map(\.asCardItem)
+        guard !items.isEmpty else {
+            groups = []
+            return
+        }
+        let cal = Calendar.current
+        var today: [HistoryEntry] = []
+        var yesterday: [HistoryEntry] = []
+        var earlier: [HistoryEntry] = []
+
+        for item in items {
+            let date = Date(timeIntervalSince1970: TimeInterval(item.visitedAtMs) / 1000.0)
+            if cal.isDateInToday(date) {
+                today.append(item)
+            } else if cal.isDateInYesterday(date) {
+                yesterday.append(item)
+            } else {
+                earlier.append(item)
+            }
+        }
+
+        var built: [HistoryGroup] = []
+        if !today.isEmpty { built.append(HistoryGroup(title: "今天 · \(today.count)", items: today)) }
+        if !yesterday.isEmpty { built.append(HistoryGroup(title: "昨天 · \(yesterday.count)", items: yesterday)) }
+        if !earlier.isEmpty { built.append(HistoryGroup(title: "更早 · \(earlier.count)", items: earlier)) }
+        groups = built
+    }
+
+    private func updateEmptyState() {
+        if groups.isEmpty && isUnlocked {
+            var empty = UIContentUnavailableConfiguration.empty()
+            empty.image = UIImage(systemName: searchQuery.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
+            empty.text = searchQuery.isEmpty ? "暂无浏览记录" : "未找到匹配的历史记录"
+            empty.secondaryText = searchQuery.isEmpty ? "浏览过的插画与漫画会自动保存在这里" : "请尝试更换关键词搜索"
+            contentUnavailableConfiguration = empty
+        } else {
+            contentUnavailableConfiguration = nil
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource & Delegate
+
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        groups.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        groups[section].items.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let raw = groups[indexPath.section].items[indexPath.item]
+        let card = raw.asCardItem
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
+            for: indexPath
+        ) as! ArtworkGridCell
+        cell.configure(
+            with: card,
+            pureImageMode: false,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: config.effectiveNsfwMode,
+            translationPriority: .high,
+            translationDebounceMs: 25
+        ) {
+            Task {
+                await NativeCoreService.shared.bookmarkArtwork(id: card.id, isPrivate: false)
+            }
+        }
+        return cell
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        viewForSupplementaryElementOfKind kind: String,
+        at indexPath: IndexPath
+    ) -> UICollectionReusableView {
+        let header = collectionView.dequeueReusableSupplementaryView(
+            ofKind: kind,
+            withReuseIdentifier: HistorySectionHeaderView.reuseIdentifier,
+            for: indexPath
+        ) as! HistorySectionHeaderView
+        header.configure(title: groups[indexPath.section].title)
+        return header
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        let raw = groups[indexPath.section].items[indexPath.item]
+        guard let flatIdx = flatCards.firstIndex(where: { $0.id == raw.id }) else { return }
+
+        let pager = ArtworkPagerViewController(
+            items: flatCards,
+            initialIndex: flatIdx,
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        let raw = groups[indexPath.section].items[indexPath.item]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let authorAction = UIAction(
+                title: "查看画师主页",
+                image: UIImage(systemName: "person.crop.circle")
+            ) { _ in
+                guard let self, raw.authorId > 0 else { return }
+                let vc = UserProfileViewController(
+                    userId: raw.authorId,
+                    initialName: raw.authorName
+                )
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                self.present(nav, animated: true)
+            }
+            let deleteAction = UIAction(
+                title: "从历史记录移除",
+                image: UIImage(systemName: "trash"),
+                attributes: .destructive
+            ) { _ in
+                guard let self else { return }
+                _ = NativeCoreService.shared.deleteHistoryItem(illustId: raw.id)
+                PixAPHaptics.notification(.success)
+                self.fetchHistory(word: self.searchQuery)
+            }
+            return UIMenu(title: "", children: [authorAction, deleteAction])
+        }
+    }
+
+    @objc private func handleSearchTextChanged() {
+        searchDebounce?.cancel()
+        let trimmed = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        searchQuery = trimmed
+        let work = DispatchWorkItem { [weak self] in
+            self?.fetchHistory(word: trimmed)
+        }
+        searchDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        for (secIdx, group) in groups.enumerated() {
+            if let itemIdx = group.items.firstIndex(where: { $0.id == id }) {
+                let ip = IndexPath(item: itemIdx, section: secIdx)
+                if let cell = collectionView.cellForItem(at: ip) as? ArtworkGridCell {
+                    return cell.transitionImageView
+                }
+                collectionView.scrollToItem(at: ip, at: .centeredVertically, animated: false)
+                collectionView.layoutIfNeeded()
+                return (collectionView.cellForItem(at: ip) as? ArtworkGridCell)?.transitionImageView
+            }
+        }
+        return nil
+    }
+
+    func requestMoreArtworksForPager() {}
+}
+
+private extension HistoryEntry {
+    var asCardItem: ArtworkCardItem {
+        ArtworkCardItem(
+            id: id,
+            title: title.isEmpty ? "#\(id)" : title,
+            authorName: authorName,
+            authorId: authorId,
+            imagePath: imagePath,
+            imageUrl: imageUrl.isEmpty ? nil : imageUrl,
+            width: 1000,
+            height: 1080,
+            pageCount: 1,
+            isBookmarked: false,
+            isAI: false,
+            isUgoira: false,
+            isMuted: false,
+            isNsfw: false,
+            tags: []
+        )
+    }
+}
+
+private final class HistorySectionHeaderView: UICollectionReusableView {
+    static let reuseIdentifier = "HistorySectionHeaderView"
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        label.textColor = .secondaryLabel
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String) {
+        label.text = title
+    }
+}
+
+/// SwiftUI wrapper so `HistoryViewController` mounts natively inside
+/// `MoreRootView`'s `NavigationStack` (on iPhone) and `NavigationSplitView`
+/// secondary column (on iPad) with a clean toolbar Clear button.
+struct NativeHistoryContainerView: View {
+    let title: String
+    @State private var controllerRef = WeakBox<HistoryViewController>()
+
+    var body: some View {
+        HistoryControllerRepresentable(box: controllerRef)
+            .ignoresSafeArea()
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) {
+                        controllerRef.value?.confirmClearAll()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("清空历史记录")
+                }
+            }
+    }
+}
+
+private final class WeakBox<T: AnyObject> {
+    weak var value: T?
+}
+
+private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
+    let box: WeakBox<HistoryViewController>
+
+    func makeUIViewController(context: Context) -> HistoryViewController {
+        let vc = HistoryViewController()
+        box.value = vc
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: HistoryViewController, context: Context) {
+        box.value = uiViewController
+    }
+}

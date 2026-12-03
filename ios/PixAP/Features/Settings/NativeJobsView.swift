@@ -1,0 +1,452 @@
+import PixAPCore
+import SwiftUI
+
+private extension DownloadJobSnapshot {
+    var stableKey: String {
+        "\(id)_\(illustId)_\(fileName)"
+    }
+}
+
+private extension BoardNotice {
+    var stableId: String {
+        "\(title)_\(startDate ?? "")"
+    }
+}
+
+/// Pure SwiftUI Download Task Manager replacing Flutter `JobPage` on both iPhone & iPad.
+struct NativeJobsView: View {
+    let title: String
+
+    @State private var filterIndex = 0 // 0=all, 1=running, 2=complete, 3=failed
+    @State private var ascending = false
+    @State private var jobs: [DownloadJobSnapshot] = []
+    @State private var loading = false
+    @State private var showClearAllConfirm = false
+
+    private var statusParam: Int {
+        switch filterIndex {
+        case 1: return DownloadTaskStatus.running.rawValue
+        case 2: return DownloadTaskStatus.completed.rawValue
+        case 3: return DownloadTaskStatus.failed.rawValue
+        default: return DownloadTaskStatus.allFilter.rawValue
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                LiquidGlassSegmentBar(
+                    titles: ["全部", "进行中", "已完成", "失败"],
+                    selectedIndex: $filterIndex
+                )
+                .frame(height: 38)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+            }
+
+            if loading && jobs.isEmpty {
+                Section {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .padding(.vertical, 20)
+                    .listRowBackground(Color.clear)
+                }
+            } else if jobs.isEmpty {
+                Section {
+                    VStack(spacing: 8) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 32, weight: .light))
+                            .foregroundStyle(.secondary)
+                        Text("暂无下载任务")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                Section {
+                    ForEach(jobs, id: \.stableKey) { job in
+                        Button {
+                            openArtwork(job)
+                        } label: {
+                            HStack(spacing: 12) {
+                                statusIcon(for: job)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(job.title.isEmpty ? job.fileName : job.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                    if !job.userName.isEmpty {
+                                        Text(job.userName)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    if !job.fileName.isEmpty && job.fileName != job.title {
+                                        Text(job.fileName)
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                            .lineLimit(1)
+                                    }
+                                    if job.status == DownloadTaskStatus.running.rawValue,
+                                       let p = job.progress, p > 0, p < 1 {
+                                        ProgressView(value: p)
+                                            .progressViewStyle(.linear)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if job.status == DownloadTaskStatus.failed.rawValue {
+                                    Button {
+                                        retry(job)
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.footnote.weight(.semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.pixapCardBackground)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if job.id > 0 {
+                                Button(role: .destructive) {
+                                    delete(job)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                            if job.status == DownloadTaskStatus.failed.rawValue {
+                                Button {
+                                    retry(job)
+                                } label: {
+                                    Label("重试", systemImage: "arrow.clockwise")
+                                }
+                                .tint(.blue)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        ascending.toggle()
+                        loadJobs()
+                    } label: {
+                        Label(ascending ? "改为最新优先" : "改为最早优先", systemImage: "arrow.up.arrow.down")
+                    }
+                    Button {
+                        retryAllFailed()
+                    } label: {
+                        Label("重试全部失败任务", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        clearJobs(onlyCompleted: true)
+                    } label: {
+                        Label("清除已完成记录", systemImage: "checkmark.circle")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        showClearAllConfirm = true
+                    } label: {
+                        Label("清除全部记录", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .alert("清除全部下载记录", isPresented: $showClearAllConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) {
+                clearJobs(onlyCompleted: false)
+            }
+        } message: {
+            Text("仅清除任务历史记录，不会删除已保存到相册的图片。")
+        }
+        .refreshable {
+            await loadJobsAsync()
+        }
+        .task(id: "\(filterIndex)_\(ascending)") {
+            await loadJobsAsync()
+            while !Task.isCancelled && filterIndex == 1 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !Task.isCancelled && filterIndex == 1 {
+                    await loadJobsAsync(silent: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusIcon(for job: DownloadJobSnapshot) -> some View {
+        switch job.status {
+        case DownloadTaskStatus.completed.rawValue:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .frame(width: 24)
+        case DownloadTaskStatus.failed.rawValue:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .frame(width: 24)
+        case DownloadTaskStatus.running.rawValue:
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 24)
+        default:
+            Image(systemName: "clock")
+                .foregroundStyle(.orange)
+                .frame(width: 24)
+        }
+    }
+
+    private func loadJobs() {
+        Task { await loadJobsAsync() }
+    }
+
+    @MainActor
+    private func loadJobsAsync(silent: Bool = false) async {
+        if !silent { loading = true }
+        let fetched = await NativeCoreService.shared.fetchDownloadJobs(status: statusParam, asc: ascending)
+        jobs = fetched
+        loading = false
+    }
+
+    private func openArtwork(_ job: DownloadJobSnapshot) {
+        guard job.illustId > 0 else { return }
+        PixAPNavigationBus.navigate(.artwork(
+            id: job.illustId,
+            title: job.title,
+            authorName: job.userName,
+            authorId: job.userId
+        ))
+    }
+
+    private func retry(_ job: DownloadJobSnapshot) {
+        Task {
+            _ = await NativeCoreService.shared.retryDownloadJob(id: job.id, url: job.url)
+            await loadJobsAsync()
+        }
+    }
+
+    private func retryAllFailed() {
+        Task {
+            await NativeCoreService.shared.retryFailedDownloadJobs()
+            await loadJobsAsync()
+        }
+    }
+
+    private func delete(_ job: DownloadJobSnapshot) {
+        jobs.removeAll { $0.stableKey == job.stableKey }
+        Task {
+            _ = await NativeCoreService.shared.deleteDownloadJob(id: job.id)
+            await loadJobsAsync()
+        }
+    }
+
+    private func clearJobs(onlyCompleted: Bool) {
+        Task {
+            await NativeCoreService.shared.clearDownloadJobs(onlyCompleted: onlyCompleted)
+            await loadJobsAsync()
+        }
+    }
+}
+
+// MARK: - Native Bulletin Board View
+
+/// Pure SwiftUI Bulletin Board replacing Flutter `BoardPage`.
+struct NativeBoardView: View {
+    let title: String
+
+    @State private var items: [BoardNotice] = []
+    @State private var loading = false
+    @State private var failed = false
+
+    var body: some View {
+        List {
+            if loading && items.isEmpty {
+                Section {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                    .padding(.vertical, 24)
+                    .listRowBackground(Color.clear)
+                }
+            } else if failed && items.isEmpty {
+                Section {
+                    VStack(spacing: 10) {
+                        Text("加载失败")
+                            .foregroundStyle(.secondary)
+                        Button("重试") {
+                            Task { await load(refresh: true) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                    .listRowBackground(Color.clear)
+                }
+            } else if items.isEmpty {
+                Section {
+                    Text("暂无公告")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                        .listRowBackground(Color.clear)
+                }
+            } else {
+                ForEach(items, id: \.stableId) { item in
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(item.title)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            if let start = item.startDate, !start.isEmpty {
+                                Text(start)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(renderedAttributedText(from: item.content))
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(Color.pixapCardBackground)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            await load(refresh: true)
+        }
+        .task {
+            await load(refresh: false)
+        }
+    }
+
+    @MainActor
+    private func load(refresh: Bool) async {
+        loading = true
+        failed = false
+        let result = await NativeCoreService.shared.fetchBoardNotices(refresh: refresh)
+        items = result.items
+        failed = result.failed
+        loading = false
+    }
+
+    /// Pure-Swift HTML-to-AttributedString parser (zero WebKit / zero RunLoop re-entrancy).
+    private func renderedAttributedText(from html: String) -> AttributedString {
+        let normalized = html
+            .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)</p\s*>"#, with: "\n\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)<p[^>]*>"#, with: "", options: .regularExpression)
+
+        let linkPattern = #"(?is)<a\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#
+        var result = AttributedString()
+        var cursor = normalized.startIndex
+
+        if let regex = try? NSRegularExpression(pattern: linkPattern) {
+            let nsText = normalized as NSString
+            let matches = regex.matches(in: normalized, range: NSRange(location: 0, length: nsText.length))
+            for match in matches {
+                guard let fullRange = Range(match.range, in: normalized),
+                      let hrefRange = Range(match.range(at: 1), in: normalized),
+                      let labelRange = Range(match.range(at: 2), in: normalized) else { continue }
+                if cursor < fullRange.lowerBound {
+                    let prefix = stripHtmlTags(String(normalized[cursor..<fullRange.lowerBound]))
+                    result.append(AttributedString(prefix))
+                }
+                let href = decodeEntities(String(normalized[hrefRange])).trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = stripHtmlTags(String(normalized[labelRange]))
+                var linkAttr = AttributedString(label.isEmpty ? href : label)
+                if let url = URL(string: href) {
+                    linkAttr.link = url
+                    linkAttr.foregroundColor = .accentColor
+                }
+                result.append(linkAttr)
+                cursor = fullRange.upperBound
+            }
+        }
+        if cursor < normalized.endIndex {
+            result.append(AttributedString(stripHtmlTags(String(normalized[cursor...]))))
+        }
+        let plain = String(result.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? AttributedString(stripHtmlTags(html)) : result
+    }
+
+    private func stripHtmlTags(_ raw: String) -> String {
+        let stripped = raw.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        return decodeEntities(stripped)
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+    }
+
+    private func decodeEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+    }
+}
+
+/// SwiftUI wrapper around `LiquidGlassSegmentedControl` so SwiftUI tool pages also obey
+/// the single-layer true Liquid Glass rule (never flat gray `.segmented` Picker).
+struct LiquidGlassSegmentBar: UIViewRepresentable {
+    let titles: [String]
+    @Binding var selectedIndex: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selectedIndex: $selectedIndex)
+    }
+
+    func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
+        let control = LiquidGlassSegmentedControl(items: titles)
+        control.apportionsSegmentWidthsByContent = false
+        control.preferredControlHeight = 38
+        control.selectedSegmentIndex = selectedIndex
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
+        if uiView.titles != titles {
+            uiView.configure(titles: titles, selectedIndex: selectedIndex)
+        } else if uiView.selectedSegmentIndex != selectedIndex {
+            uiView.setSelectedIndex(selectedIndex, animated: true)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        @Binding var selectedIndex: Int
+        init(selectedIndex: Binding<Int>) { _selectedIndex = selectedIndex }
+        @objc func changed(_ sender: LiquidGlassSegmentedControl) {
+            selectedIndex = sender.selectedSegmentIndex
+        }
+    }
+}

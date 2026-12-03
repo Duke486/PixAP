@@ -1,0 +1,950 @@
+import Foundation
+
+/// Errors classified for retry, negative caching, AIMD rate limiting, and circuit-breaking.
+enum TranslationClientError: Error, Equatable, Sendable {
+    case invalidConfiguration(String)
+    case unauthorized(statusCode: Int, message: String)   // 401 / 402 -> global circuit breaker
+    case rateLimited(retryAfter: TimeInterval?)           // 429 -> AIMD backoff
+    case contentFiltered(String)                          // 400 content_filter / refusal
+    case transientNetwork(String)
+    case invalidResponse(String)
+}
+
+struct TranslationUsageMetrics: Sendable {
+    let promptTokens: Int
+    let promptCacheHitTokens: Int
+    let completionTokens: Int
+
+    static let zero = TranslationUsageMetrics(promptTokens: 0, promptCacheHitTokens: 0, completionTokens: 0)
+}
+
+struct TranslationBatchResponse: Sendable {
+    let translationsByID: [Int: String]
+    let refusedIDs: Set<Int>
+    let usage: TranslationUsageMetrics
+}
+
+struct TranslationConnectionTestResult: Sendable {
+    let latencyMs: Int
+    let model: String
+    let sampleOutput: String
+}
+
+/// Detects common LLM refusal phrases across Chinese, English, and Japanese so refusal boilerplate
+/// is never displayed in place of original Pixiv titles, captions, or comments.
+enum TranslationRefusalDetector {
+    /// Strictly unambiguous LLM policy refusal phrases only — never match everyday
+    /// conversational words (e.g. "抱歉", "我无法", "我不能", "涉及到", "不适宜")
+    /// that routinely appear in translated Pixiv artwork captions, novels, and comments.
+    private static let refusalFragments: [String] = [
+        "无法翻译", "不能翻译", "拒绝翻译", "无法处理该内容",
+        "内容政策", "使用政策", "安全政策", "安全准则",
+        "成人内容", "色情内容", "违反了",
+        "as an ai", "i cannot translate", "i can't translate", "i'm unable to translate",
+        "cannot translate", "can't translate", "unable to translate",
+        "cannot fulfill", "content policy", "safety guidelines",
+        "explicit content", "nsfw content",
+        "翻訳できません", "翻訳することができません", "コンテンツポリシー"
+    ]
+
+    static func looksLikeRefusal(original: String, output: String) -> Bool {
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let lowOut = trimmed.lowercased()
+        let lowOrig = original.lowercased()
+
+        for fragment in refusalFragments {
+            if lowOut.contains(fragment) && !lowOrig.contains(fragment) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/// Protocol so `TranslationScheduler` can be tested deterministically without real network calls.
+protocol TranslationBackend: Sendable {
+    func translateBatch(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        config: TranslationConfigSnapshot,
+        onPartialItem: (@Sendable (Int, String) -> Void)?
+    ) async throws -> TranslationBatchResponse
+
+    func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult
+}
+
+/// High-speed OpenAI-compatible SSE streaming client tuned for instant Immersive-Translate-like
+/// time-to-first-reveal across DeepSeek, Gemini, Qwen, OpenAI, and third-party relays.
+final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
+    static let shared = OpenAICompatibleClient()
+
+    /// Lean (~190 token), byte-identical static system prompt across all standard translation calls.
+    /// Maximizes DeepSeek/OpenAI server-side Prefix Cache hits while cutting cold prefill latency 3x.
+    static let staticSystemPrompt = """
+    You are an expert ACGN, anime, game, Vocaloid, and Pixiv localization translator.
+    Translate into natural, idiomatic, lively target-language phrasing (never stiff or literal).
+    Rules:
+    1. Use canonical localized ACGN names (e.g. zh: Miku/ミク->初音未来, Rin/Len->镜音铃/镜音连, Frieren->芙莉莲, ブルアカ->蔚蓝档案, アークナイツ->明日方舟, スタレ->崩坏：星穹铁道, 東方->东方Project, ウマ娘->赛马娘, プロセカ->世界计划). Keep unfamiliar pen names or OC names natural.
+    2. Render Pixiv slang naturally (落書き/rkgk->随手涂鸦, 差分->差分图, ワンドロ->一小时速写, うちの子->自家OC, 立ち絵->立绘, ラフ->草稿, 線画->线稿, 厚塗り->厚涂, 推し->本命/推, 尊い->太绝了, 無断転載禁止->禁止无授权转载).
+    3. Preserve ⟦U0⟧ placeholders, @handles, URLs, emojis, kaomoji, hashtags, and line breaks verbatim.
+    4. Output ONLY the translation with zero explanations or markdown fences:
+       - For [SINGLE], output only the translated text.
+       - For [BATCH], output one line per item strictly in `[id] translation` format (same ids, keep ⏎ for internal line breaks).
+    """
+
+    private let session: URLSession
+    private let hintLock = NSLock()
+    /// Endpoints/models that returned HTTP 400 on optional thinking-disable hints, remembered so we never retry twice.
+    private var disableHintsDisabledForKeys: Set<String> = []
+
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = 25
+            cfg.timeoutIntervalForResource = 55
+            cfg.httpMaximumConnectionsPerHost = 24
+            cfg.waitsForConnectivity = false
+            cfg.urlCache = nil
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.session = URLSession(configuration: cfg)
+        }
+    }
+
+    func translateBatch(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        config: TranslationConfigSnapshot,
+        onPartialItem: (@Sendable (Int, String) -> Void)? = nil
+    ) async throws -> TranslationBatchResponse {
+        guard !items.isEmpty else {
+            return TranslationBatchResponse(translationsByID: [:], refusedIDs: [], usage: .zero)
+        }
+
+        if config.usesDemoMock {
+            return try await DemoMockTranslator.translateBatch(
+                items: items,
+                targetLanguage: targetLanguage,
+                context: context,
+                onPartialItem: onPartialItem
+            )
+        }
+
+        guard let endpoint = config.resolvedEndpointURL else {
+            throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
+        }
+        let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
+        }
+
+        let isSingle = items.count == 1
+        let userContent = buildUserMessage(items: items, targetLanguage: targetLanguage, context: context, isSingle: isSingle)
+        let modelName = resolvedModelName(config)
+
+        let originalByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.text) })
+        var streamedTranslations: [Int: String] = [:]
+        var streamedRefused: Set<Int> = []
+        var lineBuffer = ""
+
+        let raw = try await executeStreamingChat(
+            endpoint: endpoint,
+            apiKey: apiKey,
+            modelName: modelName,
+            systemPrompt: Self.staticSystemPrompt,
+            userPrompt: userContent,
+            temperature: 0.2,
+            onDelta: { delta in
+                guard !isSingle else { return }
+                lineBuffer.append(delta)
+                while let nlIdx = lineBuffer.firstIndex(of: "\n") {
+                    let rawLine = String(lineBuffer[..<nlIdx])
+                    lineBuffer = String(lineBuffer[lineBuffer.index(after: nlIdx)...])
+                    if let (id, text) = Self.parseIndexedLine(rawLine),
+                       let orig = originalByID[id] {
+                        if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
+                            streamedRefused.insert(id)
+                        } else if streamedTranslations[id] == nil {
+                            streamedTranslations[id] = text
+                            onPartialItem?(id, text)
+                        }
+                    }
+                }
+            }
+        )
+
+        if isSingle, let item = items.first {
+            let text = stripCodeFences(raw.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            if TranslationRefusalDetector.looksLikeRefusal(original: item.text, output: text) {
+                return TranslationBatchResponse(translationsByID: [:], refusedIDs: [item.id], usage: raw.usage)
+            }
+            onPartialItem?(item.id, text)
+            return TranslationBatchResponse(translationsByID: [item.id: text], refusedIDs: [], usage: raw.usage)
+        }
+
+        // Flush any remaining partial line without trailing newline
+        let tail = lineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty,
+           let (id, text) = Self.parseIndexedLine(tail),
+           let orig = originalByID[id] {
+            if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
+                streamedRefused.insert(id)
+            } else if streamedTranslations[id] == nil {
+                streamedTranslations[id] = text
+                onPartialItem?(id, text)
+            }
+        }
+
+        // If full response arrived non-streamed (proxy ignored stream:true) or used JSON fallback, parse whole text
+        if streamedTranslations.count + streamedRefused.count < items.count {
+            let (fallbackMap, fallbackRefused) = parseBatchOutput(content: raw.content, originals: items)
+            for (id, text) in fallbackMap where streamedTranslations[id] == nil && !streamedRefused.contains(id) {
+                streamedTranslations[id] = text
+                onPartialItem?(id, text)
+            }
+            for id in fallbackRefused where streamedTranslations[id] == nil {
+                streamedRefused.insert(id)
+            }
+        }
+
+        return TranslationBatchResponse(
+            translationsByID: streamedTranslations,
+            refusedIDs: streamedRefused,
+            usage: raw.usage
+        )
+    }
+
+    /// Streams a single custom system+user chat completion (used by the Novel Literary Translation Engine
+    /// for both fast streaming standard prose and single-pass Advanced Story-Bible prose).
+    func streamCompletion(
+        systemPrompt: String,
+        userPrompt: String,
+        config: TranslationConfigSnapshot,
+        temperature: Double = 0.3,
+        onDelta: @Sendable (String) -> Void
+    ) async throws -> (content: String, usage: TranslationUsageMetrics) {
+        guard let endpoint = config.resolvedEndpointURL else {
+            throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
+        }
+        let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
+        }
+        let modelName = resolvedModelName(config)
+        let res = try await executeStreamingChat(
+            endpoint: endpoint,
+            apiKey: apiKey,
+            modelName: modelName,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            temperature: temperature,
+            onDelta: onDelta
+        )
+        return (res.content, res.usage)
+    }
+
+    func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult {
+        let start = CFAbsoluteTimeGetCurrent()
+        let sample = "雨後の風景"
+        let res = try await translateBatch(
+            items: [(id: 0, text: sample)],
+            targetLanguage: config.targetLanguage.isJapanese ? .zhCN : config.targetLanguage,
+            context: .none,
+            config: config,
+            onPartialItem: nil
+        )
+        let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())
+        let out = res.translationsByID[0] ?? sample
+        return TranslationConnectionTestResult(
+            latencyMs: max(1, elapsedMs),
+            model: config.usesDemoMock ? "Demo Mock (deepseek-flash)" : config.model,
+            sampleOutput: out
+        )
+    }
+
+    // MARK: - Core SSE Streaming Transport with Safe Thinking-Hint Fallback
+
+    private struct StreamedResult {
+        let content: String
+        let usage: TranslationUsageMetrics
+    }
+
+    private func resolvedModelName(_ config: TranslationConfigSnapshot) -> String {
+        let trimmed = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? TranslationConfigSnapshot.defaultModel : trimmed
+    }
+
+    private func hintCacheKey(endpoint: URL, model: String) -> String {
+        "\(endpoint.absoluteString)|\(model.lowercased())"
+    }
+
+    private func shouldAttachNoThinkingHint(endpoint: URL, model: String) -> Bool {
+        hintLock.lock()
+        defer { hintLock.unlock() }
+        return !disableHintsDisabledForKeys.contains(hintCacheKey(endpoint: endpoint, model: model))
+    }
+
+    private func markNoThinkingHintUnsupported(endpoint: URL, model: String) {
+        hintLock.lock()
+        disableHintsDisabledForKeys.insert(hintCacheKey(endpoint: endpoint, model: model))
+        hintLock.unlock()
+    }
+
+    /// Attaches provider-appropriate thinking-disable parameters for models/endpoints known to enable
+    /// slow hidden reasoning by default (DeepSeek V3.2/Flash/Chat, Gemini 2.5/3, Qwen3, GLM-4.5/4.6, Doubao/Seed).
+    /// Unsupported endpoints are auto-detected on HTTP 400/422 and cached so we never pay a second retry.
+    /// Returns true if an optional hint field was added.
+    @discardableResult
+    private func attachNoThinkingHintIfApplicable(
+        payload: inout [String: Any],
+        endpoint: URL,
+        modelName: String
+    ) -> Bool {
+        guard shouldAttachNoThinkingHint(endpoint: endpoint, model: modelName) else { return false }
+        let low = modelName.lowercased()
+        let host = endpoint.host?.lowercased() ?? ""
+
+        // DashScope (Aliyun) uses `enable_thinking: false` across Qwen3 & DeepSeek endpoints.
+        if host.contains("dashscope") && (low.contains("deepseek") || low.contains("qwen")) {
+            payload["enable_thinking"] = false
+            return true
+        }
+        // DeepSeek API (V3.2 / deepseek-flash / deepseek-chat / deepseek-v3) & relays:
+        // Explicitly disable hidden thinking (`thinking: { "type": "disabled" }`) to eliminate 10s+ stalls.
+        // Skip dedicated reasoning-only aliases (`reasoner`, `-r1`) unless explicitly overridden.
+        if low.contains("deepseek") && !low.contains("reasoner") && !low.contains("-r1") {
+            payload["thinking"] = ["type": "disabled"]
+            return true
+        }
+        if low.contains("qwen3") || low.contains("qwen-3") {
+            payload["enable_thinking"] = false
+            return true
+        }
+        if low.contains("gemini-2.5") || low.contains("gemini-3") {
+            payload["reasoning_effort"] = "none"
+            return true
+        }
+        if low.contains("glm-4.5") || low.contains("glm-4.6") || low.contains("doubao") || low.contains("seed-1") {
+            payload["thinking"] = ["type": "disabled"]
+            return true
+        }
+        return false
+    }
+
+    private func executeStreamingChat(
+        endpoint: URL,
+        apiKey: String,
+        modelName: String,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Double,
+        allowHintRetry: Bool = true,
+        onDelta: (String) -> Void
+    ) async throws -> StreamedResult {
+        var payload: [String: Any] = [
+            "model": modelName,
+            "temperature": temperature,
+            "stream": true,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt],
+            ],
+        ]
+        let addedHint = attachNoThinkingHintIfApplicable(
+            payload: &payload,
+            endpoint: endpoint,
+            modelName: modelName
+        )
+
+        let bodyData = try JSONSerialization.data(withJSONObject: payload)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = bodyData
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        let asyncBytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (asyncBytes, response) = try await session.bytes(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw TranslationClientError.transientNetwork(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw TranslationClientError.invalidResponse("非 HTTP 响应")
+        }
+
+        // Non-2xx status: read error body and classify
+        if !(200...299).contains(http.statusCode) {
+            let errData = try await collectData(from: asyncBytes, maxBytes: 32_768)
+            if http.statusCode == 401 || http.statusCode == 402 || http.statusCode == 403 {
+                let msg = parseErrorMessage(from: errData) ?? "API Key 无效或账户余额不足（HTTP \(http.statusCode)）"
+                throw TranslationClientError.unauthorized(statusCode: http.statusCode, message: msg)
+            }
+            if http.statusCode == 429 {
+                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                throw TranslationClientError.rateLimited(retryAfter: retryAfter)
+            }
+            if http.statusCode == 400 || http.statusCode == 422 {
+                let msg = parseErrorMessage(from: errData) ?? ""
+                let low = msg.lowercased()
+                let isContentFilter = low.contains("content") || low.contains("filter") || low.contains("safety")
+                    || low.contains("inappropriate") || low.contains("policy") || low.contains("risk")
+                    || low.contains("sensitive") || low.contains("inspection")
+                // If optional thinking-disable hint wasn't supported by this proxy/model, disable it & retry once cleanly.
+                if addedHint && allowHintRetry && !isContentFilter {
+                    markNoThinkingHintUnsupported(endpoint: endpoint, model: modelName)
+                    return try await executeStreamingChat(
+                        endpoint: endpoint,
+                        apiKey: apiKey,
+                        modelName: modelName,
+                        systemPrompt: systemPrompt,
+                        userPrompt: userPrompt,
+                        temperature: temperature,
+                        allowHintRetry: false,
+                        onDelta: onDelta
+                    )
+                }
+                if isContentFilter {
+                    throw TranslationClientError.contentFiltered(msg)
+                }
+                throw TranslationClientError.invalidResponse(msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+            }
+            let msg = parseErrorMessage(from: errData) ?? "HTTP \(http.statusCode)"
+            throw TranslationClientError.transientNetwork(msg)
+        }
+
+        // If upstream proxy ignored `stream: true` and returned plain JSON, decode cleanly.
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("application/json") && !contentType.contains("event-stream") {
+            let data = try await collectData(from: asyncBytes, maxBytes: 2_097_152)
+            let parsed = try parseCompletionResponse(data: data)
+            if parsed.finishReason == "content_filter" {
+                throw TranslationClientError.contentFiltered("content_filter")
+            }
+            if !parsed.content.isEmpty {
+                onDelta(parsed.content)
+            }
+            return StreamedResult(content: parsed.content, usage: parsed.usage)
+        }
+
+        // Parse true SSE stream line-by-line!
+        var fullContent = ""
+        var rawNonSSEFallback = ""
+        var sawAnySSEData = false
+        var finalUsage: TranslationUsageMetrics?
+        var thinkFilter = StreamingThinkTagFilter()
+
+        do {
+            for try await rawLine in asyncBytes.lines {
+                try Task.checkCancellation()
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.isEmpty || line.hasPrefix(":") { continue }
+
+                if line.hasPrefix("data:") {
+                    sawAnySSEData = true
+                    let payloadStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    if payloadStr == "[DONE]" { break }
+                    guard let jsonData = payloadStr.data(using: .utf8),
+                          let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+                        continue
+                    }
+                    if let u = extractUsage(from: root) {
+                        finalUsage = u
+                    }
+                    if let choices = root["choices"] as? [[String: Any]], let first = choices.first {
+                        if (first["finish_reason"] as? String) == "content_filter" {
+                            throw TranslationClientError.contentFiltered("content_filter")
+                        }
+                        if let delta = first["delta"] as? [String: Any],
+                           let piece = delta["content"] as? String,
+                           !piece.isEmpty {
+                            let visible = thinkFilter.consume(piece)
+                            if !visible.isEmpty {
+                                fullContent.append(visible)
+                                onDelta(visible)
+                            }
+                        } else if let msg = first["message"] as? [String: Any],
+                                  let piece = msg["content"] as? String,
+                                  !piece.isEmpty {
+                            let visible = Self.stripThinkBlocks(piece)
+                            if !visible.isEmpty {
+                                fullContent.append(visible)
+                                onDelta(visible)
+                            }
+                        }
+                    }
+                } else if !sawAnySSEData {
+                    rawNonSSEFallback.append(line)
+                }
+            }
+            let remaining = thinkFilter.flush()
+            if !remaining.isEmpty {
+                fullContent.append(remaining)
+                onDelta(remaining)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch let clientErr as TranslationClientError {
+            throw clientErr
+        } catch {
+            if fullContent.isEmpty {
+                throw TranslationClientError.transientNetwork(error.localizedDescription)
+            }
+        }
+
+        // Some proxies omit `Content-Type: application/json` while still returning non-SSE JSON body
+        if !sawAnySSEData && !rawNonSSEFallback.isEmpty,
+           let fallbackData = rawNonSSEFallback.data(using: .utf8),
+           let parsed = try? parseCompletionResponse(data: fallbackData) {
+            if parsed.finishReason == "content_filter" {
+                throw TranslationClientError.contentFiltered("content_filter")
+            }
+            if !parsed.content.isEmpty {
+                onDelta(parsed.content)
+            }
+            return StreamedResult(content: parsed.content, usage: parsed.usage)
+        }
+
+        let usage = finalUsage ?? TranslationUsageMetrics(
+            promptTokens: max(1, (systemPrompt.count + userPrompt.count) / 3),
+            promptCacheHitTokens: 0,
+            completionTokens: max(1, fullContent.count / 2)
+        )
+        return StreamedResult(content: fullContent, usage: usage)
+    }
+
+    private func collectData(from bytes: URLSession.AsyncBytes, maxBytes: Int) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= maxBytes { break }
+        }
+        return data
+    }
+
+    // MARK: - Message Builders & Parsers
+
+    private func buildUserMessage(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        isSingle: Bool
+    ) -> String {
+        var lines: [String] = []
+        lines.append("Target: \(targetLanguage.promptTargetName)")
+        if let ctxHeader = context.promptHeader {
+            lines.append(ctxHeader)
+        }
+        if isSingle, let only = items.first {
+            lines.append("[SINGLE]")
+            lines.append(only.text)
+        } else {
+            lines.append("[BATCH]")
+            for item in items {
+                let encoded = item.text
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\n", with: "⏎")
+                lines.append("[\(item.id)] \(encoded)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Parses a single streamed batch line such as `[0] 雨后的午后`, `⟦0⟧ 雨后的午后`,
+    /// `- [0] 雨后的午后`, `0: 雨后的午后`, `0：雨后的午后`, or `0. 雨后的午后`.
+    static func parseIndexedLine(_ rawLine: String) -> (Int, String)? {
+        var trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("```") else { return nil }
+
+        // Strip optional leading markdown list bullet (`- `, `* `, `• `)
+        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") {
+            trimmed = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        }
+
+        // Fast-path `[id] text`
+        if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
+            let numStr = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close]).trimmingCharacters(in: .whitespaces)
+            if let id = Int(numStr) {
+                let rest = String(trimmed[trimmed.index(after: close)...])
+                    .trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "⏎", with: "\n")
+                if !rest.isEmpty { return (id, rest) }
+            }
+        }
+
+        // Tolerant fallback `⟦id⟧ text`
+        if trimmed.hasPrefix("⟦"), let close = trimmed.firstIndex(of: "⟧") {
+            let numStr = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close]).trimmingCharacters(in: .whitespaces)
+            if let id = Int(numStr) {
+                let rest = String(trimmed[trimmed.index(after: close)...])
+                    .trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "⏎", with: "\n")
+                if !rest.isEmpty { return (id, rest) }
+            }
+        }
+
+        // Tolerant fallback `(id) text`, `id: text`, `id：text`, `id. text`, `id) text`
+        var idx = trimmed.startIndex
+        if idx < trimmed.endIndex && trimmed[idx] == "(" {
+            idx = trimmed.index(after: idx)
+        }
+        let digitStart = idx
+        while idx < trimmed.endIndex, trimmed[idx].isASCII, trimmed[idx].isNumber {
+            idx = trimmed.index(after: idx)
+        }
+        if idx > digitStart, idx < trimmed.endIndex,
+           let id = Int(trimmed[digitStart..<idx]) {
+            let sep = trimmed[idx]
+            if sep == ":" || sep == "：" || sep == "." || sep == ")" || sep == "、" {
+                let afterSep = trimmed.index(after: idx)
+                let rest = String(trimmed[afterSep...])
+                    .trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "⏎", with: "\n")
+                if !rest.isEmpty { return (id, rest) }
+            }
+        }
+
+        return nil
+    }
+
+    /// Removes any `<think>...</think>` blocks emitted inline by reasoning proxies.
+    static func stripThinkBlocks(_ text: String) -> String {
+        guard text.contains("<think>") else { return text }
+        var output = text
+        while let start = output.range(of: "<think>") {
+            if let end = output.range(of: "</think>", range: start.upperBound..<output.endIndex) {
+                output.removeSubrange(start.lowerBound..<end.upperBound)
+            } else {
+                output.removeSubrange(start.lowerBound..<output.endIndex)
+                break
+            }
+        }
+        return output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Stateful streaming filter that suppresses `<think>...</think>` reasoning chunks in real time.
+    private struct StreamingThinkTagFilter {
+        private var insideThink = false
+        private var pending = ""
+
+        mutating func consume(_ chunk: String) -> String {
+            pending.append(chunk)
+            var out = ""
+            while !pending.isEmpty {
+                if insideThink {
+                    if let endRange = pending.range(of: "</think>") {
+                        pending.removeSubrange(pending.startIndex..<endRange.upperBound)
+                        insideThink = false
+                    } else {
+                        // Keep at most 8 trailing chars in case `</think>` splits across chunks
+                        if pending.count > 8 {
+                            pending.removeFirst(pending.count - 8)
+                        }
+                        break
+                    }
+                } else {
+                    if let startRange = pending.range(of: "<think>") {
+                        out.append(contentsOf: pending[..<startRange.lowerBound])
+                        pending.removeSubrange(pending.startIndex..<startRange.upperBound)
+                        insideThink = true
+                    } else if let lt = pending.lastIndex(of: "<"),
+                              "<think>".hasPrefix(String(pending[lt...])) {
+                        out.append(contentsOf: pending[..<lt])
+                        pending = String(pending[lt...])
+                        break
+                    } else {
+                        out.append(pending)
+                        pending.removeAll(keepingCapacity: true)
+                    }
+                }
+            }
+            return out
+        }
+
+        mutating func flush() -> String {
+            defer { pending.removeAll() }
+            return insideThink ? "" : pending
+        }
+    }
+
+    private struct ParsedCompletion {
+        let content: String
+        let finishReason: String?
+        let usage: TranslationUsageMetrics
+    }
+
+    private func extractUsage(from root: [String: Any]) -> TranslationUsageMetrics? {
+        guard let u = root["usage"] as? [String: Any] else { return nil }
+        let prompt = (u["prompt_tokens"] as? Int) ?? 0
+        let completion = (u["completion_tokens"] as? Int) ?? 0
+        guard prompt > 0 || completion > 0 else { return nil }
+        let cacheHit = (u["prompt_cache_hit_tokens"] as? Int)
+            ?? ((u["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int)
+            ?? 0
+        return TranslationUsageMetrics(
+            promptTokens: prompt,
+            promptCacheHitTokens: cacheHit,
+            completionTokens: completion
+        )
+    }
+
+    private func parseCompletionResponse(data: Data) throws -> ParsedCompletion {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = root["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let message = first["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw TranslationClientError.invalidResponse("响应 JSON 缺少 choices[0].message.content")
+        }
+        let finishReason = first["finish_reason"] as? String
+        let usage = extractUsage(from: root) ?? .zero
+        return ParsedCompletion(content: Self.stripThinkBlocks(content), finishReason: finishReason, usage: usage)
+    }
+
+    private func parseBatchOutput(
+        content: String,
+        originals: [(id: Int, text: String)]
+    ) -> ([Int: String], Set<Int>) {
+        let cleaned = stripCodeFences(content)
+        let originalByID = Dictionary(uniqueKeysWithValues: originals.map { ($0.id, $0.text) })
+        var translated: [Int: String] = [:]
+        var refused: Set<Int> = []
+
+        // 1) Primary line-delimited `[id] translation` format
+        for line in cleaned.components(separatedBy: .newlines) {
+            if let (id, text) = Self.parseIndexedLine(line), let orig = originalByID[id] {
+                if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
+                    refused.insert(id)
+                } else {
+                    translated[id] = text
+                }
+            }
+        }
+        if !translated.isEmpty || !refused.isEmpty {
+            return (translated, refused)
+        }
+
+        // 2) Fallback: JSON object `{"items":[{"id":0,"t":"..."}]}` (supports both Int and String IDs)
+        if let jsonData = extractJSONObjectData(from: cleaned),
+           let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+           let arr = root["items"] as? [[String: Any]] {
+            for entry in arr {
+                let id: Int? = (entry["id"] as? Int) ?? (entry["id"] as? String).flatMap(Int.init)
+                guard let id,
+                      let rawText = (entry["t"] as? String) ?? (entry["text"] as? String) else { continue }
+                let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let orig = originalByID[id] ?? ""
+                if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
+                    refused.insert(id)
+                } else {
+                    translated[id] = text
+                }
+            }
+            return (translated, refused)
+        }
+
+        if let first = originals.first,
+           TranslationRefusalDetector.looksLikeRefusal(original: first.text, output: cleaned) {
+            return ([:], Set(originals.map(\.id)))
+        }
+        return ([:], [])
+    }
+
+    private func stripCodeFences(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("```") {
+            if let nl = s.firstIndex(of: "\n") {
+                s = String(s[s.index(after: nl)...])
+            }
+            if s.hasSuffix("```") {
+                s = String(s.dropLast(3))
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func extractJSONObjectData(from text: String) -> Data? {
+        guard let start = text.firstIndex(of: "{"),
+              let end = text.lastIndex(of: "}"),
+              start <= end else {
+            return nil
+        }
+        return String(text[start...end]).data(using: .utf8)
+    }
+
+    private func parseErrorMessage(from data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let err = root["error"] as? [String: Any], let msg = err["message"] as? String {
+            return msg
+        }
+        return root["message"] as? String
+    }
+}
+
+/// Offline harmless DemoMode mock translator so all translation flows, SSE progressive reveals,
+/// novel standard/advanced translation, and Story Bible learning can be verified safely in DemoMode.
+enum DemoMockTranslator {
+    private static let dictionaryZH: [String: String] = [
+        // Demo titles
+        "雨後の午後": "雨后的午后",
+        "花と光の記録": "花与光的记录",
+        "海辺の手紙": "海边的来信",
+        "森の呼吸": "森林的呼吸",
+        "星降る夜の散歩道": "星落的夜色散步道",
+        "夏の入道雲と自転車": "夏日的积雨云与单车",
+        "路地裏の小さな喫茶店": "小巷深处的小咖啡馆",
+        "春の桜並木と朝霧": "春日樱花大道与晨雾",
+        "Autumn Sketchbook": "秋日写生簿",
+        "Morning Botanical Notes": "清晨的植物观察笔记",
+        "Sketching Along the Coastline": "沿着海岸线的速写",
+        "Seasonal Notes from the Window": "窗边与远山的季节记录",
+        // Demo tags
+        "オリジナル": "原创",
+        "風景": "风景",
+        "水彩": "水彩",
+        "落書き": "随手涂鸦",
+        "rkgk": "随手涂鸦",
+        "桜": "樱花",
+        "夏休み": "暑假",
+        "背景": "背景插画",
+        "夕焼け": "晚霞",
+        "海辺": "海边",
+        "創作": "原创作品",
+        "植物": "植物",
+        "喫茶店": "咖啡馆",
+        "星空": "星空",
+        "スケッチ": "速写",
+        // Demo comments
+        "光の表現がとても綺麗ですね！色がすごく好きです。": "光影表现太美了！非常喜欢这组配色。",
+        "空気感が最高すぎます…ずっと眺めていたいです！": "氛围感太绝了……想一直这样看下去！",
+        "The soft watercolor lighting feels so peaceful!": "柔和的水彩光感让人觉得好宁静！",
+        "色使いが優しくて癒されました、ありがとうございます！": "色彩运用很温柔，被治愈了，谢谢画师！",
+        "構図が神がかってる！保存しました。": "构图太神了！先收藏了。",
+        // Demo captions & bios
+        "雨上がりの湖畔を歩きながら描いた風景スケッチです。\n光が水面に反射する瞬間を水彩風にまとめました。": "这是雨后在湖畔散步时画下的风景速写。\n把阳光映照在水面上的瞬间以水彩风格记录了下来。",
+        "週末の散歩で出会った花や空の色を少しずつ描いています。\n無断転載禁止 / Skeb受付中": "把周末散步时偶遇的花草和天空颜色一点点画下来。\n禁止无授权转载 / Skeb 约稿开放中",
+        "季節の移ろいと静かな街角を描くのが好きです。rkgk多めです。": "喜欢描绘四季流转与安静的街角，平时随手涂鸦比较多。",
+        "水彩とデジタルで風景イラストを描いています。いつもいいねありがとうございます！": "用水彩和板绘创作风景插画，一直很感谢大家的点赞！",
+        // Demo spotlight
+        "光と風を感じる風景イラスト特集": "感受光与风的风景插画特辑",
+        "爽やかな初夏の空気と柔らかな光を切り取った、心が落ち着く風景イラストを集めました。": "精选捕捉了清爽初夏气息与柔和光影的治愈系风景插画作品。",
+    ]
+
+    static func translateBatch(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        onPartialItem: (@Sendable (Int, String) -> Void)? = nil
+    ) async throws -> TranslationBatchResponse {
+        // Fast simulated streaming TTFT (~90ms) + item cascade (~25ms each)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        try Task.checkCancellation()
+
+        var out: [Int: String] = [:]
+        var refused: Set<Int> = []
+
+        for (offset, item) in items.enumerated() {
+            if offset > 0 {
+                try await Task.sleep(nanoseconds: 25_000_000)
+                try Task.checkCancellation()
+            }
+            if context.isR18 && item.text.localizedCaseInsensitiveContains("demo_refuse") {
+                refused.insert(item.id)
+                continue
+            }
+            let translated = mockTranslate(item.text, target: targetLanguage)
+            out[item.id] = translated
+            onPartialItem?(item.id, translated)
+        }
+
+        let promptTok = items.reduce(48) { $0 + max(10, $1.text.count) }
+        let compTok = out.values.reduce(0) { $0 + max(8, $1.count) }
+        return TranslationBatchResponse(
+            translationsByID: out,
+            refusedIDs: refused,
+            usage: TranslationUsageMetrics(
+                promptTokens: promptTok,
+                promptCacheHitTokens: Int(Double(promptTok) * 0.78),
+                completionTokens: compTok
+            )
+        )
+    }
+
+    static func mockNovelStream(
+        text: String,
+        targetLanguage: AppLanguagePolicy,
+        advanced: Bool,
+        onDelta: @Sendable (String) -> Void
+    ) async throws -> (prose: String, memoryJSON: String?, usage: TranslationUsageMetrics) {
+        try await Task.sleep(nanoseconds: 90_000_000)
+        try Task.checkCancellation()
+        let translated = mockTranslate(text, target: targetLanguage)
+        // Stream in 3 smooth waves to mirror real SSE token flow
+        let chars = Array(translated)
+        let step = max(12, chars.count / 3)
+        var pos = 0
+        while pos < chars.count {
+            let end = min(chars.count, pos + step)
+            onDelta(String(chars[pos..<end]))
+            pos = end
+            if pos < chars.count {
+                try await Task.sleep(nanoseconds: 45_000_000)
+                try Task.checkCancellation()
+            }
+        }
+        let memJSON: String? = advanced
+            ? #"{"summary":"以海滨灯塔与四季信笺为主线的温柔治愈系日常短篇。","voice":"细腻舒缓的抒情散文口吻","add":[{"s":"晴川","t":"晴川","k":"char","n":"画师主角"},{"s":"海辺の灯台","t":"海滨灯塔","k":"place","n":"故事主舞台"}]}"#
+            : nil
+        let usage = TranslationUsageMetrics(
+            promptTokens: max(80, text.count),
+            promptCacheHitTokens: max(40, text.count / 2),
+            completionTokens: max(40, translated.count)
+        )
+        return (translated, memJSON, usage)
+    }
+
+    private static func mockTranslate(_ text: String, target: AppLanguagePolicy) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if target.isChinese {
+            if let exact = dictionaryZH[trimmed] {
+                return exact
+            }
+            var replaced = trimmed
+            for (k, v) in dictionaryZH.sorted(by: { $0.key.count > $1.key.count }) {
+                if replaced.contains(k) {
+                    replaced = replaced.replacingOccurrences(of: k, with: v)
+                }
+            }
+            if replaced != trimmed {
+                if let sep = replaced.range(of: " · Afternoon Walk") {
+                    return String(replaced[..<sep.lowerBound]) + " · 静谧湖畔与植物园写生漫步"
+                }
+                if let sep = replaced.range(of: " · A Field Notebook") {
+                    return String(replaced[..<sep.lowerBound]) + " · 野花、晨雾与远山的田野手记"
+                }
+                if let sep = replaced.range(of: " · Letters from the Shore") {
+                    return String(replaced[..<sep.lowerBound]) + " · 潮池微风与缓慢日落的海岸手札"
+                }
+                if let sep = replaced.range(of: " · Breathing with the Forest") {
+                    return String(replaced[..<sep.lowerBound]) + " · 苔藓、蕨叶与林间斑驳光影"
+                }
+                return replaced
+            }
+            return "「译」\(trimmed)"
+        }
+        return "[Translated] \(trimmed)"
+    }
+}

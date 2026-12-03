@@ -10,6 +10,10 @@ public actor PixAPImagePipeline {
     public let network: PixivNetworkEngine
 
     private var inFlight: [String: Task<URL, Error>] = [:]
+    private var writesSincePrune = 0
+
+    public static let defaultMaxDiskCacheBytes: Int64 = 400 * 1024 * 1024
+    public static let defaultMaxDiskCacheAge: TimeInterval = 14 * 24 * 60 * 60
 
     public init(locations: StorageLocations, settings: AppSettingsStore, network: PixivNetworkEngine) {
         self.locations = locations
@@ -74,10 +78,58 @@ public actor PixAPImagePipeline {
         do {
             let result = try await task.value
             inFlight.removeValue(forKey: reference)
+            writesSincePrune += 1
+            if writesSincePrune >= 250 {
+                writesSincePrune = 0
+                pruneDiskCacheIfNeeded()
+            }
             return result
         } catch {
             inFlight.removeValue(forKey: reference)
             throw error
+        }
+    }
+
+    /// Bounded LRU disk cache maintenance so browsed images never grow without limit.
+    public func pruneDiskCacheIfNeeded(
+        maxBytes: Int64 = PixAPImagePipeline.defaultMaxDiskCacheBytes,
+        maxAge: TimeInterval = PixAPImagePipeline.defaultMaxDiskCacheAge
+    ) {
+        guard !settings.isDemoMode else { return }
+        let fm = FileManager.default
+        let dir = locations.imageCacheDirectory
+        guard fm.fileExists(atPath: dir.path),
+              let enumerator = fm.enumerator(
+                  at: dir,
+                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
+            return
+        }
+
+        let cutoff = Date().addingTimeInterval(-maxAge)
+        var entries: [(url: URL, size: Int64, mtime: Date)] = []
+        var totalBytes: Int64 = 0
+
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                  values.isRegularFile == true else { continue }
+            let size = Int64(values.fileSize ?? 0)
+            let mtime = values.contentModificationDate ?? .distantPast
+            if mtime < cutoff {
+                try? fm.removeItem(at: fileURL)
+                continue
+            }
+            totalBytes += size
+            entries.append((fileURL, size, mtime))
+        }
+
+        guard totalBytes > maxBytes else { return }
+        entries.sort { $0.mtime < $1.mtime }
+        let targetBytes = Int64(Double(maxBytes) * 0.8)
+        for entry in entries where totalBytes > targetBytes {
+            try? fm.removeItem(at: entry.url)
+            totalBytes -= entry.size
         }
     }
 

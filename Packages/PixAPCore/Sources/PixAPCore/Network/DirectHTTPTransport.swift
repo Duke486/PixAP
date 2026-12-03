@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Security
 import zlib
 
@@ -89,7 +90,7 @@ extension TLS13ECHConnection: AsyncByteStream {}
 final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "com.duke486.pixap.compat.tls", qos: .userInitiated)
-    private var isClosed = false
+    private let closedState = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     private init(connection: NWConnection) {
         self.connection = connection
@@ -98,9 +99,14 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
     deinit { close() }
 
     func close() {
-        guard !isClosed else { return }
-        isClosed = true
-        connection.cancel()
+        let shouldCancel = closedState.withLock { isClosed -> Bool in
+            guard !isClosed else { return false }
+            isClosed = true
+            return true
+        }
+        if shouldCancel {
+            connection.cancel()
+        }
     }
 
     static func connect(
@@ -141,14 +147,13 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         let stream = CompatTLSStream(connection: nwConn)
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let lock = NSLock()
-            var finished = false
-            let finish: (Result<Void, Error>) -> Void = { result in
-                lock.lock()
-                guard !finished else { lock.unlock(); return }
-                finished = true
-                lock.unlock()
-                cont.resume(with: result)
+            let continuationState = OSAllocatedUnfairLock<CheckedContinuation<Void, Error>?>(initialState: cont)
+            let finish: @Sendable (Result<Void, Error>) -> Void = { result in
+                let pending = continuationState.withLock { slot -> CheckedContinuation<Void, Error>? in
+                    defer { slot = nil }
+                    return slot
+                }
+                pending?.resume(with: result)
             }
             nwConn.stateUpdateHandler = { state in
                 switch state {

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 import Security
 
 // MARK: - ECH Config Wire Format (RFC 9849 / draft-ietf-tls-esni-18, version 0xfe0d)
@@ -304,7 +305,7 @@ private extension HKDF {
     }
 }
 
-struct TLS13TrafficKeys {
+struct TLS13TrafficKeys: Sendable {
     let suite: TLS13CipherSuite
     var secret: Data
     var key: SymmetricKey
@@ -421,15 +422,18 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
     ])
 
+    private struct State: Sendable {
+        var rawBuffer = Data()
+        var appReadBuffer = Data()
+        var handshakeBuffer = Data()
+        var readKeys: TLS13TrafficKeys?
+        var writeKeys: TLS13TrafficKeys?
+        var isClosed = false
+    }
+
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "com.duke486.pixap.tls13ech", qos: .userInitiated)
-    private var rawBuffer = Data()
-    private var appReadBuffer = Data()
-    private var handshakeBuffer = Data()
-
-    private var readKeys: TLS13TrafficKeys?
-    private var writeKeys: TLS13TrafficKeys?
-    private var isClosed = false
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
 
     private init(connection: NWConnection) {
         self.connection = connection
@@ -440,9 +444,14 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     }
 
     public func close() {
-        guard !isClosed else { return }
-        isClosed = true
-        connection.cancel()
+        let shouldCancel = state.withLock { s -> Bool in
+            guard !s.isClosed else { return false }
+            s.isClosed = true
+            return true
+        }
+        if shouldCancel {
+            connection.cancel()
+        }
     }
 
     /// Connects via TCP to `targetIP:port` and completes a mandatory TLS 1.3 ECH handshake
@@ -538,29 +547,35 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     // MARK: - Application Read / Write
 
     public func write(_ data: Data) async throws {
-        guard !isClosed, var keys = writeKeys else {
-            throw TLS13ECHError.protocolError("TLS connection not established")
+        let wireBytes: Data = try state.withLock { s in
+            guard !s.isClosed, var keys = s.writeKeys else {
+                throw TLS13ECHError.protocolError("TLS connection not established")
+            }
+            // Fragment into max 16,384 byte TLS 1.3 records
+            var offset = 0
+            var encoded = Data()
+            while offset < data.count {
+                let chunkLen = min(16_384, data.count - offset)
+                let start = data.startIndex + offset
+                let chunk = Data(data[start..<(start + chunkLen)])
+                encoded.append(try keys.encryptRecord(contentType: 0x17, plaintext: chunk))
+                offset += chunkLen
+            }
+            s.writeKeys = keys
+            return encoded
         }
-        // Fragment into max 16,384 byte TLS 1.3 records
-        var offset = 0
-        var wireBytes = Data()
-        while offset < data.count {
-            let chunkLen = min(16_384, data.count - offset)
-            let start = data.startIndex + offset
-            let chunk = Data(data[start..<(start + chunkLen)])
-            wireBytes.append(try keys.encryptRecord(contentType: 0x17, plaintext: chunk))
-            offset += chunkLen
-        }
-        self.writeKeys = keys
         try await sendRaw(wireBytes)
     }
 
     public func read(maxBytes: Int = 65_536) async throws -> Data {
-        if !appReadBuffer.isEmpty {
-            let n = min(maxBytes, appReadBuffer.count)
-            let out = Data(appReadBuffer.prefix(n))
-            appReadBuffer.removeFirst(n)
+        if let buffered = state.withLock({ s -> Data? in
+            guard !s.appReadBuffer.isEmpty else { return nil }
+            let n = min(maxBytes, s.appReadBuffer.count)
+            let out = Data(s.appReadBuffer.prefix(n))
+            s.appReadBuffer.removeFirst(n)
             return out
+        }) {
+            return buffered
         }
 
         while true {
@@ -572,10 +587,15 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                     return payload
                 }
                 let out = Data(payload.prefix(maxBytes))
-                appReadBuffer.append(payload.dropFirst(maxBytes))
+                let remainder = payload.dropFirst(maxBytes)
+                state.withLock { s in
+                    s.appReadBuffer.append(remainder)
+                }
                 return out
             case 0x16: // Post-handshake messages (NewSessionTicket, KeyUpdate)
-                handshakeBuffer.append(payload)
+                state.withLock { s in
+                    s.handshakeBuffer.append(payload)
+                }
                 try await drainPostHandshakeMessages()
             case 0x15: // Alert
                 if payload.count >= 2 {
@@ -597,27 +617,33 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     }
 
     private func drainPostHandshakeMessages() async throws {
-        while handshakeBuffer.count >= 4 {
-            let msgType = handshakeBuffer[handshakeBuffer.startIndex]
-            let b0 = Int(handshakeBuffer[handshakeBuffer.startIndex + 1])
-            let b1 = Int(handshakeBuffer[handshakeBuffer.startIndex + 2])
-            let b2 = Int(handshakeBuffer[handshakeBuffer.startIndex + 3])
-            let bodyLen = (b0 << 16) | (b1 << 8) | b2
-            guard handshakeBuffer.count >= 4 + bodyLen else { break }
-            let body = Data(handshakeBuffer[(handshakeBuffer.startIndex + 4)..<(handshakeBuffer.startIndex + 4 + bodyLen)])
-            handshakeBuffer.removeFirst(4 + bodyLen)
+        let pendingReplies: [Data] = try state.withLock { s in
+            var replies: [Data] = []
+            while s.handshakeBuffer.count >= 4 {
+                let msgType = s.handshakeBuffer[s.handshakeBuffer.startIndex]
+                let b0 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 1])
+                let b1 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 2])
+                let b2 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 3])
+                let bodyLen = (b0 << 16) | (b1 << 8) | b2
+                guard s.handshakeBuffer.count >= 4 + bodyLen else { break }
+                let body = Data(s.handshakeBuffer[(s.handshakeBuffer.startIndex + 4)..<(s.handshakeBuffer.startIndex + 4 + bodyLen)])
+                s.handshakeBuffer.removeFirst(4 + bodyLen)
 
-            if msgType == 0x18 { // KeyUpdate
-                readKeys?.updateSecret()
-                if let updateRequested = body.first, updateRequested == 1, var wk = writeKeys {
-                    var reply = Data([0x18, 0x00, 0x00, 0x01, 0x00])
-                    let record = try wk.encryptRecord(contentType: 0x16, plaintext: reply)
-                    reply.removeAll()
-                    wk.updateSecret()
-                    writeKeys = wk
-                    try await sendRaw(record)
+                if msgType == 0x18 { // KeyUpdate
+                    s.readKeys?.updateSecret()
+                    if let updateRequested = body.first, updateRequested == 1, var wk = s.writeKeys {
+                        let reply = Data([0x18, 0x00, 0x00, 0x01, 0x00])
+                        let record = try wk.encryptRecord(contentType: 0x16, plaintext: reply)
+                        wk.updateSecret()
+                        s.writeKeys = wk
+                        replies.append(record)
+                    }
                 }
             }
+            return replies
+        }
+        for record in pendingReplies {
+            try await sendRaw(record)
         }
     }
 
@@ -830,8 +856,10 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         let clientHsSecret = suite.deriveSecret(secret: handshakeSecret, label: "c hs traffic", transcriptHash: chShHash)
         let serverHsSecret = suite.deriveSecret(secret: handshakeSecret, label: "s hs traffic", transcriptHash: chShHash)
 
-        self.readKeys = TLS13TrafficKeys(suite: suite, secret: serverHsSecret)
-        self.writeKeys = TLS13TrafficKeys(suite: suite, secret: clientHsSecret)
+        state.withLock { s in
+            s.readKeys = TLS13TrafficKeys(suite: suite, secret: serverHsSecret)
+            s.writeKeys = TLS13TrafficKeys(suite: suite, secret: clientHsSecret)
+        }
 
         // Read server encrypted handshake flight:
         // EncryptedExtensions (0x08), [CertificateRequest (0x0d)], Certificate (0x0b), CertificateVerify (0x0f), Finished (0x14)
@@ -898,18 +926,24 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         let clientFinKey = suite.hkdfExpandLabel(secret: clientHsSecret, label: "finished", context: Data(), length: suite.hashLength)
         let clientVerifyData = suite.hmac(key: clientFinKey, data: serverFinHash)
         let clientFinMsg = Self.wrapHandshakeMessage(type: 0x14, body: clientVerifyData)
-        guard var wk = writeKeys else {
-            throw TLS13ECHError.protocolError("Missing write keys")
+        let clientFinRecord: Data = try state.withLock { s in
+            guard var wk = s.writeKeys else {
+                throw TLS13ECHError.protocolError("Missing write keys")
+            }
+            let record = try wk.encryptRecord(contentType: 0x16, plaintext: clientFinMsg)
+            s.writeKeys = wk
+            return record
         }
-        let clientFinRecord = try wk.encryptRecord(contentType: 0x16, plaintext: clientFinMsg)
         // Optional ChangeCipherSpec for middlebox compatibility before Client Finished
         var flight = Data([0x14, 0x03, 0x03, 0x00, 0x01, 0x01])
         flight.append(clientFinRecord)
         try await sendRaw(flight)
 
         // Switch both directions to application traffic keys!
-        self.writeKeys = TLS13TrafficKeys(suite: suite, secret: clientApSecret)
-        self.readKeys = TLS13TrafficKeys(suite: suite, secret: serverApSecret)
+        state.withLock { s in
+            s.writeKeys = TLS13TrafficKeys(suite: suite, secret: clientApSecret)
+            s.readKeys = TLS13TrafficKeys(suite: suite, secret: serverApSecret)
+        }
     }
 
     private func readRetryConfigsOnECHReject(
@@ -923,7 +957,9 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         let derivedEarly = suite.deriveSecret(secret: earlySecret, label: "derived", transcriptHash: emptyHash)
         let handshakeSecret = suite.hkdfExtract(salt: derivedEarly, ikm: sharedSecret)
         let serverHsSecret = suite.deriveSecret(secret: handshakeSecret, label: "s hs traffic", transcriptHash: suite.hash(outerTranscript))
-        self.readKeys = TLS13TrafficKeys(suite: suite, secret: serverHsSecret)
+        state.withLock { s in
+            s.readKeys = TLS13TrafficKeys(suite: suite, secret: serverHsSecret)
+        }
 
         let ee = try await readHandshakeMessage()
         guard ee.type == 0x08 else { return [] }
@@ -1267,23 +1303,27 @@ public final class TLS13ECHConnection: @unchecked Sendable {
 
     private func readHandshakeMessage() async throws -> (type: UInt8, body: Data, rawMessage: Data) {
         while true {
-            if handshakeBuffer.count >= 4 {
-                let msgType = handshakeBuffer[handshakeBuffer.startIndex]
-                let b0 = Int(handshakeBuffer[handshakeBuffer.startIndex + 1])
-                let b1 = Int(handshakeBuffer[handshakeBuffer.startIndex + 2])
-                let b2 = Int(handshakeBuffer[handshakeBuffer.startIndex + 3])
+            if let message = state.withLock({ s -> (UInt8, Data, Data)? in
+                guard s.handshakeBuffer.count >= 4 else { return nil }
+                let msgType = s.handshakeBuffer[s.handshakeBuffer.startIndex]
+                let b0 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 1])
+                let b1 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 2])
+                let b2 = Int(s.handshakeBuffer[s.handshakeBuffer.startIndex + 3])
                 let bodyLen = (b0 << 16) | (b1 << 8) | b2
-                if handshakeBuffer.count >= 4 + bodyLen {
-                    let raw = Data(handshakeBuffer.prefix(4 + bodyLen))
-                    let body = Data(raw.dropFirst(4))
-                    handshakeBuffer.removeFirst(4 + bodyLen)
-                    return (msgType, body, raw)
-                }
+                guard s.handshakeBuffer.count >= 4 + bodyLen else { return nil }
+                let raw = Data(s.handshakeBuffer.prefix(4 + bodyLen))
+                let body = Data(raw.dropFirst(4))
+                s.handshakeBuffer.removeFirst(4 + bodyLen)
+                return (msgType, body, raw)
+            }) {
+                return message
             }
             let (ct, payload) = try await readTLSRecord()
             switch ct {
             case 0x16:
-                handshakeBuffer.append(payload)
+                state.withLock { s in
+                    s.handshakeBuffer.append(payload)
+                }
             case 0x14:
                 continue // ChangeCipherSpec
             case 0x15:
@@ -1305,12 +1345,14 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             throw TLS13ECHError.protocolError("TLS record too large (\(length))")
         }
         let body = try await readExactRaw(length)
-        if outerType == 0x17, var rk = readKeys {
-            let decrypted = try rk.decryptRecord(recordHeader: header, ciphertextAndTag: body)
-            self.readKeys = rk
-            return decrypted
+        return try state.withLock { s in
+            if outerType == 0x17, var rk = s.readKeys {
+                let decrypted = try rk.decryptRecord(recordHeader: header, ciphertextAndTag: body)
+                s.readKeys = rk
+                return decrypted
+            }
+            return (outerType, body)
         }
-        return (outerType, body)
     }
 
     private func sendPlaintextRecord(contentType: UInt8, payload: Data) async throws {
@@ -1322,14 +1364,13 @@ public final class TLS13ECHConnection: @unchecked Sendable {
 
     private func startTCP(timeoutSeconds: TimeInterval) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let lock = NSLock()
-            var finished = false
-            let finish: (Result<Void, Error>) -> Void = { result in
-                lock.lock()
-                guard !finished else { lock.unlock(); return }
-                finished = true
-                lock.unlock()
-                cont.resume(with: result)
+            let continuationState = OSAllocatedUnfairLock<CheckedContinuation<Void, Error>?>(initialState: cont)
+            let finish: @Sendable (Result<Void, Error>) -> Void = { result in
+                let pending = continuationState.withLock { slot -> CheckedContinuation<Void, Error>? in
+                    defer { slot = nil }
+                    return slot
+                }
+                pending?.resume(with: result)
             }
             connection.stateUpdateHandler = { state in
                 switch state {
@@ -1364,16 +1405,23 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     }
 
     private func readExactRaw(_ count: Int) async throws -> Data {
-        while rawBuffer.count < count {
+        while true {
+            if let out = state.withLock({ s -> Data? in
+                guard s.rawBuffer.count >= count else { return nil }
+                let prefix = Data(s.rawBuffer.prefix(count))
+                s.rawBuffer.removeFirst(count)
+                return prefix
+            }) {
+                return out
+            }
             let chunk = try await receiveChunk()
             if chunk.isEmpty {
                 throw TLS13ECHError.unexpectedEOF
             }
-            rawBuffer.append(chunk)
+            state.withLock { s in
+                s.rawBuffer.append(chunk)
+            }
         }
-        let out = Data(rawBuffer.prefix(count))
-        rawBuffer.removeFirst(count)
-        return out
     }
 
     private func receiveChunk() async throws -> Data {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Shared record for `glanceillustpersist.db` (`table: glanceillustpersist`, v3),
 /// read directly by both the main app and the `Tinker` Widget Extension (retiring `FMDB`).
@@ -42,11 +43,10 @@ public struct GlanceIllustRecord: Equatable, Sendable {
     }
 }
 
-public final class GlanceIllustStore: @unchecked Sendable {
+public final class GlanceIllustStore: Sendable {
     public static let table = "glanceillustpersist"
     public let path: String
-    private let lock = NSRecursiveLock()
-    private var conn: SQLiteConnection?
+    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
 
     public init(locations: StorageLocations) {
         self.path = locations.glanceDatabasePath
@@ -57,45 +57,46 @@ public final class GlanceIllustStore: @unchecked Sendable {
     }
 
     private func db(readOnly: Bool = false) throws -> SQLiteConnection {
-        lock.lock(); defer { lock.unlock() }
         if readOnly {
             return try SQLiteConnection(path: path, readOnly: true)
         }
-        if let conn { return conn }
-        let c = try SQLiteConnection(path: path)
-        try c.migrate(to: 3, onCreate: { db in
-            try db.execute("""
-            CREATE TABLE IF NOT EXISTS \(Self.table) (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                illust_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                picture_url TEXT NOT NULL,
-                type TEXT NOT NULL,
-                title TEXT,
-                large_url TEXT,
-                original_url TEXT,
-                user_name TEXT,
-                time INTEGER NOT NULL,
-                thumbnail BLOB
-            );
-            """)
-        }, onUpgrade: { db, oldVersion, _ in
-            if oldVersion < 2 {
-                if try !db.hasColumn(table: Self.table, column: "original_url") {
-                    try db.execute("ALTER TABLE \(Self.table) ADD original_url TEXT;")
+        return try connLock.withLock { conn in
+            if let conn { return conn }
+            let c = try SQLiteConnection(path: path)
+            try c.migrate(to: 3, onCreate: { db in
+                try db.execute("""
+                CREATE TABLE IF NOT EXISTS \(Self.table) (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    illust_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    picture_url TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    title TEXT,
+                    large_url TEXT,
+                    original_url TEXT,
+                    user_name TEXT,
+                    time INTEGER NOT NULL,
+                    thumbnail BLOB
+                );
+                """)
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2 {
+                    if try !db.hasColumn(table: Self.table, column: "original_url") {
+                        try db.execute("ALTER TABLE \(Self.table) ADD original_url TEXT;")
+                    }
+                    if try !db.hasColumn(table: Self.table, column: "large_url") {
+                        try db.execute("ALTER TABLE \(Self.table) ADD large_url TEXT;")
+                    }
                 }
-                if try !db.hasColumn(table: Self.table, column: "large_url") {
-                    try db.execute("ALTER TABLE \(Self.table) ADD large_url TEXT;")
+                if oldVersion < 3 {
+                    if try !db.hasColumn(table: Self.table, column: "thumbnail") {
+                        try db.execute("ALTER TABLE \(Self.table) ADD thumbnail BLOB;")
+                    }
                 }
-            }
-            if oldVersion < 3 {
-                if try !db.hasColumn(table: Self.table, column: "thumbnail") {
-                    try db.execute("ALTER TABLE \(Self.table) ADD thumbnail BLOB;")
-                }
-            }
-        })
-        conn = c
-        return c
+            })
+            conn = c
+            return c
+        }
     }
 
     public func replaceSource(type: String, entries: [GlanceIllustRecord]) throws {
@@ -168,8 +169,12 @@ public final class GlanceIllustStore: @unchecked Sendable {
     }
 
     public func close() {
-        lock.lock(); defer { lock.unlock() }
-        conn?.close(); conn = nil
+        let old = connLock.withLock { conn -> SQLiteConnection? in
+            let existing = conn
+            conn = nil
+            return existing
+        }
+        old?.close()
     }
 
     /// Convenience static helper for `Tinker` Widget Extension using pure `libsqlite3` (no `FMDB`).

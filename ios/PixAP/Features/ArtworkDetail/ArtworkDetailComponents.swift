@@ -1,0 +1,1057 @@
+import PixAPCore
+import SwiftUI
+import UIKit
+
+// MARK: - Bottom Bar Native SF Symbol Comment Button + Compact Count Badge
+
+final class CommentCountBarButton: UIControl {
+    private let iconView = UIImageView()
+    private let countLabel = UILabel()
+    private var iconCenterXConstraint: NSLayoutConstraint!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        iconView.image = UIImage(
+            systemName: "bubble.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18.5, weight: .medium)
+        )
+        iconView.tintColor = .label
+        iconView.contentMode = .center
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        let baseFont = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+        if let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded) {
+            countLabel.font = UIFont(descriptor: roundedDesc, size: 10.5)
+        } else {
+            countLabel.font = baseFont
+        }
+        countLabel.textColor = .label
+        countLabel.textAlignment = .left
+        countLabel.isHidden = true
+        countLabel.isUserInteractionEnabled = false
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(countLabel)
+
+        iconCenterXConstraint = iconView.centerXAnchor.constraint(equalTo: centerXAnchor)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 48),
+            heightAnchor.constraint(equalToConstant: 44),
+
+            iconCenterXConstraint,
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            countLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: -2),
+            countLabel.topAnchor.constraint(equalTo: iconView.topAnchor, constant: -5),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            alpha = isHighlighted ? 0.55 : 1.0
+        }
+    }
+
+    func setCount(_ count: Int) {
+        guard count > 0 else {
+            countLabel.text = nil
+            countLabel.isHidden = true
+            iconCenterXConstraint.constant = 0
+            return
+        }
+        let formatted: String
+        if count <= 100 {
+            formatted = "\(count)"
+        } else if count < 1000 {
+            formatted = "\((count / 100) * 100)+"
+        } else if count < 10_000 {
+            let tenths = (count % 1000) / 100
+            formatted = tenths > 0 ? "\(count / 1000).\(tenths)k" : "\(count / 1000)k"
+        } else {
+            formatted = "\(count / 1000)k"
+        }
+        countLabel.text = formatted
+        countLabel.isHidden = false
+        iconCenterXConstraint.constant = -4
+    }
+}
+
+// MARK: - Harmonious Dynamic-Palette Wrapping Tag Chips
+
+final class TagWrapView: UIView {
+    var onSelectTag: ((String) -> Void)?
+    private var buttons: [UIButton] = []
+    private var currentTags: [ArtworkDetailPayload.TagItem] = []
+    private var currentAITranslations: [String: String] = [:]
+    private var preferTranslatedOnly: Bool = false
+    private var cachedWidth: CGFloat = -1
+    private var cachedHeight: CGFloat = 0
+    private var cachedButtonSizes: [CGSize] = []
+
+    func configure(
+        tags: [ArtworkDetailPayload.TagItem],
+        aiTranslations: [String: String] = [:],
+        preferTranslatedOnly: Bool = false,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) {
+        let sameData = tags == currentTags
+            && aiTranslations == currentAITranslations
+            && preferTranslatedOnly == self.preferTranslatedOnly
+            && buttons.count == tags.count
+        if sameData {
+            applyPalette(palette, traitCollection: traitCollection)
+            return
+        }
+        currentTags = tags
+        currentAITranslations = aiTranslations
+        self.preferTranslatedOnly = preferTranslatedOnly
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons.removeAll()
+        cachedButtonSizes.removeAll()
+
+        for tag in tags {
+            let btn = UIButton(type: .system)
+            btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
+            btn.addAction(UIAction { [weak self] _ in
+                self?.onSelectTag?(tag.name)
+            }, for: .touchUpInside)
+            addSubview(btn)
+            buttons.append(btn)
+            let intrinsic = btn.intrinsicContentSize
+            cachedButtonSizes.append(
+                CGSize(
+                    width: ceil(intrinsic.width > 1 ? intrinsic.width : 48),
+                    height: ceil(intrinsic.height > 1 ? intrinsic.height : 30)
+                )
+            )
+        }
+        cachedWidth = -1
+        cachedHeight = computeHeight(forWidth: bounds.width > 0 ? bounds.width : 320)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    func applyPalette(_ palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
+        for (btn, tag) in zip(buttons, currentTags) {
+            btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
+        }
+    }
+
+    private func makeTagConfiguration(
+        for tag: ArtworkDetailPayload.TagItem,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) -> UIButton.Configuration {
+        // Use `.plain()` with explicit dynamic background & hairline stroke instead of `.filled()`
+        // so UIKit never composites muddy dark gray pills on top of Liquid Glass!
+        var cfg = UIButton.Configuration.plain()
+        cfg.cornerStyle = .capsule
+        cfg.background.backgroundColor = palette.tagBackground.resolvedColor(with: traitCollection)
+        cfg.background.strokeColor = palette.tagBorder.resolvedColor(with: traitCollection)
+        cfg.background.strokeWidth = 0.5
+        cfg.baseForegroundColor = palette.tagForeground.resolvedColor(with: traitCollection)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ai = currentAITranslations[tag.name]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedTranslated = !official.isEmpty ? official : ai
+        if preferTranslatedOnly && !resolvedTranslated.isEmpty {
+            cfg.title = "#\(resolvedTranslated)"
+        } else {
+            cfg.title = "#\(tag.name)"
+        }
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .medium)
+            return out
+        }
+        return cfg
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let maxWidth = bounds.width
+        guard maxWidth > 0 else { return }
+        if abs(maxWidth - cachedWidth) <= 0.5 && !buttons.isEmpty && buttons.first?.frame.height ?? 0 > 0 {
+            return
+        }
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        let hSpacing: CGFloat = 8
+        let vSpacing: CGFloat = 8
+
+        for (i, button) in buttons.enumerated() {
+            let size = cachedButtonSizes.indices.contains(i)
+                ? cachedButtonSizes[i]
+                : button.sizeThatFits(CGSize(width: maxWidth, height: 40))
+            let w = min(size.width, maxWidth)
+            if x > 0 && x + w > maxWidth {
+                x = 0
+                y += rowHeight + vSpacing
+                rowHeight = 0
+            }
+            button.frame = CGRect(x: x, y: y, width: w, height: size.height)
+            x += w + hSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        let computedHeight = buttons.isEmpty ? 0 : (y + rowHeight)
+        if abs(maxWidth - cachedWidth) > 0.5 || abs(computedHeight - cachedHeight) > 0.5 {
+            cachedWidth = maxWidth
+            cachedHeight = computedHeight
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    private func computeHeight(forWidth maxWidth: CGFloat) -> CGFloat {
+        guard !buttons.isEmpty, maxWidth > 0 else { return 0 }
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for (i, button) in buttons.enumerated() {
+            let size = cachedButtonSizes.indices.contains(i)
+                ? cachedButtonSizes[i]
+                : button.sizeThatFits(CGSize(width: maxWidth, height: 40))
+            let w = min(size.width, maxWidth)
+            if x > 0 && x + w > maxWidth {
+                x = 0
+                y += rowHeight + 8
+                rowHeight = 0
+            }
+            x += w + 8
+            rowHeight = max(rowHeight, size.height)
+        }
+        return y + rowHeight
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let h: CGFloat
+        if cachedWidth > 0 && abs(bounds.width - cachedWidth) <= 0.5 {
+            h = cachedHeight
+        } else {
+            let w = bounds.width > 0 ? bounds.width : (cachedWidth > 0 ? cachedWidth : 320)
+            h = computeHeight(forWidth: w)
+        }
+        return CGSize(width: UIView.noIntrinsicMetric, height: h)
+    }
+}
+
+/// Scroll view subclass that yields downward pan gestures when already scrolled to the very top,
+/// allowing UIKit's native `.zoom` interactive pull-down transition (or pager pull-down dismiss)
+/// to begin seamlessly on frame 1 instead of rubber-banding into blank white top space.
+final class DetailScrollView: UIScrollView {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === panGestureRecognizer {
+            let atTop = contentOffset.y <= -contentInset.top + 1.5
+            if atTop {
+                let velocity = panGestureRecognizer.velocity(in: self)
+                let translation = panGestureRecognizer.translation(in: self)
+                let dy = abs(velocity.y) > 1 ? velocity.y : translation.y
+                let dx = abs(velocity.x) > 1 ? velocity.x : translation.x
+                if dy > 0 && abs(dy) >= abs(dx) {
+                    return false
+                }
+            }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+}
+
+// MARK: - Harmonious Interactive Series Banner Card
+
+final class SeriesBannerView: UIControl {
+    var onTap: (() -> Void)?
+
+    private let iconBadge = UIView()
+    private let iconView = UIImageView()
+    private let textStack = UIStackView()
+    private let badgeLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let chevronView = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+        addTarget(self, action: #selector(handleTouchUpInside), for: .touchUpInside)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            let scale: CGFloat = isHighlighted ? 0.985 : 1.0
+            let targetAlpha: CGFloat = isHighlighted ? 0.72 : 1.0
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.transform = CGAffineTransform(scaleX: scale, y: scale)
+                self.alpha = targetAlpha
+            }
+        }
+    }
+
+    private func buildView() {
+        layer.cornerRadius = 14
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        clipsToBounds = true
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        iconBadge.translatesAutoresizingMaskIntoConstraints = false
+        iconBadge.layer.cornerRadius = 11
+        iconBadge.layer.cornerCurve = .continuous
+        iconBadge.isUserInteractionEnabled = false
+        addSubview(iconBadge)
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.image = UIImage(
+            systemName: "books.vertical.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        )
+        iconView.contentMode = .scaleAspectFit
+        iconView.isUserInteractionEnabled = false
+        iconBadge.addSubview(iconView)
+
+        badgeLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        badgeLabel.numberOfLines = 1
+
+        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.spacing = 2
+        textStack.isUserInteractionEnabled = false
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.addArrangedSubview(badgeLabel)
+        textStack.addArrangedSubview(titleLabel)
+        addSubview(textStack)
+
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+        chevronView.image = UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        )
+        chevronView.contentMode = .scaleAspectFit
+        chevronView.isUserInteractionEnabled = false
+        addSubview(chevronView)
+
+        NSLayoutConstraint.activate([
+            iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconBadge.widthAnchor.constraint(equalToConstant: 32),
+            iconBadge.heightAnchor.constraint(equalToConstant: 32),
+
+            iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+
+            textStack.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 10),
+            textStack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -10),
+
+            chevronView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            chevronView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevronView.widthAnchor.constraint(equalToConstant: 12),
+        ])
+    }
+
+    func configure(title: String, palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
+        let lang = PixAPRuntime.shared.settings.language
+        let seriesLabel = PixAPL10n.text("series_badge", language: lang, fallback: "系列")
+        badgeLabel.text = seriesLabel
+        titleLabel.text = title
+        accessibilityLabel = "\(seriesLabel): \(title)"
+        applyPalette(palette, traitCollection: traitCollection)
+    }
+
+    func applyPalette(_ palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
+        backgroundColor = palette.tagBackground.resolvedColor(with: traitCollection)
+        layer.borderColor = palette.tagBorder.resolvedColor(with: traitCollection).cgColor
+        let fg = palette.tagForeground.resolvedColor(with: traitCollection)
+        iconBadge.backgroundColor = fg.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.11)
+        iconView.tintColor = fg
+        badgeLabel.textColor = fg
+        chevronView.tintColor = fg.withAlphaComponent(0.75)
+    }
+
+    @objc private func handleTouchUpInside() {
+        PixAPHaptics.selection()
+        onTap?()
+    }
+}
+
+// MARK: - Metadata AI & Tools Wrapping Badge Pills
+
+final class MetadataBadgeWrapView: UIView {
+    private struct BadgeSpec: Equatable {
+        let symbol: String
+        let title: String
+        let isAI: Bool
+    }
+
+    private var pills: [UIView] = []
+    private var specs: [BadgeSpec] = []
+    private var cachedWidth: CGFloat = -1
+    private var cachedHeight: CGFloat = 0
+    private var cachedPillSizes: [CGSize] = []
+
+    func configure(
+        isAI: Bool,
+        tools: [String],
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) {
+        let lang = PixAPRuntime.shared.settings.language
+        var nextSpecs: [BadgeSpec] = []
+        if isAI {
+            nextSpecs.append(
+                BadgeSpec(
+                    symbol: "sparkles",
+                    title: PixAPL10n.text("ai_generated_badge", language: lang, fallback: "AI 生成"),
+                    isAI: true
+                )
+            )
+        }
+        for rawTool in tools {
+            let trimmed = rawTool.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            nextSpecs.append(BadgeSpec(symbol: "paintbrush.pointed.fill", title: trimmed, isAI: false))
+        }
+
+        if nextSpecs == specs && pills.count == nextSpecs.count {
+            applyPalette(palette, traitCollection: traitCollection)
+            return
+        }
+
+        specs = nextSpecs
+        pills.forEach { $0.removeFromSuperview() }
+        pills.removeAll()
+        cachedPillSizes.removeAll()
+
+        for spec in nextSpecs {
+            let pill = makePillView(spec: spec, palette: palette, traitCollection: traitCollection)
+            addSubview(pill)
+            pills.append(pill)
+            let fit = pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            cachedPillSizes.append(
+                CGSize(
+                    width: ceil(max(fit.width, 40)),
+                    height: ceil(max(fit.height, 24))
+                )
+            )
+        }
+
+        cachedWidth = -1
+        cachedHeight = computeHeight(forWidth: bounds.width > 0 ? bounds.width : 320)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    func applyPalette(_ palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
+        for (pill, spec) in zip(pills, specs) {
+            stylePill(pill, spec: spec, palette: palette, traitCollection: traitCollection)
+        }
+    }
+
+    private func makePillView(
+        spec: BadgeSpec,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) -> UIView {
+        let container = UIView()
+        container.layer.cornerRadius = 12
+        container.layer.cornerCurve = .continuous
+        container.layer.borderWidth = 0.5
+        container.clipsToBounds = true
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView(
+            image: UIImage(
+                systemName: spec.symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+            )
+        )
+        icon.contentMode = .scaleAspectFit
+        icon.tag = 101
+
+        let label = UILabel()
+        label.text = spec.title
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        label.numberOfLines = 1
+        label.tag = 102
+
+        stack.addArrangedSubview(icon)
+        stack.addArrangedSubview(label)
+        container.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 9),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -9),
+        ])
+
+        stylePill(container, spec: spec, palette: palette, traitCollection: traitCollection)
+        return container
+    }
+
+    private func stylePill(
+        _ container: UIView,
+        spec: BadgeSpec,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let icon = container.viewWithTag(101) as? UIImageView
+        let label = container.viewWithTag(102) as? UILabel
+        if spec.isAI {
+            let accent = UIColor.systemIndigo
+            container.backgroundColor = accent.withAlphaComponent(isDark ? 0.24 : 0.13)
+            container.layer.borderColor = accent.withAlphaComponent(isDark ? 0.45 : 0.30).cgColor
+            let fg: UIColor = isDark ? UIColor(red: 0.72, green: 0.76, blue: 1.0, alpha: 1.0) : accent
+            icon?.tintColor = fg
+            label?.textColor = fg
+        } else {
+            container.backgroundColor = palette.tagBackground.resolvedColor(with: traitCollection)
+            container.layer.borderColor = palette.tagBorder.resolvedColor(with: traitCollection).cgColor
+            let fg = palette.tagForeground.resolvedColor(with: traitCollection)
+            icon?.tintColor = fg.withAlphaComponent(0.85)
+            label?.textColor = fg
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let maxWidth = bounds.width
+        guard maxWidth > 0 else { return }
+        if abs(maxWidth - cachedWidth) <= 0.5 && !pills.isEmpty && pills.first?.frame.height ?? 0 > 0 {
+            return
+        }
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        let hSpacing: CGFloat = 6
+        let vSpacing: CGFloat = 6
+
+        for (i, pill) in pills.enumerated() {
+            let size = cachedPillSizes.indices.contains(i)
+                ? cachedPillSizes[i]
+                : pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            let w = min(size.width, maxWidth)
+            if x > 0 && x + w > maxWidth {
+                x = 0
+                y += rowHeight + vSpacing
+                rowHeight = 0
+            }
+            pill.frame = CGRect(x: x, y: y, width: w, height: size.height)
+            x += w + hSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        let computedHeight = pills.isEmpty ? 0 : (y + rowHeight)
+        if abs(maxWidth - cachedWidth) > 0.5 || abs(computedHeight - cachedHeight) > 0.5 {
+            cachedWidth = maxWidth
+            cachedHeight = computedHeight
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    private func computeHeight(forWidth maxWidth: CGFloat) -> CGFloat {
+        guard !pills.isEmpty, maxWidth > 0 else { return 0 }
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for (i, pill) in pills.enumerated() {
+            let size = cachedPillSizes.indices.contains(i)
+                ? cachedPillSizes[i]
+                : pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            let w = min(size.width, maxWidth)
+            if x > 0 && x + w > maxWidth {
+                x = 0
+                y += rowHeight + 6
+                rowHeight = 0
+            }
+            x += w + 6
+            rowHeight = max(rowHeight, size.height)
+        }
+        return y + rowHeight
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let h: CGFloat
+        if cachedWidth > 0 && abs(bounds.width - cachedWidth) <= 0.5 {
+            h = cachedHeight
+        } else {
+            let w = bounds.width > 0 ? bounds.width : (cachedWidth > 0 ? cachedWidth : 320)
+            h = computeHeight(forWidth: w)
+        }
+        return CGSize(width: UIView.noIntrinsicMetric, height: h)
+    }
+}
+
+// MARK: - Native Liquid Glass Bookmark Tag Editor Sheet
+
+@MainActor
+enum BookmarkTagEditorController {
+    static func present(
+        from presenter: UIViewController,
+        illustId: Int,
+        initialTags: [String] = [],
+        initiallyBookmarked: Bool = false,
+        onComplete: ((Bool) -> Void)? = nil
+    ) {
+        var hostRef: UIHostingController<BookmarkTagEditorSheet>?
+        let sheetView = BookmarkTagEditorSheet(
+            illustId: illustId,
+            initialTags: initialTags,
+            initiallyBookmarked: initiallyBookmarked,
+            onDismiss: {
+                hostRef?.dismiss(animated: true)
+            },
+            onComplete: { bookmarked in
+                onComplete?(bookmarked)
+                hostRef?.dismiss(animated: true)
+            }
+        )
+        let host = UIHostingController(rootView: sheetView)
+        hostRef = host
+        host.view.backgroundColor = .pixapGroupedBackground
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+            sheet.preferredCornerRadius = 28
+        }
+        presenter.present(host, animated: true)
+    }
+}
+
+private struct BookmarkTagFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 320
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            let w = min(size.width, maxWidth)
+            if x > 0 && x + w > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            x += w + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: maxWidth, height: subviews.isEmpty ? 0 : y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            let w = min(size.width, maxWidth)
+            if x > bounds.minX && x + w > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            view.place(
+                at: CGPoint(x: x, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: w, height: size.height)
+            )
+            x += w + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+private struct BookmarkTagEditorSheet: View {
+    let illustId: Int
+    let initialTags: [String]
+    let initiallyBookmarked: Bool
+    let onDismiss: () -> Void
+    let onComplete: (Bool) -> Void
+
+    @State private var isLoading = true
+    @State private var isSaving = false
+    @State private var isBookmarked: Bool
+    @State private var restrictIndex: Int
+    @State private var artworkTags: [String] = []
+    @State private var customTags: [String] = []
+    @State private var userTagsByRestrict: [String: [PixivBookmarkTag]] = [:]
+    @State private var selectedTags: Set<String> = []
+    @State private var newTagText: String = ""
+
+    private var language: AppLanguage { PixAPRuntime.shared.settings.language }
+    private var currentRestrict: String { restrictIndex == 1 ? "private" : "public" }
+
+    init(
+        illustId: Int,
+        initialTags: [String],
+        initiallyBookmarked: Bool,
+        onDismiss: @escaping () -> Void,
+        onComplete: @escaping (Bool) -> Void
+    ) {
+        self.illustId = illustId
+        self.initialTags = initialTags
+        self.initiallyBookmarked = initiallyBookmarked
+        self.onDismiss = onDismiss
+        self.onComplete = onComplete
+        self._isBookmarked = State(initialValue: initiallyBookmarked)
+        let defaultPrivate = PixAPRuntime.shared.settings.defaultPrivateLike
+        self._restrictIndex = State(initialValue: defaultPrivate ? 1 : 0)
+    }
+
+    private func l10n(_ key: String, fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    private var mergedArtworkAndCustomTags: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for tag in customTags + artworkTags where seen.insert(tag).inserted {
+            result.append(tag)
+        }
+        return result
+    }
+
+    private var existingUserBookmarkTags: [PixivBookmarkTag] {
+        let known = Set(mergedArtworkAndCustomTags)
+        return (userTagsByRestrict[currentRestrict] ?? []).filter { !known.contains($0.name) }
+    }
+
+    private var orderedSelectedTags: [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for tag in mergedArtworkAndCustomTags where selectedTags.contains(tag) && seen.insert(tag).inserted {
+            ordered.append(tag)
+        }
+        for tag in (userTagsByRestrict[currentRestrict] ?? []).map(\.name) where selectedTags.contains(tag) && seen.insert(tag).inserted {
+            ordered.append(tag)
+        }
+        for tag in selectedTags.sorted() where seen.insert(tag).inserted {
+            ordered.append(tag)
+        }
+        return ordered
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Visibility segmented control (single-layer true Liquid Glass)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(l10n("bookmark_visibility", fallback: "收藏可见性"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        LiquidGlassSegmentedBar(
+                            titles: [
+                                l10n("public_bookmark", fallback: "公开收藏"),
+                                l10n("private_bookmark", fallback: "私密收藏"),
+                            ],
+                            selectedIndex: $restrictIndex,
+                            height: 40
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    // Custom tag input card
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(l10n("add_custom_tag", fallback: "添加自定义标签"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 10) {
+                            TextField(
+                                l10n("bookmark_tag_placeholder", fallback: "输入自定义标签…"),
+                                text: $newTagText
+                            )
+                            .textFieldStyle(.plain)
+                            .submitLabel(.done)
+                            .onSubmit { addCustomTag() }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color.pixapCardBackground, in: Capsule())
+
+                            Button {
+                                addCustomTag()
+                            } label: {
+                                Text(l10n("add", fallback: "添加"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .disabled(newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .opacity(newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+                        }
+                    }
+
+                    if isLoading {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .padding(.vertical, 24)
+                            Spacer()
+                        }
+                    } else {
+                        // Artwork & selected tags
+                        if !mergedArtworkAndCustomTags.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Text(l10n("artwork_tags_section", fallback: "作品标签"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    if !selectedTags.isEmpty {
+                                        Text("\(selectedTags.count)/10")
+                                            .font(.caption.monospacedDigit().weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+
+                                BookmarkTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                    ForEach(mergedArtworkAndCustomTags, id: \.self) { tag in
+                                        tagChip(name: tag, count: nil)
+                                    }
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                        }
+
+                        // Existing user bookmark tags
+                        if !existingUserBookmarkTags.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(l10n("my_bookmark_tags_section", fallback: "我的收藏标签"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+
+                                BookmarkTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                    ForEach(existingUserBookmarkTags, id: \.name) { item in
+                                        tagChip(name: item.name, count: item.count > 0 ? item.count : nil)
+                                    }
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            }
+                        }
+
+                        if isBookmarked {
+                            Button(role: .destructive) {
+                                removeBookmark()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "heart.slash")
+                                    Text(l10n("remove_bookmark", fallback: "取消收藏"))
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                            .disabled(isSaving)
+                            .padding(.top, 4)
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+            }
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .navigationTitle(l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(l10n("cancel", fallback: "取消")) {
+                        onDismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        saveBookmark()
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text(l10n("save", fallback: "保存"))
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .disabled(isSaving || isLoading)
+                }
+            }
+        }
+        .task {
+            await loadInitialData()
+        }
+        .onChange(of: restrictIndex) { _, _ in
+            Task {
+                await loadUserTagsIfNeeded(for: currentRestrict)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tagChip(name: String, count: Int?) -> some View {
+        let isSelected = selectedTags.contains(name)
+        Button {
+            toggleTag(name)
+        } label: {
+            HStack(spacing: 4) {
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                }
+                Text("#\(name)")
+                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                isSelected ? Color.accentColor : Color.secondary.opacity(0.14),
+                in: Capsule()
+            )
+            .foregroundStyle(isSelected ? .white : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleTag(_ name: String) {
+        PixAPHaptics.selection()
+        if selectedTags.contains(name) {
+            selectedTags.remove(name)
+        } else {
+            selectedTags.insert(name)
+        }
+    }
+
+    private func addCustomTag() {
+        let trimmed = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        PixAPHaptics.impact(.light)
+        if !customTags.contains(trimmed) && !artworkTags.contains(trimmed) {
+            customTags.insert(trimmed, at: 0)
+        }
+        selectedTags.insert(trimmed)
+        newTagText = ""
+    }
+
+    private func loadInitialData() async {
+        isLoading = true
+        async let detailTask = NativeCoreService.shared.fetchIllustBookmarkDetail(id: illustId)
+        async let publicTagsTask = NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: currentRestrict)
+
+        let detail = await detailTask
+        let fetchedUserTags = await publicTagsTask
+
+        userTagsByRestrict[currentRestrict] = fetchedUserTags
+
+        if let detail {
+            isBookmarked = detail.isBookmarked
+            if detail.isBookmarked {
+                restrictIndex = (detail.restrict == "private") ? 1 : 0
+            }
+            var seen = Set<String>()
+            var combined: [String] = []
+            for t in detail.tags where seen.insert(t.name).inserted {
+                combined.append(t.name)
+                if t.isRegistered {
+                    selectedTags.insert(t.name)
+                }
+            }
+            for fallbackTag in initialTags where seen.insert(fallbackTag).inserted {
+                combined.append(fallbackTag)
+            }
+            artworkTags = combined
+            if userTagsByRestrict[currentRestrict] == nil {
+                userTagsByRestrict[currentRestrict] = await NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: currentRestrict)
+            }
+        } else {
+            artworkTags = initialTags
+        }
+        isLoading = false
+    }
+
+    private func loadUserTagsIfNeeded(for restrict: String) async {
+        guard userTagsByRestrict[restrict] == nil else { return }
+        let tags = await NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: restrict)
+        userTagsByRestrict[restrict] = tags
+    }
+
+    private func saveBookmark() {
+        guard !isSaving else { return }
+        isSaving = true
+        let restrict = currentRestrict
+        let tags = Array(orderedSelectedTags.prefix(10))
+        Task {
+            let ok = await NativeCoreService.shared.saveIllustBookmark(
+                id: illustId,
+                restrict: restrict,
+                tags: tags
+            )
+            isSaving = false
+            if ok {
+                NativeHUD.showSuccess(l10n("bookmark_saved", fallback: "已保存收藏"))
+                onComplete(true)
+            } else {
+                NativeHUD.showError(l10n("failed", fallback: "失败"))
+            }
+        }
+    }
+
+    private func removeBookmark() {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            let ok = await NativeCoreService.shared.removeIllustBookmark(id: illustId)
+            isSaving = false
+            if ok {
+                NativeHUD.showSuccess(l10n("bookmark_removed", fallback: "已取消收藏"))
+                onComplete(false)
+            } else {
+                NativeHUD.showError(l10n("failed", fallback: "失败"))
+            }
+        }
+    }
+}

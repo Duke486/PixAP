@@ -1,32 +1,33 @@
 import Foundation
+import os
 #if canImport(UIKit)
 import UIKit
 #endif
 
 /// Central pure-Swift application runtime coordinating storage, network, auth, API,
 /// image pipeline, downloads, Ugoira, Widget publishing, and DemoMode isolation.
-public final class PixAPRuntime: @unchecked Sendable {
-    private static let lock = NSLock()
-    private static var _shared: PixAPRuntime?
+public final class PixAPRuntime: Sendable {
+    private static let sharedState = OSAllocatedUnfairLock<PixAPRuntime?>(initialState: nil)
 
     public static var shared: PixAPRuntime {
-        lock.lock()
-        defer { lock.unlock() }
-        if let existing = _shared { return existing }
-        let instance = PixAPRuntime()
-        _shared = instance
-        return instance
+        sharedState.withLock { current in
+            if let existing = current { return existing }
+            let instance = PixAPRuntime()
+            current = instance
+            return instance
+        }
     }
 
     /// Rebuilds the shared runtime after toggling DemoMode (switches seamlessly between
     /// `<Documents>/` + `flutter.*` and `<Documents>/demo/` + `pixap.demo.*`).
     @discardableResult
     public static func resetShared(demoMode: Bool? = nil) -> PixAPRuntime {
-        lock.lock()
-        let old = _shared
-        let next = PixAPRuntime(demoModeOverride: demoMode)
-        _shared = next
-        lock.unlock()
+        let (old, next): (PixAPRuntime?, PixAPRuntime) = sharedState.withLock { current in
+            let previous = current
+            let replacement = PixAPRuntime(demoModeOverride: demoMode)
+            current = replacement
+            return (previous, replacement)
+        }
         old?.closeAllDatabases()
         next.bootstrap()
         return next
@@ -62,7 +63,8 @@ public final class PixAPRuntime: @unchecked Sendable {
         defaults: UserDefaults = .standard,
         documentsDirectory: URL? = nil,
         appGroupDirectory: URL? = nil,
-        cachesDirectory: URL? = nil
+        cachesDirectory: URL? = nil,
+        credentialVault: (any AccountCredentialVault)? = nil
     ) {
         #if canImport(UIKit)
         let idiom = UIDevice.current.userInterfaceIdiom
@@ -83,7 +85,7 @@ public final class PixAPRuntime: @unchecked Sendable {
             isDemoMode: demoActive,
             isPadDevice: isPad
         )
-        self.accountStore = AccountStore(locations: locations)
+        self.accountStore = AccountStore(locations: locations, credentialVault: credentialVault)
         self.muteStore = MuteStore(locations: locations)
         self.historyStore = IllustHistoryStore(locations: locations)
         self.tagHistoryStore = TagHistoryStore(locations: locations)
@@ -123,6 +125,9 @@ public final class PixAPRuntime: @unchecked Sendable {
         } else {
             Task.detached(priority: .utility) { [hoster, network] in
                 await hoster.refreshImageHostsIfNeeded(using: network)
+            }
+            Task.detached(priority: .background) { [imagePipeline] in
+                await imagePipeline.pruneDiskCacheIfNeeded()
             }
         }
     }
@@ -235,7 +240,25 @@ public final class PixAPRuntime: @unchecked Sendable {
         NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
     }
 
+    public func muteComment(commentId: Int, summary: String) {
+        _ = try? muteStore.addBanComment(commentId: String(commentId), name: summary)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+    }
+
+    public func evaluateContentFilter(for illust: PixivIllust, allowAI: Bool = false) -> ContentFilterDecision {
+        illust.evaluateContentFilter(
+            r18Rule: settings.r18FilterRule,
+            r18gRule: settings.r18gFilterRule,
+            spoilerRule: settings.spoilerFilterRule,
+            aiRule: settings.aiFilterRule,
+            allowAI: allowAI
+        )
+    }
+
     public func isIllustMuted(_ illust: PixivIllust, allowAI: Bool = false) async -> Bool {
+        if evaluateContentFilter(for: illust, allowAI: allowAI) == .hide {
+            return true
+        }
         let email = await auth.activeAccount()?.mailAddress
         return illust.isHiddenByMute(
             store: muteStore,
@@ -243,5 +266,26 @@ public final class PixAPRuntime: @unchecked Sendable {
             allowAI: allowAI,
             accountEmail: email
         )
+    }
+
+    /// Syncs Pixiv official mute list (`/v1/mute/list`) into local `MuteStore` (additive, never destroys local rules).
+    public func syncOfficialMuteListToLocal() async throws -> (tagsAdded: Int, usersAdded: Int) {
+        let official = try await api.getOfficialMuteList()
+        var tagsAdded = 0
+        var usersAdded = 0
+        let existingTags = Set(muteStore.banTags.map { $0.name.lowercased() })
+        for t in official.mutedTags where !t.name.isEmpty && !existingTags.contains(t.name.lowercased()) {
+            _ = try? muteStore.addBanTag(name: t.name, translateName: t.name)
+            tagsAdded += 1
+        }
+        let existingUsers = Set(muteStore.banUsers.map(\.userId))
+        for u in official.mutedUsers where !existingUsers.contains(String(u.user.id)) {
+            _ = try? muteStore.addBanUser(userId: String(u.user.id), name: u.user.name)
+            usersAdded += 1
+        }
+        if tagsAdded > 0 || usersAdded > 0 {
+            NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        }
+        return (tagsAdded, usersAdded)
     }
 }

@@ -1,0 +1,1206 @@
+import PixAPCore
+import SwiftUI
+
+enum SettingsDestination: String, Hashable {
+    case quality
+    case theme
+    case shield
+    case data
+    case network
+    case tags
+    case about
+    case history
+    case jobs
+    case board
+    case translation
+}
+
+enum DataBackupKind: String, CaseIterable, Identifiable {
+    case searchHistory = "data_0"
+    case bookmarkTag = "data_1"
+    case illustHistory = "data_2"
+    case novelHistory = "data_3"
+    case muteData = "data_4"
+
+    var id: String { rawValue }
+
+    var l10nKey: String {
+        switch self {
+        case .searchHistory: return "search_history"
+        case .bookmarkTag: return "bookmark_tag"
+        case .illustHistory: return "illust_history"
+        case .novelHistory: return "novel_history"
+        case .muteData: return "mute_data"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .searchHistory: return "magnifyingglass"
+        case .bookmarkTag: return "star"
+        case .illustHistory: return "photo.on.rectangle"
+        case .novelHistory: return "book"
+        case .muteData: return "nosign"
+        }
+    }
+}
+
+enum AccountSheetOutcome {
+    case select(index: Int)
+    case delete(id: Int)
+    case login
+}
+
+struct AccountSheetEntry: Identifiable {
+    let id: Int
+    let index: Int
+    let userId: String
+    let name: String
+    let email: String
+    let active: Bool
+}
+
+struct AccountsSheetModel: Identifiable {
+    let id = UUID()
+    let title: String
+    let loginTitle: String
+    let cancelTitle: String
+    let accounts: [AccountSheetEntry]
+    let onFinish: (AccountSheetOutcome?) -> Void
+}
+
+@MainActor
+final class MoreSettingsModel: ObservableObject {
+    // Shell-compatible properties consumed by PhoneTabShellController, PadRailShellController, DemoPreviewHarness.
+    @Published var wide = false
+    @Published var railInset: CGFloat = 0
+    @Published var avatar: String?
+    @Published var selected: String? = SettingsDestination.quality.rawValue
+    @Published var path: [String] = []
+
+    // Strongly-typed reactive Settings state.
+    @Published var account: AccountRecord?
+    @Published var hideEmail = true
+    @Published var hasBoardNotices = true
+    @Published var hasNewVersion = false
+    @Published var latestReleaseURL: String = UpdateClient.latestReleaseWebURL
+    @Published var accountsSheet: AccountsSheetModel?
+    @Published var settingsRevision: Int = 0
+    @Published var cacheSizeText: String?
+    @Published var isSyncingOfficialMute = false
+
+    private let presenter = SettingsSystemPresenter()
+    private var observers: [NSObjectProtocol] = []
+
+    private var runtime: PixAPRuntime { PixAPRuntime.shared }
+    var settings: AppSettingsStore { runtime.settings }
+    var muteStore: MuteStore { runtime.muteStore }
+    var isDemoMode: Bool { runtime.isDemoMode }
+
+    init() {
+        let nc = NotificationCenter.default
+        observers.append(
+            nc.addObserver(forName: .pixapSettingsDidChange, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.settingsRevision &+= 1
+                }
+            }
+        )
+        observers.append(
+            nc.addObserver(forName: .pixapMuteDidChange, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.settingsRevision &+= 1
+                }
+            }
+        )
+        observers.append(
+            nc.addObserver(forName: .pixapAccountDidChange, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.reload()
+                }
+            }
+        )
+        start()
+    }
+
+    deinit {
+        let nc = NotificationCenter.default
+        for observer in observers {
+            nc.removeObserver(observer)
+        }
+    }
+
+    private func start() {
+        reload()
+        Task { [weak self] in
+            guard let self else { return }
+            let (_, notices) = await self.runtime.board.fetchNotices(forceRefresh: false)
+            self.hasBoardNotices = !notices.isEmpty
+            if !self.runtime.isDemoMode,
+               let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+               let info = try? await UpdateClient.check(currentVersion: version) {
+                self.hasNewVersion = info.hasUpdate
+                self.latestReleaseURL = info.htmlURL
+            }
+        }
+    }
+
+    func reload() {
+        settingsRevision &+= 1
+        Task { [weak self] in
+            guard let self else { return }
+            let (activeAccount, avatarPath) = await AccountAvatarLoader.loadActiveAccountAndAvatarPath()
+            self.account = activeAccount
+            self.avatar = avatarPath
+            self.settingsRevision &+= 1
+        }
+    }
+
+    func popToRoot() {
+        path = []
+    }
+
+    func l10n(_ key: String, fallback: String? = nil) -> String {
+        _ = settingsRevision
+        return PixAPL10n.text(key, language: runtime.settings.language, fallback: fallback)
+    }
+
+    func triggerHaptic() {
+        PixAPHaptics.impact(.light)
+    }
+
+    func bumpRevision() {
+        settingsRevision &+= 1
+    }
+
+    // MARK: - More & Account Actions
+
+    func toggleHideEmail() {
+        hideEmail.toggle()
+    }
+
+    func openProfile() {
+        Task { [weak self] in
+            guard let self, let uid = await self.runtime.auth.activeAccount()?.userIdInt else { return }
+            PixAPNavigationBus.navigate(.userProfile(id: uid))
+        }
+    }
+
+    func presentAccountsSheet() {
+        Task { [weak self] in
+            guard let self else { return }
+            let accounts = await self.runtime.auth.allAccounts()
+            let activeIdx = await self.runtime.auth.activeIndex()
+            let entries = accounts.enumerated().map { idx, acc in
+                AccountSheetEntry(
+                    id: acc.id ?? idx,
+                    index: idx,
+                    userId: acc.userId,
+                    name: acc.name,
+                    email: acc.mailAddress,
+                    active: idx == activeIdx
+                )
+            }
+            self.accountsSheet = AccountsSheetModel(
+                title: self.l10n("account_change"),
+                loginTitle: self.l10n("login"),
+                cancelTitle: self.l10n("cancel"),
+                accounts: entries,
+                onFinish: { [weak self] outcome in
+                    guard let self, let outcome else { return }
+                    self.hideEmail = true
+                    switch outcome {
+                    case .select(let index):
+                        Task {
+                            await self.runtime.auth.selectAccount(at: index)
+                            PixAPNavigationBus.postAccountChanged()
+                            self.reload()
+                        }
+                    case .delete(let id):
+                        Task {
+                            try? await self.runtime.auth.deleteAccount(id: id)
+                            PixAPNavigationBus.postAccountChanged()
+                            self.reload()
+                        }
+                    case .login:
+                        PixAPNavigationBus.navigate(.login)
+                    }
+                }
+            )
+        }
+    }
+
+    func openMangaFeed() {
+        PixAPNavigationBus.navigate(.mangaFeed)
+    }
+
+    func openNovel() {
+        PixAPNavigationBus.navigate(.novel(url: nil))
+    }
+
+    func openLogin() {
+        PixAPNavigationBus.navigate(.login)
+    }
+
+    func logout() {
+        presenter.confirmDestructive(
+            title: l10n("logout"),
+            message: l10n("logout_message"),
+            actionTitle: l10n("logout"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            guard let self else { return }
+            Task {
+                try? await self.runtime.auth.logoutAll()
+                PixAPNavigationBus.postAccountChanged()
+                self.reload()
+            }
+        }
+    }
+
+    func openSearchTag(_ tag: String) {
+        guard !tag.isEmpty else { return }
+        PixAPNavigationBus.navigate(.searchResult(word: tag))
+    }
+
+    func addFavoriteTag(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var current = runtime.settings.bookTagList
+        if !current.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            current.append(trimmed)
+            runtime.settings.bookTagList = current
+            PixAPHaptics.notification(.success)
+            bumpRevision()
+        }
+    }
+
+    func removeFavoriteTag(_ tag: String) {
+        var current = runtime.settings.bookTagList
+        current.removeAll { $0 == tag }
+        runtime.settings.bookTagList = current
+        PixAPHaptics.impact(.light)
+        bumpRevision()
+    }
+
+    // MARK: - Quality & Layout Actions
+
+    func setLanguage(_ index: Int) {
+        runtime.settings.languageNum = index
+        PixAPNavigationBus.postRefreshShellAppearance()
+        bumpRevision()
+    }
+
+    func setWidgetRecommendType(_ type: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.runtime.widgetPublisher.setRecommendType(type)
+            self.bumpRevision()
+        }
+    }
+
+    func toggleDemoMode(_ enabled: Bool) {
+        AppSettingsStore.setDemoModeEnabled(enabled)
+        bumpRevision()
+    }
+
+    func presentMacSaveFolderOptions() {
+        presenter.presentMacSaveFolderOptions(
+            isEnglish: runtime.settings.language == .enUS,
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            self?.bumpRevision()
+        }
+    }
+
+    // MARK: - Theme Actions
+
+    func setThemeMode(_ mode: Int) {
+        runtime.settings.themeMode = mode
+        PixAPNavigationBus.postRefreshShellAppearance()
+        bumpRevision()
+    }
+
+    func setSeedColorARGB(_ argb: Int) {
+        runtime.settings.seedColorARGB = argb
+        PixAPNavigationBus.postRefreshShellAppearance()
+        bumpRevision()
+    }
+
+    func presentColorPicker() {
+        presenter.presentColorPicker(currentARGB: runtime.settings.seedColorARGB) { [weak self] rgb in
+            self?.setSeedColorARGB(rgb)
+        }
+    }
+
+    // MARK: - Shield / Mute Actions
+
+    func presentAIShowSettingsSheet() {
+        presenter.presentAIShowSettingsSheet(
+            title: l10n("ai_work_display_settings"),
+            showTitle: l10n("show"),
+            partiallyHiddenTitle: l10n("partially_hidden"),
+            cancelTitle: l10n("cancel"),
+            errorTitle: l10n("loading_failed_retry_message")
+        )
+    }
+
+    func presentRestrictedModeSettingsSheet() {
+        presenter.presentRestrictedModeSettingsSheet(
+            title: l10n("restricted_mode_settings", fallback: "限制模式（安全模式）"),
+            enabledTitle: l10n("restricted_mode_enabled", fallback: "开启限制模式"),
+            disabledTitle: l10n("restricted_mode_disabled", fallback: "关闭限制模式"),
+            cancelTitle: l10n("cancel"),
+            errorTitle: l10n("loading_failed_retry_message")
+        )
+    }
+
+    func syncOfficialMuteList() {
+        guard !isSyncingOfficialMute else { return }
+        isSyncingOfficialMute = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isSyncingOfficialMute = false }
+            do {
+                let result = try await self.runtime.syncOfficialMuteListToLocal()
+                self.bumpRevision()
+                let fmt = self.l10n("sync_official_mute_result", fallback: "已同步 %d 个标签、%d 位画师")
+                NativeHUD.showSuccess(String(format: fmt, result.tagsAdded, result.usersAdded))
+            } catch {
+                NativeHUD.showError(self.l10n("loading_failed_retry_message"))
+            }
+        }
+    }
+
+    func addBanTag(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try? runtime.muteStore.addBanTag(name: trimmed, translateName: "")
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        bumpRevision()
+    }
+
+    func removeBanTag(id: Int) {
+        try? runtime.muteStore.deleteBanTag(id: id)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        bumpRevision()
+    }
+
+    func confirmRemoveBanTag(id: Int, displayName: String) {
+        presenter.confirmDestructive(
+            title: l10n("delete"),
+            message: displayName,
+            actionTitle: l10n("delete"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            self?.removeBanTag(id: id)
+        }
+    }
+
+    func removeBanUser(id: Int) {
+        try? runtime.muteStore.deleteBanUser(id: id)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        bumpRevision()
+    }
+
+    func confirmRemoveBanUser(id: Int, displayName: String) {
+        presenter.confirmDestructive(
+            title: l10n("delete"),
+            message: displayName,
+            actionTitle: l10n("delete"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            self?.removeBanUser(id: id)
+        }
+    }
+
+    func removeBanIllust(id: Int) {
+        try? runtime.muteStore.deleteBanIllust(id: id)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        bumpRevision()
+    }
+
+    func confirmRemoveBanIllust(id: Int, displayName: String) {
+        presenter.confirmDestructive(
+            title: l10n("delete"),
+            message: displayName,
+            actionTitle: l10n("delete"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            self?.removeBanIllust(id: id)
+        }
+    }
+
+    func removeBanComment(id: Int) {
+        try? runtime.muteStore.deleteBanComment(id: id)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        bumpRevision()
+    }
+
+    func confirmRemoveBanComment(id: Int, displayName: String) {
+        presenter.confirmDestructive(
+            title: l10n("delete"),
+            message: displayName,
+            actionTitle: l10n("delete"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            self?.removeBanComment(id: id)
+        }
+    }
+
+    // MARK: - Network Actions
+
+    func setOAuthNetworkMode(_ mode: NetworkMode) {
+        runtime.settings.oauthNetworkMode = mode
+        refreshNetworkHosts()
+    }
+
+    func setAPINetworkMode(_ mode: NetworkMode) {
+        runtime.settings.networkMode = mode
+        refreshNetworkHosts()
+    }
+
+    func setPictureSource(_ host: String) {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        runtime.settings.rawPictureSource = trimmed
+        refreshNetworkHosts()
+    }
+
+    private func refreshNetworkHosts() {
+        bumpRevision()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.runtime.network.invalidateConnections()
+            await self.runtime.hoster.refreshImageHostsIfNeeded(using: self.runtime.network)
+        }
+    }
+
+    // MARK: - Data Backup & Cache Actions
+
+    func exportBackup(_ kind: DataBackupKind) {
+        do {
+            let (data, fileName): (Data, String)
+            switch kind {
+            case .searchHistory:
+                data = try runtime.tagHistoryStore.exportJSON()
+                fileName = "search_history.json"
+            case .bookmarkTag:
+                data = try runtime.settings.exportBookTagsJSON()
+                fileName = "book_tags.json"
+            case .illustHistory:
+                data = try runtime.historyStore.exportJSON()
+                fileName = "illustpersist.json"
+            case .novelHistory:
+                data = try runtime.novelHistoryStore.exportJSON()
+                fileName = "novelpersist.json"
+            case .muteData:
+                let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                data = try runtime.muteStore.exportJSON()
+                fileName = "pixez_mute_\(iso).json"
+            }
+            presenter.shareExportedData(data, fileName: fileName)
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
+    }
+
+    func importBackup(_ kind: DataBackupKind) {
+        presenter.pickJSONFile { [weak self] data in
+            guard let self else { return }
+            do {
+                switch kind {
+                case .searchHistory:
+                    try self.runtime.tagHistoryStore.importJSON(data)
+                case .bookmarkTag:
+                    try self.runtime.settings.importBookTagsJSON(data)
+                case .illustHistory:
+                    try self.runtime.historyStore.importJSON(data)
+                case .novelHistory:
+                    try self.runtime.novelHistoryStore.importJSON(data)
+                case .muteData:
+                    try self.runtime.muteStore.importJSON(data)
+                    NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+                }
+                NativeHUD.showSuccess(self.l10n("import_title"))
+                self.bumpRevision()
+            } catch {
+                NativeHUD.showError(error.localizedDescription)
+            }
+        }
+    }
+
+    func exportSettingsBackup() {
+        exportBackup(.bookmarkTag)
+    }
+
+    func importSettingsBackup() {
+        importBackup(.bookmarkTag)
+    }
+
+    func exportMuteBackup() {
+        exportBackup(.muteData)
+    }
+
+    func importMuteBackup() {
+        importBackup(.muteData)
+    }
+
+    func refreshCacheSize() {
+        if runtime.isDemoMode {
+            cacheSizeText = "\(runtime.settings.demoCacheMB) MB"
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let bytes = await self.runtime.imagePipeline.cacheSizeBytes()
+            self.cacheSizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+    }
+
+    func clearCache() {
+        presenter.confirmDestructive(
+            title: l10n("clear_all_cache"),
+            message: nil,
+            actionTitle: l10n("clear"),
+            cancelTitle: l10n("cancel")
+        ) { [weak self] in
+            guard let self else { return }
+            Task {
+                await self.runtime.imagePipeline.clearCache()
+                if !self.runtime.isDemoMode {
+                    try? self.runtime.glanceStore.deleteAll()
+                }
+                await MainActor.run {
+                    NativeArtworkImageLoader.shared.clearMemoryCache()
+                    NativeHUD.showSuccess(self.l10n("clear_all_cache"))
+                    self.refreshCacheSize()
+                    self.bumpRevision()
+                }
+            }
+        }
+    }
+
+    // MARK: - About Actions
+
+    func checkForUpdates() {
+        presenter.openExternalURL(latestReleaseURL)
+    }
+
+    func openRepo() {
+        presenter.openExternalURL("https://github.com/Duke486/PixAP")
+    }
+
+    func openUpstream() {
+        presenter.openExternalURL("https://github.com/Notsfsssf/pixez-flutter")
+    }
+
+    func openURL(_ urlString: String) {
+        presenter.openExternalURL(urlString)
+    }
+
+    func openLicense() {
+        presenter.presentAlert(
+            title: "PixAP · GNU GPL v3",
+            message: "PixAP is free software released under the GNU General Public License v3.0. Maintained by Duke486 for Apple platforms.",
+            okTitle: l10n("ok")
+        )
+    }
+
+    func shareApp() {
+        presenter.shareActivityItems(["PixAP · https://github.com/Duke486/PixAP"])
+    }
+
+    static func maskedEmail(_ email: String) -> String {
+        guard let at = email.firstIndex(of: "@") else { return "••••••" }
+        let local = email[..<at]
+        let domain = email[at...]
+        let head = local.prefix(2)
+        return "\(head)***\(domain)"
+    }
+}
+
+// MARK: - Root Settings Shell
+
+struct MoreRootView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    let pad: Bool
+    @State private var accountDragOffset: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            navigation(wide: pad && model.wide)
+            if pad, let sheet = model.accountsSheet {
+                Color.black.opacity(0.24)
+                    .ignoresSafeArea()
+                    .onTapGesture { dismissPadAccounts(sheet, outcome: nil) }
+                    .transition(.opacity)
+
+                // Requirement #14: True translucent Liquid Glass sheet anchored flush near
+                // the bottom edge of the iPad screen (no opaque NavigationStack/List background).
+                PadLiquidGlassAccountSheet(sheet: sheet) { outcome in
+                    dismissPadAccounts(sheet, outcome: outcome)
+                }
+                .frame(maxWidth: 460)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .shadow(color: .black.opacity(0.20), radius: 26, y: 8)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                .offset(y: max(0, accountDragOffset))
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { value in
+                            accountDragOffset = max(0, value.translation.height)
+                        }
+                        .onEnded { value in
+                            if value.translation.height > 72 || value.predictedEndTranslation.height > 180 {
+                                dismissPadAccounts(sheet, outcome: nil)
+                            } else {
+                                withAnimation(.spring(duration: 0.28, bounce: 0.15)) {
+                                    accountDragOffset = 0
+                                }
+                            }
+                        }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .ignoresSafeArea(edges: pad && model.accountsSheet != nil ? .bottom : [])
+        .animation(.spring(duration: 0.32, bounce: 0.14), value: model.accountsSheet?.id)
+        .onChange(of: translationSettings.isFeatureAvailable) { _, available in
+            if !available {
+                model.path.removeAll { $0 == SettingsDestination.translation.rawValue }
+                if model.selected == SettingsDestination.translation.rawValue {
+                    model.selected = SettingsDestination.quality.rawValue
+                }
+            }
+        }
+        .sheet(
+            item: Binding(
+                get: { pad ? nil : model.accountsSheet },
+                set: { if !pad { model.accountsSheet = $0 } }
+            ),
+            onDismiss: {
+                model.accountsSheet?.onFinish(nil)
+            }
+        ) { sheet in
+            NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+                model.accountsSheet = nil
+                sheet.onFinish(outcome)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func dismissPadAccounts(_ sheet: AccountsSheetModel, outcome: AccountSheetOutcome?) {
+        accountDragOffset = 0
+        model.accountsSheet = nil
+        sheet.onFinish(outcome)
+    }
+
+    @ViewBuilder
+    private func navigation(wide: Bool) -> some View {
+        if wide {
+            let inset = model.railInset
+            ZStack {
+                Color.pixapGroupedBackground.ignoresSafeArea()
+                NavigationSplitView {
+                    MoreMenuListView(model: model, split: true)
+                        .navigationSplitViewColumnWidth(min: 300, ideal: 344, max: 396)
+                        .toolbar(removing: .sidebarToggle)
+                } detail: {
+                    NavigationStack {
+                        destinationView(model.selected ?? SettingsDestination.quality.rawValue)
+                            .navigationDestination(for: String.self) { destinationView($0) }
+                    }
+                    .id(model.selected ?? SettingsDestination.quality.rawValue)
+                }
+                .padding(.leading, inset)
+            }
+        } else {
+            NavigationStack(path: $model.path) {
+                MoreMenuListView(model: model, split: false)
+                    .navigationDestination(for: String.self) { destinationView($0) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destinationView(_ key: String) -> some View {
+        switch SettingsDestination(rawValue: key) ?? .quality {
+        case .quality:
+            QualitySettingsView(model: model)
+        case .theme:
+            ThemeSettingsView(model: model)
+        case .shield:
+            ShieldSettingsView(model: model)
+        case .data:
+            AppDataSettingsView(model: model)
+        case .network:
+            NetworkSettingsView(model: model)
+        case .tags:
+            FavoriteTagsSettingsView(model: model)
+        case .about:
+            AboutSettingsView(model: model)
+        case .history:
+            NativeHistoryContainerView(title: model.l10n("history_record"))
+        case .jobs:
+            NativeJobsView(title: model.l10n("task_progress"))
+        case .board:
+            NativeBoardView(title: model.l10n("bulletin_board"))
+        case .translation:
+            if translationSettings.isFeatureAvailable {
+                AITranslationSettingsView()
+            } else {
+                QualitySettingsView(model: model)
+            }
+        }
+    }
+}
+
+// MARK: - More Menu List
+
+struct MoreMenuListView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    let split: Bool
+
+    var body: some View {
+        let _ = model.settingsRevision
+        List {
+            if let account = model.account {
+                Section {
+                    profileRow(account: account)
+                        .listRowBackground(Color.pixapCardBackground)
+                        .accessibilityIdentifier("settings-more-profile")
+
+                    actionRow(
+                        title: model.l10n("account_change"),
+                        symbol: "arrow.left.arrow.right"
+                    ) {
+                        model.presentAccountsSheet()
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-more-accounts")
+                }
+            }
+
+            Section(header: Text(model.l10n("my"))) {
+                destinationRow(.history, title: model.l10n("history_record"), symbol: "clock")
+                    .accessibilityIdentifier("settings-more-history")
+                destinationRow(.tags, title: model.l10n("favorited_tag"), symbol: "bookmark")
+                    .accessibilityIdentifier("settings-more-tags")
+                destinationRow(.jobs, title: model.l10n("task_progress"), symbol: "tray.and.arrow.down")
+                    .accessibilityIdentifier("settings-more-jobs")
+            }
+
+            Section(header: Text(model.l10n("setting"))) {
+                destinationRow(.quality, title: model.l10n("quality_setting"), symbol: "slider.horizontal.3")
+                    .accessibilityIdentifier("settings-more-quality")
+                destinationRow(.theme, title: model.l10n("theme"), symbol: "paintbrush")
+                    .accessibilityIdentifier("settings-more-theme")
+                if translationSettings.isFeatureAvailable {
+                    destinationRow(.translation, title: "AI 翻译", symbol: "translate")
+                        .accessibilityIdentifier("settings-more-ai-translation")
+                }
+            }
+
+            Section(header: Text(model.l10n("app_data"))) {
+                destinationRow(.shield, title: model.l10n("shielding_settings"), symbol: "nosign")
+                    .accessibilityIdentifier("settings-more-shield")
+                destinationRow(.data, title: model.l10n("app_data"), symbol: "folder")
+                    .accessibilityIdentifier("settings-more-data")
+            }
+
+            Section(header: Text("\(model.l10n("manga")) / \(model.l10n("novel"))")) {
+                actionRow(title: model.l10n("manga"), symbol: "book") {
+                    model.openMangaFeed()
+                }
+                .listRowBackground(Color.pixapCardBackground)
+                .accessibilityIdentifier("settings-more-manga")
+
+                actionRow(title: model.l10n("novel"), symbol: "text.book.closed") {
+                    model.openNovel()
+                }
+                .listRowBackground(Color.pixapCardBackground)
+                .accessibilityIdentifier("settings-more-novel")
+            }
+
+            Section(header: Text(model.l10n("about"))) {
+                destinationRow(
+                    .about,
+                    title: model.l10n("about"),
+                    detail: model.hasNewVersion ? model.l10n("new_version_update_information") : nil,
+                    symbol: "info.circle"
+                )
+                .accessibilityIdentifier("settings-more-about")
+
+                if model.hasBoardNotices {
+                    destinationRow(.board, title: model.l10n("bulletin_board"), symbol: "doc.text")
+                        .accessibilityIdentifier("settings-more-board")
+                }
+
+                if model.account != nil {
+                    Button(role: .destructive) {
+                        model.logout()
+                    } label: {
+                        HStack {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .frame(width: 28)
+                            Text(model.l10n("logout"))
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-more-logout")
+                } else {
+                    actionRow(title: model.l10n("login"), symbol: "person.crop.circle") {
+                        model.openLogin()
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-more-login")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .accessibilityIdentifier("settings-page-more")
+        .navigationTitle(model.l10n("more"))
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private func profileRow(account: AccountRecord) -> some View {
+        let emailDetail: String? = account.mailAddress.isEmpty
+            ? nil
+            : (model.hideEmail ? MoreSettingsModel.maskedEmail(account.mailAddress) : account.mailAddress)
+
+        return Button {
+            model.openProfile()
+        } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if let path = model.avatar,
+                       let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable()
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(account.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let detail = emailDetail, !detail.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(detail)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Button {
+                                model.toggleHideEmail()
+                            } label: {
+                                Image(systemName: model.hideEmail ? "eye" : "eye.slash")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func destinationRow(
+        _ destination: SettingsDestination,
+        title: String,
+        detail: String? = nil,
+        symbol: String
+    ) -> some View {
+        let isSelected = model.selected == destination.rawValue
+        let content = SettingsRowLabel(title: title, detail: detail, symbol: symbol)
+
+        Group {
+            if split {
+                Button {
+                    model.selected = destination.rawValue
+                } label: {
+                    HStack {
+                        content
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else {
+                NavigationLink(value: destination.rawValue) {
+                    content
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .listRowBackground(Color.pixapCardBackground)
+    }
+
+    private func actionRow(title: String, detail: String? = nil, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                SettingsRowLabel(title: title, detail: detail, symbol: symbol)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Account Switcher Sheets
+
+/// Pure translucent Liquid Glass account switcher for iPad (Requirement #14).
+/// Avoids opaque `NavigationStack`/`List` backgrounds so the `.glassEffect(.regular)`
+/// refraction & translucency shine cleanly through, and anchors flush near the bottom edge.
+private struct PadLiquidGlassAccountSheet: View {
+    let sheet: AccountsSheetModel
+    let complete: (AccountSheetOutcome?) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.primary.opacity(0.22))
+                .frame(width: 38, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+
+            HStack {
+                Button(sheet.cancelTitle) {
+                    complete(nil)
+                }
+                .font(.body.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+
+                Spacer()
+
+                Text(sheet.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Button {
+                    complete(.login)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            Divider().opacity(0.35)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    if !sheet.accounts.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(sheet.accounts.enumerated()), id: \.element.id) { idx, account in
+                                if idx > 0 {
+                                    Divider().padding(.leading, 56).opacity(0.30)
+                                }
+                                HStack(spacing: 12) {
+                                    Button {
+                                        complete(.select(index: account.index))
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "person.crop.circle.fill")
+                                                .font(.title2)
+                                                .foregroundStyle(Color.accentColor)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(account.name)
+                                                    .font(.body.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                if !account.email.isEmpty {
+                                                    Text(account.email)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer()
+                                            if account.active {
+                                                Image(systemName: "checkmark")
+                                                    .foregroundStyle(Color.accentColor)
+                                                    .fontWeight(.semibold)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if !account.active {
+                                        Button(role: .destructive) {
+                                            complete(.delete(id: account.id))
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.subheadline)
+                                                .foregroundStyle(.red)
+                                                .frame(width: 32, height: 32)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                            }
+                        }
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+
+                    Button {
+                        complete(.login)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.badge.plus")
+                                .foregroundStyle(Color.accentColor)
+                            Text(sheet.loginTitle)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
+            }
+            .frame(maxHeight: 360)
+        }
+        .background(Color.clear)
+    }
+}
+
+private struct NativeAccountSwitcherSheet: View {
+    let sheet: AccountsSheetModel
+    let complete: (AccountSheetOutcome?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !sheet.accounts.isEmpty {
+                    Section {
+                        ForEach(sheet.accounts) { account in
+                            Button {
+                                complete(.select(index: account.index))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.crop.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(Color.accentColor)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(account.name).font(.body)
+                                        if !account.email.isEmpty {
+                                            Text(account.email).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if account.active {
+                                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor).fontWeight(.semibold)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    complete(.delete(id: account.id))
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                            .listRowBackground(Color.pixapCardBackground)
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        complete(.login)
+                    } label: {
+                        HStack {
+                            Label(sheet.loginTitle, systemImage: "person.badge.plus")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.pixapCardBackground)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .navigationTitle(sheet.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(sheet.cancelTitle) { complete(nil) }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        complete(.login)
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+        }
+    }
+}

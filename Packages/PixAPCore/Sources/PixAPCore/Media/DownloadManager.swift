@@ -80,15 +80,6 @@ public enum FilenameFormatter {
         }
         return withExt
     }
-
-    public static func formatCopyInfo(illust: PixivIllust, template: String) -> String {
-        let raw = template.isEmpty ? AppSettingsStore.defaultCopyInfoText : template
-        return raw
-            .replacingOccurrences(of: "{title}", with: illust.title)
-            .replacingOccurrences(of: "{user_name}", with: illust.user.name)
-            .replacingOccurrences(of: "{illust_id}", with: String(illust.id))
-            .replacingOccurrences(of: "{user_id}", with: String(illust.user.id))
-    }
 }
 
 /// Pure Swift concurrent download queue backed by `task1.db` (`DownloadTaskStore`)
