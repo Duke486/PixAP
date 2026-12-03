@@ -1,7 +1,9 @@
-import Flutter
+import Foundation
+import PixAPCore
 import UIKit
 
-/// Native search screen hosted by the iOS 26/27 shell.
+/// Pure-Swift native search screen powered directly by `PixAPCore` (`NativeCoreService.shared`).
+/// ZERO `Flutter` dependency.
 ///
 /// - Requirement #11: Proper pull-to-refresh with smooth minimum spinner duration
 ///   so pulling down at the top reliably triggers trending-tag refresh instead of
@@ -19,33 +21,24 @@ final class SearchViewController: UIViewController,
     UITableViewDelegate,
     UITextFieldDelegate
 {
-    // MARK: - Method channel
-
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
-
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        channel = FlutterMethodChannel(name: "pixez/searchFeed", binaryMessenger: messenger)
+    init() {
         super.init(nibName: nil, bundle: nil)
-        channel.setMethodCallHandler { [weak self] call, result in
-            guard let self else {
-                result(nil)
-                return
-            }
-            self.handle(call, result: result)
-        }
         restoreSnapshotIfAvailable()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(messenger:)")
+        fatalError("Use init()")
     }
 
-    // MARK: - Wire model
+    deinit {
+        autocompleteTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
-    private struct SearchUpdate: Decodable {
+    // MARK: - Snapshot & Suggestion Models
+
+    private struct SearchUpdate: Codable {
         let title: String?
         let placeholder: String?
         let trendTags: [TrendTagItem]?
@@ -60,7 +53,7 @@ final class SearchViewController: UIViewController,
         let filesTitle: String?
     }
 
-    struct SearchSuggestionItem: Decodable, Hashable {
+    struct SearchSuggestionItem: Codable, Hashable {
         let tag: String
         let translatedName: String?
 
@@ -86,6 +79,8 @@ final class SearchViewController: UIViewController,
             self.translatedName = try container.decodeIfPresent(String.self, forKey: .translatedName)
         }
     }
+
+    private var autocompleteTask: Task<Void, Never>?
 
     private enum SearchSection: Equatable {
         case idEntries
@@ -181,18 +176,42 @@ final class SearchViewController: UIViewController,
             cachedInitialUpdate = nil
             apply(cached, fromCache: true)
         }
-        NotificationCenter.default.addObserver(
+        let nc = NotificationCenter.default
+        nc.addObserver(
             self,
             selector: #selector(handleTranslationStateChanged),
             name: .pixapTranslationStateDidChange,
             object: nil
         )
-        NotificationCenter.default.addObserver(
+        nc.addObserver(
             self,
             selector: #selector(handleTranslationStateChanged),
             name: .pixapTranslationCacheDidClear,
             object: nil
         )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapAccountDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapMuteDidChange,
+            object: nil
+        )
+        fetchLanding()
+    }
+
+    @objc private func handleCoreStateDidChange() {
+        fetchLanding()
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -424,7 +443,7 @@ final class SearchViewController: UIViewController,
         if isSearching {
             dismissSearch()
         }
-        let vc = ReverseImageSearchViewController(messenger: messenger, initialSource: initialSource)
+        let vc = ReverseImageSearchViewController(initialSource: initialSource)
         let nav = UINavigationController(rootViewController: vc)
         if isPad {
             nav.modalPresentationStyle = .formSheet
@@ -636,65 +655,50 @@ final class SearchViewController: UIViewController,
         }
     }
 
-    // MARK: - Channel handling
+    // MARK: - Pure-Swift Data Fetching
 
-    private func handle(_ call: FlutterMethodCall, result: FlutterResult) {
-        switch call.method {
-        case "update":
-            guard let update = decodeUpdate(call.arguments) else {
-                result(FlutterError(code: "invalid_search_update", message: nil, details: nil))
-                return
-            }
-            if let dict = call.arguments as? [String: Any], !(update.trendTags ?? []).isEmpty {
-                NativeFeedDiskCache.saveJSONObject(dict, slot: "search")
-            }
-            apply(update, fromCache: false)
-            result(nil)
-        case "updateSuggestions":
-            if let dict = call.arguments as? [String: Any],
-               let query = dict["query"] as? String,
-               let rawSuggestions = dict["suggestions"],
-               JSONSerialization.isValidJSONObject(rawSuggestions),
-               let data = try? JSONSerialization.data(withJSONObject: rawSuggestions),
-               let decoded = try? JSONDecoder().decode([SearchSuggestionItem].self, from: data) {
-                let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !normalized.isEmpty {
-                    suggestionCache[normalized] = decoded
-                    if suggestionCache.count > 80 {
-                        suggestionCache.removeAll(keepingCapacity: true)
-                        suggestionCache[normalized] = decoded
-                    }
+    func fetchLanding() {
+        Task { [weak self] in
+            guard let self else { return }
+            let snap = await NativeCoreService.shared.fetchSearchLanding()
+            let update = SearchUpdate(
+                title: snap.title,
+                placeholder: snap.placeholder,
+                trendTags: snap.trendTags,
+                history: snap.history,
+                suggestions: nil,
+                historyTitle: snap.historyTitle,
+                clearHistoryTitle: snap.clearHistoryTitle,
+                idArtworkLabel: snap.idArtworkLabel,
+                idArtistLabel: snap.idArtistLabel,
+                idPixivisionLabel: snap.idPixivisionLabel,
+                photosTitle: snap.photosTitle,
+                filesTitle: snap.filesTitle
+            )
+            await MainActor.run {
+                if !snap.trendTags.isEmpty,
+                   let data = try? JSONEncoder().encode(update),
+                   let obj = try? JSONSerialization.jsonObject(with: data) {
+                    NativeFeedDiskCache.saveJSONObject(obj, slot: "search")
                 }
-                if isSearching && currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == normalized {
-                    if self.suggestions != decoded {
-                        self.suggestions = decoded
-                        rebuildSections()
-                    }
-                }
+                self.apply(update, fromCache: false)
             }
-            result(nil)
-        case "focusSearch":
-            focusSearch()
-            result(nil)
-        case "scrollToTop":
-            DispatchQueue.main.async { [weak self] in self?.scrollToTop() }
-            result(nil)
-        default:
-            result(FlutterMethodNotImplemented)
         }
     }
 
-    private func decodeUpdate(_ arguments: Any?) -> SearchUpdate? {
-        let data: Data?
-        if let dictionary = arguments as? [String: Any] {
-            data = try? JSONSerialization.data(withJSONObject: dictionary)
-        } else if let string = arguments as? String {
-            data = string.data(using: .utf8)
-        } else {
-            data = nil
+    func reloadHistoryFromStore() {
+        history = ((try? PixAPRuntime.shared.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
+        if isSearching {
+            rebuildSections()
         }
-        guard let data else { return nil }
-        return try? JSONDecoder().decode(SearchUpdate.self, from: data)
+    }
+
+    func selectTagForDemo(_ tag: String) {
+        submitQuery(tag)
+    }
+
+    func triggerEditingForDemo() {
+        handleEditingDidBegin()
     }
 
     private func apply(_ update: SearchUpdate, fromCache: Bool) {
@@ -812,7 +816,7 @@ final class SearchViewController: UIViewController,
         lastNotifiedQuery = nil
     }
 
-    private func focusSearch() {
+    func focusSearch() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.setSearching(true)
@@ -844,7 +848,8 @@ final class SearchViewController: UIViewController,
         return rawTag
     }
 
-    private func scrollToTop() {
+    func scrollToTop() {
+        guard isViewLoaded else { return }
         if isSearching {
             tableView.setContentOffset(
                 CGPoint(x: 0, y: -tableView.contentInset.top),
@@ -947,10 +952,31 @@ final class SearchViewController: UIViewController,
 
         if text != lastNotifiedQuery {
             lastNotifiedQuery = text
+            autocompleteTask?.cancel()
             if trimmed.isEmpty {
-                channel.invokeMethod("queryChanged", arguments: "")
+                autocompleteTask = nil
             } else if parsedID == nil && suggestionCache[trimmed] == nil {
-                channel.invokeMethod("queryChanged", arguments: text)
+                autocompleteTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 110_000_000)
+                    guard !Task.isCancelled else { return }
+                    let raw = await NativeCoreService.shared.fetchAutocomplete(query: trimmed)
+                    guard !Task.isCancelled else { return }
+                    let decoded = raw.map { SearchSuggestionItem(tag: $0.tag, translatedName: $0.translatedName) }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.suggestionCache[trimmed] = decoded
+                        if self.suggestionCache.count > 80 {
+                            self.suggestionCache.removeAll(keepingCapacity: true)
+                            self.suggestionCache[trimmed] = decoded
+                        }
+                        if self.isSearching && self.currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+                            if self.suggestions != decoded {
+                                self.suggestions = decoded
+                                self.rebuildSections()
+                            }
+                        }
+                    }
+                }
             }
         }
         setSearching(true)
@@ -1059,7 +1085,7 @@ final class SearchViewController: UIViewController,
         }
     }
 
-    private func submitQuery(_ text: String) {
+    private func submitQuery(_ text: String, translatedName: String = "") {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if searchField.text != trimmed { searchField.text = trimmed }
@@ -1067,14 +1093,22 @@ final class SearchViewController: UIViewController,
         setSearching(false)
         currentQuery = trimmed
         lastNotifiedQuery = trimmed
-        channel.invokeMethod("submit", arguments: trimmed)
+        // If the user pasted a Pixiv/Pixivision URL, route it directly via DeepLinkRouter!
+        if (trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") || trimmed.hasPrefix("pixiv://") || trimmed.hasPrefix("pixez://")),
+           let url = URL(string: trimmed) {
+            DeepLinkRouter.handle(url: url)
+            return
+        }
+        _ = try? PixAPRuntime.shared.tagHistoryStore.insert(name: trimmed, translatedName: translatedName, type: 0)
+        reloadHistoryFromStore()
+        PixAPNavigationBus.post(PixAPNavigationBus.openSearchResult, userInfo: ["word": trimmed])
     }
 
     // MARK: - Actions
 
     @objc private func handleRefresh() {
         refreshStartedAt = CACurrentMediaTime()
-        channel.invokeMethod("refresh", arguments: nil)
+        fetchLanding()
         refreshTimeout?.cancel()
         let timeout = DispatchWorkItem { [weak self] in
             self?.refreshControl.endRefreshing()
@@ -1085,8 +1119,8 @@ final class SearchViewController: UIViewController,
 
     @objc private func clearAllHistory() {
         history.removeAll()
+        try? PixAPRuntime.shared.tagHistoryStore.deleteAll(type: 0)
         rebuildSections()
-        channel.invokeMethod("clearHistory", arguments: nil)
     }
 
     // MARK: - UICollectionViewDataSource
@@ -1115,7 +1149,8 @@ final class SearchViewController: UIViewController,
         collectionView.deselectItem(at: indexPath, animated: true)
         guard trendTags.indices.contains(indexPath.item) else { return }
         UISelectionFeedbackGenerator().selectionChanged()
-        channel.invokeMethod("selectTag", arguments: trendTags[indexPath.item].tag)
+        let item = trendTags[indexPath.item]
+        submitQuery(item.tag, translatedName: item.translatedName ?? "")
     }
 
     func collectionView(
@@ -1147,7 +1182,7 @@ final class SearchViewController: UIViewController,
                 image: UIImage(systemName: "eye.slash"),
                 attributes: .destructive
             ) { _ in
-                self?.channel.invokeMethod("muteTag", arguments: item.tag)
+                NativeCoreService.shared.invokeMethod("muteTag", arguments: item.tag)
             }
             return UIMenu(title: "", children: [copy, mute])
         }
@@ -1335,7 +1370,26 @@ final class SearchViewController: UIViewController,
             guard let id = parsedID else { return }
             let entry = idEntry(at: indexPath.row)
             dismissSearch()
-            channel.invokeMethod("openId", arguments: ["kind": entry.kind, "id": id])
+            switch entry.kind {
+            case "artwork":
+                PixAPNavigationBus.post(PixAPNavigationBus.openArtworkById, userInfo: ["id": id])
+            case "artist":
+                PixAPNavigationBus.post(PixAPNavigationBus.openUserProfile, userInfo: ["id": id])
+            default:
+                let seg = PixAPRuntime.shared.settings.language.pixivisionPathSegment
+                let spot = SpotlightItem(
+                    id: id,
+                    title: "Pixivision #\(id)",
+                    pureTitle: nil,
+                    publishDate: nil,
+                    category: "spotlight",
+                    subcategoryLabel: nil,
+                    thumbnailPath: nil,
+                    thumbnailUrl: nil,
+                    articleUrl: "https://www.pixivision.net/\(seg)/a/\(id)"
+                )
+                PixAPNavigationBus.post(PixAPNavigationBus.openSpotlight, userInfo: ["item": spot])
+            }
 
         case .history:
             guard history.indices.contains(indexPath.row) else { return }
@@ -1343,7 +1397,8 @@ final class SearchViewController: UIViewController,
 
         case .suggestions:
             guard suggestions.indices.contains(indexPath.row) else { return }
-            submitQuery(suggestions[indexPath.row].tag)
+            let item = suggestions[indexPath.row]
+            submitQuery(item.tag, translatedName: item.translatedName ?? "")
         }
     }
 
@@ -1365,7 +1420,7 @@ final class SearchViewController: UIViewController,
             if let index = self.history.firstIndex(of: item) {
                 self.history.remove(at: index)
             }
-            self.channel.invokeMethod("deleteHistory", arguments: item)
+            try? PixAPRuntime.shared.tagHistoryStore.delete(name: item, type: 0)
             completion(true)
             DispatchQueue.main.async { self.rebuildSections() }
         }

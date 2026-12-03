@@ -1,5 +1,4 @@
 import AuthenticationServices
-import Flutter
 import SwiftUI
 import UIKit
 import WebKit
@@ -7,8 +6,8 @@ import WebKit
 // MARK: - Native OOBE Controller (Language + Network Setup)
 
 final class NativeOOBEViewController: UIHostingController<NativeOOBEView> {
-    init(messenger: FlutterBinaryMessenger, onComplete: @escaping () -> Void) {
-        let model = NativeOOBEModel(messenger: messenger, onComplete: onComplete)
+    init(onComplete: @escaping () -> Void) {
+        let model = NativeOOBEModel(onComplete: onComplete)
         super.init(rootView: NativeOOBEView(model: model))
         modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -19,7 +18,7 @@ final class NativeOOBEViewController: UIHostingController<NativeOOBEView> {
 
     @available(*, unavailable)
     required init?(coder aDecoder: NSCoder) {
-        fatalError("Use init(messenger:onComplete:)")
+        fatalError("Use init(onComplete:)")
     }
 }
 
@@ -59,11 +58,10 @@ final class NativeOOBEModel: ObservableObject {
     @Published var selectedNetworkMode: String = "ech"
     @Published var isBusy = false
 
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let onComplete: () -> Void
 
-    init(messenger: FlutterBinaryMessenger, onComplete: @escaping () -> Void) {
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init(onComplete: @escaping () -> Void) {
         self.onComplete = onComplete
         loadState()
     }
@@ -84,7 +82,6 @@ final class NativeOOBEModel: ObservableObject {
 
     func selectLanguage(_ index: Int) {
         selectedLanguage = index
-        UserDefaults.standard.set(index, forKey: "flutter.language_num")
         channel.invokeMethod("authSetLanguage", arguments: ["index": index])
     }
 
@@ -266,8 +263,8 @@ struct NativeOOBEView: View {
 // MARK: - Native Login Controller (OAuth + Token + ASWebAuthenticationSession)
 
 final class NativeLoginViewController: UIHostingController<NativeLoginView> {
-    init(messenger: FlutterBinaryMessenger, onLoginSuccess: @escaping () -> Void) {
-        let model = NativeLoginModel(messenger: messenger, onLoginSuccess: onLoginSuccess)
+    init(onLoginSuccess: @escaping () -> Void) {
+        let model = NativeLoginModel(onLoginSuccess: onLoginSuccess)
         super.init(rootView: NativeLoginView(model: model))
         model.presenterProvider = { [weak self] in self }
         modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .pageSheet
@@ -278,7 +275,7 @@ final class NativeLoginViewController: UIHostingController<NativeLoginView> {
 
     @available(*, unavailable)
     required init?(coder aDecoder: NSCoder) {
-        fatalError("Use init(messenger:onLoginSuccess:)")
+        fatalError("Use init(onLoginSuccess:)")
     }
 }
 
@@ -291,15 +288,12 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     @Published var tokenError: String?
     @Published var isSubmittingToken = false
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let onLoginSuccess: () -> Void
     private var authSession: ASWebAuthenticationSession?
     var presenterProvider: (() -> UIViewController?)?
 
-    init(messenger: FlutterBinaryMessenger, onLoginSuccess: @escaping () -> Void) {
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init(onLoginSuccess: @escaping () -> Void) {
         self.onLoginSuccess = onLoginSuccess
         super.init()
     }

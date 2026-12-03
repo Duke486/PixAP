@@ -1,10 +1,10 @@
-import Flutter
 import Foundation
+import PixAPCore
 import UIKit
 
-/// Native home feed: a compact spotlight / recommended-author highlight section
-/// followed by the masonry artwork waterfall. Flutter remains the source of
-/// truth; data and user actions cross the `pixez/homeFeed` method channel.
+/// Native home feed powered directly by `PixAPCore` (`NativeCoreService.shared`):
+/// spotlight carousel + recommended artists strip + masonry artwork waterfall.
+/// ZERO `Flutter` dependency.
 final class HomeFeedViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
@@ -18,7 +18,7 @@ final class HomeFeedViewController: UIViewController,
         case artworks
     }
 
-    private struct UpdatePayload: Decodable {
+    private struct UpdatePayload: Codable {
         let spotlights: [SpotlightItem]?
         let users: [RecommendedUserItem]?
         let artworks: [ArtworkCardItem]?
@@ -33,8 +33,6 @@ final class HomeFeedViewController: UIViewController,
 
     // MARK: - Stored properties
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
     private let waterfallLayout: WaterfallLayout
     private let collectionView: UICollectionView
     private let refreshControl = UIRefreshControl()
@@ -43,11 +41,13 @@ final class HomeFeedViewController: UIViewController,
     private var spotlights: [SpotlightItem] = []
     private var users: [RecommendedUserItem] = []
     private var artworks: [ArtworkCardItem] = []
+    private var nextUrl: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var spotlightTitle = "亮点"
     private var moreTitle = "更多"
     private var recommendTitle = "为你推荐"
     private var isWaitingForLoadMore = false
+    private var isFetching = false
     private var didApplyInitialOffset = false
 
     /// Extra leading inset used by the iPad floating glass rail. The content
@@ -66,17 +66,11 @@ final class HomeFeedViewController: UIViewController,
 
     // MARK: - Lifecycle
 
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
+    init() {
         let layout = WaterfallLayout()
         waterfallLayout = layout
-        channel = FlutterMethodChannel(name: "pixez/homeFeed", binaryMessenger: messenger)
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(nibName: nil, bundle: nil)
-        channel.setMethodCallHandler { [weak self] call, result in
-            guard let self else { result(nil); return }
-            self.handle(call, result: result)
-        }
         restoreSnapshotIfAvailable()
     }
 
@@ -86,7 +80,7 @@ final class HomeFeedViewController: UIViewController,
     }
 
     deinit {
-        channel.setMethodCallHandler(nil)
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLoad() {
@@ -95,18 +89,17 @@ final class HomeFeedViewController: UIViewController,
         additionalSafeAreaInsets.left = railInset
         configureCollectionView()
         applyContentInsets()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationStateDidChange,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationCacheDidClear,
-            object: nil
-        )
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange), name: .pixapSettingsDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange), name: .pixapMuteDidChange, object: nil)
+        fetchFeed(reset: true)
+    }
+
+    @objc private func handleCoreStateDidChange() {
+        fetchFeed(reset: true)
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -233,18 +226,55 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    // MARK: - Channel
+    // MARK: - Data Fetching (Pure Swift `PixAPCore`)
 
-    private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        switch call.method {
-        case "update":
-            applyUpdate(arguments: call.arguments)
-            result(nil)
-        case "scrollToTop":
-            scrollToTop()
-            result(nil)
-        default:
-            result(FlutterMethodNotImplemented)
+    func fetchFeed(reset: Bool) {
+        if reset {
+            isFetching = true
+            isWaitingForLoadMore = false
+        } else {
+            guard !isFetching, !isWaitingForLoadMore, let cursor = nextUrl, !cursor.isEmpty else { return }
+            isWaitingForLoadMore = true
+            isFetching = true
+        }
+        let cursor = reset ? nil : nextUrl
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let snap = try await NativeCoreService.shared.fetchHomeFeed(nextURL: cursor)
+                await MainActor.run {
+                    self.isFetching = false
+                    self.refreshControl.endRefreshing()
+                    self.nextUrl = snap.nextUrl
+                    let mergedArtworks: [ArtworkCardItem]
+                    if reset {
+                        mergedArtworks = snap.artworks
+                    } else {
+                        let existing = Set(self.artworks.map(\.id))
+                        mergedArtworks = self.artworks + snap.artworks.filter { !existing.contains($0.id) }
+                    }
+                    let payload = UpdatePayload(
+                        spotlights: reset ? snap.spotlights : self.spotlights,
+                        users: reset ? snap.users : self.users,
+                        artworks: mergedArtworks,
+                        config: snap.config,
+                        spotlightTitle: snap.spotlightTitle,
+                        moreTitle: snap.moreTitle,
+                        recommendTitle: snap.recommendTitle
+                    )
+                    if reset, !mergedArtworks.isEmpty, let encoded = try? JSONEncoder().encode(payload),
+                       let obj = try? JSONSerialization.jsonObject(with: encoded) {
+                        NativeFeedDiskCache.saveJSONObject(obj, slot: "home")
+                    }
+                    self.applyDecodedPayload(payload, fromCache: false)
+                }
+            } catch {
+                await MainActor.run {
+                    self.isFetching = false
+                    self.isWaitingForLoadMore = false
+                    self.refreshControl.endRefreshing()
+                }
+            }
         }
     }
 
@@ -255,15 +285,6 @@ final class HomeFeedViewController: UIViewController,
             return
         }
         applyDecodedPayload(payload, fromCache: true)
-    }
-
-    private func applyUpdate(arguments: Any?) {
-        refreshControl.endRefreshing()
-        guard let payload = decodePayload(from: arguments) else { return }
-        if let dict = arguments as? [String: Any], !(payload.artworks ?? []).isEmpty {
-            NativeFeedDiskCache.saveJSONObject(dict, slot: "home")
-        }
-        applyDecodedPayload(payload, fromCache: false)
     }
 
     private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool) {
@@ -313,23 +334,30 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    private func decodePayload(from arguments: Any?) -> UpdatePayload? {
-        guard let dictionary = arguments as? [String: Any],
-              JSONSerialization.isValidJSONObject(dictionary),
-              let data = try? JSONSerialization.data(withJSONObject: dictionary) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(UpdatePayload.self, from: data)
-    }
-
-    private func scrollToTop() {
+    func scrollToTop() {
+        guard isViewLoaded else { return }
         let insets = collectionView.adjustedContentInset
         let offset = CGPoint(x: -insets.left, y: -insets.top)
         collectionView.setContentOffset(offset, animated: true)
     }
 
     @objc private func handleRefresh() {
-        channel.invokeMethod("refresh", arguments: nil)
+        fetchFeed(reset: true)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool) {
+        if let idx = artworks.firstIndex(where: { $0.id == id }) {
+            let old = artworks[idx]
+            let nextState = isPrivate ? true : !old.isBookmarked
+            artworks[idx] = ArtworkCardItem(
+                id: old.id, title: old.title, authorName: old.authorName, authorId: old.authorId,
+                imagePath: old.imagePath, imageUrl: old.imageUrl, width: old.width, height: old.height,
+                pageCount: old.pageCount, isBookmarked: nextState, isAI: old.isAI, isUgoira: old.isUgoira,
+                isMuted: old.isMuted, isNsfw: old.isNsfw, tags: old.tags
+            )
+            collectionView.reloadItems(at: [IndexPath(item: idx, section: FeedSection.artworks.rawValue)])
+        }
+        NativeCoreService.shared.invokeMethod("bookmark", arguments: ["id": id, "private": isPrivate])
     }
 
     // MARK: - UICollectionViewDataSource
@@ -365,10 +393,7 @@ final class HomeFeedViewController: UIViewController,
                 for: indexPath
             ) as! ArtworkGridCell
             cell.configure(with: item, config: config) { [weak self] in
-                self?.channel.invokeMethod(
-                    "bookmark",
-                    arguments: ["id": item.id, "private": false]
-                )
+                self?.toggleBookmark(id: item.id, isPrivate: false)
             }
             return cell
         }
@@ -386,7 +411,7 @@ final class HomeFeedViewController: UIViewController,
             cell.configure(spotlights: spotlights, title: spotlightTitle, moreTitle: moreTitle)
             cell.onOpenMore = { [weak self] in
                 guard let self else { return }
-                let listVC = SpotlightListViewController(initialArticles: self.spotlights, messenger: self.messenger)
+                let listVC = SpotlightListViewController(initialArticles: self.spotlights)
                 let nav = UINavigationController(rootViewController: listVC)
                 if self.isPad {
                     // Requirement #6: Slightly narrower iPad Spotlight "更多" modal sheet, always 2 columns.
@@ -399,7 +424,7 @@ final class HomeFeedViewController: UIViewController,
             }
             cell.onSelectSpotlight = { [weak self] spotlight, sourceView in
                 guard let self else { return }
-                let reader = SpotlightArticleViewController(spotlight: spotlight, messenger: self.messenger)
+                let reader = SpotlightArticleViewController(spotlight: spotlight)
                 reader.modalPresentationStyle = .fullScreen
                 if let sourceView {
                     let options = UIViewController.Transition.ZoomOptions()
@@ -422,7 +447,6 @@ final class HomeFeedViewController: UIViewController,
             guard let self else { return }
             let profileVC = UserProfileViewController(
                 userId: user.id,
-                messenger: self.messenger,
                 initialName: user.name,
                 initialAvatarPath: user.avatarPath,
                 initialAvatarUrl: user.avatarUrl
@@ -448,7 +472,6 @@ final class HomeFeedViewController: UIViewController,
             items: artworks,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -475,9 +498,7 @@ final class HomeFeedViewController: UIViewController,
     }
 
     func requestMoreArtworksForPager() {
-        guard !isWaitingForLoadMore, !artworks.isEmpty else { return }
-        isWaitingForLoadMore = true
-        channel.invokeMethod("loadMore", arguments: nil)
+        fetchFeed(reset: false)
     }
 
     func collectionView(
@@ -492,23 +513,26 @@ final class HomeFeedViewController: UIViewController,
         let item = artworks[indexPath.item]
         return ArtworkGridCell.contextMenuConfiguration(
             for: item,
-            onSave: { [weak self] in
-                self?.channel.invokeMethod("save", arguments: item.id)
+            onSave: {
+                NativeCoreService.shared.invokeMethod("save", arguments: ["id": item.id, "page": 0])
             },
             onBookmark: { [weak self] isPrivate in
-                self?.channel.invokeMethod(
-                    "bookmark",
-                    arguments: ["id": item.id, "private": isPrivate]
-                )
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
             },
             onMuteWork: { [weak self] in
-                self?.channel.invokeMethod("muteWork", arguments: item.id)
+                NativeCoreService.shared.invokeMethod("muteWork", arguments: item.id) { _ in
+                    self?.artworks.removeAll { $0.id == item.id }
+                    self?.collectionView.reloadData()
+                }
             },
             onMuteAuthor: { [weak self] in
-                self?.channel.invokeMethod("muteAuthor", arguments: item.authorId)
+                NativeCoreService.shared.invokeMethod("muteAuthor", arguments: item.authorId) { _ in
+                    self?.artworks.removeAll { $0.authorId == item.authorId }
+                    self?.collectionView.reloadData()
+                }
             },
-            onMuteTag: { [weak self] tag in
-                self?.channel.invokeMethod("muteTag", arguments: tag)
+            onMuteTag: { tag in
+                NativeCoreService.shared.invokeMethod("muteTag", arguments: tag)
             }
         )
     }
@@ -525,8 +549,7 @@ final class HomeFeedViewController: UIViewController,
         }
         let threshold = max(artworks.count - Self.loadMoreThreshold, 0)
         guard indexPath.item >= threshold else { return }
-        isWaitingForLoadMore = true
-        channel.invokeMethod("loadMore", arguments: nil)
+        fetchFeed(reset: false)
     }
 
     func collectionView(

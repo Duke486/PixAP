@@ -1,4 +1,3 @@
-import Flutter
 import UIKit
 
 enum NativeHUD {
@@ -6,8 +5,30 @@ enum NativeHUD {
     private static var finish: ((Int?) -> Void)?
     private static weak var loading: UIView?
 
-    static func showSuccess(_ message: String, in window: UIWindow) {
-        show(message, kind: "success", actions: [], in: window) { _ in }
+    private static func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first
+    }
+
+    static func showSuccess(_ message: String, in window: UIWindow? = nil) {
+        guard let target = window ?? keyWindow() else { return }
+        show(message, kind: "success", actions: [], in: target) { _ in }
+    }
+
+    static func showError(_ message: String, in window: UIWindow? = nil) {
+        guard let target = window ?? keyWindow() else { return }
+        show(message, kind: "error", actions: [], in: target) { _ in }
+    }
+
+    static func showInfo(_ message: String, in window: UIWindow? = nil) {
+        guard let target = window ?? keyWindow() else { return }
+        show(message, kind: "info", actions: [], in: target) { _ in }
     }
 
     static func show(_ message: String, kind: String, actions: [String], in window: UIWindow,

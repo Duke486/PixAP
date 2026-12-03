@@ -1,27 +1,19 @@
-import Flutter
+import Foundation
+import PixAPCore
 import UIKit
 
-/// Native ranking feed.
-///
-/// The Dart side owns the ranking data, while this controller renders it with
-/// the shared waterfall layout and glass header. All user intents are forwarded
-/// back over `pixez/rankingFeed`:
-///
-/// - inbound `update`: full snapshot (`titles`, `selectedIndex`,
-///   `dateMenuTitle`, `editModesMenuTitle`, `artworks`, `config`)
-/// - inbound `scrollToTop`: animated return to the first card
-/// - outbound `refresh`, `loadMore`, `selectMode`, `pickDate`, `editModes`,
-///   `openArtwork`, `toggleBookmark`, `save`, `bookmark`, `muteWork`,
-///   `muteAuthor`, `muteTag`
+/// Pure-Swift native ranking feed powered directly by `PixAPCore` (`NativeCoreService.shared`).
+/// Renders the shared waterfall layout and single-layer Liquid Glass header (`RankingHeaderBar`).
+/// ZERO `Flutter` dependency.
 final class RankingViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     WaterfallLayoutDelegate,
     ArtworkZoomSourceProviding {
 
-    // MARK: - Channel payload
+    // MARK: - Snapshot payload (for instant 0ms disk cache hydration)
 
-    private struct FeedPayload: Decodable {
+    private struct FeedPayload: Codable {
         let titles: [String]
         let selectedIndex: Int
         let dateMenuTitle: String
@@ -35,8 +27,6 @@ final class RankingViewController: UIViewController,
 
     // MARK: - State
 
-    private let messenger: FlutterBinaryMessenger
-    let channel: FlutterMethodChannel
     private weak var activePager: ArtworkPagerViewController?
 
     private let headerBar = RankingHeaderBar()
@@ -52,6 +42,11 @@ final class RankingViewController: UIViewController,
     private var allModeKeys: [String] = []
     private var allModeTitles: [String] = []
     private var activeModeKeys: [String] = []
+    private var selectedModeIndex = 0
+    private var selectedDate: Date?
+    private var nextUrl: String?
+    private var isFetching = false
+    private var fetchGeneration = 0
     private var editModesTitle = "重选榜单"
     private var loadMoreArmed = true
     private(set) var hasContent = false
@@ -82,23 +77,19 @@ final class RankingViewController: UIViewController,
 
     // MARK: - Init
 
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        channel = FlutterMethodChannel(name: "pixez/rankingFeed", binaryMessenger: messenger)
+    init() {
         super.init(nibName: nil, bundle: nil)
-        channel.setMethodCallHandler { [weak self] call, result in
-            guard let self else {
-                result(FlutterMethodNotImplemented)
-                return
-            }
-            handle(call, result: result)
-        }
+        syncModeCatalogFromSettings()
         restoreSnapshotIfAvailable()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(messenger:)")
+        fatalError("Use init()")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     // MARK: - Lifecycle
@@ -111,22 +102,44 @@ final class RankingViewController: UIViewController,
         view.accessibilityIdentifier = "ranking-feed"
         buildCollectionView()
         buildHeaderBar()
+        syncModeCatalogFromSettings()
+        refreshHeaderChrome()
         if let pending = cachedInitialPayload {
             cachedInitialPayload = nil
             apply(pending, fromCache: true)
         }
-        NotificationCenter.default.addObserver(
+        let nc = NotificationCenter.default
+        nc.addObserver(
             self,
             selector: #selector(handleTranslationStateChanged),
             name: .pixapTranslationStateDidChange,
             object: nil
         )
-        NotificationCenter.default.addObserver(
+        nc.addObserver(
             self,
             selector: #selector(handleTranslationStateChanged),
             name: .pixapTranslationCacheDidClear,
             object: nil
         )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapAccountDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange),
+            name: .pixapMuteDidChange,
+            object: nil
+        )
+        fetchRanking(reset: true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -135,6 +148,12 @@ final class RankingViewController: UIViewController,
             pendingTranslationReload = false
             collectionView.reloadData()
         }
+    }
+
+    @objc private func handleCoreStateDidChange() {
+        syncModeCatalogFromSettings()
+        refreshHeaderChrome()
+        fetchRanking(reset: true)
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -198,10 +217,12 @@ final class RankingViewController: UIViewController,
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         headerBar.accessibilityIdentifier = "ranking-header"
         headerBar.onSelectIndex = { [weak self] index in
-            self?.channel.invokeMethod("selectMode", arguments: index)
+            guard let self, self.activeModeKeys.indices.contains(index), index != self.selectedModeIndex else { return }
+            self.selectedModeIndex = index
+            self.fetchRanking(reset: true)
         }
         headerBar.onPickDate = { [weak self] in
-            self?.channel.invokeMethod("pickDate", arguments: nil)
+            self?.presentDatePicker()
         }
         headerBar.onEditModes = { [weak self] in
             self?.presentModeEditor()
@@ -217,31 +238,123 @@ final class RankingViewController: UIViewController,
         ])
     }
 
-    // MARK: - Channel
+    // MARK: - Mode & Date Helpers
 
-    private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        switch call.method {
-        case "update":
-            guard let arguments = call.arguments as? [String: Any],
-                  let data = try? JSONSerialization.data(withJSONObject: arguments),
-                  let payload = try? JSONDecoder().decode(FeedPayload.self, from: data) else {
-                result(FlutterError(
-                    code: "invalid_ranking_feed",
-                    message: "Expected titles, selectedIndex, menus, artworks and config",
-                    details: nil
-                ))
-                return
+    private func syncModeCatalogFromSettings() {
+        let runtime = PixAPRuntime.shared
+        let lang = runtime.settings.language
+        let keys = runtime.isDemoMode ? AppSettingsStore.demoRankingModeKeys : AppSettingsStore.allRankingModeKeys
+        allModeKeys = keys
+        allModeTitles = keys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+
+        let saved = runtime.settings.rankingModeList.filter { keys.contains($0) }
+        activeModeKeys = saved.isEmpty ? keys : saved
+        if !activeModeKeys.indices.contains(selectedModeIndex) {
+            selectedModeIndex = 0
+        }
+        editModesTitle = PixAPL10n.text("rank_reselect", language: lang, fallback: "重选榜单")
+    }
+
+    private var activeTitles: [String] {
+        let lang = PixAPRuntime.shared.settings.language
+        return activeModeKeys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+    }
+
+    private var formattedSelectedDate: String? {
+        guard let selectedDate else { return nil }
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: selectedDate)
+    }
+
+    private var currentDateMenuTitle: String {
+        if let formatted = formattedSelectedDate {
+            return formatted
+        }
+        let lang = PixAPRuntime.shared.settings.language
+        switch lang {
+        case .enUS: return "Date"
+        case .ja: return "日付"
+        case .ko: return "날짜"
+        default: return "选择日期"
+        }
+    }
+
+    private func refreshHeaderChrome() {
+        guard isViewLoaded else { return }
+        headerBar.configure(
+            titles: activeTitles,
+            selectedIndex: selectedModeIndex,
+            dateMenuTitle: currentDateMenuTitle,
+            editModesMenuTitle: editModesTitle
+        )
+    }
+
+    // MARK: - Pure-Swift Data Fetching
+
+    func fetchRanking(reset: Bool) {
+        if reset {
+            fetchGeneration += 1
+            isFetching = true
+            loadMoreArmed = false
+            nextUrl = nil
+        } else {
+            guard !isFetching, let cursor = nextUrl, !cursor.isEmpty else { return }
+            isFetching = true
+            loadMoreArmed = false
+        }
+        let gen = fetchGeneration
+        let modeKey = activeModeKeys.indices.contains(selectedModeIndex) ? activeModeKeys[selectedModeIndex] : "day"
+        let dateStr = formattedSelectedDate
+        let cursor = reset ? nil : nextUrl
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let snap = try await NativeCoreService.shared.fetchRankingFeed(
+                    mode: modeKey,
+                    date: dateStr,
+                    nextURL: cursor
+                )
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    self.isFetching = false
+                    self.nextUrl = snap.nextUrl
+                    let merged: [ArtworkCardItem]
+                    if reset {
+                        merged = snap.artworks
+                    } else {
+                        let existing = Set(self.items.map(\.id))
+                        merged = self.items + snap.artworks.filter { !existing.contains($0.id) }
+                    }
+                    let payload = FeedPayload(
+                        titles: self.activeTitles,
+                        selectedIndex: self.selectedModeIndex,
+                        dateMenuTitle: self.currentDateMenuTitle,
+                        editModesMenuTitle: self.editModesTitle,
+                        allModeKeys: self.allModeKeys,
+                        allModeTitles: self.allModeTitles,
+                        activeModeKeys: self.activeModeKeys,
+                        artworks: merged,
+                        config: snap.config
+                    )
+                    if reset && self.selectedModeIndex == 0 && self.selectedDate == nil && !merged.isEmpty,
+                       let data = try? JSONEncoder().encode(payload),
+                       let obj = try? JSONSerialization.jsonObject(with: data) {
+                        NativeFeedDiskCache.saveJSONObject(obj, slot: "ranking")
+                    }
+                    self.apply(payload, fromCache: false)
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    self.isFetching = false
+                    self.loadMoreArmed = true
+                    self.refreshControl.endRefreshing()
+                }
             }
-            if !payload.artworks.isEmpty {
-                NativeFeedDiskCache.saveJSONObject(arguments, slot: "ranking")
-            }
-            apply(payload, fromCache: false)
-            result(nil)
-        case "scrollToTop":
-            scrollToTop()
-            result(nil)
-        default:
-            result(FlutterMethodNotImplemented)
         }
     }
 
@@ -255,7 +368,7 @@ final class RankingViewController: UIViewController,
             allModeKeys = keys
             allModeTitles = labels
         }
-        if let active = payload.activeModeKeys {
+        if let active = payload.activeModeKeys, !active.isEmpty {
             activeModeKeys = active
         }
         editModesTitle = payload.editModesMenuTitle
@@ -301,14 +414,84 @@ final class RankingViewController: UIViewController,
         activePager?.updateItems(items)
     }
 
-    private func scrollToTop() {
+    func scrollToTop() {
+        guard isViewLoaded else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
         collectionView.setContentOffset(top, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
+    func presentDatePicker() {
+        let calendar = Calendar(identifier: .gregorian)
+        let minDate = calendar.date(from: DateComponents(year: 2007, month: 8, day: 13)) ?? Date(timeIntervalSince1970: 1186963200)
+        let maxDate = Date()
+        let initial = selectedDate ?? maxDate
+        let lang = PixAPRuntime.shared.settings.language
+        let pickerTitle: String = {
+            switch lang {
+            case .enUS: return "Select Date"
+            case .ja: return "日付を選択"
+            case .ko: return "날짜 선택"
+            default: return "选择日期"
+            }
+        }()
+        guard let picker = RankDatePickerController(
+            initial: initial,
+            minimum: minDate,
+            maximum: maxDate,
+            title: pickerTitle,
+            cancel: PixAPL10n.text("cancel", language: lang, fallback: "取消"),
+            done: PixAPL10n.text("ok", language: lang, fallback: "确定"),
+            localeIdentifier: lang.localeIdentifier,
+            onSelect: { [weak self] parts in
+                guard let self, let parts, parts.count == 3 else { return }
+                var comps = DateComponents()
+                comps.year = parts[0]
+                comps.month = parts[1]
+                comps.day = parts[2]
+                if let picked = Calendar(identifier: .gregorian).date(from: comps) {
+                    self.selectedDate = picked
+                    self.refreshHeaderChrome()
+                    self.fetchRanking(reset: true)
+                }
+            }
+        ) else { return }
+        picker.configureSheetIfNeeded()
+        presentWhenMenuCleared(picker)
+    }
+
     @objc private func handleRefresh() {
         loadMoreArmed = true
-        channel.invokeMethod("refresh", arguments: nil)
+        fetchRanking(reset: true)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool? = nil) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let current = items[idx]
+        let nextBookmarked = isPrivate != nil ? true : !current.isBookmarked
+        items[idx] = ArtworkCardItem(
+            id: current.id,
+            title: current.title,
+            authorName: current.authorName,
+            authorId: current.authorId,
+            imagePath: current.imagePath,
+            imageUrl: current.imageUrl,
+            width: current.width,
+            height: current.height,
+            pageCount: current.pageCount,
+            isBookmarked: nextBookmarked,
+            isAI: current.isAI,
+            isUgoira: current.isUgoira,
+            isMuted: current.isMuted,
+            isNsfw: current.isNsfw,
+            tags: current.tags
+        )
+        collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+        activePager?.updateItems(items)
+        if let isPrivate {
+            NativeCoreService.shared.invokeMethod("bookmark", arguments: ["id": id, "private": isPrivate])
+        } else {
+            NativeCoreService.shared.invokeMethod("toggleBookmark", arguments: ["id": id])
+        }
     }
 
     // MARK: - UICollectionViewDataSource
@@ -330,7 +513,7 @@ final class RankingViewController: UIViewController,
         }
         let item = items[indexPath.item]
         artworkCell.configure(with: item, config: config) { [weak self] in
-            self?.channel.invokeMethod("toggleBookmark", arguments: item.id)
+            self?.toggleBookmark(id: item.id)
         }
         return artworkCell
     }
@@ -344,7 +527,6 @@ final class RankingViewController: UIViewController,
             items: items,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -380,8 +562,7 @@ final class RankingViewController: UIViewController,
 
     func requestMoreArtworksForPager() {
         guard loadMoreArmed, !items.isEmpty else { return }
-        loadMoreArmed = false
-        channel.invokeMethod("loadMore", arguments: nil)
+        fetchRanking(reset: false)
     }
 
     func collectionView(
@@ -393,23 +574,26 @@ final class RankingViewController: UIViewController,
         let item = items[indexPath.item]
         return ArtworkGridCell.contextMenuConfiguration(
             for: item,
-            onSave: { [weak self] in
-                self?.channel.invokeMethod("save", arguments: item.id)
+            onSave: {
+                NativeCoreService.shared.invokeMethod("save", arguments: ["id": item.id, "page": 0])
             },
             onBookmark: { [weak self] privateBookmark in
-                self?.channel.invokeMethod(
-                    "bookmark",
-                    arguments: ["id": item.id, "private": privateBookmark]
-                )
+                self?.toggleBookmark(id: item.id, isPrivate: privateBookmark)
             },
             onMuteWork: { [weak self] in
-                self?.channel.invokeMethod("muteWork", arguments: item.id)
+                NativeCoreService.shared.invokeMethod("muteWork", arguments: item.id) { _ in
+                    self?.items.removeAll { $0.id == item.id }
+                    self?.collectionView.reloadData()
+                }
             },
             onMuteAuthor: { [weak self] in
-                self?.channel.invokeMethod("muteAuthor", arguments: item.authorId)
+                NativeCoreService.shared.invokeMethod("muteAuthor", arguments: item.authorId) { _ in
+                    self?.items.removeAll { $0.authorId == item.authorId }
+                    self?.collectionView.reloadData()
+                }
             },
-            onMuteTag: { [weak self] tag in
-                self?.channel.invokeMethod("muteTag", arguments: tag)
+            onMuteTag: { tag in
+                NativeCoreService.shared.invokeMethod("muteTag", arguments: tag)
             }
         )
     }
@@ -420,8 +604,7 @@ final class RankingViewController: UIViewController,
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
         guard remaining < 600 else { return }
-        loadMoreArmed = false
-        channel.invokeMethod("loadMore", arguments: nil)
+        fetchRanking(reset: false)
     }
 
     // MARK: - WaterfallLayoutDelegate
@@ -461,10 +644,8 @@ final class RankingViewController: UIViewController,
     }
 
     private func presentModeEditor() {
-        guard !allModeKeys.isEmpty, allModeKeys.count == allModeTitles.count else {
-            channel.invokeMethod("editModes", arguments: nil)
-            return
-        }
+        syncModeCatalogFromSettings()
+        guard !allModeKeys.isEmpty, allModeKeys.count == allModeTitles.count else { return }
         // Requirement #16: Present as a rock-solid native formSheet/pageSheet modal
         // once `UIMenu` finishes dismissing so it never collides with context-menu dismissal!
         let editor = RankModeSelectionController(
@@ -475,7 +656,12 @@ final class RankingViewController: UIViewController,
         ) { [weak self] chosen in
             guard let self, !chosen.isEmpty else { return }
             self.activeModeKeys = chosen
-            self.channel.invokeMethod("saveModes", arguments: chosen)
+            if !self.activeModeKeys.indices.contains(self.selectedModeIndex) {
+                self.selectedModeIndex = 0
+            }
+            PixAPRuntime.shared.settings.rankingModeList = chosen
+            self.refreshHeaderChrome()
+            self.fetchRanking(reset: true)
         }
         editor.configureSheetIfNeeded()
         presentWhenMenuCleared(editor)

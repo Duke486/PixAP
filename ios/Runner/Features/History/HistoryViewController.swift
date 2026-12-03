@@ -1,4 +1,3 @@
-import Flutter
 import LocalAuthentication
 import SwiftUI
 import UIKit
@@ -57,8 +56,7 @@ final class HistoryViewController: UIViewController,
         let items: [RawHistoryItem]
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private var collectionView: UICollectionView!
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = UITextField()
@@ -76,9 +74,7 @@ final class HistoryViewController: UIViewController,
     private let lockTitleLabel = UILabel()
     private let lockSubtitleLabel = UILabel()
 
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init() {
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -572,7 +568,6 @@ final class HistoryViewController: UIViewController,
             items: flatCards,
             initialIndex: flatIdx,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -606,7 +601,6 @@ final class HistoryViewController: UIViewController,
                 guard let self, raw.authorId > 0 else { return }
                 let vc = UserProfileViewController(
                     userId: raw.authorId,
-                    messenger: self.messenger,
                     initialName: raw.authorName
                 )
                 let nav = UINavigationController(rootViewController: vc)
@@ -698,12 +692,11 @@ private final class HistorySectionHeaderView: UICollectionReusableView {
 /// `MoreRootView`'s `NavigationStack` (on iPhone) and `NavigationSplitView`
 /// secondary column (on iPad) with a clean toolbar Clear button.
 struct NativeHistoryContainerView: View {
-    let messenger: FlutterBinaryMessenger
     let title: String
     @State private var controllerRef = WeakBox<HistoryViewController>()
 
     var body: some View {
-        HistoryControllerRepresentable(messenger: messenger, box: controllerRef)
+        HistoryControllerRepresentable(box: controllerRef)
             .ignoresSafeArea()
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .navigationTitle(title)
@@ -727,11 +720,10 @@ private final class WeakBox<T: AnyObject> {
 }
 
 private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
-    let messenger: FlutterBinaryMessenger
     let box: WeakBox<HistoryViewController>
 
     func makeUIViewController(context: Context) -> HistoryViewController {
-        let vc = HistoryViewController(messenger: messenger)
+        let vc = HistoryViewController()
         box.value = vc
         return vc
     }

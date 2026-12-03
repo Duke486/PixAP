@@ -1,5 +1,5 @@
-import Flutter
 import PhotosUI
+import PixAPCore
 import UIKit
 import UniformTypeIdentifiers
 
@@ -46,8 +46,7 @@ final class ReverseImageSearchViewController: UIViewController,
         case error(String)
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let initialSource: InitialSource
     private var didTriggerInitialPicker = false
 
@@ -73,9 +72,7 @@ final class ReverseImageSearchViewController: UIViewController,
     private var isTwoColumnMode = false
     private var activeConstraints: [NSLayoutConstraint] = []
 
-    init(messenger: FlutterBinaryMessenger, initialSource: InitialSource = .none) {
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init(initialSource: InitialSource = .none) {
         self.initialSource = initialSource
         super.init(nibName: nil, bundle: nil)
     }
@@ -706,7 +703,6 @@ final class ReverseImageSearchViewController: UIViewController,
             items: cards,
             initialIndex: indexPath.item,
             nsfwMode: "show",
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -736,8 +732,7 @@ final class ReverseImageSearchViewController: UIViewController,
     #if targetEnvironment(simulator)
     func triggerDemoPreviewSearch() {
         guard UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled") else { return }
-        let assetKey = FlutterDartProject.lookupKey(forAsset: "assets/demo/landscape-2.png")
-        if let path = Bundle.main.path(forResource: assetKey, ofType: nil) {
+        if let path = DemoAssetBundle.filePath(for: "assets/demo/landscape-2.png") {
             queryImage = UIImage(contentsOfFile: path)
             startSearch(withFileAt: path)
         }

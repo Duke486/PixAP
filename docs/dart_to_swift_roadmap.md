@@ -17,16 +17,16 @@
 
 ---
 
-## 2. 项目现状盘点（截至 2026-12-03，P0 + P1 + P2 全部完成后）
+## 2. 项目现状盘点（截至 2026-12-03，P0 + P1 + P2 + P3 全部完成后）
 
-自上次讨论 AI 翻译方案以来，项目原生化进展迅速，已完成 **P0 + P1 + P2 原生接管**与跨平台依赖大清洗：
+项目原生化已攻克最核心的 **P3 纯 Swift 核心底座（`PixAPCore`）与零 `FlutterEngine` 冷启动** 里程碑：
 
 | 维度 | 当前数据 | 现状说明 |
 | --- | --- | --- |
-| **Swift 原生层（iOS + Widget）** | **52 文件 / 31,174 LOC** | 原生 Shell（iPhone Tab / iPad Rail）、单层真液态玻璃分段控件（`LiquidGlassSegmentedControl`）、首页、排行、推荐漫画、搜索主页与结果页、SauceNAO、速览（收藏/动态/追更/关注）、登录/OOBE/WebKit Auth、作品详情/图集/缩放/评论、画师主页、Pixivision 特辑与合集、历史、下载任务、公告、设置（`MoreRootView`）、原生系统桥（外链/分享/文件选择）、纯 Swift AI 翻译引擎、Widget（`Tinker`）均已落地。 |
+| **Swift 原生层（iOS + Widget + `PixAPCore`）** | **73 文件 / 43,901 LOC** | 新增零三方依赖本地 Swift Package `Packages/PixAPCore`（存储兼容 12 个旧 SQLite 库 + `flutter.*`/`pixap.demo.*` 设置 + 三模式直连引擎含纯 Swift TLS 1.3/ECH RFC 9849 + DoH + Auth 单飞刷新 + 全量 Pixiv/Pixivision/SauceNAO/Board/Update API + 纯 Swift `DemoCatalog` + 图片管线/下载器/Ugoira 解压与 GIF 导出 + Widget 发布器）；淘汰 `FMDB`；全部插画页面与 App Shell 已 100% 脱离 `Flutter`，冷启动 **0 `FlutterEngine`**。 |
 | **旧 `macos/` Flutter 壳** | **已彻底删除（0 LOC）** | 提前解除旧 macOS Flutter 对清理 Dart UI 的牵制，Mac 端统一在 P4 通过 Mac Catalyst / Apple Silicon 原生接管。 |
-| **Dart 源码（含生成文件）** | **269 文件 / 54,998 LOC** | P1+P2 累计净删 **~2.0 万行**旧代码；除小说模块（P5）外，iOS 端插画与工具链路已全面原生化，Dart 仅余数据/网络底座与少量设置表单数据源。 |
-| **跨端插件清理** | **累计移除 35+ 跨平台包** | 已移除 `webview_all`、`window_manager`、`tray_manager`、`sqflite_common_ffi`、`dynamic_color`、`photo_view`、`animations`、`badges`、`bot_toast`、`file_picker`、`image_picker`、`share_plus`、`url_launcher`、`permission_handler`、`in_app_purchase`、`font_awesome_flutter`、`receive_sharing_intent` 及其连带的 Android / Windows / Linux / Web / OHOS 子包。 |
+| **Dart 源码（仅按需小说入口）** | **44,042 LOC（不含生成）** | 冷启动阶段不再运行任何 Dart 代码；仅当用户主动点击「小说」或打开 `/novel/` 深链时，由 `LazyFlutterNovelPresenter` 按需拉起 `novelMain` 入口（待 P5 原生小说阅读器完成后彻底清零）。 |
+| **跨端插件与旧桥接清理** | **移除 35+ 跨平台包 + `FMDB` + 4 个旧 Swift 桥** | 已彻底退役 `PixezDataBridge.swift`、`DeepLinkPlugin.swift`、`CodeGen.swift`、`Base64URLEncoding.swift`、`FlutterAppDelegate`、`FlutterSceneDelegate`、`FlutterViewController`（`Main.storyboard` 已移出启动链）与 `FMDB`。 |
 
 ### 当前模块状态分布与演进方向
 
@@ -144,32 +144,14 @@ flowchart LR
 
 ---
 
-### P3：纯 Swift 核心底座（`PixAPCore`）—— 彻底拔掉 Dart 数据层与 Rust `rhttp`
+### P3：纯 Swift 核心底座（`PixAPCore`）—— 零 `FlutterEngine` 冷启动（已完成 ✅）
 
-> 目标：构建本地 Swift Package `Packages/PixAPCore`（零 Flutter 依赖，同时支持 iOS / iPadOS / Mac Catalyst / Widget Extension），彻底替代仅 **6,763 行** 的 Dart 核心数据底座，退役全部 ~20 条 `MethodChannel`。
+> 已交付本地零三方依赖 Swift Package [Packages/PixAPCore](file:///Users/mark/Mark/Pixez-Apple/Packages/PixAPCore/Package.swift)（同时链接 `Runner` 与 `TinkerExtension`），全插画主链路与设置体系 100% 脱离 `Flutter`，冷启动 **零 `FlutterEngine` / 零 Dart VM**；仅小说模块在 P5 前由 [LazyFlutterNovelPresenter.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Core/LazyFlutterNovelPresenter.swift) 按需拉起 `novelMain`。
 
-#### P3-A：存储、配置与凭据层（`PixAPStorage`）
-- **兼容层优先**：复用原生 `libsqlite3`（沿用 AI 翻译缓存 [TranslationCacheStore.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Features/Translation/TranslationCacheStore.swift) 的零三方依赖风格），直接读写原有 12 个 `.db` 文件 Schema，**首次启动自动备份 `account.db` 并在单测中验证覆盖安装升级零丢失**。
-- **配置统一**：`AppSettingsStore`（`@Observable` / `UserDefaults`）统一读写全部设置项，兼容原 `flutter.*` 键名，彻底替代 807 行的 [user_setting.dart](file:///Users/mark/Mark/Pixez-Apple/lib/store/user_setting.dart)。
-- **Widget 共享**：统一 `AppGroup`（`group.com.duke486.pixez.ipad`）与 [AppWidgetDBManager.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/AppWidgetDBManager.swift)，淘汰 `FMDB` 第三方依赖。
-
-#### P3-B：纯 Swift Pixiv 网络与直连引擎（`PixAPNetwork`）
-- **SNI 绕过与 DoH 直连（替代 `plugins/rhttp` Rust 库 + [onezero_client.dart](file:///Users/mark/Mark/Pixez-Apple/lib/network/onezero_client.dart) + [hoster.dart](file:///Users/mark/Mark/Pixez-Apple/lib/er/hoster.dart)）**：
-  - 使用苹果原生 `URLSession`（常规代理/系统直连模式）+ `Network.framework`（`NWConnection` + `NWProtocolTLS` + `sec_protocol_options_set_tls_server_name` 实现免代理 SNI 伪装直连与证书主机校验）；
-  - 纯 Swift 实现 DoH（DNS-over-HTTPS）解析与 `assets/json/host.json` IP 池缓存。
-  - **风险兜底**：先独立编写 CLI/XCTest 基准测试验证直连吞吐、TLS 握手成功率、图片流式下载与 iOS 27 真机网络切换稳定性，达标后再切流量。
-- **认证与全量 API（替代 [oauth_client.dart](file:///Users/mark/Mark/Pixez-Apple/lib/network/oauth_client.dart)、[refresh_token_interceptor.dart](file:///Users/mark/Mark/Pixez-Apple/lib/network/refresh_token_interceptor.dart)、[api_client.dart](file:///Users/mark/Mark/Pixez-Apple/lib/network/api_client.dart)）**：
-  - 基于 Swift `actor` 实现并发安全的 `AuthSessionManager`（PKCE 授权、`X-Client-Time` / `X-Client-Hash` 签名、401 单飞锁自动刷新 Token，多请求不重复刷新）；
-  - 强类型 `Codable` 模型替换 `lib/models/`（42 文件）及 `json_serializable` / `freezed` 生成代码；
-  - 纯 Swift 版 `DemoCatalog`（替代 [demo_catalog.dart](file:///Users/mark/Mark/Pixez-Apple/lib/network/demo_catalog.dart)），保证 `DemoMode` 脱离 Dart 后仍完整支持所有离线演示与翻译自检。
-
-#### P3-C：图片缓存、下载队列与 Ugoira 动图引擎（`PixAPMedia`）
-- 接管 `NativeArtworkImageLoader` 底层网络请求（不再经 Flutter `MethodChannel` 传 `Uint8List` 字节，图片加载内存与首帧延迟大幅下降）。
-- 原生实现下载任务队列、相册/文件保存规则模板（替代 [save_store.dart](file:///Users/mark/Mark/Pixez-Apple/lib/store/save_store.dart)、[fetcher.dart](file:///Users/mark/Mark/Pixez-Apple/lib/er/fetcher.dart)、`DocumentPlugin`）与 Ugoira Zip 解压/播放/GIF 导出（复用现有 [GIFExporter.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Features/Gallery/GIFExporter.swift)）。
-
-#### P3-D：拆桥与验收
-- 逐页面将 `HomeFeed`、`Ranking`、`Search`、`QuickView`、`ArtworkDetail`、`Comments`、`UserProfile`、`Spotlight`、`History`、`MoreRootView` 从 `FlutterMethodChannel` 切换为直接调用 `PixAPCore`；
-- 验收标准：除小说页外，**iOS 端在完全不启动 FlutterEngine 的情况下跑通 100% 插画核心功能**。
+- [x] **P3-A 存储与配置层（`PixAPStorage`）**：零三方依赖 `libsqlite3` 完整兼容原 `<Documents>/` 与 `<Documents>/demo/` 全部 12 个 SQLite 库（含 `banncommentid.db` 双 `n`、`tag.db` 主键 `_id` 及 `"tagHisotry"` JSON 导出键、首次启动自动生成一次性 `account.db.pre_p3.bak` 备份）；`AppSettingsStore` 完整兼容 `flutter.*` / `pixap.demo.*` 与 AppGroup `widget_illust_type`；`TinkerExtension` 切换至 `GlanceIllustStore` 并彻底移除 `FMDB`。
+- [x] **P3-B 网络、ECH 直连与认证/API（`PixAPNetwork` + `API` + `Demo`）**：完整保留 `standard`（`URLSession`）、`compat`（`NWConnection` + SNI-less TLS + Cloudflare DoH `104.16.248.249`）与 `ech`（基于 `CryptoKit.HPKE` + `SecTrust` + AliDNS `223.5.5.5` 纯 Swift 实现 TLS 1.3 + ECH RFC 9849，实网握手返回 `sni=encrypted`）；并发安全 `AuthSessionManager`（PKCE、`X-Client-Hash`、400/401 单飞锁刷新）；全量 `PixivAPIClient`、`PixivisionClient`（三版面解析）、`SauceNaoClient`、`BoardClient`、`UpdateClient` 与纯 Swift `DemoCatalog`（含内置离线资源）。
+- [x] **P3-C 媒体管线、下载与动图（`PixAPMedia`）**：`PixAPImagePipeline` 取代 `MethodChannel` 图片透传；`DownloadManager` + `PhotosAlbumSaver`（顺手修复旧版含 `/` 路径保存失败问题）；纯 Swift `UgoiraEngine`（ZIP 解压 + 详情页原生播放 + 变帧延时 GIF 导出）；`WidgetTimelinePublisher` 驱动 `Tinker`。
+- [x] **P3-D 拆桥与零 Flutter 冷启验收**：全部原生页面与 `PhoneTabShellController` / `PadRailShellController` / `AppDelegate` / `SceneDelegate` / `Info.plist` 完成纯 Swift 切换，移除 `PixezDataBridge.swift`、`DeepLinkPlugin.swift`、`CodeGen.swift`、`Base64URLEncoding.swift`；17 项 `PixAPCore` 单元测试（含覆盖安装升级与 DemoMode 隔离测试）、iPhone Air 与 iPad Pro 全量 DemoMode 视觉验收及零 `FlutterEngine` 冷启日志验收全部通过。
 
 ---
 
@@ -212,7 +194,7 @@ flowchart LR
 | 废弃目录 `Glass/`、`.gitignore` 中 Android/Windows 段、`haptic_util.dart` `kIsWeb`、`intl_*.arb` 安卓词条 | Android / Win / Web | **P0** | **已完成** |
 | `macos/` 旧 Flutter 桌面壳、`window_manager`、`tray_manager`、`sqflite_common_ffi`、`dynamic_color`、`webview_all`（含 5 个非苹果子包）、`photo_view`、`animations`、`badges`、`bot_toast`、`shaders/` 及 ~1.7 万行死 Dart UI | 全非苹果平台 + 旧跨端桌面/UI | **P1 收尾大清洗（提前完成）** | **已完成**（提前打破旧 macOS 牵制，累计移除 27 个依赖包与 16,934 行旧代码） |
 | `file_picker` / `image_picker` / `share_plus` / `url_launcher` / `permission_handler` / `in_app_purchase` / `font_awesome_flutter` / `receive_sharing_intent` | Android / Linux / Web / Win | **P2** | **已完成**（已切换至 `NativeApplePlatformBridge` 原生系统框架并从 `pubspec.yaml` 彻底移除） |
-| `plugins/rhttp/`（含 Android/Windows/Linux/Web/NodeJS 多端目录与 Rust 工具链） | 全非苹果 + Rust | **P3-B** | 纯 Swift `Network.framework` 直连验证通过后彻底删除 |
+| `plugins/rhttp/`（含 Android/Windows/Linux/Web/NodeJS 多端目录与 Rust 工具链） | 全非苹果 + Rust | **P3 → P5** | 插画主链路已 100% 切换至纯 Swift `PixAPNetwork`（含 ECH + DoH），仅保留供 P5 前按需小说引擎使用，P5 原生小说就绪后随 `lib/` 整包清零 |
 | `material_ui`、`flutter` SDK 及整个 `lib/`（含小说模块遗留依赖） | 跨平台 Flutter 运行时 | **P5** | 原生小说阅读器就绪后彻底归零 |
 | **【白名单勿删】** `PixivAndroidApp` UA、`App-OS: Android`、`filter=for_android`、`client=pixiv-android` | Pixiv 协议必需 | **永久保留** | 迁移至 `PixAPNetwork` 协议常量中 |
 

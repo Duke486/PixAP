@@ -1,5 +1,5 @@
-import Flutter
 import SwiftUI
+import PixAPCore
 import UIKit
 
 // MARK: - Shared Artist Preview Models & Cell (reused by Search Results & QuickView)
@@ -476,8 +476,7 @@ final class SearchResultViewController: UIViewController,
         let searchAIType: Int?
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private var queryWord: String
     private let sessionKey = UUID().uuidString
 
@@ -537,16 +536,14 @@ final class SearchResultViewController: UIViewController,
         UIDevice.current.userInterfaceIdiom == .pad && view.bounds.width >= 600
     }
 
-    init(word: String, messenger: FlutterBinaryMessenger) {
+    init(word: String) {
         self.queryWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(word:messenger:)")
+        fatalError("Use init(word:)")
     }
 
     override func viewDidLoad() {
@@ -588,9 +585,8 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func syncNsfwModeFromDefaults() {
-        guard let saved = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode"),
-              ["show", "mask", "replace"].contains(saved),
-              saved != config.effectiveNsfwMode else { return }
+        let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        guard saved != config.effectiveNsfwMode else { return }
         config = FeedDisplayConfig(
             columns: config.columns,
             pureImageMode: config.pureImageMode,
@@ -1234,10 +1230,7 @@ final class SearchResultViewController: UIViewController,
             }
             if let prem = decoded.isPremium { self.isPremium = prem }
             if let cfg = decoded.config {
-                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
-                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
-                    ? liveNsfw
-                    : cfg.nsfwMode
+                let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
                 self.config = FeedDisplayConfig(
                     columns: cfg.columns,
                     pureImageMode: cfg.pureImageMode,
@@ -1296,10 +1289,7 @@ final class SearchResultViewController: UIViewController,
                 return
             }
             if let cfg = decoded.config {
-                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
-                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
-                    ? liveNsfw
-                    : cfg.nsfwMode
+                let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
                 self.config = FeedDisplayConfig(
                     columns: cfg.columns,
                     pureImageMode: cfg.pureImageMode,
@@ -1386,7 +1376,6 @@ final class SearchResultViewController: UIViewController,
             items: artworks,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -1528,7 +1517,6 @@ final class SearchResultViewController: UIViewController,
     private func openArtistProfile(_ artist: NativeArtistPreviewItem) {
         let profileVC = UserProfileViewController(
             userId: artist.id,
-            messenger: messenger,
             initialName: artist.name,
             initialAvatarPath: artist.avatarPath,
             initialAvatarUrl: artist.avatarUrl
@@ -1542,6 +1530,7 @@ final class SearchResultViewController: UIViewController,
 
     #if targetEnvironment(simulator)
     func selectDemoTab(_ index: Int) {
+        loadViewIfNeeded()
         tabControl.selectedSegmentIndex = index
         handleTabChanged()
     }
@@ -1566,7 +1555,6 @@ final class SearchResultViewController: UIViewController,
             items: artist.illusts,
             initialIndex: min(max(0, initialIndex), artist.illusts.count - 1),
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen

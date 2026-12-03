@@ -1,11 +1,6 @@
-import Flutter
 import UIKit
 
-/// Native iOS 26/27 Ranking Date Picker (Requirement #17 / Follow-up #6):
-/// - Uses standard UIKit `.formSheet` (iPad) and `.pageSheet` with custom detent (iPhone)
-///   plus `UIAdaptivePresentationControllerDelegate` so swipe-down / tap-outside ALWAYS
-///   resolves the `FlutterResult` cleanly and NEVER leaves a stuck invisible overlay
-///   freezing touch input across the app!
+/// Native iOS 26/27 Ranking Date Picker (pure Swift, zero Flutter dependency).
 final class RankDatePickerController: UIViewController, UIAdaptivePresentationControllerDelegate {
 
     private let picker = UIDatePicker()
@@ -13,31 +8,32 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
     private let titleText: String
     private let cancelText: String
     private let doneText: String
-    private var result: FlutterResult?
+    private var onSelect: (([Int]?) -> Void)?
 
-    init?(arguments: [String: Any], result: @escaping FlutterResult) {
+    init?(
+        initial: Date,
+        minimum: Date,
+        maximum: Date,
+        title: String = "选择日期",
+        cancel: String = "取消",
+        done: String = "确定",
+        localeIdentifier: String? = nil,
+        onSelect: @escaping ([Int]?) -> Void
+    ) {
+        guard minimum <= maximum else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        func date(_ key: String) -> Date? {
-            guard let parts = arguments[key] as? [Int], parts.count == 3 else { return nil }
-            return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
-        }
-        guard let minimum = date("minimum"), let maximum = date("maximum"),
-              let initial = date("initial"), minimum <= maximum else { return nil }
         self.calendar = calendar
-        let rawTitle = (arguments["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.titleText = rawTitle.isEmpty ? "选择日期" : rawTitle
-        self.cancelText = (arguments["cancel"] as? String) ?? "取消"
-        self.doneText = (arguments["done"] as? String) ?? "确定"
-        self.result = result
+        self.cancelText = cancel
+        self.doneText = done
+        self.onSelect = onSelect
         super.init(nibName: nil, bundle: nil)
 
-        if let dark = arguments["dark"] as? Bool {
-            overrideUserInterfaceStyle = dark ? .dark : .light
-        }
         picker.calendar = calendar
-        if let locale = arguments["locale"] as? String {
-            picker.locale = Locale(identifier: locale)
+        if let localeIdentifier {
+            picker.locale = Locale(identifier: localeIdentifier)
         }
         picker.datePickerMode = .date
         picker.preferredDatePickerStyle = .inline
@@ -180,9 +176,9 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
         }
     }
 
-    private func takeResult() -> FlutterResult? {
-        let current = result
-        result = nil
+    private func takeResult() -> (([Int]?) -> Void)? {
+        let current = onSelect
+        onSelect = nil
         return current
     }
 

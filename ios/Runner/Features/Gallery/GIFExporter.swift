@@ -1,10 +1,16 @@
-import Flutter
 import ImageIO
 import Photos
+import UIKit
 import UniformTypeIdentifiers
 
 enum GIFExporter {
-    static func save(path: String, delay: Int, message: String, result: @escaping FlutterResult) {
+    static func save(
+        path: String,
+        delay: Int,
+        delayArray: [Int]? = nil,
+        message: String,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
         let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gif")
         do {
             let frames = try FileManager.default.contentsOfDirectory(atPath: path).sorted {
@@ -15,13 +21,17 @@ enum GIFExporter {
             ) else { throw CocoaError(.fileWriteUnknown) }
             CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary:
                 [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-            for frame in frames {
-                CGImageDestinationAddImage(dest, frame, [kCGImagePropertyGIFDictionary:
-                    [kCGImagePropertyGIFUnclampedDelayTime: Double(delay) / 1000]] as CFDictionary)
+            for (idx, frame) in frames.enumerated() {
+                let frameDelay = (delayArray?.indices.contains(idx) == true ? delayArray![idx] : delay)
+                let sec = max(0.02, Double(frameDelay) / 1000.0)
+                CGImageDestinationAddImage(dest, frame, [kCGImagePropertyGIFDictionary: [
+                    kCGImagePropertyGIFUnclampedDelayTime: sec,
+                    kCGImagePropertyGIFDelayTime: sec,
+                ]] as CFDictionary)
             }
             guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
         } catch {
-            result(FlutterError(code: "encode_failed", message: error.localizedDescription, details: nil))
+            completion(.failure(error))
             return
         }
         let options = PHFetchOptions()
@@ -39,9 +49,9 @@ enum GIFExporter {
                     if let window = AppRootCoordinator.visibleViewController()?.view.window {
                         NativeHUD.showSuccess(message, in: window)
                     }
-                    result(output.path)
+                    completion(.success(output.path))
                 } else {
-                    result(FlutterError(code: "save_failed", message: error?.localizedDescription, details: nil))
+                    completion(.failure(error ?? CocoaError(.fileWriteUnknown)))
                 }
             }
         }

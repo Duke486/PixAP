@@ -1,0 +1,885 @@
+import Foundation
+
+// MARK: - Core Pixiv App API Models (`Codable, Sendable`)
+
+public struct PixivImageUrls: Codable, Equatable, Sendable {
+    public var squareMedium: String
+    public var medium: String
+    public var large: String
+    public var original: String?
+
+    enum CodingKeys: String, CodingKey {
+        case squareMedium = "square_medium"
+        case medium
+        case large
+        case original
+    }
+
+    public init(squareMedium: String, medium: String, large: String, original: String? = nil) {
+        self.squareMedium = squareMedium
+        self.medium = medium
+        self.large = large
+        self.original = original
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.squareMedium = try c.decodeIfPresent(String.self, forKey: .squareMedium) ?? ""
+        self.medium = try c.decodeIfPresent(String.self, forKey: .medium) ?? self.squareMedium
+        self.large = try c.decodeIfPresent(String.self, forKey: .large) ?? self.medium
+        self.original = try c.decodeIfPresent(String.self, forKey: .original)
+    }
+}
+
+public struct PixivProfileImageUrls: Codable, Equatable, Sendable {
+    public var medium: String
+
+    public init(medium: String) {
+        self.medium = medium
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.medium = try c.decodeIfPresent(String.self, forKey: .medium) ?? ""
+    }
+}
+
+public struct PixivUser: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var name: String
+    public var account: String
+    public var profileImageUrls: PixivProfileImageUrls
+    public var comment: String?
+    public var isFollowed: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, account, comment
+        case profileImageUrls = "profile_image_urls"
+        case isFollowed = "is_followed"
+    }
+
+    public init(
+        id: Int,
+        name: String,
+        account: String = "",
+        profileImageUrls: PixivProfileImageUrls = PixivProfileImageUrls(medium: ""),
+        comment: String? = nil,
+        isFollowed: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.account = account
+        self.profileImageUrls = profileImageUrls
+        self.comment = comment
+        self.isFollowed = isFollowed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        self.profileImageUrls = try c.decodeIfPresent(PixivProfileImageUrls.self, forKey: .profileImageUrls)
+            ?? PixivProfileImageUrls(medium: "")
+        self.comment = try c.decodeIfPresent(String.self, forKey: .comment)
+        self.isFollowed = try c.decodeIfPresent(Bool.self, forKey: .isFollowed)
+    }
+}
+
+public struct PixivTag: Codable, Equatable, Sendable {
+    public var name: String
+    public var translatedName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case translatedName = "translated_name"
+    }
+
+    public init(name: String, translatedName: String? = nil) {
+        self.name = name
+        self.translatedName = translatedName
+    }
+}
+
+public struct PixivMetaSinglePage: Codable, Equatable, Sendable {
+    public var originalImageUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case originalImageUrl = "original_image_url"
+    }
+
+    public init(originalImageUrl: String? = nil) {
+        self.originalImageUrl = originalImageUrl
+    }
+}
+
+public struct PixivMetaPage: Codable, Equatable, Sendable {
+    public var imageUrls: PixivImageUrls?
+
+    enum CodingKeys: String, CodingKey {
+        case imageUrls = "image_urls"
+    }
+
+    public init(imageUrls: PixivImageUrls?) {
+        self.imageUrls = imageUrls
+    }
+}
+
+public struct PixivIllustSeriesSummary: Codable, Equatable, Sendable {
+    public var id: Int
+    public var title: String
+
+    public init(id: Int, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var title: String
+    public var type: String
+    public var imageUrls: PixivImageUrls
+    public var caption: String
+    public var restrict: Int
+    public var user: PixivUser
+    public var tags: [PixivTag]
+    public var tools: [String]
+    public var createDate: String
+    public var pageCount: Int
+    public var width: Int
+    public var height: Int
+    public var sanityLevel: Int
+    public var xRestrict: Int
+    public var series: PixivIllustSeriesSummary?
+    public var metaSinglePage: PixivMetaSinglePage?
+    public var metaPages: [PixivMetaPage]
+    public var totalView: Int
+    public var totalBookmarks: Int
+    public var isBookmarked: Bool
+    public var visible: Bool
+    public var isMuted: Bool
+    public var totalComments: Int?
+    public var illustAIType: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, type, caption, restrict, user, tags, tools, width, height, series, visible
+        case imageUrls = "image_urls"
+        case createDate = "create_date"
+        case pageCount = "page_count"
+        case sanityLevel = "sanity_level"
+        case xRestrict = "x_restrict"
+        case metaSinglePage = "meta_single_page"
+        case metaPages = "meta_pages"
+        case totalView = "total_view"
+        case totalBookmarks = "total_bookmarks"
+        case isBookmarked = "is_bookmarked"
+        case isMuted = "is_muted"
+        case totalComments = "total_comments"
+        case illustAIType = "illust_ai_type"
+    }
+
+    public init(
+        id: Int,
+        title: String,
+        type: String = "illust",
+        imageUrls: PixivImageUrls,
+        caption: String = "",
+        restrict: Int = 0,
+        user: PixivUser,
+        tags: [PixivTag] = [],
+        tools: [String] = [],
+        createDate: String = "",
+        pageCount: Int = 1,
+        width: Int = 800,
+        height: Int = 1000,
+        sanityLevel: Int = 2,
+        xRestrict: Int = 0,
+        series: PixivIllustSeriesSummary? = nil,
+        metaSinglePage: PixivMetaSinglePage? = nil,
+        metaPages: [PixivMetaPage] = [],
+        totalView: Int = 0,
+        totalBookmarks: Int = 0,
+        isBookmarked: Bool = false,
+        visible: Bool = true,
+        isMuted: Bool = false,
+        totalComments: Int? = nil,
+        illustAIType: Int = 1
+    ) {
+        self.id = id
+        self.title = title
+        self.type = type
+        self.imageUrls = imageUrls
+        self.caption = caption
+        self.restrict = restrict
+        self.user = user
+        self.tags = tags
+        self.tools = tools
+        self.createDate = createDate
+        self.pageCount = pageCount
+        self.width = width
+        self.height = height
+        self.sanityLevel = sanityLevel
+        self.xRestrict = xRestrict
+        self.series = series
+        self.metaSinglePage = metaSinglePage
+        self.metaPages = metaPages
+        self.totalView = totalView
+        self.totalBookmarks = totalBookmarks
+        self.isBookmarked = isBookmarked
+        self.visible = visible
+        self.isMuted = isMuted
+        self.totalComments = totalComments
+        self.illustAIType = illustAIType
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.type = try c.decodeIfPresent(String.self, forKey: .type) ?? "illust"
+        self.imageUrls = try c.decodeIfPresent(PixivImageUrls.self, forKey: .imageUrls)
+            ?? PixivImageUrls(squareMedium: "", medium: "", large: "")
+        self.caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        self.restrict = try c.decodeIfPresent(Int.self, forKey: .restrict) ?? 0
+        self.user = try c.decodeIfPresent(PixivUser.self, forKey: .user) ?? PixivUser(id: 0, name: "")
+        self.tags = try c.decodeIfPresent([PixivTag].self, forKey: .tags) ?? []
+        self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+        self.createDate = try c.decodeIfPresent(String.self, forKey: .createDate) ?? ""
+        self.pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 1
+        self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 800
+        self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 1000
+        self.sanityLevel = try c.decodeIfPresent(Int.self, forKey: .sanityLevel) ?? 2
+        self.xRestrict = try c.decodeIfPresent(Int.self, forKey: .xRestrict) ?? 0
+        self.series = try c.decodeIfPresent(PixivIllustSeriesSummary.self, forKey: .series)
+        self.metaSinglePage = try c.decodeIfPresent(PixivMetaSinglePage.self, forKey: .metaSinglePage)
+        self.metaPages = try c.decodeIfPresent([PixivMetaPage].self, forKey: .metaPages) ?? []
+        self.totalView = try c.decodeIfPresent(Int.self, forKey: .totalView) ?? 0
+        self.totalBookmarks = try c.decodeIfPresent(Int.self, forKey: .totalBookmarks) ?? 0
+        self.isBookmarked = try c.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
+        self.visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        self.totalComments = try c.decodeIfPresent(Int.self, forKey: .totalComments)
+        self.illustAIType = try c.decodeIfPresent(Int.self, forKey: .illustAIType) ?? 1
+    }
+
+    // MARK: - Domain Helpers (1:1 parity with `lib/exts.dart` & `lib/models/illust.dart`)
+
+    public var isNsfw: Bool {
+        xRestrict > 0 || tags.contains { $0.name.hasPrefix("R-18") }
+    }
+
+    public var isAI: Bool { illustAIType == 2 }
+    public var isUgoira: Bool { type == "ugoira" }
+    public var isManga: Bool { type == "manga" }
+
+    public var shortCreateDate: String {
+        createDate.count >= 10 ? String(createDate.prefix(10)) : createDate
+    }
+
+    public func originalImageURL(at pageIndex: Int) -> String? {
+        if metaPages.indices.contains(pageIndex),
+           let orig = metaPages[pageIndex].imageUrls?.original, !orig.isEmpty {
+            return orig
+        }
+        if pageIndex == 0, let single = metaSinglePage?.originalImageUrl, !single.isEmpty {
+            return single
+        }
+        return nil
+    }
+
+    public func feedPreviewURL(quality: Int) -> String {
+        switch quality {
+        case 1: return imageUrls.large
+        case 2: return originalImageURL(at: 0) ?? imageUrls.large
+        default: return imageUrls.medium
+        }
+    }
+
+    /// Exact parity with `IllustsExtension.cardPreviewUrl`: ultra-tall (>3:1) uses `squareMedium`.
+    public func cardPreviewURL(feedPreviewQuality: Int) -> String {
+        if width > 0 && height > width * 3 {
+            return imageUrls.squareMedium
+        }
+        return feedPreviewURL(quality: feedPreviewQuality)
+    }
+
+    public func detailURL(pageIndex: Int, quality: Int) -> String {
+        if metaPages.indices.contains(pageIndex), let urls = metaPages[pageIndex].imageUrls {
+            switch quality {
+            case 0: return urls.medium
+            case 1: return urls.large
+            case 2: return urls.original ?? urls.large
+            default: return urls.medium
+            }
+        }
+        switch quality {
+        case 0: return imageUrls.medium
+        case 1: return imageUrls.large
+        case 2: return originalImageURL(at: 0) ?? imageUrls.large
+        default: return imageUrls.medium
+        }
+    }
+
+    public func lowerTierDetailURL(pageIndex: Int, selectedQuality: Int) -> String? {
+        guard selectedQuality > 0 else { return nil }
+        if metaPages.indices.contains(pageIndex), let urls = metaPages[pageIndex].imageUrls {
+            return selectedQuality >= 2 ? urls.large : urls.medium
+        }
+        return selectedQuality >= 2 ? imageUrls.large : imageUrls.medium
+    }
+
+    public func pageCountNormalized() -> Int {
+        max(1, metaPages.isEmpty ? pageCount : metaPages.count)
+    }
+
+    public func isHiddenByMute(store: MuteStore, banAIEnabled: Bool, allowAI: Bool = false, accountEmail: String? = nil) -> Bool {
+        if let email = accountEmail?.lowercased(), email.contains("pxezfeedback@outlook.com"), sanityLevel > 4 {
+            return true
+        }
+        return store.isMuted(
+            illustId: id,
+            userId: user.id,
+            tags: tags.map { ($0.name, $0.translatedName) },
+            isAI: isAI,
+            banAIEnabled: banAIEnabled && !allowAI
+        )
+    }
+}
+
+// MARK: - User Detail, Previews, Comments, Spotlights, Trends, Watchlist, Series, Ugoira
+
+public struct PixivUserProfile: Codable, Equatable, Sendable {
+    public var webpage: String?
+    public var region: String?
+    public var totalFollowUsers: Int
+    public var totalIllusts: Int
+    public var totalManga: Int
+    public var totalNovels: Int
+    public var totalIllustBookmarksPublic: Int
+    public var backgroundImageUrl: String?
+    public var twitterAccount: String?
+    public var twitterUrl: String?
+    public var isPremium: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case webpage, region
+        case totalFollowUsers = "total_follow_users"
+        case totalIllusts = "total_illusts"
+        case totalManga = "total_manga"
+        case totalNovels = "total_novels"
+        case totalIllustBookmarksPublic = "total_illust_bookmarks_public"
+        case backgroundImageUrl = "background_image_url"
+        case twitterAccount = "twitter_account"
+        case twitterUrl = "twitter_url"
+        case isPremium = "is_premium"
+    }
+
+    public init(
+        webpage: String? = nil,
+        region: String? = nil,
+        totalFollowUsers: Int = 0,
+        totalIllusts: Int = 0,
+        totalManga: Int = 0,
+        totalNovels: Int = 0,
+        totalIllustBookmarksPublic: Int = 0,
+        backgroundImageUrl: String? = nil,
+        twitterAccount: String? = nil,
+        twitterUrl: String? = nil,
+        isPremium: Bool = false
+    ) {
+        self.webpage = webpage
+        self.region = region
+        self.totalFollowUsers = totalFollowUsers
+        self.totalIllusts = totalIllusts
+        self.totalManga = totalManga
+        self.totalNovels = totalNovels
+        self.totalIllustBookmarksPublic = totalIllustBookmarksPublic
+        self.backgroundImageUrl = backgroundImageUrl
+        self.twitterAccount = twitterAccount
+        self.twitterUrl = twitterUrl
+        self.isPremium = isPremium
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.webpage = try c.decodeIfPresent(String.self, forKey: .webpage)
+        self.region = try c.decodeIfPresent(String.self, forKey: .region)
+        self.totalFollowUsers = try c.decodeIfPresent(Int.self, forKey: .totalFollowUsers) ?? 0
+        self.totalIllusts = try c.decodeIfPresent(Int.self, forKey: .totalIllusts) ?? 0
+        self.totalManga = try c.decodeIfPresent(Int.self, forKey: .totalManga) ?? 0
+        self.totalNovels = try c.decodeIfPresent(Int.self, forKey: .totalNovels) ?? 0
+        self.totalIllustBookmarksPublic = try c.decodeIfPresent(Int.self, forKey: .totalIllustBookmarksPublic) ?? 0
+        self.backgroundImageUrl = try c.decodeIfPresent(String.self, forKey: .backgroundImageUrl)
+        self.twitterAccount = try c.decodeIfPresent(String.self, forKey: .twitterAccount)
+        self.twitterUrl = try c.decodeIfPresent(String.self, forKey: .twitterUrl)
+        self.isPremium = try c.decodeIfPresent(Bool.self, forKey: .isPremium) ?? false
+    }
+}
+
+public struct PixivUserDetailResponse: Codable, Equatable, Sendable {
+    public var user: PixivUser
+    public var profile: PixivUserProfile
+
+    public init(user: PixivUser, profile: PixivUserProfile) {
+        self.user = user
+        self.profile = profile
+    }
+}
+
+public struct PixivUserPreview: Codable, Equatable, Sendable {
+    public var user: PixivUser
+    public var illusts: [PixivIllust]
+    public var isMuted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case user, illusts
+        case isMuted = "is_muted"
+    }
+
+    public init(user: PixivUser, illusts: [PixivIllust], isMuted: Bool = false) {
+        self.user = user
+        self.illusts = illusts
+        self.isMuted = isMuted
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.user = try c.decode(PixivUser.self, forKey: .user)
+        self.illusts = try c.decodeIfPresent([PixivIllust].self, forKey: .illusts) ?? []
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+    }
+}
+
+public struct PixivCommentStamp: Codable, Equatable, Sendable {
+    public var stampId: Int?
+    public var stampUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case stampId = "stamp_id"
+        case stampUrl = "stamp_url"
+    }
+}
+
+public struct PixivComment: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var comment: String
+    public var date: String
+    public var user: PixivUser
+    public var hasReplies: Bool
+    public var stamp: PixivCommentStamp?
+
+    enum CodingKeys: String, CodingKey {
+        case id, comment, date, user, stamp
+        case hasReplies = "has_replies"
+    }
+
+    public init(
+        id: Int,
+        comment: String,
+        date: String,
+        user: PixivUser,
+        hasReplies: Bool = false,
+        stamp: PixivCommentStamp? = nil
+    ) {
+        self.id = id
+        self.comment = comment
+        self.date = date
+        self.user = user
+        self.hasReplies = hasReplies
+        self.stamp = stamp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.comment = try c.decodeIfPresent(String.self, forKey: .comment) ?? ""
+        self.date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        self.user = try c.decodeIfPresent(PixivUser.self, forKey: .user) ?? PixivUser(id: 0, name: "")
+        self.hasReplies = try c.decodeIfPresent(Bool.self, forKey: .hasReplies) ?? false
+        self.stamp = try c.decodeIfPresent(PixivCommentStamp.self, forKey: .stamp)
+    }
+
+    public var shortDate: String {
+        date.count >= 10 ? String(date.prefix(10)) : date
+    }
+}
+
+public struct PixivSpotlightArticle: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var title: String
+    public var pureTitle: String?
+    public var thumbnail: String
+    public var articleUrl: String
+    public var publishDate: String
+    public var category: String?
+    public var subcategoryLabel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, thumbnail, category
+        case pureTitle = "pure_title"
+        case articleUrl = "article_url"
+        case publishDate = "publish_date"
+        case subcategoryLabel = "subcategory_label"
+    }
+
+    public init(
+        id: Int,
+        title: String,
+        pureTitle: String? = nil,
+        thumbnail: String,
+        articleUrl: String,
+        publishDate: String,
+        category: String? = nil,
+        subcategoryLabel: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.pureTitle = pureTitle
+        self.thumbnail = thumbnail
+        self.articleUrl = articleUrl
+        self.publishDate = publishDate
+        self.category = category
+        self.subcategoryLabel = subcategoryLabel
+    }
+
+    public var shortPublishDate: String {
+        publishDate.count >= 10 ? String(publishDate.prefix(10)) : publishDate
+    }
+}
+
+public struct PixivTrendTag: Codable, Equatable, Sendable {
+    public var tag: String
+    public var translatedName: String?
+    public var illust: PixivIllust?
+
+    enum CodingKeys: String, CodingKey {
+        case tag, illust
+        case translatedName = "translated_name"
+    }
+
+    public init(tag: String, translatedName: String? = nil, illust: PixivIllust? = nil) {
+        self.tag = tag
+        self.translatedName = translatedName
+        self.illust = illust
+    }
+}
+
+public struct PixivBookmarkTag: Codable, Equatable, Sendable {
+    public var name: String
+    public var count: Int
+
+    public init(name: String, count: Int) {
+        self.name = name
+        self.count = count
+    }
+}
+
+public struct PixivWatchlistMangaSeries: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var title: String
+    public var url: String?
+    public var maskText: String?
+    public var publishedContentCount: Int
+    public var lastPublishedContentTimestamp: String
+    public var latestContentId: Int
+    public var user: PixivUser
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, url, user
+        case maskText = "mask_text"
+        case publishedContentCount = "published_content_count"
+        case lastPublishedContentTimestamp = "last_published_content_timestamp"
+        case latestContentId = "latest_content_id"
+    }
+
+    public init(
+        id: Int,
+        title: String,
+        url: String? = nil,
+        maskText: String? = nil,
+        publishedContentCount: Int = 0,
+        lastPublishedContentTimestamp: String = "",
+        latestContentId: Int = 0,
+        user: PixivUser
+    ) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.maskText = maskText
+        self.publishedContentCount = publishedContentCount
+        self.lastPublishedContentTimestamp = lastPublishedContentTimestamp
+        self.latestContentId = latestContentId
+        self.user = user
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.url = try c.decodeIfPresent(String.self, forKey: .url)
+        self.maskText = try c.decodeIfPresent(String.self, forKey: .maskText)
+        self.publishedContentCount = try c.decodeIfPresent(Int.self, forKey: .publishedContentCount) ?? 0
+        self.lastPublishedContentTimestamp = try c.decodeIfPresent(String.self, forKey: .lastPublishedContentTimestamp) ?? ""
+        self.latestContentId = try c.decodeIfPresent(Int.self, forKey: .latestContentId) ?? 0
+        self.user = try c.decodeIfPresent(PixivUser.self, forKey: .user) ?? PixivUser(id: 0, name: "")
+    }
+}
+
+public struct PixivIllustSeriesDetail: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var title: String
+    public var caption: String
+    public var watchlistAdded: Bool
+    public var user: PixivUser
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, caption, user
+        case watchlistAdded = "watchlist_added"
+    }
+
+    public init(id: Int, title: String, caption: String = "", watchlistAdded: Bool = false, user: PixivUser) {
+        self.id = id
+        self.title = title
+        self.caption = caption
+        self.watchlistAdded = watchlistAdded
+        self.user = user
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        self.watchlistAdded = try c.decodeIfPresent(Bool.self, forKey: .watchlistAdded) ?? false
+        self.user = try c.decodeIfPresent(PixivUser.self, forKey: .user) ?? PixivUser(id: 0, name: "")
+    }
+}
+
+public struct PixivUgoiraFrame: Codable, Equatable, Sendable {
+    public var file: String
+    public var delay: Int
+
+    public init(file: String, delay: Int) {
+        self.file = file
+        self.delay = delay
+    }
+}
+
+public struct PixivUgoiraZipUrls: Codable, Equatable, Sendable {
+    public var medium: String
+
+    public init(medium: String) {
+        self.medium = medium
+    }
+}
+
+public struct PixivUgoiraMetadata: Codable, Equatable, Sendable {
+    public var zipUrls: PixivUgoiraZipUrls
+    public var frames: [PixivUgoiraFrame]
+
+    enum CodingKeys: String, CodingKey {
+        case zipUrls = "zip_urls"
+        case frames
+    }
+
+    public init(zipUrls: PixivUgoiraZipUrls, frames: [PixivUgoiraFrame]) {
+        self.zipUrls = zipUrls
+        self.frames = frames
+    }
+}
+
+// MARK: - API Response Envelopes
+
+public struct PixivIllustsResponse: Codable, Sendable {
+    public var illusts: [PixivIllust]
+    public var nextUrl: String?
+    public var rankingIllusts: [PixivIllust]?
+
+    enum CodingKeys: String, CodingKey {
+        case illusts
+        case nextUrl = "next_url"
+        case rankingIllusts = "ranking_illusts"
+    }
+
+    public init(illusts: [PixivIllust], nextUrl: String? = nil, rankingIllusts: [PixivIllust]? = nil) {
+        self.illusts = illusts
+        self.nextUrl = nextUrl
+        self.rankingIllusts = rankingIllusts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.illusts = try c.decodeIfPresent([PixivIllust].self, forKey: .illusts) ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+        self.rankingIllusts = try c.decodeIfPresent([PixivIllust].self, forKey: .rankingIllusts)
+    }
+}
+
+public struct PixivIllustDetailResponse: Codable, Sendable {
+    public var illust: PixivIllust
+}
+
+public struct PixivUserPreviewsResponse: Codable, Sendable {
+    public var userPreviews: [PixivUserPreview]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userPreviews = "user_previews"
+        case nextUrl = "next_url"
+    }
+
+    public init(userPreviews: [PixivUserPreview], nextUrl: String? = nil) {
+        self.userPreviews = userPreviews
+        self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.userPreviews = try c.decodeIfPresent([PixivUserPreview].self, forKey: .userPreviews) ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+    }
+}
+
+public struct PixivCommentsResponse: Codable, Sendable {
+    public var comments: [PixivComment]
+    public var nextUrl: String?
+    public var totalComments: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case comments
+        case nextUrl = "next_url"
+        case totalComments = "total_comments"
+    }
+
+    public init(comments: [PixivComment], nextUrl: String? = nil, totalComments: Int? = nil) {
+        self.comments = comments
+        self.nextUrl = nextUrl
+        self.totalComments = totalComments
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.comments = try c.decodeIfPresent([PixivComment].self, forKey: .comments) ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+        self.totalComments = try c.decodeIfPresent(Int.self, forKey: .totalComments)
+    }
+}
+
+public struct PixivSpotlightResponse: Codable, Sendable {
+    public var spotlightArticles: [PixivSpotlightArticle]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case spotlightArticles = "spotlight_articles"
+        case nextUrl = "next_url"
+    }
+
+    public init(spotlightArticles: [PixivSpotlightArticle], nextUrl: String? = nil) {
+        self.spotlightArticles = spotlightArticles
+        self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.spotlightArticles = try c.decodeIfPresent([PixivSpotlightArticle].self, forKey: .spotlightArticles) ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+    }
+}
+
+public struct PixivTrendTagsResponse: Codable, Sendable {
+    public var trendTags: [PixivTrendTag]
+
+    enum CodingKeys: String, CodingKey {
+        case trendTags = "trend_tags"
+    }
+
+    public init(trendTags: [PixivTrendTag]) {
+        self.trendTags = trendTags
+    }
+}
+
+public struct PixivAutocompleteResponse: Codable, Sendable {
+    public var tags: [PixivTag]
+
+    public init(tags: [PixivTag]) {
+        self.tags = tags
+    }
+}
+
+public struct PixivBookmarkTagsResponse: Codable, Sendable {
+    public var bookmarkTags: [PixivBookmarkTag]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case bookmarkTags = "bookmark_tags"
+        case nextUrl = "next_url"
+    }
+
+    public init(bookmarkTags: [PixivBookmarkTag], nextUrl: String? = nil) {
+        self.bookmarkTags = bookmarkTags
+        self.nextUrl = nextUrl
+    }
+}
+
+public struct PixivWatchlistMangaResponse: Codable, Sendable {
+    public var series: [PixivWatchlistMangaSeries]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case series
+        case nextUrl = "next_url"
+    }
+
+    public init(series: [PixivWatchlistMangaSeries], nextUrl: String? = nil) {
+        self.series = series
+        self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Tolerant per-item decoding matching Dart `tryParse`
+        if var array = try? c.nestedUnkeyedContainer(forKey: .series) {
+            var parsed: [PixivWatchlistMangaSeries] = []
+            while !array.isAtEnd {
+                if let item = try? array.decode(PixivWatchlistMangaSeries.self) {
+                    parsed.append(item)
+                } else {
+                    _ = try? array.decode(EmptyDecodable.self)
+                }
+            }
+            self.series = parsed
+        } else {
+            self.series = []
+        }
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
+    }
+}
+
+public struct PixivIllustSeriesResponse: Codable, Sendable {
+    public var illustSeriesDetail: PixivIllustSeriesDetail
+    public var illusts: [PixivIllust]
+    public var nextUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case illustSeriesDetail = "illust_series_detail"
+        case illusts
+        case nextUrl = "next_url"
+    }
+
+    public init(illustSeriesDetail: PixivIllustSeriesDetail, illusts: [PixivIllust], nextUrl: String? = nil) {
+        self.illustSeriesDetail = illustSeriesDetail
+        self.illusts = illusts
+        self.nextUrl = nextUrl
+    }
+}
+
+public struct PixivUgoiraMetadataResponse: Codable, Sendable {
+    public var ugoiraMetadata: PixivUgoiraMetadata
+
+    enum CodingKeys: String, CodingKey {
+        case ugoiraMetadata = "ugoira_metadata"
+    }
+}
+
+private struct EmptyDecodable: Decodable {}

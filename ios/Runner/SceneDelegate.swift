@@ -1,36 +1,95 @@
-//
-//  SceneDelegate.swift
-//  Runner
-//
-//  Created by Perol Notsf on 2026/6/2.
-//
-
-import Flutter
+import PixAPCore
 import UIKit
 
-class SceneDelegate: FlutterSceneDelegate {
+/// Pure-Swift `UIWindowSceneDelegate` constructing the native `PadRailShellController` /
+/// `PhoneTabShellController` directly on frame 0 with ZERO `FlutterEngine` cold-boot!
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
     private var privacyCovers: [UIView] = []
+    private var demoObserver: NSObjectProtocol?
 
-    override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
-                        options connectionOptions: UIScene.ConnectionOptions) {
-        super.scene(scene, willConnectTo: session, options: connectionOptions)
-        if let window, let flutter = window.rootViewController as? FlutterViewController {
-            install(flutter, in: window)
+    deinit {
+        if let demoObserver {
+            NotificationCenter.default.removeObserver(demoObserver)
         }
     }
 
-    func install(_ flutter: FlutterViewController, in window: UIWindow) {
-        registerSceneLifeCycle(with: flutter.engine)
-        let shell = UIDevice.current.userInterfaceIdiom == .pad
-            ? PadRailShellController(flutter: flutter) : PhoneTabShellController(flutter: flutter)
-        window.rootViewController = shell
-        shell.mountContent()
-        window.makeKeyAndVisible()
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let win = UIWindow(windowScene: windowScene)
+        self.window = win
+        installRootShell(in: win, animated: false)
+        win.makeKeyAndVisible()
+
+        demoObserver = NotificationCenter.default.addObserver(
+            forName: .pixapDemoModeRestartRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, let win = self.window else { return }
+            let enabled = (note.object as? Bool) ?? AppSettingsStore.isDemoModeEnabled()
+            LazyFlutterNovelPresenter.shared.dismissIfPresented()
+            PixAPRuntime.resetShared(demoMode: enabled)
+            self.installRootShell(in: win, animated: true)
+        }
+
+        // Route any launch URLs / Universal Links after the root shell finishes mounting.
+        let launchURLs = connectionOptions.urlContexts.map(\.url)
+        let webURLs = connectionOptions.userActivities
+            .filter { $0.activityType == NSUserActivityTypeBrowsingWeb }
+            .compactMap(\.webpageURL)
+        let pending = launchURLs + webURLs
+        if !pending.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                for url in pending {
+                    DeepLinkRouter.handle(url: url)
+                }
+            }
+        }
     }
 
-    override func sceneWillResignActive(_ scene: UIScene) {
-        super.sceneWillResignActive(scene)
-        guard UserDefaults.standard.bool(forKey: "flutter.nsfw_mask"),
+    private func installRootShell(in window: UIWindow, animated: Bool) {
+        let shell: UIViewController = UIDevice.current.userInterfaceIdiom == .pad
+            ? PadRailShellController()
+            : PhoneTabShellController()
+        let style: UIUserInterfaceStyle
+        switch PixAPRuntime.shared.settings.themeMode {
+        case 1: style = .light
+        case 2: style = .dark
+        default: style = .unspecified
+        }
+        window.overrideUserInterfaceStyle = style
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(
+                with: window,
+                duration: 0.28,
+                options: [.transitionCrossDissolve, .allowAnimatedContent]
+            ) {
+                window.rootViewController = shell
+            }
+        } else {
+            window.rootViewController = shell
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            DeepLinkRouter.handle(url: context.url)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL else { return }
+        DeepLinkRouter.handle(url: url)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        guard PixAPRuntime.shared.settings.nsfwAppSwitcherMask,
               let windowScene = scene as? UIWindowScene, privacyCovers.isEmpty else { return }
         for window in windowScene.windows where !window.isHidden {
             let cover = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
@@ -41,14 +100,13 @@ class SceneDelegate: FlutterSceneDelegate {
         }
     }
 
-    override func sceneDidBecomeActive(_ scene: UIScene) {
-        super.sceneDidBecomeActive(scene)
+    func sceneDidBecomeActive(_ scene: UIScene) {
         privacyCovers.forEach { $0.removeFromSuperview() }
         privacyCovers.removeAll()
     }
 
     @available(iOS 26.0, *)
-    override func preferredWindowingControlStyle(for windowScene: UIWindowScene) -> UIWindowScene.WindowingControlStyle {
-        return .minimal
+    func preferredWindowingControlStyle(for windowScene: UIWindowScene) -> UIWindowScene.WindowingControlStyle {
+        .minimal
     }
 }
