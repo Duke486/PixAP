@@ -1,210 +1,253 @@
 <div align="center">
 
-[简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · **한국어**
+<p>
+  <a href="README.md">简体中文</a> &nbsp;·&nbsp;
+  <a href="README.en.md">English</a> &nbsp;·&nbsp;
+  <a href="README.ja.md">日本語</a> &nbsp;·&nbsp;
+  <b>한국어</b>
+</p>
 
-<img src="assets/images/pixap_login_icon.png" alt="PixAP" width="96">
+<br />
 
-# PixAP
+<img src="docs/posters/pixap-logo.png" alt="PixAP Logo" width="112" />
 
-**iPhone, iPad, Mac을 위해 처음부터 다듬은 순수 네이티브 Pixiv 클라이언트.**
+<h1>PixAP</h1>
 
-순수 Swift 전면 재설계 · 크로스 플랫폼 런타임 제로 · 네이티브 Liquid Glass 디자인 · Apple Books 수준의 소설 리더 · 오프라인 & AI 듀얼 번역
+<p><strong>iPhone, iPad, Mac을 위해 정교하게 다듬은 순수 Swift 네이티브 Pixiv 클라이언트</strong></p>
 
-[최신 버전 다운로드](https://github.com/Duke486/PixAP/releases/latest) · [주요 기능](#주요-기능) · [설치](#설치) · [소스에서 빌드](#소스에서-빌드) · [문제 신고](https://github.com/Duke486/PixAP/issues)
+<p>
+  순수 Swift 6 아키텍처 &nbsp;·&nbsp; 크로스플랫폼 런타임 제로 &nbsp;·&nbsp; 네이티브 Liquid Glass &nbsp;·&nbsp; Apple Books급 소설 리더 &nbsp;·&nbsp; 오프라인 + AI 듀얼 번역
+</p>
+
+<p>
+  <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
+  <img src="https://img.shields.io/badge/Design-Liquid%20Glass-38BDF8?style=flat-square" alt="Liquid Glass" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square" alt="GNU GPL v3" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/Duke486/PixAP/releases/latest"><b>최신 버전 다운로드</b></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#핵심-하이라이트">핵심 하이라이트</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#기능-둘러보기">기능 둘러보기</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#설치-안내">설치 안내</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#출처-감사-및-라이선스">출처 및 라이선스</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="https://github.com/Duke486/PixAP/issues">피드백</a>
+</p>
 
 </div>
 
-<!-- POSTER_SLOT_01: docs/posters/v2-01-hero-home.webp -->
-> 🖼️ **[포스터 슬롯 01 · 홈 화면과 Liquid Glass]** `docs/posters/v2-01-hero-home.webp`  
-> 구성: iPhone Air와 iPad Pro의 홈 워터폴 갤러리, 떠 있는 단일 레이어 Liquid Glass 하단 바 및 사이드바, 빛을 머금은 반사 카드, 은은하게 흐르는 Pixiv 블루 배경.
+<p align="center">
+  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 네이티브 Liquid Glass 홈 및 갤러리" width="100%" />
+</p>
 
 ---
 
-## 주요 기능
+## 핵심 하이라이트
 
-PixAP 2.2은 **100% 순수 Swift 네이티브 아키텍처**(SwiftUI, UIKit, CoreText, Apple Translation)로 완전히 새롭게 구축되어, Apple 생태계 특유의 반응성, 부드러운 움직임, 정교한 시각적 완성도를 담아냈습니다.
+PixAP 2.2는 Flutter / Dart / Rust 런타임을 완전히 벗어나 **100% 순수 Swift 6 네이티브 아키텍처**(SwiftUI + UIKit + CoreText + Apple Translation)로 전면 재구축되어 Apple 생태계 특유의 부드러움과 광학적 완성도를 제공합니다.
 
-- **순수 네이티브 단일 레이어 Liquid Glass**: iPhone의 떠 있는 캡슐 하단 바, iPad의 좌측 플로팅 사이드바, 광학 굴절 효과가 적용된 세그먼트 전환기, 그리고 모든 화면에서 동작하는 시스템 왼쪽 가장자리 스와이프 뒤로 가기를 하나로 통합했습니다.
-- **120Hz 스크롤과 장편 만화 안정성**: 화면 크기에 맞춘 지능형 이미지 다운샘플링, 100페이지가 넘는 만화에서도 메모리를 가볍게 유지하는 뷰포트 기반 리소스 회수, 로컬 스냅샷 즉시 실행, 백그라운드 자동 캐시 정리로 수많은 작품을 쾌적하게 탐색할 수 있습니다.
-- **몰입형 뷰어와 우고이라 재생**: 3단계 더블 탭 확대(화면 채우기 → 추가 확대 → 원래 크기 복원), 실제 바이트 기준 다운로드 진행률 막대, 우고이라 전체 화면 자동 재생 및 프레임 탐색, 만화 오른쪽 스와이프 넘기기(일본 만화 방식), 손가락을 따라 내려가는 닫기 제스처를 지원합니다.
-- **Apple Books 수준의 소설 리더**: CoreText 기반의 실제 화면 줄 단위 정밀 페이지 분할, iPad·Mac 가로 모드 양면 펼침 보기, 문단별 대역(원문·번역) 보기, Apple 공식 중국어 서체 온디맨드 다운로드 및 재실행 시 자동 활성화, 문단 길게 눌러 재번역/복사, 연재작 다음 화 무음 미리 불러오기를 제공합니다.
-- **듀얼 엔진 자동 번역**: **Apple 오프라인 번역**과 **사용자 지정 AI API**가 유기적으로 연동됩니다. API 키 없이도 오프라인 번역이 즉시 동작하며, 커스텀 AI 사용 중 네트워크 오류나 응답 거절이 발생하면 자동으로 오프라인 번역으로 전환해 빈틈없이 채워 줍니다.
-- **3종 이미지 역검색과 링크 즉시 이동**: SauceNAO, Ascii2D, Trace.moe 3종 검색 엔진과 카메라 검색을 내장했습니다. 검색창에 Pixiv 또는 Pixivision 링크를 붙여 넣으면 해당 작품, 작가, 소설, 시리즈, 특집 페이지로 곧바로 이동합니다.
-
----
-
-## 홈 화면과 인터페이스 디자인
-
-- **빛을 담는 카드**: 작품 표지나 작가 미리보기 하단의 색상을 자동 추출해 부드러운 반사광으로 제목 영역에 자연스럽게 녹여 냅니다. 라이트 모드와 OLED 순수 블랙 다크 모드에 맞춰 각각 세밀하게 조율했습니다.
-- **플로팅 글래스와 빈 화면 없는 즉시 실행**: 홈과 퀵뷰는 앱 실행 즉시 로컬 디스크 스냅샷을 불러와 기다림 없이 화면을 보여 주며, 백그라운드에서 최신 데이터를 조용히 갱신합니다. 자동 새로고침은 3초 안에 취소할 수 있습니다.
-- **모든 화면의 가장자리 스와이프 뒤로 가기**: 모든 푸시 화면과 전체 화면 모달에서 왼쪽 가장자리 스와이프로 자연스럽게 이전 화면으로 돌아갈 수 있습니다.
-
----
-
-## 작품 상세 및 몰입형 뷰어
-
-<!-- POSTER_SLOT_02: docs/posters/v2-02-artwork-detail-zoom.webp -->
-> 🖼️ **[포스터 슬롯 02 · 작품 상세와 몰입형 뷰어]** `docs/posters/v2-02-artwork-detail-zoom.webp`  
-> 구성: iPhone/iPad 작품 상세의 동적 색상 추출 카드, 댓글 자동 번역과 실제 댓글 수, 전체 화면 이미지의 실제 다운로드 진행률 막대 및 우고이라 프레임 탐색 막대.
-
-- **동적 색상 테마**: 보고 있는 작품에서 대표 색상을 추출해 태그와 정보 카드에 은은하게 반영합니다. 여러 장으로 구성된 작품에서도 현재 페이지 로딩을 최우선으로 처리하고, 여유가 생겼을 때만 인접 페이지를 가볍게 미리 불러옵니다.
-- **3단계 더블 탭 확대**: 첫 번째 더블 탭으로 화면을 가득 채우고(`cover`), 두 번째 더블 탭으로 디테일을 더 확대하며, 세 번째 더블 탭으로 처음 맞춤 상태로 돌아갑니다.
-- **실제 다운로드 진행률과 빠른 제스처**: 원본 이미지를 불러오는 동안 실제 바이트 수신량에 따른 진행률과 퍼센트를 표시합니다. `1x` 상태에서 아래로 쓸어내려 닫기, 길게 눌러 원본 저장 / 원본 복사 / 이미지 역검색 메뉴를 바로 사용할 수 있습니다.
-- **우고이라와 일본 만화 읽기 방식**: 움직이는 작품은 오른쪽 상단에 `GIF` 배지를 표시하며, 상세 화면과 전체 화면 모두에서 Liquid Glass 프레임 탐색 막대와 함께 자동 재생됩니다. 만화 뷰어에서는 「오른쪽으로 스와이프해 페이지 넘기기」 옵션을 켤 수 있습니다.
-- **댓글과 태그**: 작품의 실제 전체 댓글 수를 정확하게 표시하며, 댓글 자동 번역, 공식 스티커, 답글 스레드를 지원합니다.
-
----
-
-## 검색, 북마크 수 필터 및 3종 이미지 역검색
-
-<!-- POSTER_SLOT_03: docs/posters/v2-03-search-reverse.webp -->
-> 🖼️ **[포스터 슬롯 03 · 검색, 빠른 북마크 필터 및 이미지 역검색]** `docs/posters/v2-03-search-reverse.webp`  
-> 구성: iPhone/iPad 검색 결과 화면의 단일 레이어 Liquid Glass `전체 / 1000+ / 5000+ / 10000+` 필터 캡슐과 SauceNAO / Ascii2D / Trace.moe 이미지 역검색 화면.
-
-- **빠른 북마크 수 필터 캡슐**: 검색 결과 상단에 단일 레이어 Liquid Glass 캡슐(`전체` / `1000+` / `5000+` / `10000+`)을 배치해, 검색어를 흐트러뜨리지 않고 탭 한 번으로 인기 작품을 걸러냅니다.
-- **링크 붙여 넣기로 즉시 이동**: Pixiv나 Pixivision 링크(제목이 포함된 공유 텍스트 포함)를 검색창에 붙여 넣으면 작품, 작가, 소설, 시리즈, 특집 페이지로 바로 이동합니다.
-- **3종 이미지 역검색**: 사진, 카메라, 파일, 클립보드, 그리고 뷰어의 길게 누르기 메뉴에서 바로 검색할 수 있으며 **SauceNAO**(개인 API 키 입력 지원), **Ascii2D**, **Trace.moe** 간을 한 번에 전환합니다.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>✨ 단일 레이어 네이티브 Liquid Glass</h3>
+      iPhone 플로팅 캡슐 내비게이션, iPad 좌측 글래스 레일, 단일 광학 굴절 세그먼트 컨트롤, 전 화면 엣지 스와이프 뒤로 가기를 일관되게 통합했으며 다크 모드는 순수 OLED 블랙을 기본으로 합니다.
+    </td>
+    <td width="50%" valign="top">
+      <h3>⚡ 120Hz 스크롤 &amp; 장편 만화 메모리 안정화</h3>
+      ImageIO 온디맨드 다운샘플링, 100페이지급 만화 슬라이딩 윈도우 비트맵 회수, 콜드 스타트 디스크 스냅샷 즉시 복원으로 수백 장의 작품도 가볍고 매끄럽게 탐색합니다.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎨 동적 컬러 추출 &amp; 전체 화면 우고이라</h3>
+      작품의 주 색상을 자동 추출한 정보 카드, 3단계 더블탭 줌(화면 채우기 → 확대 → 복원), 실제 바이트 다운로드 진행률, 우고이라 전체 화면 자동 재생 및 만화 우측 스와이프 넘김을 지원합니다.
+    </td>
+    <td width="50%" valign="top">
+      <h3>📖 Apple Books급 라이트노벨 리더</h3>
+      CoreText 기반 화면 맞춤 정밀 페이지 분할, 1단·2단 펼침 전환, 문단별 원문·번역문 대조, 공식 폰트 온디맨드 다운로드 및 자동 활성화, 연재 다음 화 백그라운드 프리로드를 제공합니다.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌐 Apple 오프라인 × 커스텀 AI 번역</h3>
+      시스템 오프라인 언어 팩으로 별도 설정 없이 즉시 번역하며, 커스텀 AI 모델을 연동할 경우 오류나 제한 시 자동으로 오프라인 번역으로 매끄럽게 전환됩니다.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔍 북마크 컷 캡슐 · 링크 즉시 이동 · 3종 이미지 검색</h3>
+      검색 결과 상단 <code>1000+ / 5000+ / 10000+</code> 빠른 필터 캡슐, Pixiv URL 붙여넣기 즉시 이동, SauceNAO / Ascii2D / Trace.moe 3종 역방향 이미지 검색을 내장했습니다.
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 랭킹과 특집(Pixivision)
+## 기능 둘러보기
 
-<!-- POSTER_SLOT_04: docs/posters/v2-04-ranking-spotlight.webp -->
-> 🖼️ **[포스터 슬롯 04 · 랭킹과 Pixivision 특집]** `docs/posters/v2-04-ranking-spotlight.webp`  
-> 구성: iPhone/iPad 랭킹의 단일 레이어 Liquid Glass 차트 선택 바 및 달력 날짜 선택, Pixivision 특집 목록과 네이티브 아티클 리더.
+### 작품 상세, 동적 팔레트 및 리퀴드 글래스 댓글
 
-- **다양한 차트와 과거 날짜 탐색**: 상단 단일 레이어 Liquid Glass 세그먼트로 일간 / 주간 / 월간 / AI / R-18 등 모든 랭킹을 빠르게 전환하고, 기본 달력으로 원하는 과거 날짜의 랭킹을 되돌아볼 수 있습니다.
-- **Pixivision 특집**: 일러스트, 인터뷰, 칼럼, 읽을거리, 만화 카테고리를 네이티브 화면으로 깔끔하게 감상하고, 기사 속 관련 작품을 탭해 상세 페이지로 곧바로 이동할 수 있습니다.
+<p align="center">
+  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="동적 팔레트 작품 상세 및 리퀴드 글래스 댓글" width="100%" />
+</p>
 
----
-
-## 퀵뷰: 북마크, 피드, 팔로우
-
-<!-- POSTER_SLOT_05: docs/posters/v2-05-quickview.webp -->
-> 🖼️ **[포스터 슬롯 05 · 퀵뷰 갤러리와 팔로우 피드]** `docs/posters/v2-05-quickview.webp`  
-> 구성: iPhone/iPad 퀵뷰의 단일 레이어 Liquid Glass 「공개 / 비공개」 직접 전환 캡슐, 북마크 갤러리, 3컷 미리보기 팔로우 작가 카드.
-
-- **공개 / 비공개 직접 전환 캡슐**: 북마크와 팔로우 화면에서 하위 메뉴를 열 필요 없이 단일 레이어 Liquid Glass 캡슐로 즉시 전환합니다.
-- **로컬 스냅샷 즉시 표시**: 각 탭을 열면 로컬에 저장된 스냅샷을 바로 렌더링해 빈 화면 대기를 없애고, 백그라운드에서 최신 목록을 받아옵니다.
-- **작가 미리보기 카드**: 팔로우한 작가는 상단의 빈틈없는 `1:1` 작품 미리보기 3장과 하단의 원형 프로필 바가 어우러진 이중 라운드 카드로 보여 줍니다.
+- **동적 테마 색상 및 우선 로딩**: 일러스트에서 주 색상을 추출해 정보 카드와 태그에 자연스럽게 녹여내며, 현재 페이지 원본 로딩을 최우선 처리한 뒤 유휴 상태에서 인접 페이지를 가볍게 프리패치합니다.
+- **몰입형 뷰어 및 우고이라**: 3단계 더블탭 확대/축소, 실제 바이트 진행률 표시줄, `1x` 아래 스와이프 닫기, 길게 누르기 빠른 메뉴를 제공합니다. 우고이라 카드는 우상단 `GIF` 배지와 함께 전체 화면 자동 재생·프레임 탐색을 지원합니다.
+- **전체 페이지네이션 댓글**: 정확한 총 댓글 수를 표시하며, 반투명 Liquid Glass 시트에서 자동 번역, Pixiv 공식 스티커, 대댓글을 쾌적하게 읽을 수 있습니다.
 
 ---
 
-## 작가 프로필과 시리즈
+### 스마트 검색, 북마크 컷 캡슐 및 3종 이미지 검색
 
-<!-- POSTER_SLOT_06: docs/posters/v2-06-artist-profile.webp -->
-> 🖼️ **[포스터 슬롯 06 · 작가 프로필과 시리즈]** `docs/posters/v2-06-artist-profile.webp`  
-> 구성: iPhone/iPad 작가 배너, 프로필 카드, 일러스트 / 만화 / 소설 / 북마크 다단 갤러리.
+<p align="center">
+  <img src="docs/posters/v2-03-search-discovery.jpg" alt="스마트 검색 및 북마크 수 필터 캡슐" width="100%" />
+</p>
 
-- **기기에 맞춘 레이아웃**: iPhone에서는 자연스러운 세로 몰입형 구성을, iPad에서는 작가 배너와 소개를 중앙에 강조한 다단 갤러리를 제공하며 일러스트, 만화, 소설, 공개/비공개 북마크, 시리즈 모음을 모두 지원합니다.
-
----
-
-## Apple Books 수준의 소설 리더
-
-<!-- POSTER_SLOT_07: docs/posters/v2-07-novel-reader.webp -->
-> 🖼️ **[포스터 슬롯 07 · 소설 리더와 iPad 양면 대역 보기]** `docs/posters/v2-07-novel-reader.webp`  
-> 구성: iPad 가로 모드 양면 펼침 대역 보기와 iPhone 서체·테마 설정 패널(눈이 편안한 5종 테마 + OLED 순수 블랙, Apple 공식 중국어 서체 5종).
-
-- **CoreText 실제 화면 페이지 분할**: Pixiv의 인위적인 `[newpage]` 강제 줄바꿈을 배제하고 현재 서체, 글자 크기, 줄 간격, 화면 크기에 맞춰 한 줄씩 정확하게 페이지를 나눕니다. 페이지 내 세로 스크롤 없이 매끄러운 가로 넘김을 제공하며, iPad와 Mac 가로 모드에서는 양면 펼침 보기를 지원합니다.
-- **문단별 대역 보기 & 길게 누르기 메뉴**: 번역문과 원문을 문단마다 나란히 보여 줍니다. 원하는 문단을 길게 눌러 「이 문단 다시 번역」, 「번역문 복사」, 「원문 복사」, 「대역 복사」를 바로 실행할 수 있습니다.
-- **일관된 중국어 서체 조판**: PingFang, Songti, Kaiti, FangSong, Yuanti 5종 서체를 지원하며 Apple 공식 중국어 서체를 필요할 때 내려받아 앱을 다시 실행해도 자동 활성화해 글꼴 섞임 없는 깔끔한 본문을 유지합니다.
-- **연재 소설에 최적화된 경험**: 3개 탭으로 구성된 목차(회차·시리즈 / 페이지 미리보기 / 클라우드 책갈피)와 회차 끝부분에서의 다음 화 백그라운드 자동 프리로드를 지원합니다. 소설 검색에서는 실시간 태그 자동 완성과 링크 즉시 이동도 가능합니다.
+- **빠른 북마크 컷 캡슐**: 검색어를 건드리지 않고 단일 레이어 Liquid Glass 캡슐(`전체 / 1000+ / 5000+ / 10000+`)로 인기 작품을 즉시 필터링합니다.
+- **실시간 자동 완성 및 링크 즉시 이동**: 입력 즉시 인기 태그를 제안하며, Pixiv / Pixivision 링크(공유 텍스트 포함)를 붙여넣으면 해당 작품·작가·소설·시리즈·특집 페이지로 바로 이동합니다.
+- **3엔진 이미지 검색**: 사진, 카메라, 파일, 클립보드 또는 전체 화면 길게 누르기에서 **SauceNAO**(개인 API 키 지원), **Ascii2D**, **Trace.moe**를 자유롭게 전환합니다.
 
 ---
 
-## 번역: Apple 오프라인 & 사용자 지정 AI
+### Pixivision 특집 및 작가 인터뷰
 
-<!-- POSTER_SLOT_08: docs/posters/v2-08-translation.webp -->
-> 🖼️ **[포스터 슬롯 08 · 번역 설정과 다중 영역 번역]** `docs/posters/v2-08-translation.webp`  
-> 구성: 명쾌하게 정리된 번역 설정 화면(Apple 오프라인 언어 팩 관리 + 사용자 지정 AI 설정)과 작품 제목 / 설명 / 댓글 자동 번역 화면.
+<p align="center">
+  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision 특집 및 작가 인터뷰" width="100%" />
+</p>
 
-- **바로 쓰는 Apple 오프라인 번역**: 시스템 오프라인 언어 팩을 내려받으면 작품 제목, 설명, 태그, 댓글, 소설 본문까지 추가 비용 없이 오프라인으로 번역합니다.
-- **사용자 지정 AI와 자동 전환**: 호환되는 모든 AI 엔드포인트의 API 키와 모델을 설정할 수 있으며(키는 기기 키체인에만 안전하게 저장), 커스텀 AI를 우선 사용하되 네트워크 문제나 콘텐츠 필터 거절 시 자동으로 Apple 오프라인 번역으로 전환됩니다.
-- **소설 문맥 기억과 로컬 캐시**: 장편 소설에서는 문맥 기억을 켜 인물 이름과 고유명사 번역을 일관되게 유지하고, 로컬 캐시로 다시 열 때 지연 없이 번역문을 불러옵니다.
-
----
-
-## 콘텐츠 등급, 개인정보 보호 및 4축 필터
-
-<!-- POSTER_SLOT_09: docs/posters/v2-09-content-privacy.webp -->
-> 🖼️ **[포스터 슬롯 09 · 콘텐츠 필터와 개인정보 보호]** `docs/posters/v2-09-content-privacy.webp`  
-> 구성: iPhone/iPad의 R-18 별빛 파티클 가림 효과와 콘텐츠 필터 / 개인정보 보호 설정 화면.
-
-- **4가지 영역별 독립 표시 규칙**: **R-18 / R-18G / 스포일러 / AI 생성** 항목마다 「그대로 표시 / 파티클 가림 / 이미지 대체 / 숨기기」를 개별 지정할 수 있습니다. 정규표현식 태그 뮤트, 작가·작품·댓글 뮤트, Pixiv 공식 뮤트 목록 동기화까지 지원합니다.
-- **개인정보 보호**: Face ID / 암호 앱 잠금(즉시 / 1분 / 5분 자동 잠금)과 앱 전환기 가림막 기능을 내장했습니다.
+- **매거진 스타일 네이티브 리더**: Pixivision 일러스트 특집, 심층 작가 인터뷰, 칼럼, 만화 특집을 깔끔한 네이티브 레이아웃과 자동 번역으로 감상합니다.
+- **작품 연동 탐색**: 기사 속 일러스트를 탭하면 곧바로 상세 페이지로 이동하며, 전체 랭킹 카테고리와 캘린더 과거 날짜 조회도 완벽 지원합니다.
 
 ---
 
-## 깔끔한 설정, 전체 백업 및 다국어 지원
+### Apple Books급 라이트노벨 리더
 
-<!-- POSTER_SLOT_10: docs/posters/v2-10-more-settings.webp -->
-> 🖼️ **[포스터 슬롯 10 · 더보기 탭과 2단 환경설정]** `docs/posters/v2-10-more-settings.webp`  
-> 구성: iPhone 「더보기」 탭 상단의 만화/소설 대형 카드 진입점과 iPad 2단 환경설정 및 전체 설정 백업 화면.
+<p align="center">
+  <img src="docs/posters/v2-05-novel-reader.jpg" alt="Apple Books급 네이티브 소설 리더" width="100%" />
+</p>
 
-- **간결한 계층 구조**: 「더보기」 탭 최상단에 만화와 소설을 나란한 두 장의 대형 카드로 배치했습니다. iPad에서는 2단 환경설정 레이아웃으로 화질, 열 수, 제스처, 테마, 번역, 필터, 데이터 백업을 한눈에 정리했습니다.
-- **전체 설정 백업 및 앱 내 업데이트 확인**: 모든 환경설정, 북마크 태그, 뮤트 목록, 검색 기록을 한 번에 내보내거나 가져올 수 있습니다. 설정에서 GitHub 최신 릴리스를 바로 확인하고 「이 버전 건너뛰기」도 선택할 수 있습니다.
-- **5개 언어 현지화**: 简体中文, 繁體中文, English, 日本語, 한국어를 완벽하게 지원합니다.
+- **CoreText 화면 맞춤 페이지네이션**: Pixiv의 인위적 `[newpage]` 강제 분할을 버리고 화면 크기·글꼴·줄 간격에 맞춰 정교하게 페이지를 나눕니다. 부드러운 가로 넘김과 1단/2단 전환을 지원합니다.
+- **원문·번역문 대조 및 문단 메뉴**: 번역문과 원문을 문단별로 나란히 표시하며, 원하는 문단을 길게 눌러 재번역·번역 복사·원문 복사·대조 복사를 수행할 수 있습니다.
+- **눈이 편안한 테마 및 다음 화 프리로드**: 시스템·화이트·양피지·그린·OLED 순수 블랙 5종 테마와 5종 공식 글꼴을 제공하며, 챕터 끝에서 연재 다음 화를 백그라운드로 미리 불러옵니다.
 
 ---
 
-## 스크린샷 및 작품 크레딧
+### 듀얼 엔진 번역: Apple 오프라인 × 커스텀 AI
 
-포스터와 스크린샷에 등장하는 일러스트, 만화, 소설 제목 및 작가 이름은 PixAP의 화면과 기능을 소개하기 위한 용도로만 사용되었습니다. 모든 작품의 저작권은 각 창작자에게 있으며, 권리자의 요청이 있을 경우 [GitHub Issues](https://github.com/Duke486/PixAP/issues)로 연락해 주시면 즉시 삭제하겠습니다.
+<p align="center">
+  <img src="docs/posters/v2-06-translation.jpg" alt="Apple 오프라인 번역 및 커스텀 AI 설정" width="100%" />
+</p>
 
-## 설치
+- **즉시 사용 가능한 Apple 오프라인 번역**: 시스템 오프라인 언어 팩을 다운로드하면 추가 비용 없이 제목·설명·태그·댓글·소설 본문을 기기 내에서 번역합니다.
+- **커스텀 AI 및 자동 폴백**: 호환되는 모든 AI 모델과 API 키(기기 키체인에만 안전 보관)를 우선 사용하되, 네트워크 오류나 제한 시 Apple 오프라인 번역으로 자동 보완합니다.
+- **소설 문맥 메모리 및 사용량 대시보드**: 장편 소설의 고유명사를 일관되게 유지하는 문맥 강화 옵션, 토큰 사용량·캐시 적중률 통계, 모델 통합 로컬 캐시 관리를 제공합니다.
 
-- **iPhone / iPad**: [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 `PixAP-iOS.ipa`(iPhone/iPad 공용 미서명 패키지)를 다운로드한 뒤 사용 중인 서명 도구로 서명해 설치하세요. **iOS / iPadOS 27** 이상이 필요합니다.
-- **Mac**: Releases에서 macOS 패키지를 받거나 Xcode에서 `PixAPMac`(Mac Catalyst)을 직접 빌드할 수 있습니다.
+---
 
-## 소스에서 빌드
+### 퀵뷰 갤러리 및 작가 프로필
 
-PixAP 2.x는 100% 순수 Swift 프로젝트입니다. 별도의 크로스 플랫폼 도구 없이 iOS 27 / macOS 27 SDK가 포함된 Xcode만으로 빌드할 수 있습니다.
+<p align="center">
+  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="퀵뷰 갤러리 및 작가 프로필" width="100%" />
+</p>
+
+- **공개 / 비공개 원탭 캡슐**: 북마크와 팔로우 목록의 공개·비공개를 단일 레이어 Liquid Glass 캡슐로 바로 전환하며, 앱 실행 시 로컬 디스크 스냅샷으로 대기 없이 즉시 표시한 뒤 백그라운드에서 갱신합니다.
+- **3컷 프리뷰 작가 카드 및 통합 프로필**: 팔로우 작가는 상단 `1:1` 3장 프리뷰 + 하단 원형 아바타 카드로 표시되며, 프로필 페이지에서 일러스트·만화·소설·북마크·시리즈를 한눈에 살펴볼 수 있습니다.
+
+---
+
+### 스타필드 파티클 마스크 및 4차원 콘텐츠 필터
+
+<p align="center">
+  <img src="docs/posters/v2-08-content-privacy.jpg" alt="스타필드 파티클 마스크 및 4차원 콘텐츠 필터" width="100%" />
+</p>
+
+- **4차원 독립 필터링**: **R-18 / R-18G / 스포일러 / AI 생성 작품** 각각에 대해 *정상 표시 / 스타필드 파티클 마스크 / 대체 이미지 / 숨김*을 설정하여 공공장소에서도 안심하고 감상할 수 있습니다.
+- **차단 규칙 및 앱 잠금**: 정규식 태그 뮤트, 작가·작품·댓글 차단, Pixiv 공식 뮤트 동기화, Face ID / 암호 앱 잠금, 앱 전환기 가림막을 기본 내장했습니다.
+
+---
+
+### 새로워진 '더보기', 분할 환경설정 및 전체 백업
+
+<p align="center">
+  <img src="docs/posters/v2-09-more-preferences.jpg" alt="새로워진 더보기 및 iPad 분할 환경설정" width="100%" />
+</p>
+
+- **간결한 정보 계층**: 만화와 소설 바로가기를 '더보기' 최상단에 나란한 대형 카드로 배치했으며, iPad에서는 좌우 분할 설정으로 화질·열 수·테마·번역·필터를 직관적으로 제어합니다.
+- **전체 설정 백업 및 5개 언어**: 모든 환경설정, 저장 태그, 차단 규칙, 검색 기록을 단일 파일로 내보내기/가져오기할 수 있으며, GitHub 최신 릴리스 확인('이 버전 건너뛰기' 지원)과 5개 언어(간체/번체 중국어·영어·일본어·한국어)를 지원합니다.
+
+---
+
+## 설치 안내
+
+| 플랫폼 | 요구 사양 | 다운로드 및 설치 |
+| :--- | :--- | :--- |
+| **iPhone / iPad** | **iOS / iPadOS 27** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 공용 미서명 패키지 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치 |
+| **Mac** | **macOS 27** 이상 | Releases에서 macOS 빌드를 다운로드하거나 Xcode에서 `PixAPMac`(Mac Catalyst) 스킴을 직접 빌드 |
+
+<details>
+<summary><b>🛠️ 소스에서 직접 빌드 (순수 Swift 6 · Flutter / Dart / Rust 불필요)</b></summary>
+
+<br />
+
+iOS 27 / macOS 27 SDK가 포함된 Xcode만 있으면 바로 빌드할 수 있습니다.
 
 ```sh
 # 1. 코어 패키지 단위 테스트 실행
 swift test --package-path Packages/PixAPCore
 
-# 2. iPhone / iPad 버전 빌드 (Xcode 워크스페이스)
+# 2. iPhone / iPad용 빌드
 xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
   -destination 'generic/platform=iOS' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 
-# 3. Mac 버전 빌드 (Mac Catalyst)
+# 3. Mac용 빌드 (Mac Catalyst)
 xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
   -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-미서명 IPA 패키징 스크립트는 [iOS 빌드 워크플로 예시](docs/build-workflows/build_ios.yml)를 참고하세요.
+미서명 IPA 패키징 워크플로는 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml)을 참고하세요.
 
-## 소스, 감사의 말 및 라이선스
+</details>
 
-[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)는 [Perol_Notsfsssf](https://github.com/Notsfsssf)가 만들었습니다. PixAP는 해당 프로젝트의 기능 기준선 위에서 [Duke486](https://github.com/Duke486)이 순수 Swift로 전면 재작성하고 독립적으로 유지보수하고 있습니다(참조 기준 커밋: [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)).
+---
 
-본 프로젝트는 Apple, pixiv 및 업스트림 프로젝트와 공식적인 관련이 없습니다. 소스 코드는 [GNU GPL v3](LICENSE) 라이선스로 배포됩니다.
+## 출처, 감사 및 라이선스
 
-### 감사의 말과 영감
+> [!NOTE]
+> **작품 및 스크린샷 저작권 안내**: 포스터와 스크린샷에 등장하는 일러스트, 만화, 소설 제목 및 작가명은 UI와 기능 시연만을 목적으로 사용되었습니다. 모든 저작권은 각 원작자에게 있으며, 삭제 요청 시 [GitHub Issues](https://github.com/Duke486/PixAP/issues)로 알려주시면 즉시 조치하겠습니다.
 
-- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**([Perol_Notsfsssf](https://github.com/Notsfsssf)): PixAP의 업스트림 기능 기준선이자 출발점입니다.
-- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**([Eslzzyl](https://github.com/Eslzzyl)): 다차원 콘텐츠 필터링, 일관된 탐색 경험, Apple 네이티브 인터랙션 감각에서 큰 영감을 얻었습니다.
-- **[Hanairo](https://github.com/youshen2/Hanairo)**([youshen2](https://github.com/youshen2)): Liquid Glass 시각 표현, 키체인 자격 증명 관리, 네이티브 인터랙션 설계에 소중한 참고가 되었습니다.
-- **[LINUX DO 커뮤니티](https://linux.do/)**: 테스트와 피드백, 응원을 보내 주신 커뮤니티 여러분께 감사드립니다.
+[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)는 [Perol_Notsfsssf](https://github.com/Notsfsssf)가 제작했습니다. PixAP는 해당 기능 베이스라인을 바탕으로 [Duke486](https://github.com/Duke486)이 순수 Swift로 전면 재작성하여 독립 유지보수하고 있습니다(역사적 참고 커밋 [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)). 본 프로젝트는 Apple, pixiv 및 업스트림 프로젝트와 공식적 관련이 없으며 [GNU GPL v3](LICENSE) 라이선스로 배포됩니다.
 
-> 안내: Pixiv-SwiftUI와 Hanairo에 대한 감사는 제품 아이디어와 사용자 경험 방향에서의 영감에 국한됩니다. PixAP는 두 프로젝트의 소스 코드를 복사·인용·파생하지 않았으며, 모든 기능을 자체 아키텍처로 독립 구현했습니다.
+### 감사 및 영감 출처
 
-### 업스트림 원작자 및 기여자
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** ([Perol_Notsfsssf](https://github.com/Notsfsssf)): PixAP의 기능 베이스라인이자 출발점.
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** ([Eslzzyl](https://github.com/Eslzzyl)): 다차원 콘텐츠 필터링과 Apple 네이티브 탐색 경험에 대한 영감.
+- **[Hanairo](https://github.com/youshen2/Hanairo)** ([youshen2](https://github.com/youshen2)): Liquid Glass 시각 표현, 키체인 자격 증명 보관 및 네이티브 인터랙션 설계 영감.
+- **[LINUX DO 커뮤니티](https://linux.do/)**: 실기기 테스트와 소중한 피드백에 감사드립니다.
 
-PixEz Flutter의 원작자와 모든 기여자분께 감사드립니다.
+> Pixiv-SwiftUI와 Hanairo에 대한 감사는 제품 아이디어와 UX 방향성 영감에 한정되며, 두 프로젝트의 소스 코드는 일절 복제·인용·파생되지 않았습니다. 모든 기능은 PixAP 자체 아키텍처 위에서 클린룸 방식으로 독립 구현되었습니다.
+
+<details>
+<summary><b>👥 업스트림 원작자 및 기여자 (PixEz Flutter)</b></summary>
+
+<br />
 
 <table>
   <tr>
-    <td align="center"><a href="https://github.com/Notsfsssf"><img src="https://avatars3.githubusercontent.com/u/16934707?v=4" width="100px;" alt=""/><br /><sub><b>Perol_Notsfsssf</b></sub></a><br /><a href="https://github.com/Skimige/pixez-flutter/commits?author=Notsfsssf" title="Code">💻</a></td>
-    <td align="center"><a href="https://xyx.moe"><img src="https://avatars3.githubusercontent.com/u/9017470?v=4" width="100px;" alt=""/><br /><sub><b>Skimige</b></sub></a><br /><a href="https://github.com/Skimige/pixez-flutter/commits?author=Skimige" title="Documentation">📖</a></td>
-    <td align="center"><a href="https://github.com/TragicLifeHu"><img src="https://avatars3.githubusercontent.com/u/16817202?v=4" width="100px;" alt=""/><br /><sub><b>Tragic Life</b></sub></a><br />🌍</td>
-    <td align="center"><a href="http://ivtune.net"><img src="https://avatars0.githubusercontent.com/u/54385201?v=4" width="100px;" alt=""/><br /><sub><b>karin722</b></sub></a><br />🌍</td>
-    <td align="center"><a href="http://archman.fun"><img src="https://avatars0.githubusercontent.com/u/68731023?v=4" width="100px;" alt=""/><br /><sub><b>Romani-Archman</b></sub></a><br /><a href="https://github.com/Skimige/pixez-flutter/commits?author=Romani-Archman" title="Documentation">📖</a></td>
-    <td align="center"><a href="https://github.com/itzXian"><img src="https://avatars1.githubusercontent.com/u/34748039?v=4" width="100px;" alt=""/><br /><sub><b>Xian</b></sub></a><br />🌍</td>
-    <td align="center"><a href="https://github.com/ReikiAigawara"><img src="https://avatars1.githubusercontent.com/u/66962815?v=4" width="100px;" alt=""/><br /><sub><b>Reiki Aigawara</b></sub></a><br />🌍</td>
+    <td align="center"><a href="https://github.com/Notsfsssf"><img src="https://avatars3.githubusercontent.com/u/16934707?v=4" width="84" alt="Perol_Notsfsssf" /><br /><sub><b>Perol_Notsfsssf</b></sub></a><br />💻</td>
+    <td align="center"><a href="https://xyx.moe"><img src="https://avatars3.githubusercontent.com/u/9017470?v=4" width="84" alt="Skimige" /><br /><sub><b>Skimige</b></sub></a><br />📖</td>
+    <td align="center"><a href="https://github.com/TragicLifeHu"><img src="https://avatars3.githubusercontent.com/u/16817202?v=4" width="84" alt="Tragic Life" /><br /><sub><b>Tragic Life</b></sub></a><br />🌍</td>
+    <td align="center"><a href="http://ivtune.net"><img src="https://avatars0.githubusercontent.com/u/54385201?v=4" width="84" alt="karin722" /><br /><sub><b>karin722</b></sub></a><br />🌍</td>
+    <td align="center"><a href="http://archman.fun"><img src="https://avatars0.githubusercontent.com/u/68731023?v=4" width="84" alt="Romani-Archman" /><br /><sub><b>Romani-Archman</b></sub></a><br />📖</td>
+    <td align="center"><a href="https://github.com/itzXian"><img src="https://avatars1.githubusercontent.com/u/34748039?v=4" width="84" alt="Xian" /><br /><sub><b>Xian</b></sub></a><br />🌍</td>
+    <td align="center"><a href="https://github.com/ReikiAigawara"><img src="https://avatars3.githubusercontent.com/u/66962815?v=4" width="84" alt="Reiki Aigawara" /><br /><sub><b>Reiki Aigawara</b></sub></a><br />🌍</td>
   </tr>
 </table>
+
+</details>
