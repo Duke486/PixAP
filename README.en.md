@@ -20,7 +20,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/badge/Release-v2.1.0-007AFF?style=flat-square" alt="Release v2.1.0" /></a>
+  <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Design-Liquid%20Glass-38BDF8?style=flat-square" alt="Liquid Glass" />
@@ -44,14 +44,14 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 2.1 Native Liquid Glass Home and Gallery" width="100%" />
+  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP Native Liquid Glass Home and Gallery" width="100%" />
 </p>
 
 ---
 
 ## Highlights
 
-PixAP 2.1 has been completely rebuilt from Flutter / Dart / Rust into a **100% pure Swift 6 native codebase** (SwiftUI + UIKit + CoreText + Apple Translation), fine-tuned for Apple-platform fluidity, optics, and tactile craft:
+PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% pure Swift 6 native codebase** (SwiftUI + UIKit + CoreText + Apple Translation), fine-tuned for Apple-platform fluidity, optics, and tactile craft:
 
 <table>
   <tr>
