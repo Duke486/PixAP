@@ -8,6 +8,7 @@ final class CommentCountBarButton: UIControl {
     private let iconView = UIImageView()
     private let countLabel = UILabel()
     private var iconCenterXConstraint: NSLayoutConstraint!
+    private var widthConstraint: NSLayoutConstraint!
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -32,20 +33,24 @@ final class CommentCountBarButton: UIControl {
         }
         countLabel.textColor = .label
         countLabel.textAlignment = .left
+        countLabel.adjustsFontSizeToFitWidth = true
+        countLabel.minimumScaleFactor = 0.8
         countLabel.isHidden = true
         countLabel.isUserInteractionEnabled = false
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countLabel)
 
+        widthConstraint = widthAnchor.constraint(equalToConstant: 48)
         iconCenterXConstraint = iconView.centerXAnchor.constraint(equalTo: centerXAnchor)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 48),
+            widthConstraint,
             heightAnchor.constraint(equalToConstant: 44),
 
             iconCenterXConstraint,
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             countLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: -2),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -1),
             countLabel.topAnchor.constraint(equalTo: iconView.topAnchor, constant: -5),
         ])
     }
@@ -61,18 +66,26 @@ final class CommentCountBarButton: UIControl {
         }
     }
 
-    func setCount(_ count: Int) {
+    func setCount(_ count: Int, isLowerBound: Bool = false) {
         guard count > 0 else {
             countLabel.text = nil
             countLabel.isHidden = true
             iconCenterXConstraint.constant = 0
+            widthConstraint.constant = 48
             return
         }
         let formatted: String
-        if count <= 100 {
-            formatted = "\(count)"
+        if isLowerBound {
+            if count < 1000 {
+                formatted = "\(count)+"
+            } else if count < 10_000 {
+                let tenths = (count % 1000) / 100
+                formatted = tenths > 0 ? "\(count / 1000).\(tenths)k+" : "\(count / 1000)k+"
+            } else {
+                formatted = "\(count / 1000)k+"
+            }
         } else if count < 1000 {
-            formatted = "\((count / 100) * 100)+"
+            formatted = "\(count)"
         } else if count < 10_000 {
             let tenths = (count % 1000) / 100
             formatted = tenths > 0 ? "\(count / 1000).\(tenths)k" : "\(count / 1000)k"
@@ -81,7 +94,13 @@ final class CommentCountBarButton: UIControl {
         }
         countLabel.text = formatted
         countLabel.isHidden = false
-        iconCenterXConstraint.constant = -4
+        if formatted.count >= 3 {
+            widthConstraint.constant = 58
+            iconCenterXConstraint.constant = -9
+        } else {
+            widthConstraint.constant = 50
+            iconCenterXConstraint.constant = -5
+        }
     }
 }
 

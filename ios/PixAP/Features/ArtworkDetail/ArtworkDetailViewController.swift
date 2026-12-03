@@ -44,6 +44,10 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     let artworkID: Int
     let initialCard: ArtworkCardItem
     var detail: ArtworkDetailPayload
+    /// Fired when the primary visible artwork pages have settled so `ArtworkPagerViewController`
+    /// can gently prefetch 1 neighbor only while the current page is idle.
+    var onPrimaryMediaIdle: (() -> Void)?
+    var isPrimaryMediaIdle: Bool = false
     private let onDismiss: () -> Void
     private let onDismissToHome: () -> Void
     private let onOpenRelated: (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void
@@ -173,6 +177,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var lastPadLeftScrollY: CGFloat = 0
     private var lastPadRightScrollY: CGFloat = 0
     private var didFetchDetail = false
+    private var commentCountIsLowerBound = false
+    private var isMangaArtwork = false
     private var padCommentsSheetTransition: PadBottomGlassSheetTransition?
 
     init(
@@ -1212,7 +1218,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         updateFollowAppearance()
         updateBookmarkAppearance()
         if let total = detail.totalComments {
-            commentBarButton.setCount(total)
+            commentBarButton.setCount(total, isLowerBound: commentCountIsLowerBound)
         }
 
         NativeArtworkImageLoader.shared.cancel(avatarImageToken)
@@ -1454,15 +1460,24 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let initialIsAI = initialCard.isAI
 
         Task { @MainActor [weak self] in
+            if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
+                self?.isMangaArtwork = cached.isManga
+            }
             guard var decoded = await NativeCoreService.shared.fetchArtworkDetail(id: id),
                   let self else {
                 return
             }
+            if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
+                self.isMangaArtwork = cached.isManga
+            }
             if decoded.related == nil {
                 decoded.related = self.detail.related
             }
+            let detailHasExactCommentCount = decoded.totalComments != nil
             if decoded.totalComments == nil {
                 decoded.totalComments = self.detail.totalComments
+            } else {
+                self.commentCountIsLowerBound = false
             }
             let pagesChanged = decoded.pages != self.detail.pages || decoded.ugoiraFrames != self.detail.ugoiraFrames
             self.detail = decoded
@@ -1471,6 +1486,20 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self.renderMediaPages()
             }
             self.renderDetails()
+
+            // Only query comment count when `/v1/illust/detail` (or cache) did not already
+            // supply an exact `total_comments`, so `/v3/illust/comments`'s 30-item page size
+            // never overwrites a real comment count.
+            if !detailHasExactCommentCount {
+                if let result = await NativeCoreService.shared.fetchCommentCount(illustId: id) {
+                    let hasExactAlready = self.detail.totalComments != nil && !self.commentCountIsLowerBound
+                    if !(hasExactAlready && result.isLowerBound) {
+                        self.detail.totalComments = result.count
+                        self.commentCountIsLowerBound = result.isLowerBound
+                        self.commentBarButton.setCount(result.count, isLowerBound: result.isLowerBound)
+                    }
+                }
+            }
         }
 
         relatedState = .loading
@@ -1507,13 +1536,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                     self?.checkRelatedFillAndPagination()
                 }
             }
-        }
-
-        Task { @MainActor [weak self] in
-            let count = await NativeCoreService.shared.fetchCommentCount(illustId: id)
-            guard let self else { return }
-            self.detail.totalComments = count
-            self.commentBarButton.setCount(count)
         }
     }
 
@@ -2125,6 +2147,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         )
         let nav = UINavigationController(rootViewController: profileVC)
         nav.setNavigationBarHidden(true, animated: false)
+        nav.enableSystemEdgeSwipeBack()
         nav.modalPresentationStyle = .overFullScreen
         nav.modalPresentationCapturesStatusBarAppearance = true
         present(nav, animated: true)
@@ -2144,6 +2167,23 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
+    private func presentReverseImageSearch(with image: UIImage, from presenter: UIViewController?) {
+        PixAPHaptics.impact(.light)
+        let vc = ReverseImageSearchViewController(initialSource: .image(image))
+        let nav = UINavigationController(rootViewController: vc)
+        if UIDevice.current.isPadOrMac {
+            nav.modalPresentationStyle = .formSheet
+            nav.preferredContentSize = CGSize(width: 860, height: 680)
+        } else {
+            nav.modalPresentationStyle = .pageSheet
+            if let sheet = nav.sheetPresentationController {
+                sheet.detents = [.large()]
+                sheet.prefersGrabberVisible = true
+            }
+        }
+        (presenter ?? self).present(nav, animated: true)
+    }
+
     @objc func handleImageTap(_ gesture: UITapGestureRecognizer) {
         guard let tappedContainer = gesture.view else { return }
         let tappedIndex = tappedContainer.tag
@@ -2151,19 +2191,22 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let safeIndex = min(max(0, tappedIndex), detail.pages.count - 1)
         let zoomOriginal = detail.zoomIsOriginal == true
         weak var viewerRef: ArtworkZoomViewController?
+        // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
+        // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
         let viewer = ArtworkZoomViewController(
             pages: detail.pages,
             initialIndex: safeIndex,
             isBookmarked: detail.isBookmarked,
             preferOriginal: zoomOriginal,
-            hideHDToggle: zoomOriginal,
+            hideHDToggle: zoomOriginal || detail.isUgoira,
+            artworkID: artworkID,
+            isUgoira: detail.isUgoira,
+            isManga: isMangaArtwork,
+            initialUgoiraImages: detail.isUgoira ? ugoiraImages : [],
+            initialUgoiraDelays: detail.isUgoira ? ugoiraDelays : [],
             callbacks: .init(
                 onSavePage: { [weak self] pageIndex in
-                    guard let self else { return }
-                    let id = self.artworkID
-                    Task {
-                        await NativeCoreService.shared.saveArtwork(id: id, page: pageIndex)
-                    }
+                    self?.performSave(pageIndex: pageIndex)
                 },
                 onToggleBookmark: { [weak self] in
                     self?.toggleBookmark(isPrivate: false) ?? false
@@ -2173,6 +2216,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 },
                 onCopyPage: { [weak self] pageIndex in
                     self?.copyPageImageToPasteboard(pageIndex: pageIndex)
+                },
+                onReverseSearchPage: { [weak self] _, image in
+                    self?.presentReverseImageSearch(with: image, from: viewerRef)
                 }
             )
         )

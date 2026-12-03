@@ -28,6 +28,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private let decodeLimiter = DispatchSemaphore(value: 3)
     private let stateLock = NSLock()
     private var tasks: [UUID: URLSessionDataTask] = [:]
+    private var progressObservations: [UUID: NSKeyValueObservation] = [:]
     private var swiftTasks: [UUID: Task<Void, Never>] = [:]
     private var activeTokens = Set<UUID>()
 
@@ -141,28 +142,36 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         )
     }
 
-    /// Loads `path` when possible, otherwise fetches `url`. The completion is
-    /// always delivered on the main queue. The returned token identifies the
-    /// in-flight network task, if any, and is safe to pass to `cancel(_:)`.
+    /// Loads `path` when possible, otherwise fetches `url`. The completion and
+    /// optional progress callback are always delivered on the main queue. The
+    /// returned token identifies the in-flight network task, if any, and is safe
+    /// to pass to `cancel(_:)`.
     @discardableResult
     func loadImage(
         path: String?,
         url: String?,
         blurred: Bool = false,
         priority: Bool = false,
+        onProgress: ((Double?) -> Void)? = nil,
         completion: @escaping (UIImage?) -> Void
     ) -> UUID? {
         let keyString = cacheKey(path: path, url: url)
         let key = keyString as NSString
         if blurred, let cachedBlur = blurCache.object(forKey: key) {
-            DispatchQueue.main.async { completion(cachedBlur) }
+            DispatchQueue.main.async {
+                onProgress?(1.0)
+                completion(cachedBlur)
+            }
             return nil
         }
         if let cached = cache.object(forKey: key) {
             if blurred {
                 deliverBlurred(cached, forKey: keyString, priority: priority, completion: completion)
             } else {
-                DispatchQueue.main.async { completion(cached) }
+                DispatchQueue.main.async {
+                    onProgress?(1.0)
+                    completion(cached)
+                }
             }
             return nil
         }
@@ -192,7 +201,10 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 if blurred {
                     self.deliverBlurred(prepared, forKey: keyString, priority: priority, completion: completion)
                 } else {
-                    DispatchQueue.main.async { completion(prepared) }
+                    DispatchQueue.main.async {
+                        onProgress?(1.0)
+                        completion(prepared)
+                    }
                 }
             }
             return token
@@ -207,13 +219,31 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         registerActiveToken(token)
 
         let decodeQueue = priority ? highPriorityDecodeQueue : blurQueue
+        let pipelineProgress: (@Sendable (Int64, Int64?) -> Void)? = onProgress.map { progressCallback in
+            { [weak self] received, expected in
+                guard let self, self.isTokenActive(token) else { return }
+                let fraction: Double?
+                if let expected, expected > 0 {
+                    fraction = min(max(Double(received) / Double(expected), 0.0), 1.0)
+                } else {
+                    fraction = nil
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isTokenActive(token) else { return }
+                    progressCallback(fraction)
+                }
+            }
+        }
 
         // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + `PixivImageSource` mirror +
         // `compat` SNI-less direct IP + Referer headers + zero `MethodChannel` round-trips).
         let fetchTask = Task<Void, Never> { [weak self] in
             guard let self else { return }
             do {
-                let fileURL = try await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(for: urlString)
+                let fileURL = try await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(
+                    for: urlString,
+                    onProgress: pipelineProgress
+                )
                 guard self.isTokenActive(token) else { return }
 
                 decodeQueue.async { [weak self] in
@@ -255,6 +285,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                     keyString: keyString,
                     blurred: blurred,
                     priority: priority,
+                    onProgress: onProgress,
                     completion: completion
                 )
             }
@@ -367,6 +398,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         keyString: String,
         blurred: Bool,
         priority: Bool,
+        onProgress: ((Double?) -> Void)? = nil,
         completion: @escaping (UIImage?) -> Void
     ) {
         guard canUseURLSessionFallback(for: remoteURL) else {
@@ -390,6 +422,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
+            if let onProgress {
+                DispatchQueue.main.async { onProgress(1.0) }
+            }
             let decodeQueue = priority ? self.highPriorityDecodeQueue : self.blurQueue
             decodeQueue.async { [weak self] in
                 guard let self else { return }
@@ -410,8 +445,26 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
         task.priority = priority ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
 
-        if storeURLSessionTaskIfActive(task, for: token) {
+        let observation: NSKeyValueObservation? = onProgress.map { progressCallback in
+            task.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
+                guard let self, self.isTokenActive(token) else { return }
+                let fraction: Double?
+                if progress.totalUnitCount > 0 {
+                    fraction = min(max(Double(progress.completedUnitCount) / Double(progress.totalUnitCount), 0.0), 1.0)
+                } else {
+                    fraction = nil
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isTokenActive(token) else { return }
+                    progressCallback(fraction)
+                }
+            }
+        }
+
+        if storeURLSessionTaskIfActive(task, observation: observation, for: token) {
             task.resume()
+        } else {
+            observation?.invalidate()
         }
     }
 
@@ -726,10 +779,15 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     /// Cancels an in-flight network request. Its completion will not be called.
     func cancel(_ token: UUID?) {
         guard let token else { return }
-        let (task, sTask): (URLSessionDataTask?, Task<Void, Never>?) = stateLock.withLock {
+        let (task, observation, sTask): (URLSessionDataTask?, NSKeyValueObservation?, Task<Void, Never>?) = stateLock.withLock {
             activeTokens.remove(token)
-            return (tasks.removeValue(forKey: token), swiftTasks.removeValue(forKey: token))
+            return (
+                tasks.removeValue(forKey: token),
+                progressObservations.removeValue(forKey: token),
+                swiftTasks.removeValue(forKey: token)
+            )
         }
+        observation?.invalidate()
         task?.cancel()
         sTask?.cancel()
     }
@@ -773,16 +831,26 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     }
 
     private func finishURLSessionTask(_ token: UUID) -> Bool {
-        stateLock.withLock {
+        let (observation, wasActive): (NSKeyValueObservation?, Bool) = stateLock.withLock {
             tasks.removeValue(forKey: token)
-            return activeTokens.remove(token) != nil
+            let obs = progressObservations.removeValue(forKey: token)
+            return (obs, activeTokens.remove(token) != nil)
         }
+        observation?.invalidate()
+        return wasActive
     }
 
-    private func storeURLSessionTaskIfActive(_ task: URLSessionDataTask, for token: UUID) -> Bool {
+    private func storeURLSessionTaskIfActive(
+        _ task: URLSessionDataTask,
+        observation: NSKeyValueObservation?,
+        for token: UUID
+    ) -> Bool {
         stateLock.withLock {
             guard activeTokens.contains(token) else { return false }
             tasks[token] = task
+            if let observation {
+                progressObservations[token] = observation
+            }
             return true
         }
     }
