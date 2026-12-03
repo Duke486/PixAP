@@ -1,4 +1,6 @@
 import Foundation
+import NaturalLanguage
+import Translation
 
 /// Errors classified for retry, negative caching, AIMD rate limiting, and circuit-breaking.
 enum TranslationClientError: Error, Equatable, Sendable {
@@ -38,12 +40,12 @@ enum TranslationRefusalDetector {
     /// that routinely appear in translated Pixiv artwork captions, novels, and comments.
     private static let refusalFragments: [String] = [
         "无法翻译", "不能翻译", "拒绝翻译", "无法处理该内容",
-        "内容政策", "使用政策", "安全政策", "安全准则",
+        "内容政策", "使用政策", "安全政策", "安全准则", "违反安全政策",
         "成人内容", "色情内容", "违反了",
         "as an ai", "i cannot translate", "i can't translate", "i'm unable to translate",
         "cannot translate", "can't translate", "unable to translate",
-        "cannot fulfill", "content policy", "safety guidelines",
-        "explicit content", "nsfw content",
+        "cannot fulfill", "content policy", "safety guidelines", "safety policy",
+        "inappropriate content", "explicit content", "nsfw content", "violates safety",
         "翻訳できません", "翻訳することができません", "コンテンツポリシー"
     ]
 
@@ -134,11 +136,41 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             )
         }
 
+        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+        if config.usesAppleNativeOnly {
+            let translated = await AppleNativeTranslationEngine.shared.translateBatch(
+                items: items,
+                targetLanguage: targetLanguage,
+                onPartialItem: onPartialItem
+            )
+            return TranslationBatchResponse(translationsByID: translated, refusedIDs: [], usage: .zero)
+        }
+
         guard let endpoint = config.resolvedEndpointURL else {
+            if config.appleNativeFallbackEnabled {
+                let fallback = await AppleNativeTranslationEngine.shared.translateBatch(
+                    items: items,
+                    targetLanguage: targetLanguage,
+                    onPartialItem: onPartialItem
+                )
+                if !fallback.isEmpty {
+                    return TranslationBatchResponse(translationsByID: fallback, refusedIDs: [], usage: .zero)
+                }
+            }
             throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
         }
         let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else {
+            if config.appleNativeFallbackEnabled {
+                let fallback = await AppleNativeTranslationEngine.shared.translateBatch(
+                    items: items,
+                    targetLanguage: targetLanguage,
+                    onPartialItem: onPartialItem
+                )
+                if !fallback.isEmpty {
+                    return TranslationBatchResponse(translationsByID: fallback, refusedIDs: [], usage: .zero)
+                }
+            }
             throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
         }
 
@@ -151,35 +183,57 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         var streamedRefused: Set<Int> = []
         var lineBuffer = ""
 
-        let raw = try await executeStreamingChat(
-            endpoint: endpoint,
-            apiKey: apiKey,
-            modelName: modelName,
-            systemPrompt: Self.staticSystemPrompt,
-            userPrompt: userContent,
-            temperature: 0.2,
-            onDelta: { delta in
-                guard !isSingle else { return }
-                lineBuffer.append(delta)
-                while let nlIdx = lineBuffer.firstIndex(of: "\n") {
-                    let rawLine = String(lineBuffer[..<nlIdx])
-                    lineBuffer = String(lineBuffer[lineBuffer.index(after: nlIdx)...])
-                    if let (id, text) = Self.parseIndexedLine(rawLine),
-                       let orig = originalByID[id] {
-                        if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
-                            streamedRefused.insert(id)
-                        } else if streamedTranslations[id] == nil {
-                            streamedTranslations[id] = text
-                            onPartialItem?(id, text)
+        let raw: StreamedResult
+        do {
+            raw = try await executeStreamingChat(
+                endpoint: endpoint,
+                apiKey: apiKey,
+                modelName: modelName,
+                systemPrompt: Self.staticSystemPrompt,
+                userPrompt: userContent,
+                temperature: 0.2,
+                onDelta: { delta in
+                    guard !isSingle else { return }
+                    lineBuffer.append(delta)
+                    while let nlIdx = lineBuffer.firstIndex(of: "\n") {
+                        let rawLine = String(lineBuffer[..<nlIdx])
+                        lineBuffer = String(lineBuffer[lineBuffer.index(after: nlIdx)...])
+                        if let (id, text) = Self.parseIndexedLine(rawLine),
+                           let orig = originalByID[id] {
+                            if TranslationRefusalDetector.looksLikeRefusal(original: orig, output: text) {
+                                streamedRefused.insert(id)
+                            } else if streamedTranslations[id] == nil {
+                                streamedTranslations[id] = text
+                                onPartialItem?(id, text)
+                            }
                         }
                     }
                 }
+            )
+        } catch let clientError as TranslationClientError where config.appleNativeFallbackEnabled && Self.shouldFallbackToAppleNative(for: clientError) {
+            let remaining = items.filter { streamedTranslations[$0.id] == nil }
+            let fallbackMap = await AppleNativeTranslationEngine.shared.translateBatch(
+                items: remaining,
+                targetLanguage: targetLanguage,
+                onPartialItem: onPartialItem
+            )
+            if !fallbackMap.isEmpty {
+                for (id, text) in fallbackMap {
+                    streamedTranslations[id] = text
+                }
+                return TranslationBatchResponse(translationsByID: streamedTranslations, refusedIDs: [], usage: .zero)
             }
-        )
+            throw clientError
+        }
 
         if isSingle, let item = items.first {
             let text = stripCodeFences(raw.content).trimmingCharacters(in: .whitespacesAndNewlines)
             if TranslationRefusalDetector.looksLikeRefusal(original: item.text, output: text) {
+                if config.appleNativeFallbackEnabled,
+                   let fallbackText = await AppleNativeTranslationEngine.shared.translateText(item.text, targetLanguage: targetLanguage) {
+                    onPartialItem?(item.id, fallbackText)
+                    return TranslationBatchResponse(translationsByID: [item.id: fallbackText], refusedIDs: [], usage: raw.usage)
+                }
                 return TranslationBatchResponse(translationsByID: [:], refusedIDs: [item.id], usage: raw.usage)
             }
             onPartialItem?(item.id, text)
@@ -211,6 +265,20 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             }
         }
 
+        // Mode B: Seamless uncensored Apple on-device fallback for any refused items
+        if !streamedRefused.isEmpty && config.appleNativeFallbackEnabled {
+            let refusedItems = items.filter { streamedRefused.contains($0.id) }
+            let appleRecovered = await AppleNativeTranslationEngine.shared.translateBatch(
+                items: refusedItems,
+                targetLanguage: targetLanguage,
+                onPartialItem: onPartialItem
+            )
+            for (id, text) in appleRecovered {
+                streamedTranslations[id] = text
+                streamedRefused.remove(id)
+            }
+        }
+
         return TranslationBatchResponse(
             translationsByID: streamedTranslations,
             refusedIDs: streamedRefused,
@@ -227,24 +295,59 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         temperature: Double = 0.3,
         onDelta: @Sendable (String) -> Void
     ) async throws -> (content: String, usage: TranslationUsageMetrics) {
+        let excerpt = Self.extractNovelExcerpt(from: userPrompt)
+
+        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+        if config.usesAppleNativeOnly {
+            if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
+                onDelta(local)
+                return (local, .zero)
+            }
+            throw TranslationClientError.invalidConfiguration("Apple 系统离线语言包未安装")
+        }
+
         guard let endpoint = config.resolvedEndpointURL else {
+            if config.appleNativeFallbackEnabled,
+               let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
+                onDelta(local)
+                return (local, .zero)
+            }
             throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
         }
         let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else {
+            if config.appleNativeFallbackEnabled,
+               let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
+                onDelta(local)
+                return (local, .zero)
+            }
             throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
         }
         let modelName = resolvedModelName(config)
-        let res = try await executeStreamingChat(
-            endpoint: endpoint,
-            apiKey: apiKey,
-            modelName: modelName,
-            systemPrompt: systemPrompt,
-            userPrompt: userPrompt,
-            temperature: temperature,
-            onDelta: onDelta
-        )
-        return (res.content, res.usage)
+        do {
+            let res = try await executeStreamingChat(
+                endpoint: endpoint,
+                apiKey: apiKey,
+                modelName: modelName,
+                systemPrompt: systemPrompt,
+                userPrompt: userPrompt,
+                temperature: temperature,
+                onDelta: onDelta
+            )
+            if config.appleNativeFallbackEnabled,
+               TranslationRefusalDetector.looksLikeRefusal(original: excerpt, output: res.content),
+               let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
+                onDelta(local)
+                return (local, res.usage)
+            }
+            return (res.content, res.usage)
+        } catch let clientError as TranslationClientError where config.appleNativeFallbackEnabled && Self.shouldFallbackToAppleNative(for: clientError) {
+            if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
+                onDelta(local)
+                return (local, .zero)
+            }
+            throw clientError
+        }
     }
 
     func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult {
@@ -259,11 +362,35 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         )
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())
         let out = res.translationsByID[0] ?? sample
+        let modelLabel: String
+        if config.usesDemoMock {
+            modelLabel = "Demo Mock (deepseek-flash)"
+        } else if config.usesAppleNativeOnly {
+            modelLabel = "Apple 系统离线翻译"
+        } else {
+            modelLabel = config.model
+        }
         return TranslationConnectionTestResult(
             latencyMs: max(1, elapsedMs),
-            model: config.usesDemoMock ? "Demo Mock (deepseek-flash)" : config.model,
+            model: modelLabel,
             sampleOutput: out
         )
+    }
+
+    private static func shouldFallbackToAppleNative(for error: TranslationClientError) -> Bool {
+        switch error {
+        case .contentFiltered, .transientNetwork, .invalidResponse, .rateLimited, .invalidConfiguration:
+            return true
+        case .unauthorized(let statusCode, _):
+            return statusCode == 403
+        }
+    }
+
+    private static func extractNovelExcerpt(from userPrompt: String) -> String {
+        if let marker = userPrompt.range(of: "[Excerpt]\n") {
+            return String(userPrompt[marker.upperBound...])
+        }
+        return userPrompt
     }
 
     // MARK: - Core SSE Streaming Transport with Safe Thinking-Hint Fallback
@@ -387,9 +514,19 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         // Non-2xx status: read error body and classify
         if !(200...299).contains(http.statusCode) {
             let errData = try await collectData(from: asyncBytes, maxBytes: 32_768)
-            if http.statusCode == 401 || http.statusCode == 402 || http.statusCode == 403 {
+            if http.statusCode == 401 || http.statusCode == 402 {
                 let msg = parseErrorMessage(from: errData) ?? "API Key 无效或账户余额不足（HTTP \(http.statusCode)）"
                 throw TranslationClientError.unauthorized(statusCode: http.statusCode, message: msg)
+            }
+            if http.statusCode == 403 {
+                let msg = parseErrorMessage(from: errData) ?? "访问被拒绝或触发内容审核（HTTP 403）"
+                let low = msg.lowercased()
+                if low.contains("content") || low.contains("filter") || low.contains("safety")
+                    || low.contains("inappropriate") || low.contains("policy") || low.contains("risk")
+                    || low.contains("sensitive") || low.contains("moder") {
+                    throw TranslationClientError.contentFiltered(msg)
+                }
+                throw TranslationClientError.unauthorized(statusCode: 403, message: msg)
             }
             if http.statusCode == 429 {
                 let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
@@ -946,5 +1083,271 @@ enum DemoMockTranslator {
             return "「译」\(trimmed)"
         }
         return "[Translated] \(trimmed)"
+    }
+}
+
+// MARK: - Apple Native On-Device Translation Framework (Zero-Key Offline + Uncensored AI Fallback)
+// 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+
+struct AppleTranslationPair: Identifiable, Hashable, Sendable {
+    let sourceCode: String
+    let sourceDisplayName: String
+    let sourceLanguage: Locale.Language
+    let targetLanguage: Locale.Language
+    let targetDisplayName: String
+
+    var id: String { "\(sourceCode)->\(targetLanguage.minimalIdentifier)" }
+    var title: String { "\(sourceDisplayName) → \(targetDisplayName)" }
+
+    /// Key Pixiv source languages mapped against PixAP's current target language.
+    static func keyPairs(for target: AppLanguagePolicy) -> [AppleTranslationPair] {
+        let targetLang = target.localeLanguage
+        let targetName = target.shortTargetDisplayName
+        let candidates: [(code: String, name: String)]
+        switch target {
+        case .zhCN, .zhTW:
+            candidates = [("ja", "日语"), ("en", "英语"), ("ko", "韩语")]
+        case .enUS:
+            candidates = [("ja", "日语"), ("zh-Hans", "中文"), ("ko", "韩语")]
+        case .ko:
+            candidates = [("ja", "日语"), ("en", "英语"), ("zh-Hans", "中文")]
+        case .ja:
+            candidates = [("en", "英语"), ("zh-Hans", "中文"), ("ko", "韩语")]
+        }
+        return candidates.map { entry in
+            AppleTranslationPair(
+                sourceCode: entry.code,
+                sourceDisplayName: entry.name,
+                sourceLanguage: Locale.Language(identifier: entry.code),
+                targetLanguage: targetLang,
+                targetDisplayName: targetName
+            )
+        }
+    }
+}
+
+enum AppleLanguagePackStatus: Equatable, Sendable {
+    case installed
+    case supported
+    case unsupported
+    case unknown
+
+    var badgeTitle: String {
+        switch self {
+        case .installed: return "已安装"
+        case .supported: return "可下载"
+        case .unsupported: return "不支持"
+        case .unknown: return "检测中"
+        }
+    }
+}
+
+/// On-device Apple `Translation` framework engine (iOS 18+ / macOS 15+ / Mac Catalyst 26+).
+/// Runs 100% locally with zero API cost and zero content censorship once system language packs are installed.
+actor AppleNativeTranslationEngine {
+    static let shared = AppleNativeTranslationEngine()
+
+    private var sessionsByPairKey: [String: TranslationSession] = [:]
+
+    /// Detects the most likely source language for Pixiv titles, tags, captions, comments, or novels.
+    /// Defaults to Japanese (`ja`) when CJK/Kana is present and English (`en`) for Latin text.
+    nonisolated static func detectSourceLanguage(for text: String, targetLanguage: AppLanguagePolicy) -> Locale.Language {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return Locale.Language(identifier: "ja")
+        }
+
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(trimmed)
+        if let dominant = recognizer.dominantLanguage {
+            switch dominant {
+            case .japanese:
+                return Locale.Language(identifier: "ja")
+            case .english:
+                return Locale.Language(identifier: "en")
+            case .korean:
+                return Locale.Language(identifier: "ko")
+            case .simplifiedChinese:
+                // Short Pixiv Kanji titles/tags are frequently misclassified as zh-Hans even when Japanese.
+                return targetLanguage == .zhCN ? Locale.Language(identifier: "ja") : Locale.Language(identifier: "zh-Hans")
+            case .traditionalChinese:
+                return targetLanguage == .zhTW ? Locale.Language(identifier: "ja") : Locale.Language(identifier: "zh-Hant")
+            case .french:
+                return Locale.Language(identifier: "fr")
+            case .german:
+                return Locale.Language(identifier: "de")
+            case .spanish:
+                return Locale.Language(identifier: "es")
+            case .russian:
+                return Locale.Language(identifier: "ru")
+            case .italian:
+                return Locale.Language(identifier: "it")
+            case .portuguese:
+                return Locale.Language(identifier: "pt")
+            default:
+                break
+            }
+        }
+
+        var hasKana = false
+        var hasHangul = false
+        var hasHan = false
+        var hasLatin = false
+        for scalar in trimmed.unicodeScalars {
+            let v = scalar.value
+            if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF66...0xFF9F).contains(v) {
+                hasKana = true
+            } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) {
+                hasHangul = true
+            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                hasHan = true
+            } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
+                hasLatin = true
+            }
+        }
+        if hasKana { return Locale.Language(identifier: "ja") }
+        if hasHangul { return Locale.Language(identifier: "ko") }
+        if hasHan { return Locale.Language(identifier: "ja") }
+        if hasLatin { return Locale.Language(identifier: "en") }
+        return Locale.Language(identifier: "ja")
+    }
+
+    func status(from source: Locale.Language, to target: Locale.Language) async -> AppleLanguagePackStatus {
+        let availability = LanguageAvailability()
+        let raw = await availability.status(from: source, to: target)
+        switch raw {
+        case .installed: return .installed
+        case .supported: return .supported
+        case .unsupported: return .unsupported
+        @unknown default: return .unknown
+        }
+    }
+
+    func checkStatuses(for targetLanguage: AppLanguagePolicy) async -> [String: AppleLanguagePackStatus] {
+        let pairs = AppleTranslationPair.keyPairs(for: targetLanguage)
+        var result: [String: AppleLanguagePackStatus] = [:]
+        for pair in pairs {
+            result[pair.id] = await status(from: pair.sourceLanguage, to: pair.targetLanguage)
+        }
+        return result
+    }
+
+    func hasAnyInstalledPack(for targetLanguage: AppLanguagePolicy) async -> Bool {
+        let statuses = await checkStatuses(for: targetLanguage)
+        return statuses.values.contains(.installed)
+    }
+
+    /// Translates a single text (including multi-paragraph captions/novel excerpts) on-device,
+    /// preserving original line/paragraph structure verbatim.
+    func translateText(_ text: String, targetLanguage: AppLanguagePolicy) async -> String? {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let trimmed = normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let source = Self.detectSourceLanguage(for: trimmed, targetLanguage: targetLanguage)
+        let target = targetLanguage.localeLanguage
+        guard source.minimalIdentifier != target.minimalIdentifier else { return nil }
+        guard await status(from: source, to: target) == .installed else { return nil }
+
+        let key = pairKey(source: source, target: target)
+        let session = sessionForInstalledPair(key: key, source: source, target: target)
+
+        do {
+            if !normalized.contains("\n") {
+                let response = try await session.translate(trimmed)
+                let out = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+                return out.isEmpty ? nil : out
+            }
+
+            let lines = normalized.components(separatedBy: "\n")
+            var requests: [TranslationSession.Request] = []
+            for (idx, line) in lines.enumerated() {
+                let stripped = line.trimmingCharacters(in: .whitespaces)
+                if !stripped.isEmpty {
+                    requests.append(TranslationSession.Request(sourceText: line, clientIdentifier: String(idx)))
+                }
+            }
+            guard !requests.isEmpty else { return nil }
+            let responses = try await session.translations(from: requests)
+            var outputLines = lines
+            for resp in responses {
+                if let idStr = resp.clientIdentifier, let idx = Int(idStr), outputLines.indices.contains(idx) {
+                    outputLines[idx] = resp.targetText
+                }
+            }
+            let joined = outputLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            return joined.isEmpty ? nil : joined
+        } catch {
+            sessionsByPairKey.removeValue(forKey: key)
+            return nil
+        }
+    }
+
+    /// Translates a batch of heterogeneous items on-device, grouping by detected source language
+    /// and emitting progressive partial callbacks as each group finishes.
+    func translateBatch(
+        items: [(id: Int, text: String)],
+        targetLanguage: AppLanguagePolicy,
+        onPartialItem: (@Sendable (Int, String) -> Void)? = nil
+    ) async -> [Int: String] {
+        guard !items.isEmpty else { return [:] }
+        let target = targetLanguage.localeLanguage
+
+        var grouped: [String: (source: Locale.Language, entries: [(id: Int, text: String)])] = [:]
+        for item in items {
+            let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let source = Self.detectSourceLanguage(for: trimmed, targetLanguage: targetLanguage)
+            guard source.minimalIdentifier != target.minimalIdentifier else { continue }
+            let srcID = source.minimalIdentifier
+            if var bucket = grouped[srcID] {
+                bucket.entries.append(item)
+                grouped[srcID] = bucket
+            } else {
+                grouped[srcID] = (source, [item])
+            }
+        }
+
+        var translatedByID: [Int: String] = [:]
+        for (_, group) in grouped {
+            guard !Task.isCancelled else { break }
+            guard await status(from: group.source, to: target) == .installed else { continue }
+            let key = pairKey(source: group.source, target: target)
+            let session = sessionForInstalledPair(key: key, source: group.source, target: target)
+            let requests = group.entries.map {
+                TranslationSession.Request(sourceText: $0.text, clientIdentifier: String($0.id))
+            }
+            do {
+                let responses = try await session.translations(from: requests)
+                for resp in responses {
+                    guard let idStr = resp.clientIdentifier, let id = Int(idStr) else { continue }
+                    let cleaned = resp.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty {
+                        translatedByID[id] = cleaned
+                        onPartialItem?(id, cleaned)
+                    }
+                }
+            } catch {
+                sessionsByPairKey.removeValue(forKey: key)
+            }
+        }
+        return translatedByID
+    }
+
+    private func pairKey(source: Locale.Language, target: Locale.Language) -> String {
+        "\(source.minimalIdentifier)->\(target.minimalIdentifier)"
+    }
+
+    private func sessionForInstalledPair(
+        key: String,
+        source: Locale.Language,
+        target: Locale.Language
+    ) -> TranslationSession {
+        if let cached = sessionsByPairKey[key] {
+            return cached
+        }
+        let created = TranslationSession(installedSource: source, target: target)
+        sessionsByPairKey[key] = created
+        return created
     }
 }

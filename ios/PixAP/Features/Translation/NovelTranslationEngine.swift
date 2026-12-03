@@ -613,7 +613,9 @@ final class NovelTranslationEngine: Sendable {
                 let baseTranslated = translatedByIndex
 
                 do {
-                    let (finalRaw, usage): (String, TranslationUsageMetrics)
+                    let finalRaw: String
+                    let usage: TranslationUsageMetrics
+                    var usedAppleOffline = false
                     if config.usesDemoMock {
                         let mock = try await DemoMockTranslator.mockNovelStream(
                             text: protected.masked,
@@ -640,6 +642,18 @@ final class NovelTranslationEngine: Sendable {
                             finalRaw = mock.prose
                         }
                         usage = mock.usage
+                    } else if config.usesAppleNativeOnly {
+                        if let local = await Self.translateChunkPreservingParagraphsWithApple(
+                            protected.masked,
+                            targetLanguage: config.targetLanguage
+                        ) {
+                            finalRaw = local
+                            usage = .zero
+                            usedAppleOffline = true
+                        } else {
+                            translatedByIndex[chunk.index] = chunk.text
+                            continue
+                        }
                     } else {
                         let streamed = try await client.streamCompletion(
                             systemPrompt: Self.advancedNovelSystemPrompt,
@@ -666,21 +680,38 @@ final class NovelTranslationEngine: Sendable {
                     }
 
                     try Task.checkCancellation()
-                    onUsage(usage)
+                    if !usedAppleOffline {
+                        onUsage(usage)
+                    }
 
                     let (cleanProse, memJSON) = Self.splitProseAndMemory(from: finalRaw)
                     let restored = protected.restore(cleanProse).trimmingCharacters(in: .whitespacesAndNewlines)
 
-                    if TranslationRefusalDetector.looksLikeRefusal(original: chunk.text, output: restored) {
-                        if metadata.isR18 {
-                            await cache.storeNegative(
-                                key: cacheKey,
-                                reason: "r18_refused",
-                                ttl: TranslationCacheStore.r18NegativeTTL,
-                                persistToDisk: true
-                            )
+                    if !usedAppleOffline && TranslationRefusalDetector.looksLikeRefusal(original: chunk.text, output: restored) {
+                        if config.appleNativeFallbackEnabled,
+                           let local = await Self.translateChunkPreservingParagraphsWithApple(
+                               protected.masked,
+                               targetLanguage: config.targetLanguage
+                           ) {
+                            let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !localRestored.isEmpty {
+                                await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                                translatedByIndex[chunk.index] = localRestored
+                                prevTail = Self.extractSlidingTail(from: localRestored)
+                            } else {
+                                translatedByIndex[chunk.index] = chunk.text
+                            }
+                        } else {
+                            if metadata.isR18 {
+                                await cache.storeNegative(
+                                    key: cacheKey,
+                                    reason: "r18_refused",
+                                    ttl: TranslationCacheStore.r18NegativeTTL,
+                                    persistToDisk: true
+                                )
+                            }
+                            translatedByIndex[chunk.index] = chunk.text
                         }
-                        translatedByIndex[chunk.index] = chunk.text
                     } else if !restored.isEmpty {
                         await cache.storePositive(key: cacheKey, translatedText: restored)
                         translatedByIndex[chunk.index] = restored
@@ -703,9 +734,49 @@ final class NovelTranslationEngine: Sendable {
                 } catch is CancellationError {
                     return
                 } catch TranslationClientError.unauthorized(_, let msg) {
+                    if config.appleNativeFallbackEnabled,
+                       let local = await Self.translateChunkPreservingParagraphsWithApple(
+                           protected.masked,
+                           targetLanguage: config.targetLanguage
+                       ) {
+                        let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !localRestored.isEmpty {
+                            await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                            translatedByIndex[chunk.index] = localRestored
+                            prevTail = Self.extractSlidingTail(from: localRestored)
+                            let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                            let isBlockFinal = chunk.index == chunks.count - 1
+                            await MainActor.run {
+                                if !(handle?.isCancelled ?? true) {
+                                    onBlockUpdate(blockID, assembled, isBlockFinal)
+                                }
+                            }
+                            continue
+                        }
+                    }
                     onCircuitBroken(msg)
                     return
                 } catch TranslationClientError.contentFiltered {
+                    if config.appleNativeFallbackEnabled,
+                       let local = await Self.translateChunkPreservingParagraphsWithApple(
+                           protected.masked,
+                           targetLanguage: config.targetLanguage
+                       ) {
+                        let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !localRestored.isEmpty {
+                            await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                            translatedByIndex[chunk.index] = localRestored
+                            prevTail = Self.extractSlidingTail(from: localRestored)
+                            let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                            let isBlockFinal = chunk.index == chunks.count - 1
+                            await MainActor.run {
+                                if !(handle?.isCancelled ?? true) {
+                                    onBlockUpdate(blockID, assembled, isBlockFinal)
+                                }
+                            }
+                            continue
+                        }
+                    }
                     if metadata.isR18 {
                         await cache.storeNegative(
                             key: cacheKey,
@@ -716,6 +787,26 @@ final class NovelTranslationEngine: Sendable {
                     }
                     translatedByIndex[chunk.index] = chunk.text
                 } catch {
+                    if config.appleNativeFallbackEnabled,
+                       let local = await Self.translateChunkPreservingParagraphsWithApple(
+                           protected.masked,
+                           targetLanguage: config.targetLanguage
+                       ) {
+                        let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !localRestored.isEmpty {
+                            await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                            translatedByIndex[chunk.index] = localRestored
+                            prevTail = Self.extractSlidingTail(from: localRestored)
+                            let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                            let isBlockFinal = chunk.index == chunks.count - 1
+                            await MainActor.run {
+                                if !(handle?.isCancelled ?? true) {
+                                    onBlockUpdate(blockID, assembled, isBlockFinal)
+                                }
+                            }
+                            continue
+                        }
+                    }
                     translatedByIndex[chunk.index] = chunk.text
                 }
             }
@@ -829,7 +920,9 @@ final class NovelTranslationEngine: Sendable {
             let baseTranslated = translatedByIndex
 
             do {
-                let (finalText, usage): (String, TranslationUsageMetrics)
+                let finalText: String
+                let usage: TranslationUsageMetrics
+                var usedAppleOffline = false
                 if config.usesDemoMock {
                     let mock = try await DemoMockTranslator.mockNovelStream(
                         text: protected.masked,
@@ -851,6 +944,18 @@ final class NovelTranslationEngine: Sendable {
                     }
                     finalText = mock.prose
                     usage = mock.usage
+                } else if config.usesAppleNativeOnly {
+                    if let local = await Self.translateChunkPreservingParagraphsWithApple(
+                        protected.masked,
+                        targetLanguage: config.targetLanguage
+                    ) {
+                        finalText = local
+                        usage = .zero
+                        usedAppleOffline = true
+                    } else {
+                        translatedByIndex[chunk.index] = chunk.text
+                        continue
+                    }
                 } else {
                     let streamed = try await client.streamCompletion(
                         systemPrompt: Self.standardNovelSystemPrompt,
@@ -876,19 +981,35 @@ final class NovelTranslationEngine: Sendable {
                 }
 
                 try Task.checkCancellation()
-                onUsage(usage)
+                if !usedAppleOffline {
+                    onUsage(usage)
+                }
 
                 let restored = protected.restore(finalText).trimmingCharacters(in: .whitespacesAndNewlines)
-                if TranslationRefusalDetector.looksLikeRefusal(original: chunk.text, output: restored) {
-                    if metadata.isR18 {
-                        await cache.storeNegative(
-                            key: cacheKey,
-                            reason: "r18_refused",
-                            ttl: TranslationCacheStore.r18NegativeTTL,
-                            persistToDisk: true
-                        )
+                if !usedAppleOffline && TranslationRefusalDetector.looksLikeRefusal(original: chunk.text, output: restored) {
+                    if config.appleNativeFallbackEnabled,
+                       let local = await Self.translateChunkPreservingParagraphsWithApple(
+                           protected.masked,
+                           targetLanguage: config.targetLanguage
+                       ) {
+                        let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !localRestored.isEmpty {
+                            await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                            translatedByIndex[chunk.index] = localRestored
+                        } else {
+                            translatedByIndex[chunk.index] = chunk.text
+                        }
+                    } else {
+                        if metadata.isR18 {
+                            await cache.storeNegative(
+                                key: cacheKey,
+                                reason: "r18_refused",
+                                ttl: TranslationCacheStore.r18NegativeTTL,
+                                persistToDisk: true
+                            )
+                        }
+                        translatedByIndex[chunk.index] = chunk.text
                     }
-                    translatedByIndex[chunk.index] = chunk.text
                 } else if !restored.isEmpty {
                     await cache.storePositive(key: cacheKey, translatedText: restored)
                     translatedByIndex[chunk.index] = restored
@@ -904,9 +1025,47 @@ final class NovelTranslationEngine: Sendable {
             } catch is CancellationError {
                 return
             } catch TranslationClientError.unauthorized(_, let msg) {
+                if config.appleNativeFallbackEnabled,
+                   let local = await Self.translateChunkPreservingParagraphsWithApple(
+                       protected.masked,
+                       targetLanguage: config.targetLanguage
+                   ) {
+                    let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !localRestored.isEmpty {
+                        await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                        translatedByIndex[chunk.index] = localRestored
+                        let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                        let isBlockFinal = chunk.index == chunks.count - 1
+                        await MainActor.run {
+                            if !(handle?.isCancelled ?? true) {
+                                onBlockUpdate(blockID, assembled, isBlockFinal)
+                            }
+                        }
+                        continue
+                    }
+                }
                 onCircuitBroken(msg)
                 return
             } catch TranslationClientError.contentFiltered {
+                if config.appleNativeFallbackEnabled,
+                   let local = await Self.translateChunkPreservingParagraphsWithApple(
+                       protected.masked,
+                       targetLanguage: config.targetLanguage
+                   ) {
+                    let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !localRestored.isEmpty {
+                        await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                        translatedByIndex[chunk.index] = localRestored
+                        let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                        let isBlockFinal = chunk.index == chunks.count - 1
+                        await MainActor.run {
+                            if !(handle?.isCancelled ?? true) {
+                                onBlockUpdate(blockID, assembled, isBlockFinal)
+                            }
+                        }
+                        continue
+                    }
+                }
                 if metadata.isR18 {
                     await cache.storeNegative(
                         key: cacheKey,
@@ -917,9 +1076,58 @@ final class NovelTranslationEngine: Sendable {
                 }
                 translatedByIndex[chunk.index] = chunk.text
             } catch {
+                if config.appleNativeFallbackEnabled,
+                   let local = await Self.translateChunkPreservingParagraphsWithApple(
+                       protected.masked,
+                       targetLanguage: config.targetLanguage
+                   ) {
+                    let localRestored = protected.restore(local).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !localRestored.isEmpty {
+                        await cache.storePositive(key: cacheKey, translatedText: localRestored)
+                        translatedByIndex[chunk.index] = localRestored
+                        let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                        let isBlockFinal = chunk.index == chunks.count - 1
+                        await MainActor.run {
+                            if !(handle?.isCancelled ?? true) {
+                                onBlockUpdate(blockID, assembled, isBlockFinal)
+                            }
+                        }
+                        continue
+                    }
+                }
                 translatedByIndex[chunk.index] = chunk.text
             }
         }
+    }
+
+    /// Translates a multi-paragraph novel chunk via Apple's on-device `Translation` engine
+    /// paragraph-by-paragraph so paragraph breaks stay 1-to-1 aligned for bilingual reading.
+    private static func translateChunkPreservingParagraphsWithApple(
+        _ maskedChunk: String,
+        targetLanguage: AppLanguagePolicy
+    ) async -> String? {
+        let normalized = maskedChunk.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var items: [(id: Int, text: String)] = []
+        for (idx, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                items.append((id: idx, text: trimmed))
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        let translatedMap = await AppleNativeTranslationEngine.shared.translateBatch(
+            items: items,
+            targetLanguage: targetLanguage
+        )
+        guard !translatedMap.isEmpty else { return nil }
+        var outputLines = lines
+        for (idx, translated) in translatedMap {
+            if outputLines.indices.contains(idx) {
+                outputLines[idx] = translated
+            }
+        }
+        return outputLines.joined(separator: "\n")
     }
 
     // MARK: - Prompt & Marker Helpers
