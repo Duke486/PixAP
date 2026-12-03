@@ -100,11 +100,17 @@ final class NonLinearHorizontalProgressBar: UIView {
         case viewer
     }
 
+    private enum Mode: Equatable {
+        case idle
+        case indeterminate
+        case determinate(Double)
+    }
+
     private let style: Style
     private let trackLayer = CALayer()
     private let primaryBarLayer = CAGradientLayer()
     private let secondaryBarLayer = CAGradientLayer()
-    private var isAnimatingBar = false
+    private var mode: Mode = .idle
 
     init(style: Style = .spotlight) {
         self.style = style
@@ -155,34 +161,89 @@ final class NonLinearHorizontalProgressBar: UIView {
         secondaryBarLayer.cornerRadius = r
         CATransaction.commit()
 
-        if isAnimatingBar && bounds.width > 4 {
+        guard bounds.width > 4 else { return }
+        switch mode {
+        case .idle:
+            break
+        case .indeterminate:
             restartLayerAnimations()
+        case .determinate(let fraction):
+            updateDeterminateBar(fraction: fraction, animated: false)
         }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil && isAnimatingBar && bounds.width > 4 {
-            restartLayerAnimations()
+        if window != nil && bounds.width > 4 {
+            switch mode {
+            case .idle:
+                break
+            case .indeterminate:
+                restartLayerAnimations()
+            case .determinate(let fraction):
+                updateDeterminateBar(fraction: fraction, animated: false)
+            }
         } else if window == nil {
             primaryBarLayer.removeAllAnimations()
             secondaryBarLayer.removeAllAnimations()
         }
     }
 
-    func startAnimating() {
-        guard !isAnimatingBar else { return }
-        isAnimatingBar = true
+    /// Updates the progress bar to display real download progress (`0.0...1.0`) when
+    /// `fraction` is non-nil, or falls back to a subtle indeterminate sweep while waiting
+    /// for response headers / chunked transfers without `Content-Length`.
+    func setProgress(_ fraction: Double?, animated: Bool = true) {
+        guard let rawFraction = fraction else {
+            startAnimating()
+            return
+        }
+        let clamped = min(max(rawFraction, 0.0), 1.0)
+        let wasDeterminate: Bool
+        if case .determinate = mode {
+            wasDeterminate = true
+        } else {
+            wasDeterminate = false
+        }
+
+        mode = .determinate(clamped)
+        layer.removeAllAnimations()
         isHidden = false
         alpha = 1
+
+        if !wasDeterminate {
+            primaryBarLayer.removeAllAnimations()
+            secondaryBarLayer.removeAllAnimations()
+            primaryBarLayer.opacity = 1
+            secondaryBarLayer.isHidden = true
+            applyColors()
+        }
+
+        if bounds.width > 4 {
+            // Snap cleanly from the left edge when leaving indeterminate sweep,
+            // then smoothly interpolate all subsequent byte-level updates.
+            updateDeterminateBar(fraction: clamped, animated: animated && wasDeterminate)
+        }
+    }
+
+    func startAnimating() {
+        if mode == .indeterminate && !isHidden && alpha > 0.99 {
+            return
+        }
+        mode = .indeterminate
+        layer.removeAllAnimations()
+        isHidden = false
+        alpha = 1
+        secondaryBarLayer.isHidden = false
+        primaryBarLayer.opacity = 1
+        applyColors()
         if window != nil && bounds.width > 4 {
             restartLayerAnimations()
         }
     }
 
     func stopAnimating(animated: Bool = true) {
-        guard isAnimatingBar || !isHidden else { return }
-        isAnimatingBar = false
+        guard mode != .idle || !isHidden else { return }
+        mode = .idle
         let cleanup = {
             self.primaryBarLayer.removeAllAnimations()
             self.secondaryBarLayer.removeAllAnimations()
@@ -197,7 +258,7 @@ final class NonLinearHorizontalProgressBar: UIView {
             ) {
                 self.alpha = 0
             } completion: { _ in
-                if !self.isAnimatingBar {
+                if self.mode == .idle {
                     cleanup()
                 }
             }
@@ -206,7 +267,41 @@ final class NonLinearHorizontalProgressBar: UIView {
         }
     }
 
+    private func updateDeterminateBar(fraction: Double, animated: Bool) {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 4, h > 0 else { return }
+
+        let clamped = min(max(fraction, 0.0), 1.0)
+        let targetW: CGFloat
+        if clamped <= 0.001 {
+            targetW = 0
+        } else {
+            targetW = min(w, max(h, w * CGFloat(clamped)))
+        }
+
+        CATransaction.begin()
+        if animated && !UIAccessibility.isReduceMotionEnabled && window != nil {
+            CATransaction.setDisableActions(false)
+            CATransaction.setAnimationDuration(0.14)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        primaryBarLayer.bounds = CGRect(x: 0, y: 0, width: targetW, height: h)
+        primaryBarLayer.position = CGPoint(x: targetW * 0.5, y: h * 0.5)
+        secondaryBarLayer.frame = .zero
+        CATransaction.commit()
+    }
+
     private func applyColors() {
+        let isDeterminate: Bool
+        if case .determinate = mode {
+            isDeterminate = true
+        } else {
+            isDeterminate = false
+        }
+
         switch style {
         case .spotlight:
             let accent = AppleThemeTokens.pixivBlue
@@ -216,24 +311,39 @@ final class NonLinearHorizontalProgressBar: UIView {
                     : accent.withAlphaComponent(0.14)
             }
             trackLayer.backgroundColor = softTrack.resolvedColor(with: traitCollection).cgColor
-            primaryBarLayer.colors = [
-                accent.withAlphaComponent(0.35).cgColor,
-                accent.cgColor,
-                UIColor.systemCyan.cgColor,
-                accent.withAlphaComponent(0.55).cgColor,
-            ]
+            if isDeterminate {
+                primaryBarLayer.colors = [
+                    accent.cgColor,
+                    UIColor.systemCyan.cgColor,
+                ]
+            } else {
+                primaryBarLayer.colors = [
+                    accent.withAlphaComponent(0.35).cgColor,
+                    accent.cgColor,
+                    UIColor.systemCyan.cgColor,
+                    accent.withAlphaComponent(0.55).cgColor,
+                ]
+            }
             secondaryBarLayer.colors = [
                 accent.withAlphaComponent(0.25).cgColor,
                 accent.withAlphaComponent(0.92).cgColor,
                 accent.withAlphaComponent(0.35).cgColor,
             ]
         case .viewer:
-            trackLayer.backgroundColor = UIColor.white.withAlphaComponent(0.20).cgColor
-            primaryBarLayer.colors = [
-                UIColor.white.withAlphaComponent(0.35).cgColor,
-                UIColor.white.withAlphaComponent(0.96).cgColor,
-                UIColor.white.withAlphaComponent(0.45).cgColor,
-            ]
+            trackLayer.backgroundColor = UIColor.white.withAlphaComponent(isDeterminate ? 0.22 : 0.20).cgColor
+            if isDeterminate {
+                primaryBarLayer.colors = [
+                    UIColor.white.withAlphaComponent(0.86).cgColor,
+                    UIColor.white.withAlphaComponent(0.98).cgColor,
+                    UIColor.white.cgColor,
+                ]
+            } else {
+                primaryBarLayer.colors = [
+                    UIColor.white.withAlphaComponent(0.35).cgColor,
+                    UIColor.white.withAlphaComponent(0.96).cgColor,
+                    UIColor.white.withAlphaComponent(0.45).cgColor,
+                ]
+            }
             secondaryBarLayer.colors = [
                 UIColor.white.withAlphaComponent(0.20).cgColor,
                 UIColor.white.withAlphaComponent(0.85).cgColor,

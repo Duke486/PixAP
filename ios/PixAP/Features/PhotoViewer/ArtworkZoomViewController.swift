@@ -22,17 +22,20 @@ final class ArtworkZoomViewController: UIViewController,
         let onToggleBookmark: () -> Bool
         let onSharePage: (_ pageIndex: Int, _ sourceView: UIView) -> Void
         let onCopyPage: ((_ pageIndex: Int) -> Void)?
+        let onReverseSearchPage: ((_ pageIndex: Int, _ image: UIImage) -> Void)?
 
         init(
             onSavePage: @escaping (_ pageIndex: Int) -> Void,
             onToggleBookmark: @escaping () -> Bool,
             onSharePage: @escaping (_ pageIndex: Int, _ sourceView: UIView) -> Void,
-            onCopyPage: ((_ pageIndex: Int) -> Void)? = nil
+            onCopyPage: ((_ pageIndex: Int) -> Void)? = nil,
+            onReverseSearchPage: ((_ pageIndex: Int, _ image: UIImage) -> Void)? = nil
         ) {
             self.onSavePage = onSavePage
             self.onToggleBookmark = onToggleBookmark
             self.onSharePage = onSharePage
             self.onCopyPage = onCopyPage
+            self.onReverseSearchPage = onReverseSearchPage
         }
     }
 
@@ -41,9 +44,13 @@ final class ArtworkZoomViewController: UIViewController,
     private var preferOriginal: Bool
     private let hideHDToggle: Bool
     private var isBookmarked: Bool
+    private let artworkID: Int
+    private let isUgoira: Bool
+    private let isManga: Bool
     private let callbacks: Callbacks
 
     private let pageVC: UIPageViewController
+    private var pullDownPan: UIPanGestureRecognizer?
     private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
     private var settingsObserver: NSObjectProtocol?
     private let topBar = UIView()
@@ -51,6 +58,28 @@ final class ArtworkZoomViewController: UIViewController,
     private let pagePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let pageLabel = UILabel()
     private let hdButton = UIButton(type: .system)
+
+    // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
+    private let mangaTipPill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let mangaTipLabel = UILabel()
+    private var mangaTipDismissWorkItem: DispatchWorkItem?
+    private var didShowMangaTip = false
+    private var lastAppliedMangaRTL = false
+
+    // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
+    private let ugoiraBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let ugoiraPlayPauseButton = UIButton(type: .system)
+    private let ugoiraSlider = UISlider()
+    private let ugoiraFrameLabel = UILabel()
+    private var ugoiraImages: [UIImage]
+    private var ugoiraDelays: [TimeInterval]
+    private var ugoiraCurrentFrameIndex = 0
+    private var ugoiraIsPlaying = true
+    private var ugoiraIsScrubbing = false
+    private var ugoiraWasPlayingBeforeScrub = false
+    private var ugoiraTimer: Timer?
+    private var ugoiraLoadTask: Task<Void, Never>?
+    private var ugoiraImageTokens: [UUID] = []
 
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
@@ -63,19 +92,38 @@ final class ArtworkZoomViewController: UIViewController,
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
+    private var isMangaRTL: Bool {
+        // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
+        isManga && pages.count > 1 && PixAPRuntime.shared.settings.mangaZoomRTL
+    }
+
+    private var currentPageController: ZoomableImagePageController? {
+        pageVC.viewControllers?.first as? ZoomableImagePageController
+    }
+
     init(
         pages: [ArtworkDetailPayload.PageImage],
         initialIndex: Int,
         isBookmarked: Bool,
         preferOriginal: Bool = false,
         hideHDToggle: Bool = false,
+        artworkID: Int = 0,
+        isUgoira: Bool = false,
+        isManga: Bool = false,
+        initialUgoiraImages: [UIImage] = [],
+        initialUgoiraDelays: [TimeInterval] = [],
         callbacks: Callbacks
     ) {
         self.pages = pages
         self.currentIndex = min(max(0, initialIndex), max(0, pages.count - 1))
         self.isBookmarked = isBookmarked
-        self.preferOriginal = preferOriginal || hideHDToggle
-        self.hideHDToggle = hideHDToggle
+        self.isUgoira = isUgoira
+        self.isManga = isManga
+        self.artworkID = artworkID
+        self.hideHDToggle = hideHDToggle || isUgoira
+        self.preferOriginal = preferOriginal || hideHDToggle || isUgoira
+        self.ugoiraImages = initialUgoiraImages
+        self.ugoiraDelays = initialUgoiraDelays
         self.callbacks = callbacks
         self.pageVC = UIPageViewController(
             transitionStyle: .scroll,
@@ -92,6 +140,10 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     deinit {
+        stopUgoiraTimer()
+        ugoiraLoadTask?.cancel()
+        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        mangaTipDismissWorkItem?.cancel()
         if let observer = settingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -104,6 +156,7 @@ final class ArtworkZoomViewController: UIViewController,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        lastAppliedMangaRTL = isMangaRTL
 
         addChild(pageVC)
         pageVC.view.frame = view.bounds
@@ -118,11 +171,18 @@ final class ArtworkZoomViewController: UIViewController,
         }
 
         buildTopBar()
+        buildMangaTipPill()
         buildBottomBar()
+        buildUgoiraScrubberBar()
+        installPullDownDismissGesture()
         installRightEdgeDismissGesture()
         updatePageIndicator()
         updateHDAppearance()
         updateBookmarkAppearance()
+
+        if isUgoira {
+            configureInitialUgoiraPlayback()
+        }
 
         settingsObserver = NotificationCenter.default.addObserver(
             forName: .pixapSettingsDidChange,
@@ -132,7 +192,22 @@ final class ArtworkZoomViewController: UIViewController,
             guard let self else { return }
             self.rightEdgePan?.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
             self.rebuildShareMenu()
+            let nextRTL = self.isMangaRTL
+            if nextRTL != self.lastAppliedMangaRTL {
+                self.lastAppliedMangaRTL = nextRTL
+                if let current = self.currentPageController {
+                    self.pageVC.setViewControllers([current], direction: .forward, animated: false)
+                }
+            }
         }
+    }
+
+    private func installPullDownDismissGesture() {
+        let downPan = UIPanGestureRecognizer(target: self, action: #selector(handlePullDownPan(_:)))
+        downPan.maximumNumberOfTouches = 1
+        downPan.delegate = self
+        view.addGestureRecognizer(downPan)
+        pullDownPan = downPan
     }
 
     private func installRightEdgeDismissGesture() {
@@ -153,13 +228,79 @@ final class ArtworkZoomViewController: UIViewController,
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === rightEdgePan {
             guard PixAPRuntime.shared.settings.artworkRightEdgeBack else { return false }
-            if let currentPage = pageVC.viewControllers?.first as? ZoomableImagePageController,
-               currentPage.isZoomedIn {
+            if let currentPage = currentPageController, currentPage.isZoomedIn {
                 return false
             }
             return true
         }
+        if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let loc = pan.location(in: view)
+            if topBar.alpha > 0.05 && topBar.frame.insetBy(dx: -8, dy: -8).contains(loc) {
+                return false
+            }
+            if bottomBar.alpha > 0.05 && bottomBar.frame.insetBy(dx: -8, dy: -8).contains(loc) {
+                return false
+            }
+            if !ugoiraBar.isHidden && ugoiraBar.alpha > 0.05 && ugoiraBar.frame.insetBy(dx: -12, dy: -12).contains(loc) {
+                return false
+            }
+            guard let currentPage = currentPageController, currentPage.isAtMinimumZoom else {
+                return false
+            }
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let dy = abs(vel.y) > 1 ? vel.y : tr.y
+            let dx = abs(vel.x) > 1 ? vel.x : tr.x
+            return dy > 0 && abs(dy) > abs(dx) * 1.15
+        }
         return true
+    }
+
+    @objc private func handlePullDownPan(_ pan: UIPanGestureRecognizer) {
+        let translation = pan.translation(in: view)
+        let velocity = pan.velocity(in: view)
+        let dy = max(0, translation.y)
+        let progress = min(1, dy / max(220, view.bounds.height * 0.36))
+
+        switch pan.state {
+        case .began:
+            dismissMangaTip(animated: true)
+            fallthrough
+        case .changed:
+            let scale = max(0.72, 1.0 - progress * 0.24)
+            pageVC.view.transform = CGAffineTransform(translationX: translation.x * 0.45, y: dy)
+                .scaledBy(x: scale, y: scale)
+            pageVC.view.layer.cornerRadius = progress * 28
+            pageVC.view.clipsToBounds = true
+            let chromeAlpha = chromeVisible ? max(0, 1 - progress * 2.2) : 0
+            topBar.alpha = chromeAlpha
+            bottomBar.alpha = chromeAlpha
+            if isUgoira {
+                ugoiraBar.alpha = chromeAlpha
+            }
+            view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - progress * 0.92))
+
+        case .ended, .cancelled:
+            let shouldDismiss = pan.state == .ended && (dy > 110 || (dy > 36 && velocity.y > 750))
+            if shouldDismiss {
+                dismiss(animated: true)
+            } else {
+                UIView.animate(springDuration: 0.34, bounce: 0.14) {
+                    self.pageVC.view.transform = .identity
+                    self.pageVC.view.layer.cornerRadius = 0
+                    self.topBar.alpha = self.chromeVisible ? 1 : 0
+                    self.bottomBar.alpha = self.chromeVisible ? 1 : 0
+                    if self.isUgoira {
+                        self.ugoiraBar.alpha = self.chromeVisible ? 1 : 0
+                    }
+                    self.view.backgroundColor = .black
+                } completion: { _ in
+                    self.pageVC.view.clipsToBounds = false
+                }
+            }
+        default:
+            break
+        }
     }
 
     @objc private func handleRightEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
@@ -171,6 +312,7 @@ final class ArtworkZoomViewController: UIViewController,
 
         switch pan.state {
         case .began, .changed:
+            dismissMangaTip(animated: true)
             let scale = 1.0 - progress * 0.08
             pageVC.view.transform = CGAffineTransform(translationX: dx, y: 0)
                 .scaledBy(x: scale, y: scale)
@@ -179,6 +321,9 @@ final class ArtworkZoomViewController: UIViewController,
             let chromeAlpha = chromeVisible ? max(0, 1 - progress * 2.0) : 0
             topBar.alpha = chromeAlpha
             bottomBar.alpha = chromeAlpha
+            if isUgoira {
+                ugoiraBar.alpha = chromeAlpha
+            }
             view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - progress * 1.1))
 
         case .ended, .cancelled:
@@ -188,6 +333,7 @@ final class ArtworkZoomViewController: UIViewController,
                     self.pageVC.view.alpha = 0.2
                     self.topBar.alpha = 0
                     self.bottomBar.alpha = 0
+                    self.ugoiraBar.alpha = 0
                     self.view.backgroundColor = .clear
                 } completion: { _ in
                     self.dismiss(animated: false)
@@ -198,7 +344,12 @@ final class ArtworkZoomViewController: UIViewController,
                     self.pageVC.view.layer.cornerRadius = 0
                     self.topBar.alpha = self.chromeVisible ? 1 : 0
                     self.bottomBar.alpha = self.chromeVisible ? 1 : 0
+                    if self.isUgoira {
+                        self.ugoiraBar.alpha = self.chromeVisible ? 1 : 0
+                    }
                     self.view.backgroundColor = .black
+                } completion: { _ in
+                    self.pageVC.view.clipsToBounds = false
                 }
             }
         default:
@@ -211,6 +362,17 @@ final class ArtworkZoomViewController: UIViewController,
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        if isUgoira && ugoiraIsPlaying && !ugoiraIsScrubbing && ugoiraImages.count >= 2 && ugoiraTimer == nil {
+            scheduleNextUgoiraFrame()
+        }
+        showMangaTipIfNeeded()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopUgoiraTimer()
+        mangaTipDismissWorkItem?.cancel()
+        mangaTipDismissWorkItem = nil
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -241,18 +403,23 @@ final class ArtworkZoomViewController: UIViewController,
             ),
         ]
         if pages.count > 1 {
+            let rtl = isMangaRTL
             commands.append(
                 UIKeyCommand(
-                    title: l10n("previous_page", fallback: "上一页"),
-                    action: #selector(handlePreviousPageKey),
+                    title: rtl
+                        ? l10n("next_page", fallback: "下一页")
+                        : l10n("previous_page", fallback: "上一页"),
+                    action: #selector(handleLeftArrowKey),
                     input: UIKeyCommand.inputLeftArrow,
                     modifierFlags: []
                 )
             )
             commands.append(
                 UIKeyCommand(
-                    title: l10n("next_page", fallback: "下一页"),
-                    action: #selector(handleNextPageKey),
+                    title: rtl
+                        ? l10n("previous_page", fallback: "上一页")
+                        : l10n("next_page", fallback: "下一页"),
+                    action: #selector(handleRightArrowKey),
                     input: UIKeyCommand.inputRightArrow,
                     modifierFlags: []
                 )
@@ -386,6 +553,311 @@ final class ArtworkZoomViewController: UIViewController,
         ])
     }
 
+    // MARK: - Manga RTL Floating Tip Pill
+
+    private func buildMangaTipPill() {
+        // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
+        mangaTipPill.translatesAutoresizingMaskIntoConstraints = false
+        mangaTipPill.cornerConfiguration = .capsule()
+        mangaTipPill.isUserInteractionEnabled = false
+        mangaTipPill.alpha = 0
+        mangaTipPill.isHidden = true
+        view.addSubview(mangaTipPill)
+
+        let iconView = UIImageView(
+            image: UIImage(
+                systemName: "arrow.right",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+            )
+        )
+        iconView.tintColor = .white
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+
+        mangaTipLabel.text = l10n("manga_zoom_rtl_tip", fallback: "漫画右滑翻页")
+        mangaTipLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        mangaTipLabel.textColor = .white
+        mangaTipLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let stack = UIStackView(arrangedSubviews: [iconView, mangaTipLabel])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        mangaTipPill.contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            mangaTipPill.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
+            mangaTipPill.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            mangaTipPill.heightAnchor.constraint(equalToConstant: 32),
+
+            stack.leadingAnchor.constraint(equalTo: mangaTipPill.contentView.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: mangaTipPill.contentView.trailingAnchor, constant: -14),
+            stack.centerYAnchor.constraint(equalTo: mangaTipPill.contentView.centerYAnchor),
+        ])
+    }
+
+    private func showMangaTipIfNeeded() {
+        guard !didShowMangaTip, isMangaRTL else { return }
+        didShowMangaTip = true
+
+        mangaTipDismissWorkItem?.cancel()
+        mangaTipPill.isHidden = false
+        mangaTipPill.alpha = 0
+        mangaTipPill.transform = CGAffineTransform(translationX: 0, y: -8).scaledBy(x: 0.94, y: 0.94)
+
+        UIView.animate(springDuration: 0.36, bounce: 0.16) {
+            self.mangaTipPill.alpha = 1
+            self.mangaTipPill.transform = .identity
+        }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.dismissMangaTip(animated: true)
+        }
+        mangaTipDismissWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: workItem)
+    }
+
+    private func dismissMangaTip(animated: Bool) {
+        mangaTipDismissWorkItem?.cancel()
+        mangaTipDismissWorkItem = nil
+        guard !mangaTipPill.isHidden else { return }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.mangaTipPill.alpha = 0
+                self.mangaTipPill.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.96, y: 0.96)
+            } completion: { _ in
+                self.mangaTipPill.isHidden = true
+                self.mangaTipPill.transform = .identity
+            }
+        } else {
+            mangaTipPill.alpha = 0
+            mangaTipPill.transform = .identity
+            mangaTipPill.isHidden = true
+        }
+    }
+
+    // MARK: - Ugoira Liquid Glass Scrubber Bar & Auto-Playback
+
+    private func buildUgoiraScrubberBar() {
+        // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
+        ugoiraBar.translatesAutoresizingMaskIntoConstraints = false
+        ugoiraBar.cornerConfiguration = .capsule()
+        ugoiraBar.isHidden = !isUgoira
+        ugoiraBar.alpha = isUgoira ? 1 : 0
+        view.addSubview(ugoiraBar)
+
+        var playCfg = UIButton.Configuration.plain()
+        playCfg.image = UIImage(
+            systemName: "pause.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        playCfg.baseForegroundColor = .white
+        playCfg.contentInsets = .zero
+        ugoiraPlayPauseButton.configuration = playCfg
+        ugoiraPlayPauseButton.translatesAutoresizingMaskIntoConstraints = false
+        ugoiraPlayPauseButton.accessibilityLabel = l10n("play_pause", fallback: "播放或暂停")
+        ugoiraPlayPauseButton.addTarget(self, action: #selector(handleUgoiraTogglePlay), for: .touchUpInside)
+
+        ugoiraSlider.translatesAutoresizingMaskIntoConstraints = false
+        ugoiraSlider.minimumValue = 0
+        ugoiraSlider.maximumValue = 1
+        ugoiraSlider.value = 0
+        ugoiraSlider.isContinuous = true
+        ugoiraSlider.minimumTrackTintColor = .white
+        ugoiraSlider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.28)
+        ugoiraSlider.addTarget(self, action: #selector(handleUgoiraScrubBegan), for: .touchDown)
+        ugoiraSlider.addTarget(self, action: #selector(handleUgoiraScrubChanged), for: .valueChanged)
+        ugoiraSlider.addTarget(
+            self,
+            action: #selector(handleUgoiraScrubEnded),
+            for: [.touchUpInside, .touchUpOutside, .touchCancel]
+        )
+
+        ugoiraFrameLabel.translatesAutoresizingMaskIntoConstraints = false
+        ugoiraFrameLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        ugoiraFrameLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        ugoiraFrameLabel.textAlignment = .right
+        ugoiraFrameLabel.text = "…"
+        ugoiraFrameLabel.setContentHuggingPriority(.required, for: .horizontal)
+        ugoiraFrameLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let stack = UIStackView(arrangedSubviews: [ugoiraPlayPauseButton, ugoiraSlider, ugoiraFrameLabel])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        ugoiraBar.contentView.addSubview(stack)
+
+        let safe = view.safeAreaLayoutGuide
+        let preferredWidth = ugoiraBar.widthAnchor.constraint(equalToConstant: 320)
+        preferredWidth.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            ugoiraBar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            ugoiraBar.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -12),
+            ugoiraBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 20),
+            ugoiraBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -20),
+            preferredWidth,
+            ugoiraBar.heightAnchor.constraint(equalToConstant: 44),
+
+            ugoiraPlayPauseButton.widthAnchor.constraint(equalToConstant: 34),
+            ugoiraPlayPauseButton.heightAnchor.constraint(equalToConstant: 34),
+
+            stack.leadingAnchor.constraint(equalTo: ugoiraBar.contentView.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: ugoiraBar.contentView.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: ugoiraBar.contentView.topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: ugoiraBar.contentView.bottomAnchor, constant: -4),
+        ])
+    }
+
+    private func configureInitialUgoiraPlayback() {
+        if ugoiraImages.count >= 2 {
+            ugoiraIsPlaying = true
+            ugoiraCurrentFrameIndex = 0
+            ugoiraSlider.isEnabled = true
+            ugoiraPlayPauseButton.isEnabled = true
+            ugoiraSlider.minimumValue = 0
+            ugoiraSlider.maximumValue = Float(ugoiraImages.count - 1)
+            displayUgoiraFrame(at: 0)
+            updateUgoiraControls()
+            scheduleNextUgoiraFrame()
+        } else {
+            ugoiraSlider.isEnabled = false
+            ugoiraPlayPauseButton.isEnabled = false
+            ugoiraFrameLabel.text = "…"
+            fetchAndDecodeUgoiraFrames()
+        }
+    }
+
+    private func fetchAndDecodeUgoiraFrames() {
+        guard isUgoira, artworkID > 0 else { return }
+        ugoiraLoadTask?.cancel()
+        let id = artworkID
+        ugoiraLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let assets = try? await PixAPRuntime.shared.ugoira.loadFrames(illustId: id),
+                  !Task.isCancelled,
+                  assets.count >= 2 else {
+                return
+            }
+
+            var buffer = Array<UIImage?>(repeating: nil, count: assets.count)
+            let group = DispatchGroup()
+            for (idx, asset) in assets.enumerated() {
+                group.enter()
+                if let token = NativeArtworkImageLoader.shared.loadImage(
+                    path: asset.path,
+                    url: nil,
+                    priority: true,
+                    completion: { image in
+                        buffer[idx] = image
+                        group.leave()
+                    }
+                ) {
+                    self.ugoiraImageTokens.append(token)
+                }
+            }
+            group.notify(queue: .main) { [weak self] in
+                guard let self else { return }
+                let loadedImages = buffer.compactMap { $0 }
+                guard loadedImages.count >= 2 else { return }
+                let delays = assets.prefix(loadedImages.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
+                self.ugoiraImages = loadedImages
+                self.ugoiraDelays = delays
+                self.ugoiraCurrentFrameIndex = 0
+                self.ugoiraIsPlaying = true
+                self.ugoiraSlider.isEnabled = true
+                self.ugoiraPlayPauseButton.isEnabled = true
+                self.ugoiraSlider.minimumValue = 0
+                self.ugoiraSlider.maximumValue = Float(loadedImages.count - 1)
+                self.displayUgoiraFrame(at: 0)
+                self.updateUgoiraControls()
+                if !self.ugoiraIsScrubbing && self.view.window != nil {
+                    self.scheduleNextUgoiraFrame()
+                }
+            }
+        }
+    }
+
+    private func displayUgoiraFrame(at index: Int) {
+        guard ugoiraImages.indices.contains(index) else { return }
+        ugoiraCurrentFrameIndex = index
+        currentPageController?.setUgoiraFrame(ugoiraImages[index])
+        if !ugoiraIsScrubbing {
+            ugoiraSlider.value = Float(index)
+        }
+        ugoiraFrameLabel.text = "\(index + 1) / \(ugoiraImages.count)"
+    }
+
+    private func updateUgoiraControls() {
+        var cfg = ugoiraPlayPauseButton.configuration
+        cfg?.image = UIImage(
+            systemName: ugoiraIsPlaying ? "pause.fill" : "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        ugoiraPlayPauseButton.configuration = cfg
+    }
+
+    private func scheduleNextUgoiraFrame() {
+        stopUgoiraTimer()
+        guard isUgoira, ugoiraIsPlaying, !ugoiraIsScrubbing, ugoiraImages.count >= 2 else { return }
+        let idx = ugoiraCurrentFrameIndex % ugoiraImages.count
+        displayUgoiraFrame(at: idx)
+        let delay = ugoiraDelays.indices.contains(idx) ? ugoiraDelays[idx] : 0.1
+        let nextIndex = (idx + 1) % ugoiraImages.count
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.ugoiraCurrentFrameIndex = nextIndex
+            self.scheduleNextUgoiraFrame()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ugoiraTimer = timer
+    }
+
+    private func stopUgoiraTimer() {
+        ugoiraTimer?.invalidate()
+        ugoiraTimer = nil
+    }
+
+    @objc private func handleUgoiraTogglePlay() {
+        guard ugoiraImages.count >= 2 else { return }
+        PixAPHaptics.selection()
+        ugoiraIsPlaying.toggle()
+        updateUgoiraControls()
+        if ugoiraIsPlaying {
+            scheduleNextUgoiraFrame()
+        } else {
+            stopUgoiraTimer()
+        }
+    }
+
+    @objc private func handleUgoiraScrubBegan() {
+        guard ugoiraImages.count >= 2 else { return }
+        ugoiraWasPlayingBeforeScrub = ugoiraIsPlaying
+        ugoiraIsScrubbing = true
+        stopUgoiraTimer()
+    }
+
+    @objc private func handleUgoiraScrubChanged() {
+        guard ugoiraImages.count >= 2 else { return }
+        let target = min(max(0, Int(round(ugoiraSlider.value))), ugoiraImages.count - 1)
+        if target != ugoiraCurrentFrameIndex {
+            displayUgoiraFrame(at: target)
+        }
+    }
+
+    @objc private func handleUgoiraScrubEnded() {
+        guard ugoiraImages.count >= 2 else { return }
+        let target = min(max(0, Int(round(ugoiraSlider.value))), ugoiraImages.count - 1)
+        ugoiraIsScrubbing = false
+        displayUgoiraFrame(at: target)
+        if ugoiraWasPlayingBeforeScrub {
+            ugoiraIsPlaying = true
+            updateUgoiraControls()
+            scheduleNextUgoiraFrame()
+        }
+    }
+
     private func rebuildShareMenu() {
         let shareAction = UIAction(
             title: l10n("share_image", fallback: "分享图片"),
@@ -426,9 +898,15 @@ final class ArtworkZoomViewController: UIViewController,
 
     private func toggleChrome() {
         chromeVisible.toggle()
+        if !chromeVisible {
+            dismissMangaTip(animated: true)
+        }
         UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.topBar.alpha = self.chromeVisible ? 1 : 0
             self.bottomBar.alpha = self.chromeVisible ? 1 : 0
+            if self.isUgoira {
+                self.ugoiraBar.alpha = self.chromeVisible ? 1 : 0
+            }
             self.setNeedsStatusBarAppearanceUpdate()
         }
     }
@@ -443,7 +921,7 @@ final class ArtworkZoomViewController: UIViewController,
         preferOriginal.toggle()
         PixAPHaptics.selection()
         updateHDAppearance()
-        if let current = pageVC.viewControllers?.first as? ZoomableImagePageController {
+        if let current = currentPageController {
             current.setPreferOriginal(preferOriginal)
         }
     }
@@ -478,7 +956,7 @@ final class ArtworkZoomViewController: UIViewController,
         guard pages.indices.contains(currentIndex) else { return }
         let page = pages[currentIndex]
         if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: page.originalPath, url: page.originalUrl)
-            ?? (pageVC.viewControllers?.first as? ZoomableImagePageController)?.currentDisplayedImage {
+            ?? currentPageController?.currentDisplayedImage {
             UIPasteboard.general.image = cached
             NativeHUD.showSuccess(l10n("image_copied", fallback: "已复制图片"))
             return
@@ -496,16 +974,65 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
-    @objc private func handlePreviousPageKey() {
-        let targetIndex = currentIndex - 1
+    private func handleReverseImageSearch() {
+        let idx = currentIndex
+        let deliver: (UIImage) -> Void = { [weak self] image in
+            guard let self else { return }
+            if let onReverseSearchPage = self.callbacks.onReverseSearchPage {
+                onReverseSearchPage(idx, image)
+                return
+            }
+            // Fallback when opened without a custom reverse-search callback (e.g. Spotlight articles):
+            // preload image into pasteboard and open ReverseImageSearchViewController directly.
+            UIPasteboard.general.image = image
+            let vc = ReverseImageSearchViewController(initialSource: .pasteboard)
+            let nav = UINavigationController(rootViewController: vc)
+            if UIDevice.current.isPadOrMac {
+                nav.modalPresentationStyle = .formSheet
+                nav.preferredContentSize = CGSize(width: 860, height: 680)
+            } else {
+                nav.modalPresentationStyle = .pageSheet
+                if let sheet = nav.sheetPresentationController {
+                    sheet.detents = [.large()]
+                    sheet.prefersGrabberVisible = true
+                }
+            }
+            self.present(nav, animated: true)
+        }
+
+        if let displayed = currentPageController?.currentDisplayedImage {
+            deliver(displayed)
+            return
+        }
+        guard pages.indices.contains(idx) else { return }
+        let page = pages[idx]
+        if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: page.previewPath, url: page.previewUrl)
+            ?? NativeArtworkImageLoader.shared.cachedOrLocalImage(path: page.originalPath, url: page.originalUrl) {
+            deliver(cached)
+            return
+        }
+        let targetPath = page.previewPath ?? page.originalPath
+        let targetUrl = page.previewUrl ?? page.originalUrl
+        NativeArtworkImageLoader.shared.loadImage(path: targetPath, url: targetUrl, priority: true) { [weak self] image in
+            guard let self else { return }
+            if let image {
+                deliver(image)
+            } else {
+                NativeHUD.showError(self.l10n("load_failed", fallback: "加载图片失败"))
+            }
+        }
+    }
+
+    @objc private func handleLeftArrowKey() {
+        let targetIndex = isMangaRTL ? (currentIndex + 1) : (currentIndex - 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
         currentIndex = targetIndex
         pageVC.setViewControllers([targetVC], direction: .reverse, animated: true)
         updatePageIndicator()
     }
 
-    @objc private func handleNextPageKey() {
-        let targetIndex = currentIndex + 1
+    @objc private func handleRightArrowKey() {
+        let targetIndex = isMangaRTL ? (currentIndex - 1) : (currentIndex + 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
         currentIndex = targetIndex
         pageVC.setViewControllers([targetVC], direction: .forward, animated: true)
@@ -516,12 +1043,17 @@ final class ArtworkZoomViewController: UIViewController,
 
     private func makePageController(at index: Int) -> ZoomableImagePageController? {
         guard pages.indices.contains(index) else { return nil }
+        let initialUgoiraFrame: UIImage? = (isUgoira && index == 0) ? ugoiraImages.first : nil
         let vc = ZoomableImagePageController(
             page: pages[index],
             pageIndex: index,
-            preferOriginal: preferOriginal
+            preferOriginal: preferOriginal,
+            initialUgoiraFrame: initialUgoiraFrame
         )
         vc.onSingleTap = { [weak self] in self?.toggleChrome() }
+        vc.onContextSave = { [weak self] in self?.handleSave() }
+        vc.onContextCopy = { [weak self] in self?.handleCopyImage() }
+        vc.onContextReverseSearch = { [weak self] in self?.handleReverseImageSearch() }
         return vc
     }
 
@@ -530,7 +1062,9 @@ final class ArtworkZoomViewController: UIViewController,
         viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
         guard let current = viewController as? ZoomableImagePageController else { return nil }
-        return makePageController(at: current.pageIndex - 1)
+        // 用户决策：开启「大图查看漫画时向右翻页」后，右滑揭示左侧页面即下一页 (index + 1)。
+        let targetIndex = isMangaRTL ? (current.pageIndex + 1) : (current.pageIndex - 1)
+        return makePageController(at: targetIndex)
     }
 
     func pageViewController(
@@ -538,7 +1072,8 @@ final class ArtworkZoomViewController: UIViewController,
         viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
         guard let current = viewController as? ZoomableImagePageController else { return nil }
-        return makePageController(at: current.pageIndex + 1)
+        let targetIndex = isMangaRTL ? (current.pageIndex - 1) : (current.pageIndex + 1)
+        return makePageController(at: targetIndex)
     }
 
     func pageViewController(
@@ -558,28 +1093,48 @@ final class ArtworkZoomViewController: UIViewController,
 
 // MARK: - Single Zoomable Page
 
-private final class ZoomableImagePageController: UIViewController, UIScrollViewDelegate {
+private final class ZoomableImagePageController: UIViewController,
+    UIScrollViewDelegate,
+    UIContextMenuInteractionDelegate {
     let pageIndex: Int
     private let page: ArtworkDetailPayload.PageImage
     private var preferOriginal: Bool
+    private var initialUgoiraFrame: UIImage?
     var onSingleTap: (() -> Void)?
+    var onContextSave: (() -> Void)?
+    var onContextCopy: (() -> Void)?
+    var onContextReverseSearch: (() -> Void)?
 
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
+    // 用户决策：大图查看器加载进度条显示真实字节下载进度（并在获取到 Content-Length 后呈现精确百分比）。
+    private let progressContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let progressStack = UIStackView()
     private let progressBar = NonLinearHorizontalProgressBar(style: .viewer)
+    private let progressPercentLabel = UILabel()
     private var progressCenterYConstraint: NSLayoutConstraint!
     private var progressBottomConstraint: NSLayoutConstraint!
+    private var isShowingProgress = false
     private var imageToken: UUID?
     private var fallbackToken: UUID?
     private var hasTargetImage = false
+    private var hasUgoiraFrame = false
+    private var baseFittedSize: CGSize = .zero
 
     var isZoomedIn: Bool { scrollView.zoomScale > 1.05 }
+    var isAtMinimumZoom: Bool { scrollView.zoomScale <= scrollView.minimumZoomScale + 0.02 }
     var currentDisplayedImage: UIImage? { imageView.image }
 
-    init(page: ArtworkDetailPayload.PageImage, pageIndex: Int, preferOriginal: Bool) {
+    init(
+        page: ArtworkDetailPayload.PageImage,
+        pageIndex: Int,
+        preferOriginal: Bool,
+        initialUgoiraFrame: UIImage? = nil
+    ) {
         self.page = page
         self.pageIndex = pageIndex
         self.preferOriginal = preferOriginal
+        self.initialUgoiraFrame = initialUgoiraFrame
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -591,6 +1146,10 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
     deinit {
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
+    }
+
+    private func l10n(_ key: String, fallback: String) -> String {
+        PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
     }
 
     override func viewDidLoad() {
@@ -609,24 +1168,54 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
 
         imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
+        imageView.isUserInteractionEnabled = true
+        imageView.addInteraction(UIContextMenuInteraction(delegate: self))
         scrollView.addSubview(imageView)
 
-        progressBar.translatesAutoresizingMaskIntoConstraints = false
-        progressBar.isHidden = true
-        view.addSubview(progressBar)
+        progressContainer.translatesAutoresizingMaskIntoConstraints = false
+        progressContainer.overrideUserInterfaceStyle = .dark
+        progressContainer.cornerConfiguration = .capsule()
+        progressContainer.isUserInteractionEnabled = false
+        progressContainer.isHidden = true
+        view.addSubview(progressContainer)
 
-        progressCenterYConstraint = progressBar.centerYAnchor.constraint(equalTo: view.centerYAnchor)
-        progressBottomConstraint = progressBar.bottomAnchor.constraint(
+        progressStack.axis = .horizontal
+        progressStack.alignment = .center
+        progressStack.spacing = 8
+        progressStack.translatesAutoresizingMaskIntoConstraints = false
+        progressContainer.contentView.addSubview(progressStack)
+
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+        progressBar.isHidden = false
+
+        progressPercentLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        progressPercentLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        progressPercentLabel.textAlignment = .right
+        progressPercentLabel.isHidden = true
+        progressPercentLabel.setContentHuggingPriority(.required, for: .horizontal)
+        progressPercentLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        progressStack.addArrangedSubview(progressBar)
+        progressStack.addArrangedSubview(progressPercentLabel)
+
+        progressCenterYConstraint = progressContainer.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+        progressBottomConstraint = progressContainer.bottomAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.bottomAnchor,
             constant: -78
         )
         progressBottomConstraint.isActive = false
 
         NSLayoutConstraint.activate([
-            progressBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            progressContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            progressCenterYConstraint,
+
+            progressStack.topAnchor.constraint(equalTo: progressContainer.contentView.topAnchor, constant: 7),
+            progressStack.bottomAnchor.constraint(equalTo: progressContainer.contentView.bottomAnchor, constant: -7),
+            progressStack.leadingAnchor.constraint(equalTo: progressContainer.contentView.leadingAnchor, constant: 12),
+            progressStack.trailingAnchor.constraint(equalTo: progressContainer.contentView.trailingAnchor, constant: -12),
+
             progressBar.widthAnchor.constraint(equalToConstant: 112),
             progressBar.heightAnchor.constraint(equalToConstant: 3.5),
-            progressCenterYConstraint,
         ])
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
@@ -638,7 +1227,14 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
 
-        loadImage()
+        if let initialFrame = initialUgoiraFrame {
+            hasUgoiraFrame = true
+            hasTargetImage = true
+            imageView.image = initialFrame
+            layoutImageToFit()
+        } else {
+            loadImage()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -653,7 +1249,65 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
     func setPreferOriginal(_ prefer: Bool) {
         guard prefer != preferOriginal else { return }
         preferOriginal = prefer
-        loadImage()
+        if !hasUgoiraFrame {
+            loadImage()
+        }
+    }
+
+    func setUgoiraFrame(_ image: UIImage) {
+        if !hasUgoiraFrame {
+            hasUgoiraFrame = true
+            hasTargetImage = true
+            NativeArtworkImageLoader.shared.cancel(imageToken)
+            NativeArtworkImageLoader.shared.cancel(fallbackToken)
+            imageToken = nil
+            fallbackToken = nil
+            hideProgressIndicator(animated: false)
+        }
+        let needsInitialLayout = imageView.image == nil || imageView.frame.width < 1 || imageView.frame.height < 1
+        imageView.image = image
+        if needsInitialLayout && scrollView.zoomScale <= 1.01 {
+            layoutImageToFit()
+        }
+    }
+
+    // MARK: - UIContextMenuInteractionDelegate
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let saveAction = UIAction(
+                title: self.l10n("save_original_image", fallback: "保存原图"),
+                image: UIImage(systemName: "arrow.down.circle")
+            ) { [weak self] _ in
+                self?.onContextSave?()
+            }
+            let copyAction = UIAction(
+                title: self.l10n("copy_original_image", fallback: "复制原图"),
+                image: UIImage(systemName: "photo.on.rectangle")
+            ) { [weak self] _ in
+                self?.onContextCopy?()
+            }
+            let reverseSearchAction = UIAction(
+                title: self.l10n("reverse_image_search", fallback: "以图搜图"),
+                image: UIImage(systemName: "photo.badge.magnifyingglass")
+            ) { [weak self] _ in
+                self?.onContextReverseSearch?()
+            }
+            return UIMenu(title: "", children: [saveAction, copyAction, reverseSearchAction])
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        let params = UIPreviewParameters()
+        params.backgroundColor = .clear
+        return UITargetedPreview(view: imageView, parameters: params)
     }
 
     private func updateProgressBarPlacement(hasPreviewImage: Bool) {
@@ -661,7 +1315,61 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         progressBottomConstraint.isActive = hasPreviewImage
     }
 
+    private func showProgressIndicator(initialFraction: Double? = nil) {
+        isShowingProgress = true
+        progressContainer.layer.removeAllAnimations()
+        progressContainer.isHidden = false
+        progressContainer.alpha = 1
+        applyDownloadProgress(initialFraction, animated: false)
+    }
+
+    private func applyDownloadProgress(_ fraction: Double?, animated: Bool = true) {
+        guard isShowingProgress else { return }
+        if let fraction {
+            let clamped = min(max(fraction, 0.0), 1.0)
+            progressBar.setProgress(clamped, animated: animated)
+            let pct = min(100, max(0, Int((clamped * 100.0).rounded())))
+            progressPercentLabel.text = "\(pct)%"
+            if progressPercentLabel.isHidden {
+                progressPercentLabel.isHidden = false
+            }
+        } else {
+            progressBar.setProgress(nil, animated: animated)
+            if !progressPercentLabel.isHidden {
+                progressPercentLabel.isHidden = true
+            }
+        }
+    }
+
+    private func hideProgressIndicator(animated: Bool) {
+        guard isShowingProgress || !progressContainer.isHidden else { return }
+        isShowingProgress = false
+        let cleanup = {
+            self.progressBar.stopAnimating(animated: false)
+            self.progressPercentLabel.isHidden = true
+            self.progressPercentLabel.text = nil
+            self.progressContainer.isHidden = true
+            self.progressContainer.alpha = 1
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled && view.window != nil {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.progressContainer.alpha = 0
+            } completion: { _ in
+                if !self.isShowingProgress {
+                    cleanup()
+                }
+            }
+        } else {
+            cleanup()
+        }
+    }
+
     private func loadImage() {
+        guard !hasUgoiraFrame else { return }
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
         imageToken = nil
@@ -674,7 +1382,7 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl) {
             hasTargetImage = true
             imageView.image = cached
-            progressBar.stopAnimating(animated: false)
+            hideProgressIndicator(animated: false)
             layoutImageToFit()
             return
         }
@@ -688,7 +1396,7 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
 
         let hasPreview = imageView.image != nil
         updateProgressBarPlacement(hasPreviewImage: hasPreview)
-        progressBar.startAnimating()
+        showProgressIndicator(initialFraction: nil)
 
         // If no image is visible yet and a lower-res preview exists, load it concurrently
         // so the viewer populates quickly while the full target image downloads.
@@ -702,7 +1410,7 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
                     url: quickUrl,
                     priority: true
                 ) { [weak self] quickImage in
-                    guard let self, !self.hasTargetImage, let quickImage else { return }
+                    guard let self, !self.hasTargetImage, !self.hasUgoiraFrame, let quickImage else { return }
                     self.imageView.setArtworkImage(quickImage, animated: true)
                     if self.scrollView.zoomScale == 1.0 {
                         self.layoutImageToFit()
@@ -715,11 +1423,18 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: targetPath,
             url: targetUrl,
-            priority: true
+            priority: true,
+            onProgress: { [weak self] fraction in
+                guard let self, !self.hasTargetImage, !self.hasUgoiraFrame else { return }
+                self.applyDownloadProgress(fraction, animated: true)
+            }
         ) { [weak self] image in
-            guard let self else { return }
+            guard let self, !self.hasUgoiraFrame else { return }
             self.hasTargetImage = true
-            self.progressBar.stopAnimating(animated: true)
+            if image != nil && self.isShowingProgress && !self.progressPercentLabel.isHidden {
+                self.applyDownloadProgress(1.0, animated: false)
+            }
+            self.hideProgressIndicator(animated: true)
             guard let image else { return }
             self.imageView.setArtworkImage(image, animated: true)
             if self.scrollView.zoomScale == 1.0 {
@@ -745,6 +1460,12 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
             targetHeight = boundsSize.height
             targetWidth = targetHeight * aspect
         }
+        baseFittedSize = CGSize(width: targetWidth, height: targetHeight)
+        let coverScale = max(
+            boundsSize.width / max(targetWidth, 1),
+            boundsSize.height / max(targetHeight, 1)
+        )
+        scrollView.maximumZoomScale = max(4.0, coverScale * 2.4)
         imageView.frame = CGRect(
             x: (boundsSize.width - targetWidth) / 2,
             y: (boundsSize.height - targetHeight) / 2,
@@ -753,6 +1474,16 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         )
         scrollView.contentSize = imageView.frame.size
         centerImage()
+    }
+
+    private var currentCoverScale: CGFloat {
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return 1.0 }
+        let fitted = (baseFittedSize.width > 0 && baseFittedSize.height > 0)
+            ? baseFittedSize
+            : imageView.bounds.size
+        guard fitted.width > 0, fitted.height > 0 else { return 1.0 }
+        return max(boundsSize.width / fitted.width, boundsSize.height / fitted.height)
     }
 
     private func centerImage() {
@@ -769,21 +1500,52 @@ private final class ZoomableImagePageController: UIViewController, UIScrollViewD
         onSingleTap?()
     }
 
+    // 用户决策：大图查看器双击三段缩放：首次充满屏幕（cover）→ 再次放大 → 第三次恢复初始完整适配。
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
-        if scrollView.zoomScale > 1.05 {
-            UIView.animate(springDuration: 0.34, bounce: 0.08) {
-                self.scrollView.zoomScale = 1.0
-                self.centerImage()
-            }
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+
+        let fitted = (baseFittedSize.width > 0 && baseFittedSize.height > 0)
+            ? baseFittedSize
+            : imageView.bounds.size
+        guard fitted.width > 0, fitted.height > 0 else { return }
+
+        let coverScale = currentCoverScale
+        scrollView.maximumZoomScale = max(4.0, coverScale * 2.4)
+
+        let hasMeaningfulCover = coverScale > 1.12
+        let zoomedInScale = min(scrollView.maximumZoomScale, max(coverScale * 1.8, 2.5))
+        let currentScale = scrollView.zoomScale
+
+        let targetScale: CGFloat
+        if currentScale <= 1.05 {
+            // Stage 1: Initial aspect-fit -> fill screen edge-to-edge (cover), or zoom in directly if already full-screen.
+            targetScale = hasMeaningfulCover ? coverScale : zoomedInScale
+        } else if hasMeaningfulCover && currentScale < coverScale * 1.18 {
+            // Stage 2: Near cover -> zoom in further for fine detail inspection.
+            targetScale = zoomedInScale
         } else {
-            let point = gesture.location(in: imageView)
-            let targetScale: CGFloat = 2.5
-            let width = scrollView.bounds.width / targetScale
-            let height = scrollView.bounds.height / targetScale
-            let rect = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
-            UIView.animate(springDuration: 0.36, bounce: 0.12) {
-                self.scrollView.zoom(to: rect, animated: false)
-                self.centerImage()
+            // Stage 3: Zoomed in -> smoothly reset back to initial aspect-fit.
+            targetScale = 1.0
+        }
+
+        let tapInImage = gesture.location(in: imageView)
+        UIView.animate(springDuration: 0.34, bounce: 0.08) {
+            self.scrollView.zoomScale = targetScale
+            self.centerImage()
+            if targetScale <= 1.01 {
+                self.scrollView.contentOffset = .zero
+            } else {
+                let scaledW = fitted.width * targetScale
+                let scaledH = fitted.height * targetScale
+                let maxOffsetX = max(0, scaledW - boundsSize.width)
+                let maxOffsetY = max(0, scaledH - boundsSize.height)
+                let desiredX = tapInImage.x * targetScale - boundsSize.width * 0.5
+                let desiredY = tapInImage.y * targetScale - boundsSize.height * 0.5
+                self.scrollView.contentOffset = CGPoint(
+                    x: min(max(0, desiredX), maxOffsetX),
+                    y: min(max(0, desiredY), maxOffsetY)
+                )
             }
         }
     }

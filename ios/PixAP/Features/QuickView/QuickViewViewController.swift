@@ -225,7 +225,7 @@ final class QuickViewViewController: UIViewController,
         var filterTitles: [String] {
             let lang = PixAPRuntime.shared.settings.language
             let pub = PixAPL10n.text("public", language: lang, fallback: "公开")
-            let priv = PixAPL10n.text("private", language: lang, fallback: "私密")
+            let priv = PixAPL10n.text("private", language: lang, fallback: "非公开")
             let all = PixAPL10n.text("all", language: lang, fallback: "全部")
             switch self {
             case .bookmark, .following: return [pub, priv]
@@ -281,7 +281,105 @@ final class QuickViewViewController: UIViewController,
     private weak var activePager: ArtworkPagerViewController?
     private var activeArtistZoomID: Int?
 
+    // MARK: - Local Disk Snapshot Models (0ms Cold-Start Hydration)
+
+    // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
+    private struct CachedWatchlistSeriesItem: Codable {
+        let id: Int
+        let title: String
+        let latestContentId: Int
+        let count: Int
+        let updatedAt: String
+        let userId: Int
+        let authorName: String
+        let coverPath: String?
+        let coverUrl: String?
+        let avatarPath: String?
+        let avatarUrl: String?
+
+        init(item: WatchlistSeriesItem) {
+            self.id = item.id
+            self.title = item.title
+            self.latestContentId = item.latestContentId
+            self.count = item.count
+            self.updatedAt = item.updatedAt
+            self.userId = item.userId
+            self.authorName = item.authorName
+            self.coverPath = item.coverPath
+            self.coverUrl = item.coverUrl
+            self.avatarPath = item.avatarPath
+            self.avatarUrl = item.avatarUrl
+        }
+
+        func toModel() -> WatchlistSeriesItem {
+            WatchlistSeriesItem(
+                id: id,
+                title: title,
+                latestContentId: latestContentId,
+                count: count,
+                updatedAt: updatedAt,
+                userId: userId,
+                authorName: authorName,
+                coverPath: coverPath,
+                coverUrl: coverUrl,
+                avatarPath: avatarPath,
+                avatarUrl: avatarUrl
+            )
+        }
+    }
+
+    private struct CachedUserPreviewItem: Codable {
+        let id: Int
+        let name: String
+        let account: String
+        let avatarPath: String?
+        let avatarUrl: String?
+        let isFollowed: Bool
+        let illusts: [ArtworkCardItem]
+
+        init(item: UserPreviewItem) {
+            self.id = item.id
+            self.name = item.name
+            self.account = item.account
+            self.avatarPath = item.avatarPath
+            self.avatarUrl = item.avatarUrl
+            self.isFollowed = item.isFollowed
+            self.illusts = item.illusts
+        }
+
+        func toModel() -> UserPreviewItem {
+            UserPreviewItem(
+                id: id,
+                name: name,
+                account: account,
+                avatarPath: avatarPath,
+                avatarUrl: avatarUrl,
+                isFollowed: isFollowed,
+                illusts: illusts
+            )
+        }
+    }
+
+    private struct QuickViewDiskSnapshot: Codable {
+        let artworks: [ArtworkCardItem]?
+        let series: [CachedWatchlistSeriesItem]?
+        let users: [CachedUserPreviewItem]?
+        let config: FeedDisplayConfig
+    }
+
+    private static let allDiskCacheSlots: [String] = [
+        "quickview_follow",
+        "quickview_follow_public",
+        "quickview_follow_private",
+        "quickview_bookmark_public",
+        "quickview_bookmark_private",
+        "quickview_watchlist",
+        "quickview_following_public",
+        "quickview_following_private",
+    ]
+
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    // 用户决策：收藏/关注页的公开与非公开切换必须使用单层液态玻璃 LiquidGlassSegmentedControl 直达胶囊，严禁改为二级下拉菜单。
     private let headerStack = UIStackView()
     private let primaryControl = LiquidGlassSegmentedControl(items: SubTab.allCases.map(\.title))
     private let filterRow = UIStackView()
@@ -335,6 +433,8 @@ final class QuickViewViewController: UIViewController,
         buildStatusViews()
         buildHeader()
         syncFilterControls()
+        // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
+        hydrateSnapshotIfAvailable(for: currentTab)
         updateActiveListVisibility()
 
         let nc = NotificationCenter.default
@@ -448,15 +548,22 @@ final class QuickViewViewController: UIViewController,
     }
 
     func refreshForAccountChange() {
+        clearDiskSnapshots()
         loadedTabs.removeAll()
         bookmarkItems = []
+        bookmarkNextUrl = nil
         activityItems = []
+        activityNextUrl = nil
         watchlistItems = []
+        watchlistNextUrl = nil
         followingItems = []
+        followingNextUrl = nil
         selectedBookmarkTag = nil
         bookmarkTags = []
+        tabErrors.removeAll()
         guard isViewLoaded else { return }
         syncFilterControls()
+        updateActiveListVisibility()
         fetch(tab: currentTab, reset: true, force: true)
         if currentTab == .bookmark {
             fetchBookmarkTags()
@@ -515,15 +622,22 @@ final class QuickViewViewController: UIViewController,
         primaryControl.preferredControlHeight = 40
         primaryControl.selectedSegmentIndex = 0
         primaryControl.apportionsSegmentWidthsByContent = true
+        primaryControl.setContentHuggingPriority(.required, for: .horizontal)
+        primaryControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(handlePrimaryChanged), for: .valueChanged)
 
+        // 用户决策：收藏/关注页的公开与非公开切换必须使用单层液态玻璃 LiquidGlassSegmentedControl 直达胶囊，严禁改为二级下拉菜单。
         filterControl.preferredControlHeight = 36
         filterControl.apportionsSegmentWidthsByContent = true
+        filterControl.setContentHuggingPriority(.required, for: .horizontal)
+        filterControl.setContentCompressionResistancePriority(.required, for: .horizontal)
         filterControl.translatesAutoresizingMaskIntoConstraints = false
         filterControl.addTarget(self, action: #selector(handleFilterChanged), for: .valueChanged)
 
         tagFilterButton.showsMenuAsPrimaryAction = true
+        tagFilterButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        tagFilterButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tagFilterButton.translatesAutoresizingMaskIntoConstraints = false
 
         filterRow.axis = .horizontal
@@ -633,11 +747,20 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func updateHeaderAxis() {
-        let compact = !isPad
-        let axis: NSLayoutConstraint.Axis = compact ? .vertical : .horizontal
+        let safeWidth = view.safeAreaLayoutGuide.layoutFrame.width
+        let availableWidth = max(0, (safeWidth > 0 ? safeWidth : view.bounds.width) - 24)
+        let primaryWidth = primaryControl.intrinsicContentSize.width
+        let filterWidth: CGFloat = {
+            guard !filterRow.isHidden else { return 0 }
+            let segW = filterControl.intrinsicContentSize.width
+            let tagW = tagFilterButton.isHidden ? 0 : (min(tagFilterButton.intrinsicContentSize.width, 160) + filterRow.spacing)
+            return segW + tagW + 10
+        }()
+        let fitsSingleRow = isPad && (availableWidth <= 0 || (primaryWidth + filterWidth) <= availableWidth)
+        let axis: NSLayoutConstraint.Axis = fitsSingleRow ? .horizontal : .vertical
         if headerStack.axis != axis {
             headerStack.axis = axis
-            headerStack.spacing = compact ? 6 : 10
+            headerStack.spacing = fitsSingleRow ? 10 : 6
         }
     }
 
@@ -651,7 +774,7 @@ final class QuickViewViewController: UIViewController,
 
         listLayout.sectionInset = UIEdgeInsets(top: 10, left: side + railInset, bottom: 20, right: side)
 
-        let hasSecondRow = !pad && !currentTab.filterTitles.isEmpty
+        let hasSecondRow = headerStack.axis == .vertical && !currentTab.filterTitles.isEmpty
         let topInset: CGFloat = hasSecondRow ? 94 : 52
         if abs(artworkCollectionView.contentInset.top - topInset) > 0.5 {
             artworkCollectionView.contentInset.top = topInset
@@ -667,26 +790,26 @@ final class QuickViewViewController: UIViewController,
         suppressControlEvents = true
         defer { suppressControlEvents = false }
 
+        // 用户决策：收藏/关注页的公开与非公开切换必须使用单层液态玻璃 LiquidGlassSegmentedControl 直达胶囊，严禁改为二级下拉菜单。
         let titles = currentTab.filterTitles
         if titles.isEmpty {
             filterRow.isHidden = true
         } else {
             filterRow.isHidden = false
+            let idx = min(max(0, filterIndices[currentTab] ?? 0), titles.count - 1)
             let existing = (0..<filterControl.numberOfSegments).compactMap { filterControl.titleForSegment(at: $0) }
             if existing != titles {
-                filterControl.removeAllSegments()
-                for (i, t) in titles.enumerated() {
-                    filterControl.insertSegment(withTitle: t, at: i, animated: false)
-                }
+                filterControl.configure(titles: titles, selectedIndex: idx)
+            } else {
+                filterControl.selectedSegmentIndex = idx
             }
-            let idx = min(max(0, filterIndices[currentTab] ?? 0), titles.count - 1)
-            filterControl.selectedSegmentIndex = idx
         }
 
         tagFilterButton.isHidden = currentTab != .bookmark
         if currentTab == .bookmark {
             updateTagFilterButton()
         }
+        updateHeaderAxis()
         applyLayoutMetrics()
     }
 
@@ -700,6 +823,7 @@ final class QuickViewViewController: UIViewController,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
         )
         cfg.title = selectedBookmarkTag ?? PixAPL10n.text("tag", language: lang, fallback: "标签")
+        cfg.titleLineBreakMode = .byTruncatingTail
         cfg.imagePadding = 5
         cfg.baseForegroundColor = active ? .white : .label
         if active { cfg.baseBackgroundColor = view.tintColor }
@@ -721,6 +845,13 @@ final class QuickViewViewController: UIViewController,
                 PixAPHaptics.selection()
                 self.selectedBookmarkTag = nil
                 self.updateTagFilterButton()
+                self.updateHeaderAxis()
+                self.applyLayoutMetrics()
+                self.bookmarkNextUrl = nil
+                if !self.hydrateSnapshotIfAvailable(for: .bookmark) {
+                    self.bookmarkItems = []
+                }
+                self.updateActiveListVisibility()
                 self.fetch(tab: .bookmark, reset: true)
             },
         ]
@@ -734,6 +865,11 @@ final class QuickViewViewController: UIViewController,
                     PixAPHaptics.selection()
                     self.selectedBookmarkTag = tag.name
                     self.updateTagFilterButton()
+                    self.updateHeaderAxis()
+                    self.applyLayoutMetrics()
+                    self.bookmarkNextUrl = nil
+                    self.bookmarkItems = []
+                    self.updateActiveListVisibility()
                     self.fetch(tab: .bookmark, reset: true)
                 }
             )
@@ -819,6 +955,9 @@ final class QuickViewViewController: UIViewController,
         }
         currentTab = next
         syncFilterControls()
+        if !loadedTabs.contains(next) && isTabEmpty(next) {
+            hydrateSnapshotIfAvailable(for: next)
+        }
         updateActiveListVisibility()
         if !loadedTabs.contains(next) && !loadingTabs.contains(next) {
             fetch(tab: next, reset: true)
@@ -833,8 +972,15 @@ final class QuickViewViewController: UIViewController,
         if currentTab == .bookmark {
             selectedBookmarkTag = nil
             updateTagFilterButton()
+            updateHeaderAxis()
+            applyLayoutMetrics()
             fetchBookmarkTags()
         }
+        clearCursor(for: currentTab)
+        if !hydrateSnapshotIfAvailable(for: currentTab) {
+            clearItems(for: currentTab)
+        }
+        updateActiveListVisibility()
         fetch(tab: currentTab, reset: true, force: true)
     }
 
@@ -891,6 +1037,7 @@ final class QuickViewViewController: UIViewController,
 
         let restrict = tab.restrictKey(for: filterIndices[tab] ?? 0)
         let tag = tab == .bookmark ? selectedBookmarkTag : nil
+        let cacheSlot = diskCacheSlot(for: tab, restrict: restrict, tag: tag)
         let cursor = reset ? nil : nextCursor
 
         Task { @MainActor [weak self] in
@@ -932,6 +1079,11 @@ final class QuickViewViewController: UIViewController,
                 nsfwMode: resolvedNsfw
             )
             guard snapshot.loggedIn else {
+                self.clearDiskSnapshots()
+                self.bookmarkItems = []
+                self.activityItems = []
+                self.watchlistItems = []
+                self.followingItems = []
                 self.updateActiveListVisibility()
                 return
             }
@@ -971,12 +1123,145 @@ final class QuickViewViewController: UIViewController,
                 }
             }
 
+            if reset, let cacheSlot {
+                self.saveDiskSnapshot(tab: tab, slot: cacheSlot)
+            }
+
             if self.currentTab == tab {
                 self.updateActiveListVisibility()
                 if tab == .bookmark || tab == .activity {
                     self.activePager?.updateItems(self.activeArtworks)
                 }
             }
+        }
+    }
+
+    // MARK: - Local Disk Snapshot Hydration & Persistence
+
+    // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
+    private func diskCacheSlot(for tab: SubTab, restrict: String, tag: String?) -> String? {
+        switch tab {
+        case .activity:
+            return restrict == "all" ? "quickview_follow" : "quickview_follow_\(restrict)"
+        case .bookmark:
+            guard tag == nil else { return nil }
+            return restrict == "private" ? "quickview_bookmark_private" : "quickview_bookmark_public"
+        case .watchlist:
+            return "quickview_watchlist"
+        case .following:
+            return restrict == "private" ? "quickview_following_private" : "quickview_following_public"
+        }
+    }
+
+    @discardableResult
+    private func hydrateSnapshotIfAvailable(for tab: SubTab) -> Bool {
+        guard !PixAPRuntime.shared.isDemoMode else { return false }
+        let restrict = tab.restrictKey(for: filterIndices[tab] ?? 0)
+        let tag = tab == .bookmark ? selectedBookmarkTag : nil
+        guard let slot = diskCacheSlot(for: tab, restrict: restrict, tag: tag),
+              let cached = NativeFeedDiskCache.load(QuickViewDiskSnapshot.self, slot: slot) else {
+            return false
+        }
+
+        let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        config = FeedDisplayConfig(
+            columns: cached.config.columns,
+            pureImageMode: cached.config.pureImageMode,
+            showAIBadge: cached.config.showAIBadge,
+            nsfwMode: resolvedNsfw
+        )
+
+        switch tab {
+        case .bookmark:
+            guard let items = cached.artworks, !items.isEmpty else { return false }
+            bookmarkItems = items
+        case .activity:
+            guard let items = cached.artworks, !items.isEmpty else { return false }
+            activityItems = items
+        case .watchlist:
+            guard let items = cached.series, !items.isEmpty else { return false }
+            watchlistItems = items.map { $0.toModel() }
+        case .following:
+            guard let items = cached.users, !items.isEmpty else { return false }
+            followingItems = items.map { $0.toModel() }
+        }
+        loggedIn = true
+        return true
+    }
+
+    private func saveDiskSnapshot(tab: SubTab, slot: String) {
+        guard !PixAPRuntime.shared.isDemoMode else { return }
+        let payload: QuickViewDiskSnapshot
+        switch tab {
+        case .bookmark:
+            guard !bookmarkItems.isEmpty else {
+                removeDiskSnapshot(slot: slot)
+                return
+            }
+            payload = QuickViewDiskSnapshot(artworks: bookmarkItems, series: nil, users: nil, config: config)
+        case .activity:
+            guard !activityItems.isEmpty else {
+                removeDiskSnapshot(slot: slot)
+                return
+            }
+            payload = QuickViewDiskSnapshot(artworks: activityItems, series: nil, users: nil, config: config)
+        case .watchlist:
+            guard !watchlistItems.isEmpty else {
+                removeDiskSnapshot(slot: slot)
+                return
+            }
+            payload = QuickViewDiskSnapshot(
+                artworks: nil,
+                series: watchlistItems.map(CachedWatchlistSeriesItem.init(item:)),
+                users: nil,
+                config: config
+            )
+        case .following:
+            guard !followingItems.isEmpty else {
+                removeDiskSnapshot(slot: slot)
+                return
+            }
+            payload = QuickViewDiskSnapshot(
+                artworks: nil,
+                series: nil,
+                users: followingItems.map(CachedUserPreviewItem.init(item:)),
+                config: config
+            )
+        }
+        NativeFeedDiskCache.save(payload, slot: slot)
+    }
+
+    private func removeDiskSnapshot(slot: String) {
+        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return
+        }
+        for prefix in ["live", "demo"] {
+            let url = dir.appendingPathComponent("pixez_native_feed_v2_\(prefix)_\(slot).json", isDirectory: false)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func clearDiskSnapshots() {
+        for slot in Self.allDiskCacheSlots {
+            removeDiskSnapshot(slot: slot)
+        }
+    }
+
+    private func clearCursor(for tab: SubTab) {
+        switch tab {
+        case .bookmark: bookmarkNextUrl = nil
+        case .activity: activityNextUrl = nil
+        case .watchlist: watchlistNextUrl = nil
+        case .following: followingNextUrl = nil
+        }
+    }
+
+    private func clearItems(for tab: SubTab) {
+        switch tab {
+        case .bookmark: bookmarkItems = []
+        case .activity: activityItems = []
+        case .watchlist: watchlistItems = []
+        case .following: followingItems = []
         }
     }
 
@@ -1087,6 +1372,7 @@ final class QuickViewViewController: UIViewController,
             )
             let nav = UINavigationController(rootViewController: detail)
             nav.modalPresentationStyle = .fullScreen
+            nav.enableSystemEdgeSwipeBack()
             present(nav, animated: true)
         }
     }
@@ -1245,6 +1531,7 @@ final class QuickViewViewController: UIViewController,
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .overFullScreen
         nav.modalPresentationCapturesStatusBarAppearance = true
+        nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
     }
 
@@ -1397,6 +1684,7 @@ final class NativeSeriesDetailViewController: UIViewController,
             target: self,
             action: #selector(handleClose)
         )
+        navigationController?.enableSystemEdgeSwipeBack()
         updateWatchlistButton()
 
         waterfall.delegate = self
@@ -1459,6 +1747,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationController?.enableSystemEdgeSwipeBack()
         if pendingCoreRefetch {
             pendingCoreRefetch = false
             updateWatchlistButton()

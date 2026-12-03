@@ -19,6 +19,7 @@ extension ArtworkDetailViewController {
             return
         }
         renderedPagesKey = newSig
+        isPrimaryMediaIdle = false
 
         stopUgoira()
         var preservedImages: [Int: UIImage] = [:]
@@ -225,6 +226,7 @@ extension ArtworkDetailViewController {
         updateJumpButtonState(animated: false)
         updateVisibleMediaPages(force: true)
         advancePadLoadStageIfReady()
+        evaluatePrimaryMediaIdleIfNeeded()
     }
 
     /// Schedules a bounded safety transition for iPad's 3-stage pipeline so slow network
@@ -425,6 +427,7 @@ extension ArtworkDetailViewController {
         for idx in orderedTargets {
             ensurePageLoaded(at: idx, highPriority: visibleNow.contains(idx) || (prioritizeLastPage && idx == count - 1))
         }
+        evaluatePrimaryMediaIdleIfNeeded()
     }
 
     private func cancelPageLoads(at index: Int) {
@@ -503,16 +506,82 @@ extension ArtworkDetailViewController {
             completion: { [weak self] image in
                 guard let self else { return }
                 self.pageLoadTokens.removeValue(forKey: index)
-                guard let image else { return }
-                self.applyLoadedImage(image, at: index, tier: 3, tag: "target", animated: true)
+                if let image {
+                    self.applyLoadedImage(image, at: index, tier: 3, tag: "target", animated: true)
+                }
+                self.evaluatePrimaryMediaIdleIfNeeded()
             }
         ) {
             tokens.append(targetToken)
         }
 
         if !tokens.isEmpty {
+            isPrimaryMediaIdle = false
             pageLoadTokens[index] = tokens
         }
+    }
+
+    // 用户决策：详情页邻页预取严格让位于本页（尤其多图作品），仅在本页首屏/可见图片加载空闲后轻量预取 1 个邻页的首图预览，禁止过度预载。
+    func evaluatePrimaryMediaIdleIfNeeded() {
+        let count = renderedPages.count
+        let expectedCount = max(1, detail.expectedPageCount ?? count)
+        guard count > 0,
+              count >= expectedCount,
+              pageImageViews.count == count,
+              pageLoadTokens.isEmpty,
+              mediaImageTokens.isEmpty else {
+            isPrimaryMediaIdle = false
+            return
+        }
+
+        let settled: Bool
+        if count == 1 {
+            settled = (pageLoadedTiers[0] ?? 0) >= 3 && pageImageViews[0].image != nil
+        } else {
+            let visibleIndices = currentVisibleMediaPageIndices()
+            let requiredIndices = visibleIndices.isEmpty ? [count - 1] : visibleIndices
+            settled = requiredIndices.allSatisfy { idx in
+                guard pageImageViews.indices.contains(idx) else { return false }
+                return (pageLoadedTiers[idx] ?? 0) >= 3 && pageImageViews[idx].image != nil
+            }
+        }
+
+        if settled {
+            if !isPrimaryMediaIdle {
+                isPrimaryMediaIdle = true
+                onPrimaryMediaIdle?()
+            }
+        } else {
+            isPrimaryMediaIdle = false
+        }
+    }
+
+    private func currentVisibleMediaPageIndices() -> [Int] {
+        let count = renderedPages.count
+        guard count > 0 else { return [] }
+        let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
+        let offsetY = activeScroll.contentOffset.y
+        let viewportH = max(activeScroll.bounds.height, view.bounds.height, 600)
+        let visMinY = offsetY
+        let visMaxY = offsetY + viewportH
+
+        var visible: [Int] = []
+        var anyLaidOut = false
+        for idx in 0..<count {
+            guard let container = pageContainers[idx] else { continue }
+            let hostView = (idx == count - 1) ? (container.superview ?? container) : container
+            let frame = hostView.frame
+            guard frame.height > 1 else { continue }
+            anyLaidOut = true
+            if frame.maxY >= visMinY && frame.minY <= visMaxY {
+                visible.append(idx)
+            }
+        }
+        if !anyLaidOut {
+            let cap = min(count - 1, 1)
+            return Array(0...cap)
+        }
+        return visible
     }
 
     private func applyLoadedImage(_ img: UIImage, at index: Int, tier: Int, tag: String, animated: Bool) {
@@ -652,14 +721,19 @@ extension ArtworkDetailViewController {
         }
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
+            self.mediaImageTokens.removeAll()
             let images = loaded.compactMap { $0 }
-            guard images.count >= 2 else { return }
+            guard images.count >= 2 else {
+                self.evaluatePrimaryMediaIdleIfNeeded()
+                return
+            }
             self.ugoiraImages = images
             self.ugoiraDelays = frames.prefix(images.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
             self.ugoiraIndex = 0
             if self.ugoiraPlaying {
                 self.scheduleNextUgoiraFrame()
             }
+            self.evaluatePrimaryMediaIdleIfNeeded()
         }
     }
 

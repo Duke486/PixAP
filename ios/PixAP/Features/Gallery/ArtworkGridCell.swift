@@ -200,6 +200,9 @@ final class ArtworkGridCell: UICollectionViewCell {
         aiBadge.isHidden = !(item.isAI && showAIBadge)
         let showsBadge = showsPages || item.isUgoira || (item.isAI && showAIBadge)
         badgeEffectView.isHidden = !showsBadge
+        if showsBadge {
+            setNeedsLayout()
+        }
 
         loadGeneration += 1
         let generation = loadGeneration
@@ -416,6 +419,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     private func buildBadges() {
         badgeEffectView.translatesAutoresizingMaskIntoConstraints = false
         badgeEffectView.clipsToBounds = true
+        badgeEffectView.layer.cornerCurve = .continuous
         badgeEffectView.overrideUserInterfaceStyle = .dark
 
         badgeStack.axis = .horizontal
@@ -432,9 +436,15 @@ final class ArtworkGridCell: UICollectionViewCell {
         pageLabel.textColor = .white
         pageBadge.addArrangedSubview(pageLabel)
 
+        // 用户决策：Ugoira 动图固定自动播放，不在设置加手动播放开关；在动图作品卡片右上角展示 GIF 小标志。
         ugoiraBadge.axis = .horizontal
         ugoiraBadge.alignment = .center
-        ugoiraBadge.addArrangedSubview(badgeIcon("play.fill"))
+        let gifLabel = UILabel()
+        gifLabel.text = "GIF"
+        gifLabel.font = .systemFont(ofSize: 10, weight: .bold)
+        gifLabel.textColor = .white
+        gifLabel.accessibilityIdentifier = "artwork-gif-badge"
+        ugoiraBadge.addArrangedSubview(gifLabel)
 
         aiBadge.axis = .horizontal
         aiBadge.alignment = .center
