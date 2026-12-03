@@ -34,6 +34,7 @@ final class SpotlightListViewController: UIViewController,
             image: UIImage(systemName: "xmark"),
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }
         )
+        navigationController?.enableSystemEdgeSwipeBack()
 
         let isPad = UIDevice.current.isPadOrMac
         flowLayout.minimumLineSpacing = isPad ? 14 : 12
@@ -54,6 +55,11 @@ final class SpotlightListViewController: UIViewController,
         view.addSubview(collectionView)
 
         reloadList()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.enableSystemEdgeSwipeBack()
     }
 
     @objc private func reloadList() {

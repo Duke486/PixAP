@@ -574,6 +574,7 @@ final class HistoryViewController: UIViewController,
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .overFullScreen
                 nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
                 self.present(nav, animated: true)
             }
             let deleteAction = UIAction(

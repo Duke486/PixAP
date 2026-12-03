@@ -272,6 +272,7 @@ final class NovelHubViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        navigationController?.enableSystemEdgeSwipeBack()
 
         let rootView = NovelHubRootView(
             viewModel: viewModel,
@@ -308,6 +309,8 @@ final class NovelHubViewController: UIViewController {
                 let nav = UINavigationController(rootViewController: vc)
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
                 self.present(nav, animated: true)
             },
             onOpenSearch: { [weak self] keyword in
@@ -328,6 +331,12 @@ final class NovelHubViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -978,10 +987,18 @@ final class NovelSearchResultViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        navigationController?.enableSystemEdgeSwipeBack()
 
         let root = NovelSearchResultRootView(
             initialKeyword: keyword,
-            onBack: { [weak self] in self?.navigationController?.popViewController(animated: true) },
+            onBack: { [weak self] in
+                guard let self else { return }
+                if let nav = self.navigationController, nav.viewControllers.count > 1 {
+                    nav.popViewController(animated: true)
+                } else {
+                    self.dismiss(animated: true)
+                }
+            },
             onOpenNovel: { [weak self] novel in
                 guard let self else { return }
                 self.navigationController?.pushViewController(
@@ -994,6 +1011,8 @@ final class NovelSearchResultViewController: UIViewController {
                 let nav = UINavigationController(rootViewController: UserProfileViewController(userId: uid))
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
                 self.present(nav, animated: true)
             },
             onOpenSeries: { [weak self] sid in
@@ -1012,6 +1031,12 @@ final class NovelSearchResultViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
     }
 }
 
@@ -1212,6 +1237,7 @@ final class NovelSeriesViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        navigationController?.enableSystemEdgeSwipeBack()
 
         let root = NovelSeriesRootView(
             seriesId: seriesId,
@@ -1228,6 +1254,8 @@ final class NovelSeriesViewController: UIViewController {
                 let nav = UINavigationController(rootViewController: UserProfileViewController(userId: uid))
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
                 self.present(nav, animated: true)
             },
             onOpenNovel: { [weak self] novel in
@@ -1258,6 +1286,12 @@ final class NovelSeriesViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
     }
 }
 

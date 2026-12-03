@@ -13,6 +13,12 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Audit pure-Swift Apple UI guardrails
+        run: python3 scripts/audit_apple_ui.py --final
+
+      - name: Run PixAPCore unit tests
+        run: swift test --package-path Packages/PixAPCore
+
       - name: Resolve Swift Package dependencies
         run: |
           xcodebuild -resolvePackageDependencies \
@@ -34,12 +40,14 @@ jobs:
 
       - name: Package PixAP.app into Payload
         run: |
+          rm -rf build/ios/iphoneos/Payload
           mkdir -p build/ios/iphoneos/Payload
           cp -R build/ios/DerivedData/Build/Products/Release-iphoneos/PixAP.app build/ios/iphoneos/Payload/
 
       - name: Zip ipa
         run: |
           cd build/ios/iphoneos
+          rm -f 'PixAP-iOS.ipa'
           zip -r 'PixAP-iOS.ipa' Payload
 
       - uses: actions/upload-artifact@v7

@@ -15,32 +15,24 @@ enum SettingsDestination: String, Hashable {
     case translation
 }
 
+// 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
 enum DataBackupKind: String, CaseIterable, Identifiable {
-    case searchHistory = "data_0"
-    case bookmarkTag = "data_1"
     case illustHistory = "data_2"
     case novelHistory = "data_3"
-    case muteData = "data_4"
 
     var id: String { rawValue }
 
     var l10nKey: String {
         switch self {
-        case .searchHistory: return "search_history"
-        case .bookmarkTag: return "bookmark_tag"
         case .illustHistory: return "illust_history"
         case .novelHistory: return "novel_history"
-        case .muteData: return "mute_data"
         }
     }
 
     var symbol: String {
         switch self {
-        case .searchHistory: return "magnifyingglass"
-        case .bookmarkTag: return "star"
         case .illustHistory: return "photo.on.rectangle"
         case .novelHistory: return "book"
-        case .muteData: return "nosign"
         }
     }
 }
@@ -83,6 +75,8 @@ final class MoreSettingsModel: ObservableObject {
     @Published var hideEmail = true
     @Published var hasBoardNotices = true
     @Published var hasNewVersion = false
+    @Published var isCheckingUpdates = false
+    @Published var availableUpdateInfo: ReleaseUpdateInfo?
     @Published var latestReleaseURL: String = UpdateClient.latestReleaseWebURL
     @Published var accountsSheet: AccountsSheetModel?
     @Published var settingsRevision: Int = 0
@@ -139,7 +133,7 @@ final class MoreSettingsModel: ObservableObject {
             if !self.runtime.isDemoMode,
                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
                let info = try? await UpdateClient.check(currentVersion: version) {
-                self.hasNewVersion = info.hasUpdate
+                self.hasNewVersion = info.hasUpdate && (self.runtime.settings.ignoreUpdateVersion != info.version)
                 self.latestReleaseURL = info.htmlURL
             }
         }
@@ -482,22 +476,12 @@ final class MoreSettingsModel: ObservableObject {
         do {
             let (data, fileName): (Data, String)
             switch kind {
-            case .searchHistory:
-                data = try runtime.tagHistoryStore.exportJSON()
-                fileName = "search_history.json"
-            case .bookmarkTag:
-                data = try runtime.settings.exportBookTagsJSON()
-                fileName = "book_tags.json"
             case .illustHistory:
                 data = try runtime.historyStore.exportJSON()
                 fileName = "illustpersist.json"
             case .novelHistory:
                 data = try runtime.novelHistoryStore.exportJSON()
                 fileName = "novelpersist.json"
-            case .muteData:
-                let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                data = try runtime.muteStore.exportJSON()
-                fileName = "pixez_mute_\(iso).json"
             }
             presenter.shareExportedData(data, fileName: fileName)
         } catch {
@@ -510,17 +494,10 @@ final class MoreSettingsModel: ObservableObject {
             guard let self else { return }
             do {
                 switch kind {
-                case .searchHistory:
-                    try self.runtime.tagHistoryStore.importJSON(data)
-                case .bookmarkTag:
-                    try self.runtime.settings.importBookTagsJSON(data)
                 case .illustHistory:
                     try self.runtime.historyStore.importJSON(data)
                 case .novelHistory:
                     try self.runtime.novelHistoryStore.importJSON(data)
-                case .muteData:
-                    try self.runtime.muteStore.importJSON(data)
-                    NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
                 }
                 NativeHUD.showSuccess(self.l10n("import_title"))
                 self.bumpRevision()
@@ -530,20 +507,36 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
+    // 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
     func exportSettingsBackup() {
-        exportBackup(.bookmarkTag)
+        do {
+            let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let data = try runtime.settings.exportFullBackupJSON(
+                muteStore: runtime.muteStore,
+                tagHistoryStore: runtime.tagHistoryStore
+            )
+            presenter.shareExportedData(data, fileName: "pixap_full_backup_\(iso).json")
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
     }
 
     func importSettingsBackup() {
-        importBackup(.bookmarkTag)
-    }
-
-    func exportMuteBackup() {
-        exportBackup(.muteData)
-    }
-
-    func importMuteBackup() {
-        importBackup(.muteData)
+        presenter.pickJSONFile { [weak self] data in
+            guard let self else { return }
+            do {
+                try self.runtime.settings.importFullBackupJSON(
+                    data,
+                    muteStore: self.runtime.muteStore,
+                    tagHistoryStore: self.runtime.tagHistoryStore
+                )
+                PixAPNavigationBus.postRefreshShellAppearance()
+                NativeHUD.showSuccess("已导入完整设置与数据备份")
+                self.bumpRevision()
+            } catch {
+                NativeHUD.showError(error.localizedDescription)
+            }
+        }
     }
 
     func refreshCacheSize() {
@@ -583,8 +576,39 @@ final class MoreSettingsModel: ObservableObject {
 
     // MARK: - About Actions
 
+    // 用户决策：设置内检查更新必须实时拉取最新 Release 对比当前版本并明确提示结果，不再直接跳转网页；更新弹窗支持「跳过此版本」。
     func checkForUpdates() {
-        presenter.openExternalURL(latestReleaseURL)
+        guard !isCheckingUpdates else { return }
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        isCheckingUpdates = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isCheckingUpdates = false }
+            do {
+                let info = try await UpdateClient.check(currentVersion: currentVersion)
+                self.latestReleaseURL = info.htmlURL
+                self.hasNewVersion = info.hasUpdate && (self.runtime.settings.ignoreUpdateVersion != info.version)
+                if info.hasUpdate {
+                    self.availableUpdateInfo = info
+                } else {
+                    NativeHUD.showSuccess("当前已是最新版本 (v\(currentVersion))")
+                }
+            } catch {
+                NativeHUD.showError("检查更新失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func skipUpdateVersion(_ info: ReleaseUpdateInfo) {
+        runtime.settings.ignoreUpdateVersion = info.version
+        hasNewVersion = false
+        availableUpdateInfo = nil
+        NativeHUD.showInfo("已跳过版本 \(info.tagName)")
+    }
+
+    func openUpdateDownload(_ info: ReleaseUpdateInfo) {
+        availableUpdateInfo = nil
+        presenter.openExternalURL(info.htmlURL)
     }
 
     func openRepo() {
@@ -787,6 +811,34 @@ struct MoreMenuListView: View {
                 }
             }
 
+            // 用户决策：漫画与小说上移至「更多」顶部，以两个并排大方块卡片展示。
+            Section {
+                HStack(spacing: 12) {
+                    featuredEntryCard(
+                        title: model.l10n("manga"),
+                        subtitle: model.l10n("manga_entry_subtitle", fallback: "漫画推荐"),
+                        symbol: "book.fill",
+                        tint: .orange
+                    ) {
+                        model.openMangaFeed()
+                    }
+                    .accessibilityIdentifier("settings-more-manga")
+
+                    featuredEntryCard(
+                        title: model.l10n("novel"),
+                        subtitle: model.l10n("novel_entry_subtitle", fallback: "轻小说"),
+                        symbol: "text.book.closed.fill",
+                        tint: .blue
+                    ) {
+                        model.openNovel()
+                    }
+                    .accessibilityIdentifier("settings-more-novel")
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+
             Section(header: Text(model.l10n("my"))) {
                 destinationRow(.history, title: model.l10n("history_record"), symbol: "clock")
                     .accessibilityIdentifier("settings-more-history")
@@ -802,33 +854,22 @@ struct MoreMenuListView: View {
                 destinationRow(.theme, title: model.l10n("theme"), symbol: "paintbrush")
                     .accessibilityIdentifier("settings-more-theme")
                 if translationSettings.isFeatureAvailable {
-                    destinationRow(.translation, title: "AI 翻译", symbol: "translate")
+                    destinationRow(.translation, title: model.l10n("translation_title", fallback: "翻译"), symbol: "translate")
                         .accessibilityIdentifier("settings-more-ai-translation")
                 }
+                // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
+                destinationRow(
+                    .shield,
+                    title: model.l10n("content_filter_and_shield", fallback: "内容过滤与屏蔽"),
+                    symbol: "nosign"
+                )
+                .accessibilityIdentifier("settings-more-shield")
             }
 
-            Section(header: Text(model.l10n("app_data"))) {
-                destinationRow(.shield, title: model.l10n("shielding_settings"), symbol: "nosign")
-                    .accessibilityIdentifier("settings-more-shield")
+            Section(header: Text(model.l10n("data_and_about", fallback: "数据与关于"))) {
                 destinationRow(.data, title: model.l10n("app_data"), symbol: "folder")
                     .accessibilityIdentifier("settings-more-data")
-            }
 
-            Section(header: Text("\(model.l10n("manga")) / \(model.l10n("novel"))")) {
-                actionRow(title: model.l10n("manga"), symbol: "book") {
-                    model.openMangaFeed()
-                }
-                .listRowBackground(Color.pixapCardBackground)
-                .accessibilityIdentifier("settings-more-manga")
-
-                actionRow(title: model.l10n("novel"), symbol: "text.book.closed") {
-                    model.openNovel()
-                }
-                .listRowBackground(Color.pixapCardBackground)
-                .accessibilityIdentifier("settings-more-novel")
-            }
-
-            Section(header: Text(model.l10n("about"))) {
                 destinationRow(
                     .about,
                     title: model.l10n("about"),
@@ -968,6 +1009,57 @@ struct MoreMenuListView: View {
             }
         }
         .listRowBackground(Color.pixapCardBackground)
+    }
+
+    private func featuredEntryCard(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            tint.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
+                }
+
+                Spacer(minLength: 6)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: split ? 96 : 100, maxHeight: split ? 96 : 100, alignment: .leading)
+            .background(Color.pixapCardBackground, in: cardShape)
+            .overlay(
+                cardShape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+            )
+            .contentShape(cardShape)
+        }
+        .buttonStyle(.plain)
     }
 
     private func actionRow(title: String, detail: String? = nil, symbol: String, action: @escaping () -> Void) -> some View {

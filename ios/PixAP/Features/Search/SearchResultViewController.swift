@@ -820,6 +820,7 @@ final class SearchResultViewController: UIViewController,
         view.backgroundColor = .pixapGroupedBackground
         view.accessibilityIdentifier = "native-search-result"
         navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
 
         buildCollectionViews()
         buildHeader()
@@ -846,6 +847,7 @@ final class SearchResultViewController: UIViewController,
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
         syncNsfwModeFromDefaults()
         if pendingTranslationReload {
             pendingTranslationReload = false
@@ -2254,6 +2256,7 @@ final class SearchResultViewController: UIViewController,
         let nav = UINavigationController(rootViewController: vc)
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
     }
 
@@ -2281,6 +2284,7 @@ final class SearchResultViewController: UIViewController,
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .overFullScreen
         nav.modalPresentationCapturesStatusBarAppearance = true
+        nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
     }
 

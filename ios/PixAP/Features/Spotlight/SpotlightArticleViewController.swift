@@ -220,8 +220,22 @@ final class SpotlightArticleViewController: UIViewController,
         view.backgroundColor = .pixapGroupedBackground
         buildCollectionView()
         buildFloatingTopBar()
+        if let nav = navigationController {
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
         triggerHeadlineTranslations()
         fetchArticle()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if let nav = navigationController {
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
     }
 
     deinit {
@@ -835,6 +849,7 @@ final class SpotlightArticleViewController: UIViewController,
         nav.setNavigationBarHidden(true, animated: false)
         nav.modalPresentationStyle = .overFullScreen
         nav.modalPresentationCapturesStatusBarAppearance = true
+        nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
     }
 
