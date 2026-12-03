@@ -1138,4 +1138,229 @@ public struct PixivOfficialStamp: Equatable, Sendable, Identifiable {
     ]
 }
 
+// MARK: - Universal Pixiv & Pixivision Link Parser
+
+public enum PixivLinkTarget: Equatable, Sendable {
+    case artwork(id: Int)
+    case user(id: Int)
+    case novel(id: Int, rawURL: String)
+    case novelSeries(id: Int, rawURL: String)
+    case illustSeries(userId: Int, seriesId: Int)
+    case spotlight(articleId: Int, rawURL: String)
+    case tag(name: String)
+}
+
+public enum PixivLinkParser {
+    private static let trailingTrimChars = CharacterSet(charactersIn: ".,;)]}。，、》〉】」』\"'")
+
+    /// Extracts the first Pixiv / Pixivision / `pixiv://` / `pixez://` URL candidate from raw input
+    /// (including share-sheet text such as `"作品名 | 画师 #pixiv https://www.pixiv.net/artworks/123456"`).
+    public static func extractCandidateURLString(from input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let ns = trimmed as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        // 1) Explicit scheme URLs (`https://...pixiv.net...`, `pixiv://...`, `pixez://...`)
+        let schemePattern = #"(?:(?:pixiv|pixez)://[^\s<>\"'」】）\)]+|https?://(?:[a-z0-9-]+\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)(?:[/?#][^\s<>\"'」】）\)]*)?)"#
+        if let match = firstRange(in: trimmed, range: fullRange, pattern: schemePattern) {
+            return cleanExtractedURL(ns.substring(with: match), addHTTPSIfMissing: false)
+        }
+
+        // 2) Scheme-less Pixiv / Pixivision URLs (`pixiv.net/artworks/123`, `www.pixivision.net/zh/a/123`)
+        let barePattern = #"(?<![a-z0-9@./-])(?:(?:www|touch|m)\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)/[^\s<>\"'」】）\)]+"#
+        if let match = firstRange(in: trimmed, range: fullRange, pattern: barePattern) {
+            return cleanExtractedURL(ns.substring(with: match), addHTTPSIfMissing: true)
+        }
+
+        return nil
+    }
+
+    /// Parses any supported Pixiv / Pixivision URL (or share text containing one) into a typed `PixivLinkTarget`.
+    /// Returns `nil` for plain keywords, numeric IDs without a URL, non-Pixiv domains, and OAuth callbacks.
+    public static func parse(_ input: String) -> PixivLinkTarget? {
+        guard let candidate = extractCandidateURLString(from: input),
+              let url = safeURL(from: candidate) else {
+            return nil
+        }
+        return parse(url: url, rawURLOverride: candidate)
+    }
+
+    /// Parses a `URL` directly into a typed `PixivLinkTarget`.
+    public static func parse(url: URL) -> PixivLinkTarget? {
+        parse(url: url, rawURLOverride: url.absoluteString)
+    }
+
+    private static func parse(url: URL, rawURLOverride: String) -> PixivLinkTarget? {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path
+        let lowerPath = path.lowercased()
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let queryItems = comps?.queryItems ?? []
+
+        func queryInt(_ name: String) -> Int? {
+            guard let raw = queryItems.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.value,
+                  let val = Int(raw), val > 0 else { return nil }
+            return val
+        }
+
+        // 1) Custom URL schemes: `pixiv://...` / `pixez://...`
+        if scheme == "pixiv" || scheme == "pixez" {
+            // Leave OAuth PKCE callback (`pixiv://account/login?code=...`) untouched.
+            if host == "account" { return nil }
+
+            let segments = path.split(separator: "/").map(String.init)
+            switch host {
+            case "illusts", "artworks":
+                if let id = segments.first.flatMap(Int.init) ?? queryInt("id"), id > 0 {
+                    return .artwork(id: id)
+                }
+            case "users":
+                if let id = segments.first.flatMap(Int.init) ?? queryInt("id"), id > 0 {
+                    return .user(id: id)
+                }
+            case "novels":
+                if let id = segments.first.flatMap(Int.init) ?? queryInt("id"), id > 0 {
+                    return .novel(id: id, rawURL: rawURLOverride)
+                }
+            case "novel":
+                if segments.count >= 2,
+                   segments[0].caseInsensitiveCompare("series") == .orderedSame,
+                   let id = Int(segments[1]), id > 0 {
+                    return .novelSeries(id: id, rawURL: rawURLOverride)
+                }
+                if let id = segments.first.flatMap(Int.init) ?? queryInt("id"), id > 0 {
+                    return .novel(id: id, rawURL: rawURLOverride)
+                }
+            default:
+                break
+            }
+            return nil
+        }
+
+        guard scheme == "http" || scheme == "https" else { return nil }
+
+        // 2) Pixivision (`https://www.pixivision.net/<locale>/a/<id>`)
+        if host == "pixivision.net" || host.hasSuffix(".pixivision.net") {
+            if let articleId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?a/(\d+)(?:/|$)"#),
+               articleId > 0 {
+                return .spotlight(articleId: articleId, rawURL: rawURLOverride)
+            }
+            return nil
+        }
+
+        // 3) Pixiv (`pixiv.net`, `www.pixiv.net`, `touch.pixiv.net`, etc.)
+        guard host == "pixiv.net" || host.hasSuffix(".pixiv.net") else { return nil }
+
+        // 3a) Illust / Manga Series: `/user/<uid>/series/<sid>` (check BEFORE `/users/<uid>`)
+        if let pair = firstTwoIntMatches(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?users?/(\d+)/series/(\d+)(?:/|$)"#),
+           pair.0 > 0, pair.1 > 0 {
+            return .illustSeries(userId: pair.0, seriesId: pair.1)
+        }
+
+        // 3b) Novel Series: `/novel/series/<id>`
+        if let seriesId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?novel/series/(\d+)(?:/|$)"#),
+           seriesId > 0 {
+            return .novelSeries(id: seriesId, rawURL: rawURLOverride)
+        }
+
+        // 3c) Novel: `/novel/show.php?id=<id>` or `/novels/<id>` or `/n/<id>`
+        if lowerPath.hasSuffix("/novel/show.php"), let novelId = queryInt("id") {
+            return .novel(id: novelId, rawURL: rawURLOverride)
+        }
+        if let novelId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:novels|n)/(\d+)(?:/|$)"#),
+           novelId > 0 {
+            return .novel(id: novelId, rawURL: rawURLOverride)
+        }
+
+        // 3d) Artwork: `/artworks/<id>`, `/i/<id>`, `/member_illust.php?...&illust_id=<id>`
+        if let illustId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:artworks|i)/(\d+)(?:/|$)"#),
+           illustId > 0 {
+            return .artwork(id: illustId)
+        }
+        if lowerPath.hasSuffix("/member_illust.php"), let illustId = queryInt("illust_id") {
+            return .artwork(id: illustId)
+        }
+
+        // 3e) User Profile: `/users/<id>(/illustrations|/manga|/novels|/bookmarks)?`, `/u/<id>`, `/member.php?id=<id>`
+        if let userId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:users|u)/(\d+)(?:/|$)"#),
+           userId > 0 {
+            return .user(id: userId)
+        }
+        if lowerPath.hasSuffix("/member.php") || lowerPath.hasSuffix("/member_illust.php"),
+           let userId = queryInt("id") {
+            return .user(id: userId)
+        }
+
+        // 3f) Tag: `/tags/<tag>(/artworks|/illustrations|/manga|/novels)?`
+        let encodedPath = comps?.percentEncodedPath ?? path
+        let rawSegments = encodedPath.split(separator: "/").map(String.init)
+        if let tagsIdx = rawSegments.firstIndex(where: { $0.caseInsensitiveCompare("tags") == .orderedSame }),
+           rawSegments.indices.contains(tagsIdx + 1) {
+            let rawTag = rawSegments[tagsIdx + 1]
+            let decoded = (rawTag.removingPercentEncoding ?? rawTag)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !decoded.isEmpty {
+                return .tag(name: decoded)
+            }
+        }
+
+        return nil
+    }
+
+    private static func cleanExtractedURL(_ raw: String, addHTTPSIfMissing: Bool) -> String? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = cleaned.unicodeScalars.last, trailingTrimChars.contains(last) {
+            cleaned.unicodeScalars.removeLast()
+        }
+        guard !cleaned.isEmpty else { return nil }
+        if addHTTPSIfMissing {
+            return "https://\(cleaned)"
+        }
+        return cleaned
+    }
+
+    private static func safeURL(from raw: String) -> URL? {
+        if let url = URL(string: raw) { return url }
+        var encoded = ""
+        encoded.reserveCapacity(raw.utf8.count)
+        for scalar in raw.unicodeScalars {
+            if scalar.isASCII {
+                encoded.unicodeScalars.append(scalar)
+            } else {
+                for byte in String(scalar).utf8 {
+                    encoded += String(format: "%%%02X", byte)
+                }
+            }
+        }
+        return URL(string: encoded)
+    }
+
+    private static func firstRange(in text: String, range: NSRange, pattern: String) -> NSRange? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = re.firstMatch(in: text, range: range) else { return nil }
+        return match.range
+    }
+
+    private static func firstIntMatch(in text: String, pattern: String) -> Int? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges > 1 else { return nil }
+        return Int(ns.substring(with: m.range(at: 1)))
+    }
+
+    private static func firstTwoIntMatches(in text: String, pattern: String) -> (Int, Int)? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges > 2,
+              let first = Int(ns.substring(with: m.range(at: 1))),
+              let second = Int(ns.substring(with: m.range(at: 2))) else { return nil }
+        return (first, second)
+    }
+}
+
 private struct EmptyDecodable: Decodable {}

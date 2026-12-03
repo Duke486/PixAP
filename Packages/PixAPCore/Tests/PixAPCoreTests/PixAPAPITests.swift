@@ -565,6 +565,90 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertFalse(series.novels.isEmpty)
     }
 
+    func testPixivLinkParserAllFormatsAndEdgeCases() {
+        // 1) Artwork URLs (standard, locale prefixes, query/trailing slash, touch/short, legacy PHP, custom scheme)
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/artworks/123456"), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/en/artworks/123456/"), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/ja/artworks/123456?utm_source=share#1"), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/zh/artworks/654321"), .artwork(id: 654321))
+        XCTAssertEqual(PixivLinkParser.parse("https://touch.pixiv.net/artworks/777888"), .artwork(id: 777888))
+        XCTAssertEqual(PixivLinkParser.parse("https://pixiv.net/i/999000"), .artwork(id: 999000))
+        XCTAssertEqual(PixivLinkParser.parse("pixiv.net/artworks/112233"), .artwork(id: 112233))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/member_illust.php?mode=medium&illust_id=556677"), .artwork(id: 556677))
+        XCTAssertEqual(PixivLinkParser.parse("pixiv://illusts/445566"), .artwork(id: 445566))
+
+        // 2) Share-sheet text with title, author, hashtags, and surrounding punctuation
+        XCTAssertEqual(
+            PixivLinkParser.parse("星降る夜 | 絵師名 #pixiv https://www.pixiv.net/artworks/123456789"),
+            .artwork(id: 123456789)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("推荐作品（https://www.pixiv.net/en/artworks/88776655）超好看！"),
+            .artwork(id: 88776655)
+        )
+
+        // 3) User profile URLs (standard, locales, tab suffixes, legacy PHP, custom scheme)
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/users/123456"), .user(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/en/users/123456/illustrations"), .user(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/users/123456/manga"), .user(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/users/123456/novels"), .user(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/users/123456/bookmarks/artworks"), .user(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/member.php?id=98765"), .user(id: 98765))
+        XCTAssertEqual(PixivLinkParser.parse("pixiv://users/54321"), .user(id: 54321))
+
+        // 4) Novel & Novel Series URLs
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/novel/show.php?id=223344"),
+            .novel(id: 223344, rawURL: "https://www.pixiv.net/novel/show.php?id=223344")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("pixiv://novels/334455"),
+            .novel(id: 334455, rawURL: "pixiv://novels/334455")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/novel/series/667788"),
+            .novelSeries(id: 667788, rawURL: "https://www.pixiv.net/novel/series/667788")
+        )
+
+        // 5) Illust / Manga Series URLs (must not be hijacked by `/users/` rule)
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/user/123456/series/789012"),
+            .illustSeries(userId: 123456, seriesId: 789012)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/en/user/123456/series/789012?p=2"),
+            .illustSeries(userId: 123456, seriesId: 789012)
+        )
+
+        // 6) Pixivision Spotlight URLs (any locale)
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixivision.net/zh/a/12345"),
+            .spotlight(articleId: 12345, rawURL: "https://www.pixivision.net/zh/a/12345")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixivision.net/zh-tw/a/9876"),
+            .spotlight(articleId: 9876, rawURL: "https://www.pixivision.net/zh-tw/a/9876")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("精选特辑 https://www.pixivision.net/en/a/11863"),
+            .spotlight(articleId: 11863, rawURL: "https://www.pixivision.net/en/a/11863")
+        )
+
+        // 7) Tag URLs (raw Unicode, percent-encoded, `/artworks` suffix, encoded slash `%2F`)
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/tags/風景"), .tag(name: "風景"))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/tags/%E9%A2%A8%E6%99%AF/artworks"), .tag(name: "風景"))
+        XCTAssertEqual(PixivLinkParser.parse("https://www.pixiv.net/en/tags/Fate%2FGrandOrder/illustrations"), .tag(name: "Fate/GrandOrder"))
+
+        // 8) Plain search keywords, bare numeric IDs, non-Pixiv URLs, and OAuth callbacks MUST return nil
+        XCTAssertNil(PixivLinkParser.parse("風景"))
+        XCTAssertNil(PixivLinkParser.parse("12345678"))
+        XCTAssertNil(PixivLinkParser.parse("pixiv"))
+        XCTAssertNil(PixivLinkParser.parse("https://example.com/artworks/123456"))
+        XCTAssertNil(PixivLinkParser.parse("pixiv://account/login?code=oauth_code_123"))
+        XCTAssertNil(PixivLinkParser.parse("https://www.pixiv.net/artworks/0"))
+        XCTAssertNil(PixivLinkParser.parse(""))
+    }
+
     func testLivePixivisionAllCategoriesIfEnabled() async throws {
         guard ProcessInfo.processInfo.environment["PIXAP_LIVE_PIXIVISION_TEST"] == "1" else {
             return
