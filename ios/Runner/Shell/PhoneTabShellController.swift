@@ -3,10 +3,9 @@ import SwiftUI
 import UIKit
 
 /// Pure-Swift native root shell hosting all 5 tabs (`home`, `ranking`, `quickView`,
-/// `search`, `more`) directly on `PixAPCore`.
+/// `search`, `more`) and native Novel presentation directly on `PixAPCore`.
 ///
-/// Cold-boot starts ZERO `FlutterEngine`s. Legacy Novel routes (until P5) are launched
-/// strictly on-demand via `LazyFlutterNovelPresenter.shared`.
+/// 100% Apple native — zero Flutter, zero Dart, zero Rust.
 class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private let moreModel = MoreSettingsModel()
     private lazy var more = UIHostingController(
@@ -325,7 +324,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         add(PixAPNavigationBus.openNovel) { [weak self] note in
             guard let self else { return }
             let novelUrl = note.userInfo?["url"] as? String
-            LazyFlutterNovelPresenter.shared.present(from: self.topMostPresenter(), initialNovelURL: novelUrl)
+            NovelPresenter.shared.present(from: self.topMostPresenter(), initialNovelURL: novelUrl)
         }
     }
 
@@ -665,6 +664,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 self.presentNativeLogin()
             } else if preview == "oobe" {
                 self.presentNativeOOBE()
+            } else if preview == "novel" {
+                NovelPresenter.shared.present(from: self.topMostPresenter())
+            } else if preview == "novel_reader" {
+                NovelPresenter.shared.presentReader(novelId: 101, preloadedNovel: nil, from: self.topMostPresenter())
+            } else if preview == "novel_series" {
+                NovelPresenter.shared.presentSeries(seriesId: 201, from: self.topMostPresenter())
             }
 
             if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",

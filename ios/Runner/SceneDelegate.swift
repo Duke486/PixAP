@@ -43,7 +43,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             let enabled = (note.object as? Bool) ?? AppSettingsStore.isDemoModeEnabled()
             MainActor.assumeIsolated {
                 guard let self, let win = self.window else { return }
-                LazyFlutterNovelPresenter.shared.dismissIfPresented()
+                NovelPresenter.shared.dismissIfPresented()
                 PixAPRuntime.resetShared(demoMode: enabled)
                 MacFinderSaveManager.shared.syncDownloadManagerHook()
                 self.installRootShell(in: win, animated: true)

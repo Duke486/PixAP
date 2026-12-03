@@ -1,8 +1,7 @@
 import PixAPCore
 import UIKit
 
-/// Pure-Swift application delegate — ZERO `FlutterAppDelegate` / ZERO `FlutterEngine` on launch!
-/// Legacy Novel pages (until P5) spin up `FlutterEngine` lazily on iOS/iPadOS via `LazyFlutterNovelPresenter`.
+/// Pure-Swift application delegate — 100% Apple native (iPhone / iPad / Mac Catalyst).
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(

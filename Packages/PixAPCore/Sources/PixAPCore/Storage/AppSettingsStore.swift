@@ -625,6 +625,44 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(max(0, newValue), forKey: k("demo_cache_mb")); notifyChange() }
     }
 
+    /// Novel reader font size — exact legacy key `flutter.novel_font_size` (12...32pt, default 16pt).
+    public var novelFontSize: Double {
+        get {
+            guard defaults.object(forKey: k("novel_font_size")) != nil else { return 16.0 }
+            let v = defaults.double(forKey: k("novel_font_size"))
+            return min(max(v, 12.0), 32.0)
+        }
+        set {
+            defaults.set(min(max(newValue, 12.0), 32.0), forKey: k("novel_font_size"))
+            notifyChange()
+        }
+    }
+
+    /// Novel reader line spacing multiplier (`1.2...2.2`, default `1.65`).
+    public var novelLineSpacing: Double {
+        get {
+            guard defaults.object(forKey: k("novel_line_spacing")) != nil else { return 1.65 }
+            let v = defaults.double(forKey: k("novel_line_spacing"))
+            return min(max(v, 1.2), 2.2)
+        }
+        set {
+            defaults.set(min(max(newValue, 1.2), 2.2), forKey: k("novel_line_spacing"))
+            notifyChange()
+        }
+    }
+
+    /// Novel reader font family: `"system"`, `"serif"`, or `"rounded"`.
+    public var novelReaderFontFamily: String {
+        get { defaults.string(forKey: k("novel_font_family")) ?? "system" }
+        set { defaults.set(newValue, forKey: k("novel_font_family")); notifyChange() }
+    }
+
+    /// Novel reading layout mode: `"scroll"` or `"paged"`.
+    public var novelReadingMode: String {
+        get { defaults.string(forKey: k("novel_reading_mode")) ?? "scroll" }
+        set { defaults.set(newValue, forKey: k("novel_reading_mode")); notifyChange() }
+    }
+
     /// Exact double-underscore legacy keys (`illust_search_result__*`).
     public var searchFilterPreferences: SearchFilterPreferences {
         get {

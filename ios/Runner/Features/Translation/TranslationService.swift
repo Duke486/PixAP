@@ -1,11 +1,8 @@
-#if canImport(Flutter)
-import Flutter
-#endif
 import Foundation
 import UIKit
 
-/// Main-actor facade consumed by all native iOS/iPadOS Swift screens and cells,
-/// and bridged to remaining Flutter cards (QuickView / Search Results) over `pixez/translation`.
+/// Pure-Swift main-actor facade consumed by all native iPhone / iPad / Mac Catalyst screens
+/// (artwork feeds, detail, comments, profiles, spotlights, search, and novels).
 /// Handles debouncing, Japanese-locale disabling, progressive long-text chunking,
 /// cancellation, cache management, and single-shot circuit-breaker notifications.
 @MainActor
@@ -18,10 +15,6 @@ final class TranslationService {
     private let cache: TranslationCacheStore
     private let client: OpenAICompatibleClient
     private var stateObserver: NSObjectProtocol?
-    #if canImport(Flutter)
-    private var bridgeChannel: FlutterMethodChannel?
-    private var bridgeHandles: [String: TranslationHandle] = [:]
-    #endif
 
     init(
         settings: TranslationSettingsStore = .shared,
@@ -276,87 +269,9 @@ final class TranslationService {
         NativeHUD.show(friendly, kind: "warning", actions: [], in: window) { _ in }
     }
 
-    #if canImport(Flutter)
-    func bindBridge(_ messenger: FlutterBinaryMessenger) {
-        let ch = FlutterMethodChannel(name: "pixez/translation", binaryMessenger: messenger)
-        bridgeChannel = ch
-        ch.setMethodCallHandler { [weak self] call, result in
-            guard let self else { result(nil); return }
-            switch call.method {
-            case "status":
-                self.settings.syncExternalDefaultsIfNeeded()
-                let snap = self.settings.snapshot
-                result([
-                    "available": snap.isFeatureAvailable,
-                    "enabled": snap.canTranslate,
-                ])
-
-            case "translate":
-                guard let args = call.arguments as? [String: Any],
-                      let text = args["text"] as? String else {
-                    result(nil)
-                    return
-                }
-                let token = (args["token"] as? String) ?? UUID().uuidString
-                let isR18 = (args["isR18"] as? Bool) ?? false
-                let tags = (args["tags"] as? [String]) ?? []
-                let debounceMs = (args["debounceMs"] as? Int) ?? 180
-                let priorityRaw = (args["priority"] as? Int) ?? TranslationPriority.normal.rawValue
-                let priority = TranslationPriority(rawValue: priorityRaw) ?? .normal
-
-                self.bridgeHandles[token]?.cancel()
-                var responded = false
-                let finish: (Any?) -> Void = { value in
-                    guard !responded else { return }
-                    responded = true
-                    self.bridgeHandles.removeValue(forKey: token)
-                    result(value)
-                }
-
-                let handle = self.translate(
-                    text: text,
-                    priority: priority,
-                    context: TranslationContext(artworkTitle: nil, knownTags: tags, isR18: isR18),
-                    debounceMs: debounceMs
-                ) { outcome in
-                    switch outcome {
-                    case .translated(let out, let fromCache):
-                        finish(["text": out, "fromCache": fromCache])
-                    case .skipped, .fallbackOriginal:
-                        finish(nil)
-                    }
-                }
-                if !responded {
-                    self.bridgeHandles[token] = handle
-                }
-
-            case "cancel":
-                if let token = call.arguments as? String {
-                    self.bridgeHandles[token]?.cancel()
-                    self.bridgeHandles.removeValue(forKey: token)
-                }
-                result(nil)
-
-            default:
-                result(FlutterMethodNotImplemented)
-            }
-        }
-    }
-    #endif
-
     private func handleSettingsChanged() {
         let snap = settings.snapshot
-        #if canImport(Flutter)
-        bridgeChannel?.invokeMethod("stateChanged", arguments: [
-            "available": snap.isFeatureAvailable,
-            "enabled": snap.canTranslate,
-        ])
-        #endif
         if !snap.isFeatureAvailable || !snap.isEnabled {
-            #if canImport(Flutter)
-            bridgeHandles.values.forEach { $0.cancel() }
-            bridgeHandles.removeAll()
-            #endif
             Task { await scheduler.cancelAll() }
             return
         }

@@ -17,16 +17,16 @@
 
 ---
 
-## 2. 项目现状盘点（截至 2026-12-03，P0 + P1 + P2 + P3 + P4 全部完成后）
+## 2. 项目现状盘点（截至 2026-12-03，P0–P5 全部达成 🎉 — 100% 纯 Swift 苹果生态终局）
 
-项目已攻克 **P4 纯 Swift Mac Catalyst 桌面接管与大规模死 Dart 清洗** 里程碑（下一步即为最终收官阶段 **P5 原生小说阅读器 & 彻底拔除 Flutter/Rust**）：
+PixAP 历时六个阶段（P0 → P5）已 **100% 完成全量去 Dart / 去 Flutter / 去 Rust 迁移**，正式收敛为纯净的苹果生态多端原生工程（**iPhone / iPad / Mac Catalyst + Tinker Widget**）：
 
-| 维度 | 当前数据 | 现状说明 |
+| 维度 | 终局数据 | 现状说明 |
 | --- | --- | --- |
-| **Swift 原生层（iOS + Mac Catalyst + Widget + `PixAPCore`）** | **75 文件 / 44,215 LOC** | 新增独立零 Flutter / 零 Rust 的 Mac Catalyst 目标 **`PixAPMac`**（共享 Scheme `PixAPMac`，Optimized for Mac，Debug 产物仅 17 MB，100% 纯 Apple 系统框架）；完整落地原生 macOS 菜单栏与全局快捷键（`⌘1–⌘5`、`⌘F`、`⌘R`、`⌘,`、`←`/`→`、`⌘S`、`⌘L`、`Esc`）、窗口最小尺寸与标题栏适配、`UIPointerInteraction` 悬停交互、Mac 液态玻璃按钮统一矫正（`applyLiquidGlassButtonStyle`）、以及基于 Security-Scoped Bookmarks 的**访达保存目录**（图片与动图 GIF 直存本地文件夹）。 |
-| **旧 `macos/` Flutter 壳** | **已彻底删除（0 LOC）** | 已被纯 Swift **`PixAPMac`（Mac Catalyst）** 正式接管，Mac 端现已彻底脱离 Flutter 与 Rust。 |
-| **Dart 源码（仅按需小说入口）** | **129 文件 / 31,296 LOC（不含生成）** | P4 一次性净删 **96 个旧 Dart UI/桥接源码文件 + 20 个旧 Dart UI 测试文件（净减 ~18,350+ LOC）**，并将 `native_artwork_detail_bridge.dart` 由 80 KB 精简至 47 行薄路由器；仅保留按需 `novelMain` 小说子图（待 P5 原生小说就绪后彻底清零）。 |
-| **跨端插件与旧桥接清理** | **累计移除 44+ 跨平台包 + `FMDB` + 旧桥** | P4 再次从 `pubspec.yaml` 移除 `archive`、`image`、`package_info_plus`、`quiver`、`cupertino_ui`（及 `win32`/`posix`/`ffi_leak_tracker` 等 9 个锁文件依赖）；`flutter analyze` 全仓库零错误。 |
+| **Swift 原生层（iOS + Mac Catalyst + Widget + `PixAPCore`）** | **78 文件 / 48,580 LOC** | 100% 纯 Swift + Apple 系统框架（UIKit / SwiftUI / TextKit 2 / Network.framework / CryptoKit / ImageIO / WidgetKit / `libsqlite3` / `libz`），涵盖插画、排行、速览、搜索、详情、评论、画师、特辑、历史、下载、动图、AI 翻译、完整原生小说模块与桌面端适配。 |
+| **Flutter / Dart / Rust 残留** | **0 文件 / 0 LOC** | `lib/`、`test/`、`plugins/`（含 `rhttp` 及全量 Rust 工具链）、`pubspec.*`、`ios/Flutter/`、全部旧 `MethodChannel` 与 `FlutterEngine` 桥接已彻底清零；`xcodebuild -list` 仅保留唯一本地包 `PixAPCore` 与 `Runner` / `TinkerExtension` / `PixAPMac` 三目标。 |
+| **本地化体系** | **Apple String Catalog（5 语 / 138 词条）** | [Localizable.xcstrings](file:///Users/mark/Mark/Pixez-Apple/Packages/PixAPCore/Sources/PixAPCore/Resources/Localizable.xcstrings) 完整覆盖 `en` / `zh-Hans` / `zh-Hant` / `ja` / `ko`，支持应用内实时语言切换。 |
+| **Debug 产物体积与链接** | **iOS 29 MB / Mac 23 MB** | 彻底卸下 `Flutter.framework`、`App.framework` 与 Rust 运行时；`otool -L` 校验双端均为 **100% 纯 Apple 系统框架链接**，冷启动零虚拟机开销。 |
 
 ### 当前模块状态分布与演进方向
 
@@ -170,18 +170,23 @@ flowchart LR
 
 ---
 
-### P5：原生小说阅读器 & 终局（100% 纯 Swift / Xcode 苹果工程）
+### P5：原生小说阅读器 & 终局（100% 纯 Swift / Xcode 苹果工程）（已完成 ✅）
 
-> 目标：优雅完成最后一块业务，彻底拔掉 Flutter 与 Rust。
+> 已优雅完成最后一块业务模块，并彻底拔除 Flutter、Dart 与 Rust 工具链（P5 单阶段净删 **172,000+ 行**历史跨端与工具链代码），实现真正的 100% 纯 Swift 苹果生态终局。
 
-1. **精简原生小说模块（替代 `lib/page/novel/` 29 文件 / 5,493 LOC）**：
-   - 小说发现/排行/搜索/画师小说列表（复用 `PixAPCore`）；
-   - SwiftUI + TextKit 2 原生小说阅读器（支持字体/字号/行距/翻页与滚动模式、目录与插图内嵌、书签与阅读进度兼容 `Novelpersist.db` / `NovelViewerPersist.db`）；
-   - **直接复用已有纯 Swift AI 翻译引擎**（分段并发 + 缓存），让小说页原生即享 AI 翻译。
-2. **终局拔除 Flutter 与 Rust 工具链**：
-   - 删除 `lib/`、`test/`、`pubspec.yaml`、`pubspec.lock`、`l10n.yaml`、`analysis_options.yaml`、`mise.toml`、`.metadata`、`.dart_tool/`、`.flutter-plugins*`、`plugins/rhttp/`、`plugins/wakelock_plus_stub/`、`ios/Flutter/`；
-   - `AppDelegate` / `SceneDelegate` 移除 `FlutterAppDelegate` 与 `FlutterEngine` 初始化，冷启动时间、安装包体积与内存占用大幅下降；
-   - 多语言切换为苹果原生 `Localizable.xcstrings`（String Catalog），保持 `en-US` / `zh-CN` / `zh-TW` / `ja` / `ko` 五语完整支持。
+- [x] **P5-A `PixAPCore` 原生小说核心（`NovelModels.swift` + 15 组接口 + `DemoCatalog`）**：
+  - 补齐全部 Pixiv 小说数据模型与防御式解码（兼容空 `{}` 系列对象与 PHP 空数组 `images`/`illusts`）；
+  - 实现纯 Swift `NovelMarkupParser`：支持 `/webview/v2/novel` HTML 平衡 JSON 提取与 `/v1/novel/text` 兜底，完整解析 `[newpage]`、`[chapter:]`、`[pixivimage:]`、`[uploadedimage:]`、`[[rb:]]` 注音、`[[jumpuri:]]` 链接与 `[jump:N]` 页跳，并自动拆分分页与章节目录；
+  - 补齐推荐、9 模式排行、关注动态、收藏、作者小说、热门标签、搜索、详情、系列、追更与小说评论全套接口，复用三模式直连与单飞 OAuth 刷新；
+  - 在 `AppSettingsStore` 兼容沿用 `flutter.novel_font_size`（12–32pt）并新增行距、字体族与滚动/分页阅读模式持久化；新增 18 项全绿单元测试。
+- [x] **P5-B 原生 SwiftUI + TextKit 2 小说中心、阅读器与系列页（三端统一）**：
+  - [NovelHubViewController.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Features/Novel/NovelHubViewController.swift)：使用单层真液态玻璃 `LiquidGlassSegmentedControl` 承载「推荐 / 排行 / 动态（收藏·关注·追更·历史）/ 搜索」四栏与系列详情页，支持直达小说/系列/画师 ID 与历史记录管理（兼容 `Novelpersist.db`）；
+  - [NovelReaderViewController.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/Features/Novel/NovelReaderViewController.swift)：基于 **TextKit 2**（`UITextView(usingTextLayoutManager: true)`）实现可选文本排版、字体/字号/行距调节、滚动与分页双模式、章节目录跳转、阅读书签进度持久化（兼容 `NovelViewerPersist.db`）、内嵌 `[pixivimage:]` 点击直达原生插画详情、内嵌 `[uploadedimage:]` 保存至相册/访达、Mac 键盘快捷键，以及**直接复用纯 Swift AI 分段翻译引擎**与液态玻璃评论浮层。
+- [x] **P5-C 彻底拔除 Flutter / Dart / Rust 与 `Localizable.xcstrings` 终局收敛**：
+  - 彻底删除 `lib/`、`test/`、`plugins/`（含 `rhttp` 及 Rust 工具链）、`pubspec.yaml`、`pubspec.lock`、`l10n.yaml`、`analysis_options.yaml`、`mise.toml`、`.metadata`、`.dart_tool/`、`.flutter-plugins*`、`ios/Flutter/` 及全部 7 个旧 Flutter 桥接文件；
+  - 彻底清理 `project.pbxproj` 与 `Runner.xcscheme` 里的 Flutter SPM 依赖、脚本阶段与 `xcconfig`，`Info.plist` `CFBundleName` 同步为 `PixAP`（保持 Bundle ID `com.duke486.pixez.ipad` 覆盖安装数据 100% 留存）；
+  - 生成苹果原生 5 语 String Catalog [Localizable.xcstrings](file:///Users/mark/Mark/Pixez-Apple/Packages/PixAPCore/Sources/PixAPCore/Resources/Localizable.xcstrings)（`en` / `zh-Hans` / `zh-Hant` / `ja` / `ko`）；
+  - 终局验收全绿：纯 `xcodebuild` 构建 `PixAPMac`（23 MB）与 iOS `Runner` + `TinkerExtension`（29 MB）均通过，`otool -L` 确认双端零 Flutter / 零 Rust 链接，`PixAPCore` 18/18 单元测试全绿，Mac / iPad Pro / iPhone Air 严格 `DemoMode` 视觉验收全部通过。
 
 ---
 
@@ -194,8 +199,8 @@ flowchart LR
 | `macos/` 旧 Flutter 桌面壳、`window_manager`、`tray_manager`、`sqflite_common_ffi`、`dynamic_color`、`webview_all`（含 5 个非苹果子包）、`photo_view`、`animations`、`badges`、`bot_toast`、`shaders/` 及 ~1.7 万行死 Dart UI | 全非苹果平台 + 旧跨端桌面/UI | **P1 收尾大清洗（提前完成）** | **已完成**（提前打破旧 macOS 牵制，累计移除 27 个依赖包与 16,934 行旧代码） |
 | `file_picker` / `image_picker` / `share_plus` / `url_launcher` / `permission_handler` / `in_app_purchase` / `font_awesome_flutter` / `receive_sharing_intent` | Android / Linux / Web / Win | **P2** | **已完成**（已切换至 `NativeApplePlatformBridge` 原生系统框架并从 `pubspec.yaml` 彻底移除） |
 | 96 个已替代 Dart UI/桥接文件、20 个旧 Dart UI 单测、`archive` / `image` / `package_info_plus` / `quiver` / `cupertino_ui` / `win32` / `posix` | 旧跨端 Dart UI 与打包依赖 | **P4** | **已完成**（净减 ~18,350+ LOC，并新增独立零 Flutter 的 Mac Catalyst 目标 `PixAPMac`） |
-| `plugins/rhttp/`（含 Android/Windows/Linux/Web/NodeJS 多端目录与 Rust 工具链） | 全非苹果 + Rust | **P3 → P5** | 插画主链路已 100% 切换至纯 Swift `PixAPNetwork`（含 ECH + DoH），仅保留供 P5 前按需小说引擎使用，P5 原生小说就绪后随 `lib/` 整包清零 |
-| `material_ui`、`flutter` SDK 及整个 `lib/`（含小说模块遗留依赖） | 跨平台 Flutter 运行时 | **P5** | 原生小说阅读器就绪后彻底归零 |
+| `plugins/rhttp/`（含 Android/Windows/Linux/Web/NodeJS 多端目录与 Rust 工具链） | 全非苹果 + Rust | **P3 → P5** | **已完成**（P5 已整目录彻底删除，零 Rust 残留） |
+| `material_ui`、`flutter` SDK、`ios/Flutter/`、整个 `lib/`、`test/`、`pubspec.*` 与 7 个旧 Flutter 桥接文件 | 跨平台 Flutter 运行时 | **P5** | **已完成**（全仓库 `.dart` / `.rs` 彻底归零，100% 纯 Swift Xcode 工程） |
 | **【白名单勿删】** `PixivAndroidApp` UA、`App-OS: Android`、`filter=for_android`、`client=pixiv-android` | Pixiv 协议必需 | **永久保留** | 迁移至 `PixAPNetwork` 协议常量中 |
 
 ---

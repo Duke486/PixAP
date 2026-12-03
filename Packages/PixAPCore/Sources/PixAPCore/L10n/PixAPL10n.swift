@@ -1,14 +1,38 @@
 import Foundation
 
-/// Auto-synced 5-language localization table (`en-US`, `zh-CN`, `zh-TW`, `ja`, `ko`)
-/// extracted directly from `lib/l10n/intl_*.arb`.
+/// Apple-native 5-language localization resolver backed by `Resources/Localizable.xcstrings`
+/// (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`) with live in-app language switching.
 public enum PixAPL10n {
+    private static let missingSentinel = "__PIXAP_MISSING_KEY__"
+
     public static func text(_ key: String, language: AppLanguage, fallback: String? = nil) -> String {
+        if let bundle = localizedBundle(for: language) {
+            let localized = bundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
+            if localized != missingSentinel && !localized.isEmpty {
+                return localized
+            }
+        }
         let table = tableFor(language)
         if let v = table[key], !v.isEmpty { return v }
         if let v = zhCN[key], !v.isEmpty { return v }
         if let v = enUS[key], !v.isEmpty { return v }
         return fallback ?? key
+    }
+
+    private static func localizedBundle(for language: AppLanguage) -> Bundle? {
+        let code: String
+        switch language {
+        case .enUS: code = "en"
+        case .zhCN: code = "zh-Hans"
+        case .zhTW: code = "zh-Hant"
+        case .ja: code = "ja"
+        case .ko: code = "ko"
+        }
+        if let path = Bundle.module.path(forResource: code, ofType: "lproj"),
+           let bundle = Bundle(path: path) {
+            return bundle
+        }
+        return nil
     }
 
     public static func tabLabels(language: AppLanguage) -> [String] {
