@@ -229,6 +229,16 @@ final class NativeSettingsController: NSObject, UIDocumentPickerDelegate {
             layoutRows.append(SettingEntry(id: "cross_landscape", title: t("crosscount"), kind: "menu", symbol: "rectangle", options: ["2", "3", "4", "Adapt"], value: .number(landscapeVal)))
         }
         layoutRows.append(SettingEntry(id: "max_running_task", title: t("max_download_task_running_count"), kind: "menu", options: (1...10).map(String.init), value: .number(max(0, s.maxRunningTask - 1))))
+        #if targetEnvironment(macCatalyst)
+        let folderLabel = MacFinderSaveManager.shared.folderDisplayName ?? (s.language == .enUS ? "Photos Library" : "系统照片图库")
+        layoutRows.append(SettingEntry(
+            id: "mac_save_folder",
+            title: s.language == .enUS ? "Finder Save Folder" : "访达保存目录",
+            kind: "action",
+            detail: folderLabel,
+            symbol: "folder"
+        ))
+        #endif
         layoutRows.append(SettingEntry(id: "widget_type", title: t("appwidget_recommend_type"), kind: "menu", options: [t("recommend"), t("rank"), t("news")], value: .number(widgetIdx)))
         layoutRows.append(SettingEntry(id: "nsfw_display_mode", title: t("nsfw_display_mode"), kind: "menu", options: [t("nsfw_mask_media"), t("nsfw_replace"), t("nsfw_show")], value: .number(nsfwIdx)))
         groups.append(SettingsSectionModel(title: t("layout_mode"), rows: layoutRows))
@@ -520,6 +530,9 @@ final class NativeSettingsController: NSObject, UIDocumentPickerDelegate {
             if let w = value as? Int { s.hCrossAdaptWidth = w }
         case "max_running_task":
             if let i = value as? Int { s.maxRunningTask = i + 1 }
+        case "mac_save_folder":
+            presentMacSaveFolderOptions()
+            return
         case "widget_type":
             let types = ["recom", "rank", "follow_illust"]
             if let i = value as? Int, types.indices.contains(i) {
@@ -809,6 +822,40 @@ final class NativeSettingsController: NSObject, UIDocumentPickerDelegate {
                 }
             )
         }
+    }
+
+    private func presentMacSaveFolderOptions() {
+        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+        let isEn = runtime.settings.language == .enUS
+        let sheet = UIAlertController(
+            title: isEn ? "Save Destination" : "作品保存位置",
+            message: MacFinderSaveManager.shared.folderDisplayName.map {
+                isEn ? "Current Finder folder: \($0)" : "当前访达目录：\($0)"
+            } ?? (isEn ? "Currently saving to Photos Library." : "当前保存到系统照片图库。"),
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: isEn ? "Choose Finder Folder…" : "选择访达目录…", style: .default) { [weak self] _ in
+            guard let self, let host = AppRootCoordinator.visibleViewController() else { return }
+            MacFinderSaveManager.shared.presentFolderPicker(from: host) { url in
+                if let url {
+                    NativeHUD.showSuccess(isEn ? "Saving to \(url.lastPathComponent)" : "已设置保存目录：\(url.lastPathComponent)")
+                }
+                self.rebuildAllPages()
+            }
+        })
+        if MacFinderSaveManager.shared.hasConfiguredFolder {
+            sheet.addAction(UIAlertAction(title: isEn ? "Use Photos Library" : "恢复保存到系统照片图库", style: .destructive) { [weak self] _ in
+                MacFinderSaveManager.shared.clearFolderBookmark()
+                NativeHUD.showSuccess(isEn ? "Restored Photos Library" : "已恢复保存到系统照片图库")
+                self?.rebuildAllPages()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: t("cancel"), style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+        }
+        presenter.present(sheet, animated: true)
     }
 
     private func presentAIShowSettingsSheet() {

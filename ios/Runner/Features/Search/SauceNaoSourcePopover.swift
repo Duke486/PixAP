@@ -201,6 +201,7 @@ final class ReverseImageSearchViewController: UIViewController,
         retryCfg.baseForegroundColor = .label
         retryCfg.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 18, bottom: 9, trailing: 18)
         padRetryButton.configuration = retryCfg
+        padRetryButton.applyLiquidGlassButtonStyle()
         padRetryButton.addTarget(self, action: #selector(handleRetry), for: .touchUpInside)
         padRetryButton.isHidden = true
         padRetryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -729,7 +730,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     func requestMoreArtworksForPager() {}
 
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     func triggerDemoPreviewSearch() {
         guard UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled") else { return }
         if let path = DemoAssetBundle.filePath(for: "assets/demo/landscape-2.png") {
@@ -787,6 +788,7 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
         cfg.baseForegroundColor = .label
         cfg.contentInsets = .zero
         changeButton.configuration = cfg
+        changeButton.applyLiquidGlassButtonStyle()
         changeButton.showsMenuAsPrimaryAction = true
         changeButton.accessibilityLabel = "更换图片"
         changeButton.translatesAutoresizingMaskIntoConstraints = false

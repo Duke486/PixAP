@@ -1,3 +1,4 @@
+#if canImport(Flutter) && !targetEnvironment(macCatalyst)
 import Flutter
 import UIKit
 
@@ -169,3 +170,19 @@ final class LazyFlutterNovelPresenter {
         }
     }
 }
+#else
+import UIKit
+
+/// Pure-Swift Mac Catalyst stub (zero Flutter dependency) prior to P5's native SwiftUI Novel reader.
+@MainActor
+final class LazyFlutterNovelPresenter {
+    static let shared = LazyFlutterNovelPresenter()
+    private init() {}
+
+    func present(from presenter: UIViewController, initialNovelURL: String? = nil) {
+        NativeHUD.showInfo("Mac 原生小说阅读器将在 P5 阶段上线")
+    }
+
+    func dismissIfPresented() {}
+}
+#endif

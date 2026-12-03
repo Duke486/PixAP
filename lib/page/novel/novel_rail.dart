@@ -21,8 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pixez/constants.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
-import 'package:pixez/page/hello/hello_page.dart';
-import 'package:pixez/page/hello/setting/setting_page.dart';
+import 'package:pixez/page/novel/history/novel_history_page.dart';
 import 'package:pixez/page/novel/new/novel_new_page.dart';
 import 'package:pixez/page/novel/rank/novel_rank_page.dart';
 import 'package:pixez/utils/haptic_util.dart';
@@ -37,12 +36,12 @@ class NovelRail extends StatefulWidget {
 class _NovelRailState extends State<NovelRail> {
   int selectedIndex = 0;
   DateTime? _preTime;
-  final _pageList = [
+  late final _pageList = [
     NovelRecomPage(),
     NovelRankPage(),
     NovelNewPage(),
     NovelSearchPage(),
-    SettingPage()
+    _NovelMorePage(onReturnToArtworks: _openArtworks),
   ];
   late PageController _pageController;
 
@@ -50,7 +49,6 @@ class _NovelRailState extends State<NovelRail> {
   void initState() {
     _pageController = PageController();
     Constants.type = 1;
-    fetcher.context = context;
     super.initState();
   }
 
@@ -116,11 +114,7 @@ class _NovelRailState extends State<NovelRail> {
   }
 
   void _openArtworks() {
-    if (isLazyNovelMode) {
-      const MethodChannel('pixez/novelHost').invokeMethod('dismiss');
-      return;
-    }
-    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HelloPage()));
+    const MethodChannel('pixez/novelHost').invokeMethod('dismiss');
   }
 
   Widget _appleNavigation(BuildContext context, {required bool compact}) {
@@ -161,6 +155,37 @@ class _NovelRailState extends State<NovelRail> {
       ],
       selectedIndex: selectedIndex,
       onDestinationSelected: _select,
+    );
+  }
+}
+
+class _NovelMorePage extends StatelessWidget {
+  final VoidCallback onReturnToArtworks;
+  const _NovelMorePage({required this.onReturnToArtworks});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = I18n.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.more)),
+      body: ListView(
+        children: [
+          ListTile(
+            leading: const Icon(CupertinoIcons.clock),
+            title: Text(l10n.novel_history),
+            trailing: const Icon(CupertinoIcons.chevron_forward, size: 16),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => NovelHistory()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(CupertinoIcons.photo),
+            title: Text(l10n.illust_page),
+            trailing: const Icon(CupertinoIcons.chevron_forward, size: 16),
+            onTap: onReturnToArtworks,
+          ),
+        ],
+      ),
     );
   }
 }

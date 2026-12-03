@@ -107,6 +107,10 @@ public actor DownloadManager {
     /// Optional custom saver hook for unit tests or macOS Finder export (P4).
     public var customSaveHandler: (@Sendable (Data, String, Int) async throws -> Void)?
 
+    public func setCustomSaveHandler(_ handler: (@Sendable (Data, String, Int) async throws -> Void)?) {
+        self.customSaveHandler = handler
+    }
+
     public init(
         taskStore: DownloadTaskStore,
         settings: AppSettingsStore,

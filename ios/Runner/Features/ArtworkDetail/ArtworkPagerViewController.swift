@@ -86,8 +86,40 @@ final class ArtworkPagerViewController: UIViewController,
         }
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    @objc func previousArtworkCommand() {
+        let target = currentIndex - 1
+        guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
+        currentIndex = target
+        pageVC.setViewControllers([vc], direction: .reverse, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    @objc func nextArtworkCommand() {
+        let target = currentIndex + 1
+        guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
+        currentIndex = target
+        pageVC.setViewControllers([vc], direction: .forward, animated: !UIAccessibility.isReduceMotionEnabled)
+        if target >= items.count - 3 {
+            zoomSource?.requestMoreArtworksForPager()
+        }
+    }
+
+    @objc func saveActiveArtworkCommand() {
+        activeDetailController?.triggerSaveFromKeyboard()
+    }
+
+    @objc func toggleBookmarkActiveArtworkCommand() {
+        activeDetailController?.triggerToggleBookmarkFromKeyboard()
+    }
+
+    @objc func dismissPagerCommand() {
+        dismiss(animated: true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {

@@ -2,6 +2,7 @@ import 'package:pixez/bridge/pixez_data_bridge.dart';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:flutter/cupertino.dart' show CupertinoColors;
 import 'package:material_ui/material_ui.dart';
 
@@ -351,5 +352,99 @@ class GalleryFavoriteButton extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class IPadReadingPage extends StatefulWidget {
+  const IPadReadingPage({
+    super.key,
+    required this.child,
+    this.landscapeWidth = 940,
+    this.portraitWidth = 940,
+    this.landscapeSideInset,
+  });
+  final double landscapeWidth, portraitWidth;
+  final double? landscapeSideInset;
+  final Widget child;
+
+  @override
+  State<IPadReadingPage> createState() => _IPadReadingPageState();
+}
+
+class _IPadReadingPageState extends State<IPadReadingPage> {
+  final _scrollables = <ScrollableState, int>{};
+  Drag? _marginDrag;
+
+  bool _trackScrollables(Notification notification) {
+    final (source, depth) = switch (notification) {
+      ScrollMetricsNotification n => (n.context, n.depth),
+      ScrollNotification n => (n.context, n.depth),
+      _ => (null, 0),
+    };
+    if (source != null) {
+      final scrollable = Scrollable.maybeOf(source, axis: Axis.vertical);
+      if (scrollable != null) _scrollables[scrollable] = depth;
+    }
+    return false;
+  }
+
+  void _startDrag(DragStartDetails details) {
+    _scrollables.removeWhere((scrollable, _) => !scrollable.mounted);
+    final centerX = (context.findRenderObject()! as RenderBox)
+        .localToGlobal(Offset(MediaQuery.sizeOf(context).width / 2, 0)).dx;
+    final inside = Offset(centerX, details.globalPosition.dy);
+    ScrollableState? selected;
+    int bestDepth = -1;
+    for (final entry in _scrollables.entries) {
+      final scrollable = entry.key;
+      final box = scrollable.context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      if (!scrollable.position.hasContentDimensions ||
+          !scrollable.position.physics.shouldAcceptUserOffset(scrollable.position)) continue;
+      if (entry.value < bestDepth || !(Offset.zero & box.size).contains(box.globalToLocal(inside))) continue;
+      selected = scrollable;
+      bestDepth = entry.value;
+    }
+    if (selected != null) {
+      _marginDrag = selected.position.drag(details, () => _marginDrag = null);
+    }
+  }
+
+  Widget _margin() => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onVerticalDragStart: _startDrag,
+    onVerticalDragUpdate: (details) => _marginDrag?.update(details),
+    onVerticalDragEnd: (details) => _marginDrag?.end(details),
+    onVerticalDragCancel: () => _marginDrag?.cancel(),
+  );
+
+  @override
+  void dispose() {
+    _marginDrag?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!usesIPadLayout(context)) return widget.child;
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final sideInset = landscape ? widget.landscapeSideInset : null;
+    final maxWidth = landscape ? widget.landscapeWidth : widget.portraitWidth;
+    return Scaffold(body: LayoutBuilder(builder: (context, box) {
+      const minMargin = 20.0;
+      final margin = ((box.maxWidth - maxWidth) / 2).clamp(minMargin, box.maxWidth / 2).toDouble();
+      final leftMargin = sideInset == null ? margin : sideInset;
+      final rightMargin = sideInset ?? margin;
+      return Stack(children: [
+        Positioned.fill(left: leftMargin, right: rightMargin, child: NotificationListener<Notification>(
+          onNotification: _trackScrollables,
+          child: widget.child,
+        )),
+        if (leftMargin > 0)
+          Positioned(left: 0, top: 0, bottom: 0, width: leftMargin, child: _margin()),
+        if (rightMargin > 0)
+          Positioned(right: 0, top: 0, bottom: 0, width: rightMargin, child: _margin()),
+      ]);
+    }));
   }
 }

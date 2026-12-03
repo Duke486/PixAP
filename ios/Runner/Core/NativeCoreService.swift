@@ -45,8 +45,11 @@ final class NativeCoreService: @unchecked Sendable {
         let s = runtime.settings
         let scene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .first
-        let bounds = scene?.screen.bounds ?? UIScreen.main.bounds
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let activeWindowBounds = scene?.windows.first(where: \.isKeyWindow)?.bounds
+            ?? scene?.windows.first?.bounds
+        let bounds = activeWindowBounds ?? scene?.coordinateSpace.bounds ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
         let isLandscape = bounds.width > bounds.height
         let cols = s.effectiveColumns(isLandscape: isLandscape, containerWidth: Double(bounds.width))
         return FeedDisplayConfig(
@@ -1099,8 +1102,18 @@ final class NativeCoreService: @unchecked Sendable {
     private func handleExportUgoiraGIF(id: Int) async -> Bool {
         await MainActor.run { NativeHUD.showInfo("正在编码 GIF…") }
         do {
-            _ = try await runtime.ugoira.exportGIFToPhotos(illustId: id)
-            await MainActor.run { NativeHUD.showSuccess("动图 GIF 已保存到相册") }
+            let useFinder = await MainActor.run { MacFinderSaveManager.shared.hasConfiguredFolder }
+            if useFinder {
+                let gifURL = try await runtime.ugoira.renderGIFFile(illustId: id)
+                if !runtime.isDemoMode {
+                    let data = try Data(contentsOf: gifURL)
+                    try MacFinderSaveManager.writeToBookmarkedFolder(data: data, relativeFileName: "\(id).gif")
+                }
+                await MainActor.run { NativeHUD.showSuccess("动图 GIF 已保存到访达目录") }
+            } else {
+                _ = try await runtime.ugoira.exportGIFToPhotos(illustId: id)
+                await MainActor.run { NativeHUD.showSuccess("动图 GIF 已保存到相册") }
+            }
             return true
         } catch {
             await MainActor.run { NativeHUD.showError("GIF 导出失败：\(error.localizedDescription)") }

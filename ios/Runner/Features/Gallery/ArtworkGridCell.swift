@@ -294,11 +294,12 @@ final class ArtworkGridCell: UICollectionViewCell {
         layer.shadowOffset = CGSize(width: 0, height: 4)
 
         contentView.backgroundColor = .secondarySystemGroupedBackground
-        contentView.layer.cornerRadius = UIDevice.current.userInterfaceIdiom == .pad ? 18 : 14
+        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
         contentView.clipsToBounds = true
         updateCardElevation()
+        addInteraction(UIPointerInteraction(delegate: self))
 
         artworkPlaceholder.backgroundColor = .tertiarySystemFill
         artworkPlaceholder.translatesAutoresizingMaskIntoConstraints = false
@@ -1014,6 +1015,18 @@ final class NsfwStarMaskView: UIView {
         )
         placeholderImageView.isHidden = true
         addSubview(placeholderImageView)
+    }
+}
+
+extension ArtworkGridCell: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        let params = UIPreviewParameters()
+        params.visiblePath = UIBezierPath(
+            roundedRect: contentView.bounds,
+            cornerRadius: contentView.layer.cornerRadius
+        )
+        let preview = UITargetedPreview(view: contentView, parameters: params)
+        return UIPointerStyle(effect: .hover(preview, preferredTintMode: .none, prefersShadow: true, prefersScaledContent: false))
     }
 }
 

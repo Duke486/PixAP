@@ -1,4 +1,3 @@
-import 'package:pixez/page/hello/hello_page.dart' show IPadReadingPage;
 import 'package:pixez/component/ipad_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';

@@ -140,6 +140,7 @@ final class RankingHeaderBar: UIView {
         menuConfiguration.baseForegroundColor = .label
         menuConfiguration.contentInsets = .zero
         menuButton.configuration = menuConfiguration
+        menuButton.applyLiquidGlassButtonStyle()
         menuButton.translatesAutoresizingMaskIntoConstraints = false
         menuButton.showsMenuAsPrimaryAction = true
 

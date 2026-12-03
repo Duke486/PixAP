@@ -1,4 +1,6 @@
+#if canImport(Flutter)
 import Flutter
+#endif
 import Foundation
 import UIKit
 
@@ -16,8 +18,10 @@ final class TranslationService {
     private let cache: TranslationCacheStore
     private let client: OpenAICompatibleClient
     private var stateObserver: NSObjectProtocol?
+    #if canImport(Flutter)
     private var bridgeChannel: FlutterMethodChannel?
     private var bridgeHandles: [String: TranslationHandle] = [:]
+    #endif
 
     init(
         settings: TranslationSettingsStore = .shared,
@@ -272,6 +276,7 @@ final class TranslationService {
         NativeHUD.show(friendly, kind: "warning", actions: [], in: window) { _ in }
     }
 
+    #if canImport(Flutter)
     func bindBridge(_ messenger: FlutterBinaryMessenger) {
         let ch = FlutterMethodChannel(name: "pixez/translation", binaryMessenger: messenger)
         bridgeChannel = ch
@@ -337,16 +342,21 @@ final class TranslationService {
             }
         }
     }
+    #endif
 
     private func handleSettingsChanged() {
         let snap = settings.snapshot
+        #if canImport(Flutter)
         bridgeChannel?.invokeMethod("stateChanged", arguments: [
             "available": snap.isFeatureAvailable,
             "enabled": snap.canTranslate,
         ])
+        #endif
         if !snap.isFeatureAvailable || !snap.isEnabled {
+            #if canImport(Flutter)
             bridgeHandles.values.forEach { $0.cancel() }
             bridgeHandles.removeAll()
+            #endif
             Task { await scheduler.cancelAll() }
             return
         }

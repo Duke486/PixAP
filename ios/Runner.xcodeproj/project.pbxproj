@@ -76,6 +76,61 @@
 		A70100022700000900000001 /* TranslationRevealAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000900000001 /* TranslationRevealAnimator.swift */; };
 		A70100022700001000000001 /* AITranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001000000001 /* AITranslationSettingsView.swift */; };
 		A80100022700000100000001 /* NativeAuthFlowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80100012700000100000001 /* NativeAuthFlowController.swift */; };
+		A90100022700000500000001 /* ApplePlatformSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000500000001 /* ApplePlatformSupport.swift */; };
+		B10400002700001900000001 /* PixAPCore in Frameworks */ = {isa = PBXBuildFile; productRef = B10400002700001800000001 /* PixAPCore */; };
+		B10400002700001A00000001 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8B596A260F680500098D5C /* SwiftUI.framework */; };
+		B10400002700002000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
+		B10400002700002100000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F02E83A79C214BA0B6139001 /* AppIcon.icon */; };
+		B10400002700002200000001 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D48605260000000000000001 /* Localizable.xcstrings */; };
+		B10400012700000100000001 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */; };
+		B10400012700000200000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
+		B10400012700000300000001 /* LiquidGlassSegmentedControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */; };
+		B10400012700000400000001 /* NativeMangaFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */; };
+		B10400012700000500000001 /* NativeJobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */; };
+		B10400012700000600000001 /* GIFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1F98130704F93EFF7BEE4C /* GIFExporter.swift */; };
+		B10400012700000700000001 /* NativeHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74F82E492C5179A853156A0 /* NativeHUD.swift */; };
+		B10400012700000800000001 /* MoreRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42CEFECAA79C88133EFD68BD /* MoreRootView.swift */; };
+		B10400012700000900000001 /* ThemeColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CB27DBA18FBEC5249B2F149 /* ThemeColorPicker.swift */; };
+		B10400012700000A00000001 /* AppleThemeTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B702E1215A683DA888E145 /* AppleThemeTokens.swift */; };
+		B10400012700000B00000001 /* LiquidGlassComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E0F8C32C60BB8E4AB4D8F31 /* LiquidGlassComponents.swift */; };
+		B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
+		B10400012700000D00000001 /* PadRailShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D43AB45DFBB110B4A65B9F8 /* PadRailShellController.swift */; };
+		B10400012700000E00000001 /* RankDatePickerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77EC509BD1F4DC05C3230938 /* RankDatePickerController.swift */; };
+		B10400012700000F00000001 /* SauceNaoSourcePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9250415DC86D7FE19E3C99A /* SauceNaoSourcePopover.swift */; };
+		B10400012700001000000001 /* SearchResultViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000300000001 /* SearchResultViewController.swift */; };
+		B10400012700001100000001 /* ArtworkFeedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E1D47F036C1C86F129BE55 /* ArtworkFeedModels.swift */; };
+		B10400012700001200000001 /* WaterfallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9FDE2F7EAD373A132F2BCEC /* WaterfallLayout.swift */; };
+		B10400012700001300000001 /* ArtworkGridCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D286DAB5CB3C06F0B275C4C /* ArtworkGridCell.swift */; };
+		B10400012700001400000001 /* HomeFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E29FEF26C79E0ADA0B5573D /* HomeFeedViewController.swift */; };
+		B10400012700001500000001 /* ArtworkDetailModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000100000001 /* ArtworkDetailModels.swift */; };
+		B10400012700001600000001 /* ArtworkDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000200000001 /* ArtworkDetailViewController.swift */; };
+		B10400012700001700000001 /* ArtworkPagerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000300000001 /* ArtworkPagerViewController.swift */; };
+		B10400012700001800000001 /* ArtworkZoomViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000400000001 /* ArtworkZoomViewController.swift */; };
+		B10400012700001900000001 /* ArtworkCommentsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100012700000500000001 /* ArtworkCommentsSheetController.swift */; };
+		B10400012700001A00000001 /* UserProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000100000001 /* UserProfileViewController.swift */; };
+		B10400012700001B00000001 /* QuickViewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewViewController.swift */; };
+		B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
+		B10400012700001D00000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
+		B10400012700001E00000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
+		B10400012700001F00000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
+		B10400012700002000000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
+		B10400012700002100000001 /* TranslationCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000400000001 /* TranslationCacheStore.swift */; };
+		B10400012700002200000001 /* TranslationChunker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000500000001 /* TranslationChunker.swift */; };
+		B10400012700002300000001 /* OpenAICompatibleClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000600000001 /* OpenAICompatibleClient.swift */; };
+		B10400012700002400000001 /* TranslationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000700000001 /* TranslationScheduler.swift */; };
+		B10400012700002500000001 /* TranslationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000800000001 /* TranslationService.swift */; };
+		B10400012700002600000001 /* TranslationRevealAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000900000001 /* TranslationRevealAnimator.swift */; };
+		B10400012700002700000001 /* AITranslationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700001000000001 /* AITranslationSettingsView.swift */; };
+		B10400012700002800000001 /* NativeAuthFlowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A80100012700000100000001 /* NativeAuthFlowController.swift */; };
+		B10400012700002900000001 /* RankingHeaderBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762F17FBF146E9D0B39EE3EF /* RankingHeaderBar.swift */; };
+		B10400012700002A00000001 /* RankingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F90E48621696C9AA6FAF14 /* RankingViewController.swift */; };
+		B10400012700002B00000001 /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13358C1D42F7287285A321BC /* SearchViewController.swift */; };
+		B10400012700002C00000001 /* AppRootCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C92A12C9EB884A7D3C66BDD /* AppRootCoordinator.swift */; };
+		B10400012700002D00000001 /* NativeCoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000100000001 /* NativeCoreService.swift */; };
+		B10400012700002E00000001 /* NativeSettingsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000200000001 /* NativeSettingsController.swift */; };
+		B10400012700002F00000001 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000300000001 /* DeepLinkRouter.swift */; };
+		B10400012700003000000001 /* LazyFlutterNovelPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000400000001 /* LazyFlutterNovelPresenter.swift */; };
+		B10400012700003100000001 /* ApplePlatformSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90100012700000500000001 /* ApplePlatformSupport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -189,6 +244,10 @@
 		A70100012700000900000001 /* TranslationRevealAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationRevealAnimator.swift; path = Features/Translation/TranslationRevealAnimator.swift; sourceTree = "<group>"; };
 		A70100012700001000000001 /* AITranslationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AITranslationSettingsView.swift; path = Features/Translation/AITranslationSettingsView.swift; sourceTree = "<group>"; };
 		A80100012700000100000001 /* NativeAuthFlowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeAuthFlowController.swift; path = Features/Auth/NativeAuthFlowController.swift; sourceTree = "<group>"; };
+		A90100012700000500000001 /* ApplePlatformSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApplePlatformSupport.swift; path = Core/ApplePlatformSupport.swift; sourceTree = "<group>"; };
+		B10400002700000200000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B10400002700000300000001 /* PixAPMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PixAPMac.entitlements; sourceTree = "<group>"; };
+		B10400002700000400000001 /* PixAP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PixAP.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -209,6 +268,15 @@
 				CFFFA8262C3B75EC00800F00 /* SwiftUI.framework in Frameworks */,
 				D90100022700000200000001 /* PixAPCore in Frameworks */,
 				CFFFA8252C3B75EC00800F00 /* WidgetKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10400002700001200000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10400002700001A00000001 /* SwiftUI.framework in Frameworks */,
+				B10400002700001900000001 /* PixAPCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -245,6 +313,7 @@
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				CFFFA8272C3B75EC00800F00 /* Tinker */,
+				B10400002700000100000001 /* PixAPMac */,
 				97C146EF1CF9000F007C117D /* Products */,
 				66193F2780F8195CEF68B3C0 /* Frameworks */,
 			);
@@ -255,6 +324,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				CFFFA8242C3B75EC00800F00 /* TinkerExtension.appex */,
+				B10400002700000400000001 /* PixAP.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -320,6 +390,7 @@
 				A90100012700000200000001 /* NativeSettingsController.swift */,
 				A90100012700000300000001 /* DeepLinkRouter.swift */,
 				A90100012700000400000001 /* LazyFlutterNovelPresenter.swift */,
+				A90100012700000500000001 /* ApplePlatformSupport.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				7C2A716C2765CF9A00B6BA48 /* DocumentPlugin.swift */,
 			);
@@ -337,6 +408,15 @@
 				CFFFA82E2C3B75ED00800F00 /* Info.plist */,
 			);
 			path = Tinker;
+			sourceTree = "<group>";
+		};
+		B10400002700000100000001 /* PixAPMac */ = {
+			isa = PBXGroup;
+			children = (
+				B10400002700000200000001 /* Info.plist */,
+				B10400002700000300000001 /* PixAPMac.entitlements */,
+			);
+			path = PixAPMac;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -387,6 +467,26 @@
 			productReference = CFFFA8242C3B75EC00800F00 /* TinkerExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B10400002700001000000001 /* PixAPMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10400002700001400000001 /* Build configuration list for PBXNativeTarget "PixAPMac" */;
+			buildPhases = (
+				B10400002700001100000001 /* Sources */,
+				B10400002700001200000001 /* Frameworks */,
+				B10400002700001300000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PixAPMac;
+			packageProductDependencies = (
+				B10400002700001800000001 /* PixAPCore */,
+			);
+			productName = PixAP;
+			productReference = B10400002700000400000001 /* PixAP.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -403,6 +503,9 @@
 					};
 					CFFFA8232C3B75EC00800F00 = {
 						CreatedOnToolsVersion = 15.4;
+					};
+					B10400002700001000000001 = {
+						CreatedOnToolsVersion = 27.2;
 					};
 				};
 			};
@@ -429,6 +532,7 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				CFFFA8232C3B75EC00800F00 /* TinkerExtension */,
+				B10400002700001000000001 /* PixAPMac */,
 			);
 		};
 /* End PBXProject section */
@@ -452,6 +556,16 @@
 			files = (
 				D48605260000000000000002 /* Localizable.xcstrings in Resources */,
 				CFFFA82D2C3B75ED00800F00 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10400002700001300000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10400002700002000000001 /* Assets.xcassets in Resources */,
+				B10400002700002100000001 /* AppIcon.icon in Resources */,
+				B10400002700002200000001 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -546,6 +660,7 @@
 				A90100022700000200000001 /* NativeSettingsController.swift in Sources */,
 				A90100022700000300000001 /* DeepLinkRouter.swift in Sources */,
 				A90100022700000400000001 /* LazyFlutterNovelPresenter.swift in Sources */,
+				A90100022700000500000001 /* ApplePlatformSupport.swift in Sources */,
 				7C2A716D2765CF9A00B6BA48 /* DocumentPlugin.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 			);
@@ -558,6 +673,62 @@
 				CFFFA82B2C3B75EC00800F00 /* Tinker.swift in Sources */,
 				CFFFA8372C3B76A600800F00 /* AppWidgetDBManager.swift in Sources */,
 				CFFFA8292C3B75EC00800F00 /* TinkerBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10400002700001100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10400012700000100000001 /* SceneDelegate.swift in Sources */,
+				B10400012700000200000001 /* AppDelegate.swift in Sources */,
+				B10400012700000300000001 /* LiquidGlassSegmentedControl.swift in Sources */,
+				B10400012700000400000001 /* NativeMangaFeedViewController.swift in Sources */,
+				B10400012700000500000001 /* NativeJobsView.swift in Sources */,
+				B10400012700000600000001 /* GIFExporter.swift in Sources */,
+				B10400012700000700000001 /* NativeHUD.swift in Sources */,
+				B10400012700000800000001 /* MoreRootView.swift in Sources */,
+				B10400012700000900000001 /* ThemeColorPicker.swift in Sources */,
+				B10400012700000A00000001 /* AppleThemeTokens.swift in Sources */,
+				B10400012700000B00000001 /* LiquidGlassComponents.swift in Sources */,
+				B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */,
+				B10400012700000D00000001 /* PadRailShellController.swift in Sources */,
+				B10400012700000E00000001 /* RankDatePickerController.swift in Sources */,
+				B10400012700000F00000001 /* SauceNaoSourcePopover.swift in Sources */,
+				B10400012700001000000001 /* SearchResultViewController.swift in Sources */,
+				B10400012700001100000001 /* ArtworkFeedModels.swift in Sources */,
+				B10400012700001200000001 /* WaterfallLayout.swift in Sources */,
+				B10400012700001300000001 /* ArtworkGridCell.swift in Sources */,
+				B10400012700001400000001 /* HomeFeedViewController.swift in Sources */,
+				B10400012700001500000001 /* ArtworkDetailModels.swift in Sources */,
+				B10400012700001600000001 /* ArtworkDetailViewController.swift in Sources */,
+				B10400012700001700000001 /* ArtworkPagerViewController.swift in Sources */,
+				B10400012700001800000001 /* ArtworkZoomViewController.swift in Sources */,
+				B10400012700001900000001 /* ArtworkCommentsSheetController.swift in Sources */,
+				B10400012700001A00000001 /* UserProfileViewController.swift in Sources */,
+				B10400012700001B00000001 /* QuickViewViewController.swift in Sources */,
+				B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */,
+				B10400012700001D00000001 /* HistoryViewController.swift in Sources */,
+				B10400012700001E00000001 /* TranslationModels.swift in Sources */,
+				B10400012700001F00000001 /* TranslationKeychain.swift in Sources */,
+				B10400012700002000000001 /* LocalTextFilter.swift in Sources */,
+				B10400012700002100000001 /* TranslationCacheStore.swift in Sources */,
+				B10400012700002200000001 /* TranslationChunker.swift in Sources */,
+				B10400012700002300000001 /* OpenAICompatibleClient.swift in Sources */,
+				B10400012700002400000001 /* TranslationScheduler.swift in Sources */,
+				B10400012700002500000001 /* TranslationService.swift in Sources */,
+				B10400012700002600000001 /* TranslationRevealAnimator.swift in Sources */,
+				B10400012700002700000001 /* AITranslationSettingsView.swift in Sources */,
+				B10400012700002800000001 /* NativeAuthFlowController.swift in Sources */,
+				B10400012700002900000001 /* RankingHeaderBar.swift in Sources */,
+				B10400012700002A00000001 /* RankingViewController.swift in Sources */,
+				B10400012700002B00000001 /* SearchViewController.swift in Sources */,
+				B10400012700002C00000001 /* AppRootCoordinator.swift in Sources */,
+				B10400012700002D00000001 /* NativeCoreService.swift in Sources */,
+				B10400012700002E00000001 /* NativeSettingsController.swift in Sources */,
+				B10400012700002F00000001 /* DeepLinkRouter.swift in Sources */,
+				B10400012700003000000001 /* LazyFlutterNovelPresenter.swift in Sources */,
+				B10400012700003100000001 /* ApplePlatformSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -997,6 +1168,116 @@
 			};
 			name = Profile;
 		};
+		B10400002700001500000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = PixAPMac/PixAPMac.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 550;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				DEVELOPMENT_TEAM = Q37223SYZ7;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = PixAPMac/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
+				PRODUCT_MODULE_NAME = PixAPMac;
+				PRODUCT_NAME = PixAP;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "2,6";
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Debug;
+		};
+		B10400002700001600000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = PixAPMac/PixAPMac.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 550;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				DEVELOPMENT_TEAM = Q37223SYZ7;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = PixAPMac/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
+				PRODUCT_MODULE_NAME = PixAPMac;
+				PRODUCT_NAME = PixAP;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "2,6";
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
+		};
+		B10400002700001700000001 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = PixAPMac/PixAPMac.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 550;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
+				DEVELOPMENT_TEAM = Q37223SYZ7;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = PixAPMac/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
+				PRODUCT_MODULE_NAME = PixAPMac;
+				PRODUCT_NAME = PixAP;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "2,6";
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1030,6 +1311,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		B10400002700001400000001 /* Build configuration list for PBXNativeTarget "PixAPMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10400002700001500000001 /* Debug */,
+				B10400002700001600000001 /* Release */,
+				B10400002700001700000001 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -1054,6 +1345,11 @@
 			productName = PixAPCore;
 		};
 		D90100012700000200000001 /* PixAPCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D90100002700000100000001 /* XCLocalSwiftPackageReference "../Packages/PixAPCore" */;
+			productName = PixAPCore;
+		};
+		B10400002700001800000001 /* PixAPCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D90100002700000100000001 /* XCLocalSwiftPackageReference "../Packages/PixAPCore" */;
 			productName = PixAPCore;

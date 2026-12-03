@@ -103,7 +103,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         // already provides the native Liquid Glass sheet surface — adding a second full-screen
         // UIGlassEffect causes double-wrapped glass washout.
         let needsCustomBackdrop = (navigationController?.modalPresentationStyle == .custom)
-            || (UIDevice.current.userInterfaceIdiom == .pad)
+            || (UIDevice.current.isPadOrMac)
         glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
         glassBackdrop.isUserInteractionEnabled = false
         glassBackdrop.isHidden = !needsCustomBackdrop

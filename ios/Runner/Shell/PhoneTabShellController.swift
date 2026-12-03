@@ -10,7 +10,7 @@ import UIKit
 class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private let moreModel = MoreSettingsModel()
     private lazy var more = UIHostingController(
-        rootView: MoreRootView(model: moreModel, pad: UIDevice.current.userInterfaceIdiom == .pad)
+        rootView: MoreRootView(model: moreModel, pad: UIDevice.current.isPadOrMac)
     )
     private let homeFeed = HomeFeedViewController()
     private let rankingFeed = RankingViewController()
@@ -25,7 +25,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     private var destinations: [UITab] = []
     private var didCheckInitialOOBE = false
     private var navObservers: [NSObjectProtocol] = []
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     private var reportedStartup = false
     private var demoCommentsTransition: PadBottomGlassSheetTransition?
     #endif
@@ -97,13 +97,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         super.viewDidAppear(animated)
         applySettingsFromCore()
         refreshNavigation(animated: false)
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
         runSimulatorDemoPreviewIfNeeded()
         #endif
         if !didCheckInitialOOBE {
             didCheckInitialOOBE = true
             let runtime = PixAPRuntime.shared
-            #if targetEnvironment(simulator)
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
             let hasDemoPreview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil
             #else
             let hasDemoPreview = false
@@ -309,7 +309,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             }
             let vc = ReverseImageSearchViewController(initialSource: initialSource)
             let nav = UINavigationController(rootViewController: vc)
-            if UIDevice.current.userInterfaceIdiom == .pad {
+            if UIDevice.current.isPadOrMac {
                 nav.modalPresentationStyle = .formSheet
                 nav.preferredContentSize = CGSize(width: 860, height: 680)
             } else {
@@ -449,9 +449,42 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         // Pure-Swift tab views stay mounted natively; no Dart synchronization needed.
     }
 
-    // MARK: - Simulator DemoMode Visual Preview Harness
+    // MARK: - macOS Menu Bar & Hardware Keyboard Commands
 
-    #if targetEnvironment(simulator)
+    @objc func selectHomeTabCommand() { select(0) }
+    @objc func selectRankingTabCommand() { select(1) }
+    @objc func selectQuickViewTabCommand() { select(2) }
+    @objc func selectSearchTabCommand() { select(3) }
+    @objc func selectMoreTabCommand() { select(4) }
+
+    @objc func focusSearchCommand() {
+        select(3)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.searchFeed.focusSearch()
+        }
+    }
+
+    @objc func openPreferencesCommand() {
+        moreModel.selected = "quality"
+        moreModel.path = ["quality"]
+        select(4)
+    }
+
+    @objc func refreshActiveTabCommand() {
+        guard let currentTab = selectedTab, let index = destinations.firstIndex(of: currentTab) else { return }
+        switch index {
+        case 0: homeFeed.fetchFeed(reset: true)
+        case 1: rankingFeed.fetchRanking(reset: true)
+        case 2: quickViewFeed.refreshForAccountChange()
+        case 3: searchFeed.fetchLanding()
+        case 4: moreModel.reload()
+        default: break
+        }
+    }
+
+    // MARK: - Simulator & Mac Debug DemoMode Visual Preview Harness
+
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     private func runSimulatorDemoPreviewIfNeeded() {
         guard !reportedStartup, view.window?.rootViewController === self else { return }
         reportedStartup = true
@@ -553,7 +586,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             } else if preview == "reverse_search" || preview == "reverse_search_results" {
                 let vc = ReverseImageSearchViewController(initialSource: .none)
                 let nav = UINavigationController(rootViewController: vc)
-                if UIDevice.current.userInterfaceIdiom == .pad {
+                if UIDevice.current.isPadOrMac {
                     nav.modalPresentationStyle = .formSheet
                     nav.preferredContentSize = CGSize(width: 860, height: 680)
                 } else {
@@ -605,7 +638,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 )
                 let nav = UINavigationController(rootViewController: commentsVC)
                 nav.view.backgroundColor = .clear
-                if UIDevice.current.userInterfaceIdiom == .pad {
+                if UIDevice.current.isPadOrMac {
                     let transition = PadBottomGlassSheetTransition(preferredWidth: 520)
                     self.demoCommentsTransition = transition
                     nav.modalPresentationStyle = .custom
@@ -644,6 +677,43 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                     interfaceOrientations: direction == "landscape" ? .landscapeRight : .portrait
                 ))
             }
+
+            #if targetEnvironment(macCatalyst) && DEBUG
+            if let snapshotName = ProcessInfo.processInfo.environment["PIXAP_DEMO_SNAPSHOT_NAME"],
+               !snapshotName.isEmpty,
+               UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                    let activeWindow = self?.view.window
+                        ?? UIApplication.shared.connectedScenes
+                            .compactMap { $0 as? UIWindowScene }
+                            .flatMap(\.windows)
+                            .first(where: \.isKeyWindow)
+                        ?? UIApplication.shared.connectedScenes
+                            .compactMap { $0 as? UIWindowScene }
+                            .flatMap(\.windows)
+                            .first
+                    guard UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled"),
+                          let win = activeWindow,
+                          win.bounds.width > 0, win.bounds.height > 0 else {
+                        exit(0)
+                    }
+                    let renderer = UIGraphicsImageRenderer(bounds: win.bounds)
+                    let image = renderer.image { _ in
+                        win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
+                    }
+                    if let png = image.pngData() {
+                        let payload = "PIXAP_DEMO_PNG_BEGIN\n" + png.base64EncodedString() + "\nPIXAP_DEMO_PNG_END\n"
+                        if let data = payload.data(using: .utf8) {
+                            FileHandle.standardOutput.write(data)
+                        }
+                    }
+                    fflush(stdout)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        exit(0)
+                    }
+                }
+            }
+            #endif
         }
     }
     #endif

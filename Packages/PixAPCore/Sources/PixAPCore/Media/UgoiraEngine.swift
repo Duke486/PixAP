@@ -268,9 +268,13 @@ public actor UgoiraEngine {
         return dest
     }
 
-    public func exportGIFToPhotos(illustId: Int, albumName: String = "pxez") async throws -> URL {
+    public func renderGIFFile(illustId: Int) async throws -> URL {
         let frames = try await loadFrames(illustId: illustId)
-        let gifURL = try Self.encodeGIF(frames: frames)
+        return try Self.encodeGIF(frames: frames)
+    }
+
+    public func exportGIFToPhotos(illustId: Int, albumName: String = "pxez") async throws -> URL {
+        let gifURL = try await renderGIFFile(illustId: illustId)
         if !settings.isDemoMode {
             try await PhotosAlbumSaver.saveFileURL(gifURL, albumName: albumName)
         }

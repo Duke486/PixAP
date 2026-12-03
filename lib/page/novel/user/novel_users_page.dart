@@ -270,44 +270,7 @@ class _NovelUsersPageState extends State<NovelUsersPage>
       await dio.download(sourceUrl, tempFile, deleteOnError: true);
       File file = File(tempFile);
       if (file.existsSync()) {
-        await saveStore.saveToGallery(
-          file.readAsBytesSync(),
-          Illusts(
-            user: User(
-              id: userStore.userDetail!.user.id,
-              name: replaceAll,
-              profileImageUrls: userStore.userDetail!.user.profileImageUrls,
-              isFollowed: userStore.userDetail!.user.isFollowed,
-              account: userStore.userDetail!.user.account,
-              comment: userStore.userDetail!.user.comment,
-            ),
-            metaPages: [],
-            type: '',
-            width: 0,
-            totalComments: 0,
-            series: null,
-            totalBookmarks: 0,
-            visible: false,
-            isMuted: false,
-            sanityLevel: 0,
-            tags: [],
-            caption: '',
-            pageCount: 0,
-            metaSinglePage: MetaSinglePage(originalImageUrl: ''),
-            tools: [],
-            height: 0,
-            restrict: 0,
-            createDate: '',
-            id: 0,
-            xRestrict: 0,
-            imageUrls: ImageUrls(squareMedium: '', medium: '', large: ''),
-            title: '',
-            isBookmarked: false,
-            totalView: 0,
-            illustAIType: 1,
-          ),
-          fileName,
-        );
+        await DocumentPlugin.save(file.readAsBytesSync(), fileName);
         NativeFeedback.showText(text: I18n.of(context).complete);
       } else
         NativeFeedback.showText(text: I18n.of(context).failed);

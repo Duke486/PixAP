@@ -221,7 +221,7 @@ final class HistoryViewController: UIViewController,
     private func buildCollectionView() {
         let layout = UICollectionViewCompositionalLayout { [weak self] _, env in
             let width = env.container.effectiveContentSize.width
-            let isPad = UIDevice.current.userInterfaceIdiom == .pad
+            let isPad = UIDevice.current.isPadOrMac
             let cols: Int
             if width >= 880 {
                 cols = 4
@@ -414,7 +414,7 @@ final class HistoryViewController: UIViewController,
         } else {
             // Fail closed: never expose browsing history when Face ID / device auth is unavailable!
             isAuthenticating = false
-            #if targetEnvironment(simulator)
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
             if UserDefaults.standard.bool(forKey: "flutter.demo_mode_enabled") {
                 unlockAndLoad()
                 return

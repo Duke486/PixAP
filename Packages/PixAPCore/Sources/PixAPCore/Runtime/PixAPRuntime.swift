@@ -65,7 +65,8 @@ public final class PixAPRuntime: @unchecked Sendable {
         cachesDirectory: URL? = nil
     ) {
         #if canImport(UIKit)
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let idiom = UIDevice.current.userInterfaceIdiom
+        let isPad = idiom == .pad || idiom == .mac
         #else
         let isPad = true
         #endif

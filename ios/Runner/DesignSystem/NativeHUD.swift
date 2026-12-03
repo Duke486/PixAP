@@ -46,6 +46,7 @@ enum NativeHUD {
         config.imagePadding = 8
         config.cornerStyle = .capsule
         let hud = UIButton(configuration: config)
+        hud.applyLiquidGlassButtonStyle()
         hud.titleLabel?.numberOfLines = 1
         hud.titleLabel?.lineBreakMode = .byTruncatingTail
         hud.translatesAutoresizingMaskIntoConstraints = false

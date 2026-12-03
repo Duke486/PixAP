@@ -334,7 +334,7 @@ final class QuickViewViewController: UIViewController,
     private let guestContainer = UIStackView()
 
     private var isPad: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && view.bounds.width >= 600
+        UIDevice.current.isPadOrMac && view.bounds.width >= 600
     }
 
     private var activeArtworks: [ArtworkCardItem] {
@@ -684,6 +684,7 @@ final class QuickViewViewController: UIViewController,
             return out
         }
         tagFilterButton.configuration = cfg
+        tagFilterButton.applyLiquidGlassButtonStyle()
 
         var actions: [UIAction] = [
             UIAction(title: "全部标签", state: selectedBookmarkTag == nil ? .on : .off) { [weak self] _ in
@@ -1188,7 +1189,7 @@ final class QuickViewViewController: UIViewController,
         present(nav, animated: true)
     }
 
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     func selectDemoSubTab(_ index: Int) {
         loadViewIfNeeded()
         guard let next = SubTab(rawValue: index) else { return }
@@ -1334,7 +1335,7 @@ final class NativeSeriesDetailViewController: UIViewController,
         updateWatchlistButton()
 
         waterfall.delegate = self
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let pad = UIDevice.current.isPadOrMac
         let side: CGFloat = pad ? 16 : 12
         waterfall.columnSpacing = pad ? 14 : 10
         waterfall.rowSpacing = pad ? 14 : 10

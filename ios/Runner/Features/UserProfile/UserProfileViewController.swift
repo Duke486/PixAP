@@ -96,7 +96,7 @@ final class UserProfileViewController: UIViewController,
         initialFollowed: Bool? = nil
     ) {
         self.userId = userId
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let isPad = UIDevice.current.isPadOrMac
         let initialConfig = FeedDisplayConfig(
             columns: isPad ? 3 : 2,
             pureImageMode: false,
@@ -158,7 +158,7 @@ final class UserProfileViewController: UIViewController,
     }
 
     private func buildCollectionView() {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let pad = UIDevice.current.isPadOrMac
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = pad ? 3 : 2
         waterfallLayout.columnSpacing = pad ? 14 : 10
@@ -250,6 +250,7 @@ final class UserProfileViewController: UIViewController,
         cfg.baseForegroundColor = .label
         cfg.contentInsets = .zero
         button.configuration = cfg
+        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
     }
@@ -752,7 +753,7 @@ private final class ProfileHeaderCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileHeaderCell"
 
     static func preferredHeight(showsSubFilter: Bool) -> CGFloat {
-        let padExtra: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 20 : 0
+        let padExtra: CGFloat = UIDevice.current.isPadOrMac ? 20 : 0
         return (showsSubFilter ? 348 : 300) + padExtra
     }
 
@@ -887,7 +888,7 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 
     private func buildView() {
         contentView.backgroundColor = .clear
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let isPad = UIDevice.current.isPadOrMac
 
         centeredColumn.backgroundColor = .clear
         centeredColumn.translatesAutoresizingMaskIntoConstraints = false

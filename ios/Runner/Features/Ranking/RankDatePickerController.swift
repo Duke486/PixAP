@@ -41,7 +41,7 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
         picker.maximumDate = maximum
         picker.date = min(maximum, max(minimum, initial))
 
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if UIDevice.current.isPadOrMac {
             modalPresentationStyle = .formSheet
             preferredContentSize = CGSize(width: 392, height: 446)
         } else {

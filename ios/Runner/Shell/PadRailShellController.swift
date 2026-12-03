@@ -129,9 +129,11 @@ private final class NativeLiquidGlassRailView: UIView {
         avatarGlassView.contentView.addSubview(avatarImageView)
 
         avatarButton.backgroundColor = .clear
+        avatarButton.isPointerInteractionEnabled = true
         avatarButton.addTarget(self, action: #selector(handleProfileTap), for: .touchUpInside)
         avatarGlassView.contentView.addSubview(avatarButton)
 
+        trackTouchControl.addInteraction(UIPointerInteraction(delegate: self))
         updateVisualState(animated: false)
     }
 
@@ -346,6 +348,24 @@ private final class NativeLiquidGlassRailView: UIView {
     @objc private func handleProfileTap() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onTapProfile?()
+    }
+}
+
+extension NativeLiquidGlassRailView: UIPointerInteractionDelegate {
+    func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
+        let idx = indexForY(request.location.y)
+        guard iconViews.indices.contains(idx) else { return nil }
+        let rect = iconViews[idx].frame.insetBy(dx: 4, dy: 3)
+        return UIPointerRegion(rect: rect, identifier: NSNumber(value: idx))
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        guard let idx = (region.identifier as? NSNumber)?.intValue, iconViews.indices.contains(idx) else {
+            return nil
+        }
+        let target = UITargetedPreview(view: iconViews[idx])
+        let shape = UIPointerShape.roundedRect(iconViews[idx].frame.insetBy(dx: 4, dy: 3), radius: 22)
+        return UIPointerStyle(effect: .highlight(target), shape: shape)
     }
 }
 

@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pixez/document_plugin.dart';
 import 'package:pixez/er/hoster.dart';
 import 'package:pixez/component/pixiv_image.dart';
 import 'package:pixez/er/leader.dart';
@@ -121,7 +122,7 @@ class UploadedImageSpan extends WidgetSpan {
         fileName = '$fileName.jpg';
       }
 
-      await saveStore.saveToGalleryWithUser(data, 'novel', 0, 0, fileName);
+      await DocumentPlugin.save(data, fileName);
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,

@@ -143,7 +143,7 @@ final class SearchViewController: UIViewController,
     private var padPopoverVisible = false
 
     private var isPad: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
+        UIDevice.current.isPadOrMac
     }
 
     // iPhone scroll collapse geometry
@@ -1654,7 +1654,7 @@ private final class TrendTagCell: UICollectionViewCell {
 
     private func buildView() {
         contentView.backgroundColor = .secondarySystemGroupedBackground
-        contentView.layer.cornerRadius = UIDevice.current.userInterfaceIdiom == .pad ? 18 : 14
+        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
         contentView.layer.cornerCurve = .continuous
         contentView.clipsToBounds = true
 
