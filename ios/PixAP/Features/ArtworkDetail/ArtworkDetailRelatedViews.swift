@@ -429,6 +429,21 @@ final class RelatedMasonryGridView: UIView {
         }
     }
 
+    private func cardMaxPixelDimension(for item: ArtworkCardItem) -> CGFloat {
+        let cols = max(1, columns)
+        let spacing: CGFloat = cols >= 3 ? 10 : 8
+        let containerW = bounds.width > 20 ? bounds.width : (cols >= 3 ? 420 : 360)
+        let cardW = max(100, floor((containerW - CGFloat(cols - 1) * spacing) / CGFloat(cols)))
+        let rawRatio = CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1))
+        let ratio = min(max(rawRatio, 0.55), 2.15)
+        let cardH = cardW * ratio
+        let scale = max(traitCollection.displayScale, 2.0)
+        let rawMax = ceil(max(cardW, cardH) * scale * 1.15)
+        if rawMax <= 512 { return 512 }
+        if rawMax <= 768 { return 768 }
+        return 1024
+    }
+
     private func ensureCardLoaded(at index: Int, priority: Bool) {
         guard items.indices.contains(index), cardImageViews.indices.contains(index) else { return }
         let item = items[index]
@@ -445,10 +460,12 @@ final class RelatedMasonryGridView: UIView {
         guard cardTokens[index] == nil else { return }
 
         let needsBlur = effectiveMode == "mask"
+        let maxPx = cardMaxPixelDimension(for: item)
         if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.imagePath,
             url: item.imageUrl,
-            blurred: needsBlur
+            blurred: needsBlur,
+            maxPixelDimension: maxPx
         ) {
             iv.setArtworkImage(cached, animated: false)
             markSettled(index)
@@ -461,6 +478,7 @@ final class RelatedMasonryGridView: UIView {
             url: item.imageUrl,
             blurred: needsBlur,
             priority: priority,
+            maxPixelDimension: maxPx,
             completion: { [weak self, weak iv] image in
                 guard let self, self.loadGeneration == gen else { return }
                 self.cardTokens.removeValue(forKey: index)
@@ -601,13 +619,15 @@ final class RelatedMasonryGridView: UIView {
         card.addSubview(tapBtn)
 
         let needsBlur = effectiveMode == "mask"
+        let maxPx = cardMaxPixelDimension(for: item)
         if effectiveMode == "replace" {
             iv.isHidden = true
             settledIndices.insert(index)
         } else if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: item.imagePath,
             url: item.imageUrl,
-            blurred: needsBlur
+            blurred: needsBlur,
+            maxPixelDimension: maxPx
         ) {
             // Synchronous RAM cache hit is free; network loads are deferred to `updateVisibleCards`.
             iv.setArtworkImage(cached, animated: false)

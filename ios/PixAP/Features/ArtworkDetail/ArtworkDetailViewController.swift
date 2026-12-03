@@ -113,6 +113,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     var ugoiraDelays: [TimeInterval] = []
     var ugoiraIndex = 0
     var ugoiraPlaying = true
+    var ugoiraLoadGeneration = 0
     weak var ugoiraPlayBadge: UIButton?
 
     // Author / Info / Tags / Related views
@@ -207,6 +208,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     deinit {
         padStageFallbackWorkItem?.cancel()
         stopUgoira()
+        ugoiraImages.removeAll(keepingCapacity: false)
+        ugoiraDelays.removeAll(keepingCapacity: false)
         mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         pageLoadTokens.values.flatMap { $0 }.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         NativeArtworkImageLoader.shared.cancel(avatarImageToken)
@@ -314,6 +317,25 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         super.viewWillDisappear(animated)
         stopUgoira()
         cancelTranslations()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || isMovingFromParent {
+            padStageFallbackWorkItem?.cancel()
+            padStageFallbackWorkItem = nil
+            stopUgoira()
+            ugoiraLoadGeneration += 1
+            mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+            mediaImageTokens.removeAll()
+            pageLoadTokens.values.flatMap { $0 }.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+            pageLoadTokens.removeAll()
+            NativeArtworkImageLoader.shared.cancel(avatarImageToken)
+            avatarImageToken = nil
+            ugoiraImages.removeAll(keepingCapacity: false)
+            ugoiraDelays.removeAll(keepingCapacity: false)
+            pageImageViews.forEach { $0.image = nil }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1225,12 +1247,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         avatarImageToken = nil
         if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
             path: detail.authorAvatarPath,
-            url: detail.authorAvatarUrl
+            url: detail.authorAvatarUrl,
+            maxPixelDimension: 256
         ) {
             authorAvatar.setArtworkImage(cachedAvatar, animated: false)
         } else if let token = NativeArtworkImageLoader.shared.loadImage(
             path: detail.authorAvatarPath,
             url: detail.authorAvatarUrl,
+            maxPixelDimension: 256,
             completion: { [weak self] image in
                 guard let self, let image else { return }
                 self.authorAvatar.setArtworkImage(image, animated: true)

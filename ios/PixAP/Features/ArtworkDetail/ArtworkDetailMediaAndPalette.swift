@@ -22,6 +22,7 @@ extension ArtworkDetailViewController {
         isPrimaryMediaIdle = false
 
         stopUgoira()
+        ugoiraLoadGeneration += 1
         var preservedImages: [Int: UIImage] = [:]
         for (i, iv) in pageImageViews.enumerated() {
             if let img = iv.image {
@@ -59,24 +60,26 @@ extension ArtworkDetailViewController {
             container.translatesAutoresizingMaskIntoConstraints = false
 
             // Only peek RAM cache for ratio estimation; NEVER trigger eager network loads for all pages!
+            let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
             let targetCached = NativeArtworkImageLoader.shared.cachedImage(
                 path: page.previewPath,
                 url: page.previewUrl,
-                blurred: false
+                blurred: false,
+                maxPixelDimension: pageMaxPx
             )
             let hasLowerTier = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
             let lowerCached = hasLowerTier
                 ? NativeArtworkImageLoader.shared.cachedImage(
                     path: page.lowPreviewPath,
                     url: page.lowPreviewUrl,
-                    blurred: false
+                    blurred: false,
+                    maxPixelDimension: 1024
                 )
                 : nil
             let cardThumbCached: UIImage? = index == 0
-                ? (preservedImages[0] ?? NativeArtworkImageLoader.shared.cachedImage(
+                ? (preservedImages[0] ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(
                     path: initialCard.imagePath,
-                    url: initialCard.imageUrl,
-                    blurred: false
+                    url: initialCard.imageUrl
                 ))
                 : preservedImages[index]
 
@@ -319,6 +322,11 @@ extension ArtworkDetailViewController {
         let viewportH = max(activeScroll.bounds.height, view.bounds.height, 600)
         let visMinY = offsetY
         let visMaxY = offsetY + viewportH
+        let useLongMangaWindow = count > 8
+        let loadMinY = visMinY - viewportH * 1.8
+        let loadMaxY = visMaxY + viewportH * 1.8
+        let evictMinY = visMinY - viewportH * 3.5
+        let evictMaxY = visMaxY + viewportH * 3.5
 
         var desiredLoad = Set<Int>()
         var keepResident = Set<Int>()
@@ -333,6 +341,8 @@ extension ArtworkDetailViewController {
         } else {
             var firstVis: Int?
             var lastVis: Int?
+            var windowLoadIndices = Set<Int>()
+            var windowResidentIndices = Set<Int>()
 
             for idx in 0..<count {
                 guard let container = pageContainers[idx] else { continue }
@@ -343,6 +353,8 @@ extension ArtworkDetailViewController {
                     if idx <= 1 {
                         firstVis = firstVis ?? 0
                         lastVis = max(lastVis ?? 0, idx)
+                        windowLoadIndices.insert(idx)
+                        windowResidentIndices.insert(idx)
                     }
                     continue
                 }
@@ -350,6 +362,14 @@ extension ArtworkDetailViewController {
                     firstVis = firstVis ?? idx
                     lastVis = idx
                     visibleNow.insert(idx)
+                }
+                if useLongMangaWindow {
+                    if frame.maxY >= evictMinY && frame.minY <= evictMaxY {
+                        windowResidentIndices.insert(idx)
+                    }
+                    if frame.maxY >= loadMinY && frame.minY <= loadMaxY {
+                        windowLoadIndices.insert(idx)
+                    }
                 }
             }
 
@@ -371,14 +391,31 @@ extension ArtworkDetailViewController {
                     visibleNow.insert(i)
                 }
             } else if let fv = firstVis, let lv = lastVis {
-                let loadLow = max(0, fv - 1)
-                let loadHigh = min(count - 1, lv + (isTwoColumnActive ? 1 : 2))
-                for i in loadLow...loadHigh { desiredLoad.insert(i) }
+                if useLongMangaWindow {
+                    // Long multi-page manga (> 8 pages): strict viewport-distance sliding window.
+                    // Load within ±1.8x viewport height (bounded to at most fv-2...lv+3 to prevent
+                    // concurrent bursts on tiny panels) and evict bitmaps outside ±3.5x viewport height,
+                    // preserving exact measured aspect constraints so scroll position never jumps.
+                    let clampedLow = max(0, fv - 2)
+                    let clampedHigh = min(count - 1, lv + 3)
+                    for idx in windowLoadIndices where idx >= clampedLow && idx <= clampedHigh {
+                        desiredLoad.insert(idx)
+                    }
+                    for idx in fv...lv {
+                        desiredLoad.insert(idx)
+                    }
+                    keepResident.formUnion(windowResidentIndices)
+                    keepResident.formUnion(desiredLoad)
+                } else {
+                    let loadLow = max(0, fv - 1)
+                    let loadHigh = min(count - 1, lv + (isTwoColumnActive ? 1 : 2))
+                    for i in loadLow...loadHigh { desiredLoad.insert(i) }
 
-                let evictRadius = isTwoColumnActive ? 2 : 3
-                let residentLow = max(0, fv - evictRadius)
-                let residentHigh = min(count - 1, lv + evictRadius)
-                for i in residentLow...residentHigh { keepResident.insert(i) }
+                    let evictRadius = isTwoColumnActive ? 2 : 3
+                    let residentLow = max(0, fv - evictRadius)
+                    let residentHigh = min(count - 1, lv + evictRadius)
+                    for i in residentLow...residentHigh { keepResident.insert(i) }
+                }
             } else {
                 // Scrolled into details/related section below all media pages -> keep last page only!
                 let lastIdx = count - 1
@@ -436,6 +473,24 @@ extension ArtworkDetailViewController {
         }
     }
 
+    /// Caps detail-column decoded bitmap dimensions to ~1.5x the column pixel width
+    /// (preserving full original resolution for `ArtworkZoomViewController` while keeping
+    /// 100-page manga memory footprint bounded). Ultra-tall vertical strips (`ratio > 2.4`)
+    /// opt out of downsampling so small horizontal text stays razor sharp.
+    private func detailMaxPixelDimension(for page: ArtworkDetailPayload.PageImage, at index: Int) -> CGFloat? {
+        let ratio = resolvedRatioForPage(at: index, page: page)
+        guard ratio <= 2.4 else { return nil }
+        let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
+        let fallbackColW: CGFloat = isTwoColumnActive
+            ? max(360, view.bounds.width * 0.56)
+            : max(360, view.bounds.width)
+        let columnWidthPt = activeScroll.bounds.width > 20 ? activeScroll.bounds.width : fallbackColW
+        let scale = max(traitCollection.displayScale, 2.0)
+        let targetWidthPx = columnWidthPt * scale * 1.5
+        let targetMaxSide = ceil(targetWidthPx * max(1.0, min(ratio, 1.5)))
+        return min(2560, max(1440, targetMaxSide))
+    }
+
     private func ensurePageLoaded(at index: Int, highPriority: Bool) {
         guard renderedPages.indices.contains(index),
               pageImageViews.indices.contains(index) else { return }
@@ -452,11 +507,13 @@ extension ArtworkDetailViewController {
 
         let page = renderedPages[index]
         let loadingBar = pageLoadingBars[index]
+        let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
 
         let targetCached = NativeArtworkImageLoader.shared.cachedImage(
             path: page.previewPath,
             url: page.previewUrl,
-            blurred: false
+            blurred: false,
+            maxPixelDimension: pageMaxPx
         )
         if let targetCached {
             cancelPageLoads(at: index)
@@ -466,13 +523,21 @@ extension ArtworkDetailViewController {
 
         let hasLowerTier = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
         let lowerCached = hasLowerTier
-            ? NativeArtworkImageLoader.shared.cachedImage(path: page.lowPreviewPath, url: page.lowPreviewUrl, blurred: false)
+            ? NativeArtworkImageLoader.shared.cachedImage(
+                path: page.lowPreviewPath,
+                url: page.lowPreviewUrl,
+                blurred: false,
+                maxPixelDimension: 1024
+            )
             : nil
 
         if let lowerCached, currentTier < 2 {
             applyLoadedImage(lowerCached, at: index, tier: 2, tag: "low", animated: false)
         } else if index == 0, currentTier < 1,
-                  let thumb = NativeArtworkImageLoader.shared.cachedImage(path: initialCard.imagePath, url: initialCard.imageUrl, blurred: false) {
+                  let thumb = NativeArtworkImageLoader.shared.cachedBestAvailableImage(
+                    path: initialCard.imagePath,
+                    url: initialCard.imageUrl
+                  ) {
             applyLoadedImage(thumb, at: index, tier: 1, tag: "thumb", animated: false)
         } else if imageView.image == nil {
             loadingBar?.isHidden = false
@@ -489,6 +554,7 @@ extension ArtworkDetailViewController {
                 url: page.lowPreviewUrl,
                 blurred: false,
                 priority: highPriority,
+                maxPixelDimension: 1024,
                 completion: { [weak self] image in
                     guard let self, let image else { return }
                     self.applyLoadedImage(image, at: index, tier: 2, tag: "low", animated: true)
@@ -503,6 +569,7 @@ extension ArtworkDetailViewController {
             url: page.previewUrl,
             blurred: false,
             priority: highPriority,
+            maxPixelDimension: pageMaxPx,
             completion: { [weak self] image in
                 guard let self else { return }
                 self.pageLoadTokens.removeValue(forKey: index)
@@ -703,37 +770,40 @@ extension ArtworkDetailViewController {
     }
 
     private func loadUgoiraFrames(_ frames: [ArtworkDetailPayload.UgoiraFrame]) {
+        ugoiraLoadGeneration += 1
+        let gen = ugoiraLoadGeneration
         var loaded = Array<UIImage?>(repeating: nil, count: frames.count)
-        let group = DispatchGroup()
+        var remaining = frames.count
+        let frameMaxPx: CGFloat = 1440
+
         for (i, frame) in frames.enumerated() {
-            group.enter()
             if let token = NativeArtworkImageLoader.shared.loadImage(
                 path: frame.path,
                 url: frame.url,
                 priority: true,
-                completion: { image in
+                maxPixelDimension: frameMaxPx,
+                completion: { [weak self] image in
+                    guard let self, self.ugoiraLoadGeneration == gen else { return }
                     loaded[i] = image
-                    group.leave()
+                    remaining -= 1
+                    guard remaining == 0 else { return }
+                    self.mediaImageTokens.removeAll()
+                    let images = loaded.compactMap { $0 }
+                    guard images.count >= 2 else {
+                        self.evaluatePrimaryMediaIdleIfNeeded()
+                        return
+                    }
+                    self.ugoiraImages = images
+                    self.ugoiraDelays = frames.prefix(images.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
+                    self.ugoiraIndex = 0
+                    if self.ugoiraPlaying && self.view.window != nil {
+                        self.scheduleNextUgoiraFrame()
+                    }
+                    self.evaluatePrimaryMediaIdleIfNeeded()
                 }
             ) {
                 mediaImageTokens.append(token)
             }
-        }
-        group.notify(queue: .main) { [weak self] in
-            guard let self else { return }
-            self.mediaImageTokens.removeAll()
-            let images = loaded.compactMap { $0 }
-            guard images.count >= 2 else {
-                self.evaluatePrimaryMediaIdleIfNeeded()
-                return
-            }
-            self.ugoiraImages = images
-            self.ugoiraDelays = frames.prefix(images.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
-            self.ugoiraIndex = 0
-            if self.ugoiraPlaying {
-                self.scheduleNextUgoiraFrame()
-            }
-            self.evaluatePrimaryMediaIdleIfNeeded()
         }
     }
 
