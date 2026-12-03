@@ -1,3 +1,0 @@
-#include "Generated.xcconfig"
-
-#include? "LocalToolchain.xcconfig"

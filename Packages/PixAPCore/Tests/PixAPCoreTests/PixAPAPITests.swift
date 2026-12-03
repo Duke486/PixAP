@@ -135,4 +135,74 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertTrue(UpdateClient.compareSemver("v2.1.0", isNewerThan: "2.0.5"))
         XCTAssertFalse(UpdateClient.compareSemver("2.0.0", isNewerThan: "2.0.0"))
     }
+
+    func testNovelWebExtractorMarkupParserAndDemoCatalog() async throws {
+        // 1) Balanced JSON extraction from Pixiv /webview/v2/novel HTML
+        let sampleHTML = """
+        <!doctype html><html><head><script>
+        window.__INITIAL__ = {
+          novel: {
+            "id": "8888",
+            "title": "Harbor Diary",
+            "seriesId": 201,
+            "seriesTitle": "Seasons",
+            "userId": "42",
+            "coverUrl": "https://i.pximg.net/cover.jpg",
+            "tags": ["風景", "日常"],
+            "caption": "Hello {braces} inside string",
+            "cdate": "2026-04-18",
+            "rating": {"like": 10, "bookmark": 20, "view": 300},
+            "text": "[chapter:Prologue]\\n[[rb:星空 > ほしぞら]]\\n[pixivimage:12345-2]\\n[uploadedimage:img1]\\n[newpage]\\n[chapter:Ch2]\\n[[jumpuri:Pixiv > https://www.pixiv.net]] [jump:1]",
+            "images": {"img1": {"novelImageId": "img1", "urls": {"1200x1200": "https://i.pximg.net/up1.jpg"}}},
+            "illusts": {"12345-2": {"illust": {"images": {"medium": "https://i.pximg.net/p2.jpg"}}}},
+            "seriesNavigation": {"prevNovel": {"id": 8887, "viewable": true, "contentOrder": "1", "title": "Prev"}}
+          }
+        };
+        </script></head></html>
+        """
+        let extracted = try XCTUnwrap(NovelMarkupParser.extractNovelWebJSON(fromHTML: sampleHTML))
+        let webResp = try JSONDecoder().decode(PixivNovelWebResponse.self, from: Data(extracted.utf8))
+        XCTAssertEqual(webResp.id, "8888")
+        XCTAssertEqual(webResp.seriesId, 201)
+        XCTAssertEqual(webResp.seriesNavigation?.prevNovel?.id, 8887)
+
+        let segments = NovelMarkupParser.parseSegments(from: webResp)
+        XCTAssertTrue(segments.contains(.chapter(title: "Prologue")))
+        XCTAssertTrue(segments.contains(.ruby(base: "星空", reading: "ほしぞら")))
+        XCTAssertTrue(segments.contains(.pixivImage(illustId: 12345, pageIndex: 1, previewURL: "https://i.pximg.net/p2.jpg")))
+        XCTAssertTrue(segments.contains(.uploadedImage(imageId: "img1", url: "https://i.pximg.net/up1.jpg")))
+        XCTAssertTrue(segments.contains(.newPage))
+        XCTAssertTrue(segments.contains(.link(title: "Pixiv", url: "https://www.pixiv.net")))
+        XCTAssertTrue(segments.contains(.pageJump(pageNumber: 1)))
+
+        let pages = NovelMarkupParser.splitPages(from: segments)
+        XCTAssertEqual(pages.count, 2)
+
+        let chapters = NovelMarkupParser.extractChapters(from: segments)
+        XCTAssertEqual(chapters.count, 2)
+        XCTAssertEqual(chapters[0].title, "Prologue")
+        XCTAssertEqual(chapters[0].pageIndex, 0)
+        XCTAssertEqual(chapters[1].title, "Ch2")
+        XCTAssertEqual(chapters[1].pageIndex, 1)
+
+        // 2) Tolerant decoding when Pixiv sends empty arrays for `images`/`illusts` & `{}` for `series`
+        let phpArrayJSON = """
+        {"id": 99, "title": "EmptyMaps", "userId": 1, "coverUrl": "", "tags": [], "caption": "", "cdate": "", "rating": {"like": 0, "bookmark": 0, "view": 0}, "text": "Plain text", "images": [], "illusts": []}
+        """
+        let phpResp = try JSONDecoder().decode(PixivNovelWebResponse.self, from: Data(phpArrayJSON.utf8))
+        XCTAssertEqual(phpResp.id, "99")
+        XCTAssertTrue(phpResp.images.isEmpty)
+        XCTAssertTrue(phpResp.illusts.isEmpty)
+
+        // 3) Demo catalog novel flows
+        let demo = DemoCatalog()
+        let recom = await demo.recommendedNovels()
+        XCTAssertEqual(recom.novels.count, 18)
+        let demoWeb = await demo.novelWebData(id: 101)
+        let demoSegs = NovelMarkupParser.parseSegments(from: demoWeb)
+        XCTAssertEqual(NovelMarkupParser.splitPages(from: demoSegs).count, 3)
+        XCTAssertEqual(NovelMarkupParser.extractChapters(from: demoSegs).count, 3)
+        let series = await demo.novelSeries(seriesId: 201)
+        XCTAssertFalse(series.novels.isEmpty)
+    }
 }

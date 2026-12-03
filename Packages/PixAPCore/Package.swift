@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "PixAPCore",
+    defaultLocalization: "en",
     platforms: [
         .iOS(.v17),
         .macOS(.v14),
@@ -19,6 +20,7 @@ let package = Package(
             resources: [
                 .copy("Resources/Demo"),
                 .copy("Resources/Images"),
+                .process("Resources/Localizable.xcstrings"),
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),

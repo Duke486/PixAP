@@ -103,11 +103,14 @@ public actor DemoCatalog {
     ]
 
     private var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
+    private var novelBookmarks: Set<Int> = [101, 103, 105, 108]
     private var following: Set<Int> = [2, 3, 4, 6, 8]
     private var watchedSeries: Set<Int> = [1, 2, 4, 5, 7]
+    private var watchedNovelSeries: Set<Int> = [201, 202]
     private var restrictedMode = false
     private var showAI = true
     private var commentsByIllust: [Int: [PixivComment]] = [:]
+    private var commentsByNovel: [Int: [PixivComment]] = [:]
     private var nextCommentId = 90_000
 
     public init() {}
@@ -581,5 +584,267 @@ public actor DemoCatalog {
             ("88.2%", buildIllust(id: 6)),
             ("83.5%", buildIllust(id: 12)),
         ]
+    }
+
+    // MARK: - Harmless Offline Demo Novels
+
+    private static let novelTitles = [
+        "潮風の喫茶店と夏の記録",
+        "星降る山の小さな天文台",
+        "雨上がりの図書館で拾った栞",
+        "白岸灯塔守的航海日志",
+        "春の並木道と古いカメラ",
+        "夕暮れの列車に揺られて",
+        "静かな湖畔の週末スケッチ",
+        "林间茶室的四季手记",
+        "夜空とランタンの約束",
+        "海辺の駅で待つ手紙",
+        "朝露の庭園と小さな時計屋",
+        "秋風の丘で交わした言葉",
+    ]
+
+    private static let novelSeriesTitles = [
+        201: "四季手記 · 海辺と山の短編集",
+        202: "白岸灯塔与星夜旅人",
+        203: "雨上がりの街角メモワール",
+    ]
+
+    private static let novelTagsPool = [
+        "オリジナル", "風景", "日常", "短編", "癒し", "海辺", "星空", "創作", "四季", "喫茶店",
+    ]
+
+    public func buildNovel(id: Int) -> PixivNovel {
+        let safeId = max(101, id)
+        let idx = (safeId - 101) % Self.novelTitles.count
+        let authorId = (idx % Self.names.count) + 1
+        let seriesId = 201 + (idx % 3)
+        let cover = Self.photoPath(safeId)
+        let title = "\(Self.novelTitles[idx]) · 第\((safeId - 101) / 3 + 1)话"
+        let tags = [
+            PixivTag(name: Self.novelTagsPool[idx % Self.novelTagsPool.count], translatedName: "原创"),
+            PixivTag(name: Self.novelTagsPool[(idx + 2) % Self.novelTagsPool.count], translatedName: "日常"),
+            PixivTag(name: Self.novelTagsPool[(idx + 4) % Self.novelTagsPool.count], translatedName: "风景"),
+        ]
+        let caption = "潮風と柔らかな光に包まれた海辺の街で綴る、穏やかな日常の短編小説です。挿絵と一緒にゆっくりお楽しみください。"
+        return PixivNovel(
+            id: safeId,
+            title: title,
+            caption: caption,
+            restrict: 0,
+            xRestrict: 0,
+            isOriginal: true,
+            imageUrls: PixivImageUrls(squareMedium: cover, medium: cover, large: cover),
+            createDate: Self.fixedTimestamp,
+            tags: tags,
+            pageCount: 3,
+            textLength: 1480 + idx * 210,
+            user: buildUser(id: authorId),
+            series: PixivNovelSeriesRef(id: seriesId, title: Self.novelSeriesTitles[seriesId]),
+            isBookmarked: novelBookmarks.contains(safeId),
+            totalBookmarks: 68 + idx * 19,
+            totalView: 420 + idx * 85,
+            visible: true,
+            totalComments: 4,
+            isMuted: false,
+            isMypixivOnly: false,
+            isXRestricted: false,
+            novelAIType: (idx == 4) ? 2 : 1
+        )
+    }
+
+    public func recommendedNovels() -> PixivNovelListResponse {
+        PixivNovelListResponse(novels: (101...118).map { buildNovel(id: $0) }, nextUrl: nil)
+    }
+
+    public func rankingNovels(mode: String) -> PixivNovelListResponse {
+        let shift = abs(mode.hashValue) % 6
+        let ids = (0..<18).map { 101 + (($0 + shift) % 18) }
+        return PixivNovelListResponse(novels: ids.map { buildNovel(id: $0) }, nextUrl: nil)
+    }
+
+    public func followNovels() -> PixivNovelListResponse {
+        let items = (101...118).map { buildNovel(id: $0) }.filter { following.contains($0.user.id) }
+        return PixivNovelListResponse(novels: items, nextUrl: nil)
+    }
+
+    public func bookmarkedNovels() -> PixivNovelListResponse {
+        let items = novelBookmarks.sorted().map { buildNovel(id: $0) }
+        return PixivNovelListResponse(novels: items, nextUrl: nil)
+    }
+
+    public func userNovels(userId: Int) -> PixivNovelListResponse {
+        let items = (101...118).map { buildNovel(id: $0) }.filter { $0.user.id == userId }
+        return PixivNovelListResponse(novels: items.isEmpty ? [buildNovel(id: 101), buildNovel(id: 109)] : items, nextUrl: nil)
+    }
+
+    public func novelTrendTags() -> [PixivNovelTrendTag] {
+        Self.novelTagsPool.enumerated().map { idx, name in
+            PixivNovelTrendTag(tag: name, translatedName: "小说", coverURL: Self.photoPath(idx + 5))
+        }
+    }
+
+    public func searchNovels(word: String, sort: String) -> PixivNovelListResponse {
+        let q = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var items = (101...118).map { buildNovel(id: $0) }
+        if !q.isEmpty {
+            let matched = items.filter { n in
+                n.title.lowercased().contains(q)
+                    || n.user.name.lowercased().contains(q)
+                    || n.tags.contains { $0.name.lowercased().contains(q) || ($0.translatedName?.lowercased().contains(q) == true) }
+            }
+            if !matched.isEmpty { items = matched }
+        }
+        if sort == "date_asc" {
+            items.reverse()
+        } else if sort == "popular_desc" {
+            items.sort { $0.totalBookmarks > $1.totalBookmarks }
+        }
+        return PixivNovelListResponse(novels: items, nextUrl: nil)
+    }
+
+    public func novelWebData(id: Int) -> PixivNovelWebResponse {
+        let novel = buildNovel(id: id)
+        let prevLink: PixivNovelNavLink? = id > 101
+            ? PixivNovelNavLink(id: id - 1, viewable: true, contentOrder: "1", title: buildNovel(id: id - 1).title, coverUrl: Self.photoPath(id - 1))
+            : nil
+        let nextLink: PixivNovelNavLink? = id < 118
+            ? PixivNovelNavLink(id: id + 1, viewable: true, contentOrder: "3", title: buildNovel(id: id + 1).title, coverUrl: Self.photoPath(id + 1))
+            : nil
+        let bodyText = """
+        [chapter:第一章 · 午後の海辺にて]
+        柔らかな[[rb:潮風 > しおかぜ]]が窓辺のカーテンを揺らした。遠くの水平線には白い雲がゆっくりと流れ、喫茶店のカウンターからは焙煎したばかりの珈琲の香りが漂っている。
+
+        「今日もいい天気ですね」とマスターが微笑んだ。机の上に開いたスケッチブックの端には、昨日拾った小さな貝殻が文鎮のように置かれていた。
+
+        [pixivimage:2]
+
+        [newpage]
+        [chapter:第二章 · 夕暮れの散歩道]
+        日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。
+
+        [uploadedimage:demo1]
+
+        ポケットから取り出した手紙には、次の季節にまたこの場所で再会しようと綴られていた。
+
+        [newpage]
+        [chapter:第三章 · 星降る夜の約束]
+        夜のとばりが下りると、丘の上には満天の[[rb:星空 > ほしぞら]]が広がった。ランタンの温かな灯りを頼りに、二人は小さなノートへ今日の記憶を書き留めた。
+
+        [[jumpuri:Pixiv 公式ガイド > https://www.pixiv.net]]
+        """
+
+        return PixivNovelWebResponse(
+            id: String(novel.id),
+            title: novel.title,
+            seriesId: novel.series.id,
+            seriesTitle: novel.series.title,
+            seriesIsWatched: novel.series.id.map { watchedNovelSeries.contains($0) },
+            userId: String(novel.user.id),
+            coverUrl: novel.imageUrls.medium,
+            tags: novel.tags.map(\.name),
+            caption: novel.caption,
+            cdate: novel.createDate,
+            rating: PixivNovelRating(like: novel.totalBookmarks + 24, bookmark: novel.totalBookmarks, view: novel.totalView),
+            text: bodyText,
+            seriesNavigation: PixivNovelSeriesNavigation(prevNovel: prevLink, nextNovel: nextLink),
+            images: [
+                "demo1": PixivNovelUploadedImage(
+                    novelImageId: "demo1",
+                    urls: PixivNovelUploadedImageURLs(x1200: Self.photoPath(id + 3), original: Self.photoPath(id + 3))
+                )
+            ],
+            illusts: [
+                "2": PixivNovelEmbeddedIllustContainer(
+                    illust: .init(images: PixivNovelEmbeddedIllustImages(medium: Self.photoPath(2), original: Self.photoPath(2)))
+                )
+            ],
+            aiType: novel.novelAIType,
+            isOriginal: novel.isOriginal
+        )
+    }
+
+    public func novelSeries(seriesId: Int) -> PixivNovelSeriesResponse {
+        let safeSid = Self.novelSeriesTitles.keys.contains(seriesId) ? seriesId : 201
+        let all = (101...118).map { buildNovel(id: $0) }.filter { $0.series.id == safeSid }
+        let author = all.first?.user ?? buildUser(id: 1)
+        let detail = PixivNovelSeriesDetail(
+            id: safeSid,
+            title: Self.novelSeriesTitles[safeSid] ?? "演示小说系列",
+            caption: "以海风、晴空与山间风景为舞台的短篇连载合集，每篇均可独立阅读。",
+            isOriginal: true,
+            isConcluded: safeSid == 203,
+            contentCount: all.count,
+            totalCharacterCount: all.reduce(0) { $0 + $1.textLength },
+            user: author,
+            displayText: "共 \(all.count) 话",
+            novelAIType: 1,
+            watchlistAdded: watchedNovelSeries.contains(safeSid)
+        )
+        return PixivNovelSeriesResponse(novelSeriesDetail: detail, novels: all, nextUrl: nil)
+    }
+
+    public func novelWatchlist() -> PixivNovelWatchlistResponse {
+        let items: [PixivNovelWatchlistItem] = watchedNovelSeries.sorted().map { sid in
+            let s = novelSeries(seriesId: sid)
+            let latest = s.novels.last
+            return PixivNovelWatchlistItem(
+                id: sid,
+                title: s.novelSeriesDetail.title,
+                url: latest?.imageUrls.medium,
+                maskText: nil,
+                publishedContentCount: s.novels.count,
+                lastPublishedContentDatetime: Self.fixedTimestamp,
+                latestContentId: latest?.id ?? 101,
+                user: s.novelSeriesDetail.user
+            )
+        }
+        return PixivNovelWatchlistResponse(series: items, nextUrl: nil)
+    }
+
+    public func setNovelBookmark(novelId: Int, bookmarked: Bool) {
+        if bookmarked { novelBookmarks.insert(novelId) } else { novelBookmarks.remove(novelId) }
+    }
+
+    public func setNovelWatchlist(seriesId: Int, add: Bool) {
+        if add { watchedNovelSeries.insert(seriesId) } else { watchedNovelSeries.remove(seriesId) }
+    }
+
+    public func novelComments(for novelId: Int) -> [PixivComment] {
+        if let existing = commentsByNovel[novelId] { return existing }
+        let seeded: [PixivComment] = [
+            PixivComment(
+                id: novelId * 100 + 1,
+                comment: "情景描写がとても美しくて、潮風の匂いまで伝わってくるようでした！",
+                date: "2026-04-18",
+                user: buildUser(id: 2),
+                hasReplies: false
+            ),
+            PixivComment(
+                id: novelId * 100 + 2,
+                comment: "挿絵と文章の雰囲気がぴったりですね。次のお話も楽しみにしています。",
+                date: "2026-04-17",
+                user: buildUser(id: 4),
+                hasReplies: false
+            ),
+            PixivComment(
+                id: novelId * 100 + 3,
+                comment: "节奏很温柔，读起来非常治愈，期待续篇！",
+                date: "2026-04-16",
+                user: buildUser(id: 6),
+                hasReplies: false
+            ),
+        ]
+        commentsByNovel[novelId] = seeded
+        return seeded
+    }
+
+    public func postNovelComment(novelId: Int, text: String) {
+        var list = novelComments(for: novelId)
+        nextCommentId += 1
+        list.insert(
+            PixivComment(id: nextCommentId, comment: text, date: "2026-04-18", user: buildUser(id: 1), hasReplies: false),
+            at: 0
+        )
+        commentsByNovel[novelId] = list
     }
 }

@@ -707,6 +707,236 @@ public actor PixivAPIClient {
         return try decode(T.self, from: data)
     }
 
+    // MARK: - Pixiv Novel APIs (Recommended, Ranking, Follow, Bookmarks, Search, WebView Text, Series, Watchlist, Comments)
+
+    public func getNovelRecommended(nextURL: String? = nil) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.recommendedNovels()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(
+            path: "/v1/novel/recommended",
+            query: [
+                "include_privacy_policy": "true",
+                "filter": "for_android",
+                "include_ranking_novels": "true",
+            ]
+        )
+    }
+
+    public func getNovelRanking(mode: String, date: String? = nil, nextURL: String? = nil) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.rankingNovels(mode: mode)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        var q: [String: String] = ["filter": "for_android", "mode": mode]
+        if let date, !date.isEmpty { q["date"] = date }
+        return try await getJSON(path: "/v1/novel/ranking", query: q)
+    }
+
+    public func getNovelFollow(restrict: String = "all", nextURL: String? = nil) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.followNovels()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v1/novel/follow", query: ["restrict": restrict])
+    }
+
+    public func getUserBookmarkNovels(userId: Int, restrict: String = "public", nextURL: String? = nil) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.bookmarkedNovels()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(
+            path: "/v1/user/bookmarks/novel",
+            query: ["user_id": String(userId), "restrict": restrict]
+        )
+    }
+
+    public func getUserNovels(userId: Int, nextURL: String? = nil) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.userNovels(userId: userId)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(
+            path: "/v1/user/novels",
+            query: ["filter": "for_android", "user_id": String(userId)]
+        )
+    }
+
+    public func getNovelTrendTags() async throws -> [PixivNovelTrendTag] {
+        if settings.isDemoMode {
+            return await demo.novelTrendTags()
+        }
+        let resp: PixivNovelTrendTagsResponse = try await getJSON(
+            path: "/v1/trending-tags/novel",
+            query: ["filter": "for_android"]
+        )
+        return resp.trendTags
+    }
+
+    public func searchNovels(
+        word: String,
+        sort: String = "date_desc",
+        searchTarget: String = "partial_match_for_tags",
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        nextURL: String? = nil
+    ) async throws -> PixivNovelListResponse {
+        if settings.isDemoMode {
+            return await demo.searchNovels(word: word, sort: sort)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        var q: [String: String] = [
+            "filter": "for_android",
+            "merge_plain_keyword_results": "true",
+            "word": word,
+            "sort": sort,
+            "search_target": searchTarget,
+        ]
+        if let startDate { q["start_date"] = Self.unpaddedDate(startDate) }
+        if let endDate { q["end_date"] = Self.unpaddedDate(endDate) }
+        return try await getJSON(path: "/v1/search/novel", query: q)
+    }
+
+    public func getNovelDetail(id: Int) async throws -> PixivNovel {
+        if settings.isDemoMode {
+            return await demo.buildNovel(id: id)
+        }
+        let envelope: PixivNovelDetailEnvelope = try await getJSON(
+            path: "/v2/novel/detail",
+            query: ["novel_id": String(id)]
+        )
+        return envelope.novel
+    }
+
+    public func getNovelWebData(id: Int) async throws -> PixivNovelWebResponse {
+        if settings.isDemoMode {
+            return await demo.novelWebData(id: id)
+        }
+        // Primary: Pixiv webview v2 novel HTML containing full embedded `novel: { ... }` JSON
+        // (includes uploaded inline images, embedded pixivimage metadata, and series navigation).
+        if var comps = URLComponents(string: Self.baseURL + "/webview/v2/novel") {
+            comps.queryItems = [URLQueryItem(name: "id", value: String(id))]
+            if let url = comps.url,
+               let data = try? await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: true),
+               let html = String(data: data, encoding: .utf8),
+               let jsonString = NovelMarkupParser.extractNovelWebJSON(fromHTML: html),
+               let jsonData = jsonString.data(using: .utf8),
+               let parsed = try? decode(PixivNovelWebResponse.self, from: jsonData) {
+                return parsed
+            }
+        }
+        // Fallback: App API `/v1/novel/text`
+        let fallback: PixivNovelTextFallbackResponse = try await getJSON(
+            path: "/v1/novel/text",
+            query: ["novel_id": String(id)]
+        )
+        let nav = PixivNovelSeriesNavigation(
+            prevNovel: fallback.seriesPrev.map {
+                PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
+            },
+            nextNovel: fallback.seriesNext.map {
+                PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
+            }
+        )
+        return PixivNovelWebResponse(
+            id: String(id),
+            title: "",
+            text: fallback.novelText,
+            seriesNavigation: nav
+        )
+    }
+
+    public func getNovelSeries(seriesId: Int, nextURL: String? = nil) async throws -> PixivNovelSeriesResponse {
+        if settings.isDemoMode {
+            return await demo.novelSeries(seriesId: seriesId)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v2/novel/series", query: ["series_id": String(seriesId)])
+    }
+
+    public func getWatchlistNovel(nextURL: String? = nil) async throws -> PixivNovelWatchlistResponse {
+        if settings.isDemoMode {
+            return await demo.novelWatchlist()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v1/watchlist/novel", query: [:])
+    }
+
+    public func toggleWatchlistNovel(seriesId: Int, add: Bool) async throws {
+        if settings.isDemoMode {
+            await demo.setNovelWatchlist(seriesId: seriesId, add: add)
+            return
+        }
+        let path = add ? "/v1/watchlist/novel/add" : "/v1/watchlist/novel/delete"
+        _ = try await postForm(path: path, form: ["series_id": String(seriesId)])
+    }
+
+    public func setNovelBookmark(novelId: Int, bookmarked: Bool, restrict: String = "public") async throws {
+        if settings.isDemoMode {
+            await demo.setNovelBookmark(novelId: novelId, bookmarked: bookmarked)
+            return
+        }
+        if bookmarked {
+            _ = try await postForm(
+                path: "/v2/novel/bookmark/add",
+                form: ["novel_id": String(novelId), "restrict": restrict]
+            )
+        } else {
+            _ = try await postForm(
+                path: "/v1/novel/bookmark/delete",
+                form: ["novel_id": String(novelId)]
+            )
+        }
+    }
+
+    public func getNovelComments(novelId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
+        if settings.isDemoMode {
+            return PixivCommentsResponse(comments: await demo.novelComments(for: novelId), nextUrl: nil)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v3/novel/comments", query: ["novel_id": String(novelId)])
+    }
+
+    public func getNovelCommentReplies(commentId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
+        if settings.isDemoMode {
+            return PixivCommentsResponse(comments: [], nextUrl: nil)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v2/novel/comment/replies", query: ["comment_id": String(commentId)])
+    }
+
+    public func addNovelComment(novelId: Int, comment: String, parentCommentId: Int? = nil) async throws {
+        if settings.isDemoMode {
+            await demo.postNovelComment(novelId: novelId, text: comment)
+            return
+        }
+        var form: [String: String] = ["novel_id": String(novelId), "comment": comment]
+        if let parentCommentId { form["parent_comment_id"] = String(parentCommentId) }
+        _ = try await postForm(path: "/v1/novel/comment/add", form: form)
+    }
+
     // MARK: - Core HTTP + Single-Flight Token Refresh Execution
 
     private func getJSON<T: Decodable>(

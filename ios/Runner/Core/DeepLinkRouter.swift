@@ -3,9 +3,8 @@ import PixAPCore
 import UIKit
 
 /// Pure-Swift Universal Link & Custom URL Scheme router (`pixez://`, `pixiv://`,
-/// `https://www.pixiv.net/...`, `https://www.pixivision.net/...`, `https://pixiv.me/...`).
-/// Replaces Flutter `Leader.pushWithUri` for all native flows while lazily dispatching
-/// `/novel/...` links to `LazyFlutterNovelPresenter`.
+/// `https://www.pixiv.net/...`, `https://www.pixivision.net/...`, `https://pixiv.me/...`),
+/// routing artworks, profiles, search tags, spotlights, and novels directly to native screens.
 enum DeepLinkRouter {
     @MainActor
     static func handle(url: URL) {

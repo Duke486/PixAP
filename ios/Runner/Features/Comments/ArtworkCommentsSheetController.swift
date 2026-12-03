@@ -1,3 +1,4 @@
+import PixAPCore
 import UIKit
 
 /// Native iOS sheet controller for viewing and posting artwork comments.
@@ -24,6 +25,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private let artworkID: Int
+    private let isNovel: Bool
     private let channel = NativeCoreService.shared
     private let translationContext: TranslationContext
 
@@ -50,9 +52,11 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     init(
         artworkID: Int,
-        translationContext: TranslationContext = .none
+        translationContext: TranslationContext = .none,
+        isNovel: Bool = false
     ) {
         self.artworkID = artworkID
+        self.isNovel = isNovel
         self.translationContext = translationContext
         super.init(nibName: nil, bundle: nil)
     }
@@ -269,6 +273,43 @@ final class ArtworkCommentsSheetController: UIViewController,
         if comments.isEmpty {
             loadingIndicator.startAnimating()
         }
+        if isNovel {
+            let novelId = artworkID
+            Task { [weak self] in
+                do {
+                    let resp = try await PixAPRuntime.shared.api.getNovelComments(novelId: novelId)
+                    let mapped: [CommentItem] = resp.comments.map { c in
+                        let avatar = c.user.profileImageUrls.medium
+                        let isDemoLocal = DemoAssetBundle.extractIndex(from: avatar) != nil
+                        return CommentItem(
+                            id: c.id,
+                            userName: c.user.name,
+                            userId: c.user.id,
+                            avatarPath: isDemoLocal ? avatar : nil,
+                            avatarUrl: isDemoLocal ? nil : avatar,
+                            date: String(c.date.prefix(10)),
+                            comment: c.comment,
+                            stampUrl: c.stamp?.stampUrl,
+                            hasReplies: c.hasReplies
+                        )
+                    }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.loadingIndicator.stopAnimating()
+                        self.comments = mapped
+                        self.emptyLabel.isHidden = !self.comments.isEmpty
+                        self.tableView.reloadData()
+                    }
+                } catch {
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.loadingIndicator.stopAnimating()
+                        self.emptyLabel.isHidden = !self.comments.isEmpty
+                    }
+                }
+            }
+            return
+        }
         channel.invokeMethod("fetchComments", arguments: artworkID) { [weak self] raw in
             guard let self else { return }
             self.loadingIndicator.stopAnimating()
@@ -310,6 +351,32 @@ final class ArtworkCommentsSheetController: UIViewController,
         ]
         if let parentID = replyingToID {
             payload["parentCommentId"] = parentID
+        }
+        if isNovel {
+            let novelId = artworkID
+            let parentId = replyingToID
+            Task { [weak self] in
+                do {
+                    try await PixAPRuntime.shared.api.addNovelComment(
+                        novelId: novelId,
+                        comment: trimmed,
+                        parentCommentId: parentId
+                    )
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.textField.text = nil
+                        self.clearReplyTarget()
+                        self.sendButton.isEnabled = false
+                        self.fetchComments()
+                    }
+                } catch {
+                    await MainActor.run { [weak self] in
+                        self?.sendButton.isEnabled = true
+                        NativeHUD.showError(error.localizedDescription)
+                    }
+                }
+            }
+            return
         }
         channel.invokeMethod("postComment", arguments: payload) { [weak self] _ in
             guard let self else { return }
