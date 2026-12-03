@@ -51,6 +51,58 @@ final class NovelHubViewModel: ObservableObject {
     @Published var searchText: String = ""
     @Published var trendTags: [PixivNovelTrendTag] = []
     @Published var loadingTrends = false
+    @Published var autocompleteTags: [(tag: String, translatedName: String?)] = []
+    @Published var loadingAutocomplete = false
+    @Published var recentTags: [String] = []
+    private var autocompleteTask: Task<Void, Never>?
+
+    func refreshRecentTags() {
+        let records = (try? PixAPRuntime.shared.tagHistoryStore.all()) ?? []
+        recentTags = Array(records.prefix(12).map(\.name))
+    }
+
+    func recordSearchKeyword(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try? PixAPRuntime.shared.tagHistoryStore.insert(name: trimmed, translatedName: "")
+        refreshRecentTags()
+    }
+
+    func scheduleAutocomplete(for raw: String) {
+        autocompleteTask?.cancel()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Support multi-tag queries by completing the last space-separated token (matching SearchViewController).
+        let token = trimmed.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? trimmed
+        guard !token.isEmpty, Int(token) == nil, !trimmed.contains("://"), !trimmed.lowercased().contains("pixiv.net/") else {
+            autocompleteTags = []
+            loadingAutocomplete = false
+            return
+        }
+        loadingAutocomplete = true
+        autocompleteTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let items = await NativeCoreService.shared.fetchAutocomplete(query: token)
+            guard !Task.isCancelled else { return }
+            self.autocompleteTags = items
+            self.loadingAutocomplete = false
+        }
+    }
+
+    func applyAutocompleteTag(_ tag: String, appendOnly: Bool) -> String {
+        let parts = searchText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let combined: String
+        if parts.count > 1 {
+            combined = (parts.dropLast() + [tag]).joined(separator: " ")
+        } else {
+            combined = tag
+        }
+        searchText = appendOnly ? (combined + " ") : combined
+        if appendOnly {
+            autocompleteTags = []
+        }
+        return combined
+    }
 
     func loadInitialIfNeeded(for tab: Int) {
         switch tab {
@@ -60,8 +112,11 @@ final class NovelHubViewModel: ObservableObject {
             Task { await refreshRanking() }
         case 2:
             Task { await refreshQuickView() }
-        case 3 where trendTags.isEmpty && !loadingTrends:
-            Task { await loadTrendTags() }
+        case 3:
+            refreshRecentTags()
+            if trendTags.isEmpty && !loadingTrends {
+                Task { await loadTrendTags() }
+            }
         default:
             break
         }
@@ -341,7 +396,9 @@ final class NovelHubViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        becomeFirstResponder()
+        if viewModel.selectedTab != 3 {
+            becomeFirstResponder()
+        }
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -389,6 +446,8 @@ private struct NovelHubRootView: View {
     let onOpenSeries: (Int) -> Void
     let onOpenAuthor: (Int) -> Void
     let onOpenSearch: (String) -> Void
+    @FocusState private var isSearchFieldFocused: Bool
+    @State private var lastAutoHandledLink: String = ""
 
     private var gridColumns: [GridItem] {
         if UIDevice.current.isPadOrMac {
@@ -813,97 +872,253 @@ private struct NovelHubRootView: View {
 
     // MARK: - Tab 3: Search & Trending Novel Tags
 
+    private func handlePastedPixivLinkIfNeeded(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != lastAutoHandledLink else { return }
+        guard let target = PixivLinkParser.parse(trimmed) else { return }
+
+        lastAutoHandledLink = trimmed
+        isSearchFieldFocused = false
+        PixAPHaptics.impact(.light)
+        NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+        DispatchQueue.main.async {
+            viewModel.searchText = ""
+            viewModel.autocompleteTags = []
+        }
+        DeepLinkRouter.route(target)
+    }
+
+    private func submitNovelSearch(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        isSearchFieldFocused = false
+        viewModel.recordSearchKeyword(q)
+        onOpenSearch(q)
+    }
+
     private var searchTab: some View {
-        ScrollView {
+        let isPad = UIDevice.current.isPadOrMac
+        let trimmedQuery = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                // 用户决策：搜索输入框不能套 `.interactive()` 液态玻璃（否则 iPad 上拦截点击导致无法聚焦），并支持实时标签补全与粘贴 Pixiv 链接直达。
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField("搜索小说关键词 / 小说 ID / 系列 ID", text: $viewModel.searchText)
+                    TextField("搜索小说关键词 / 小说 ID / 粘贴链接", text: $viewModel.searchText)
                         .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .submitLabel(.search)
+                        .focused($isSearchFieldFocused)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                         .onSubmit {
-                            let q = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !q.isEmpty { onOpenSearch(q) }
+                            submitNovelSearch(viewModel.searchText)
                         }
+                        .onChange(of: viewModel.searchText) { _, newValue in
+                            handlePastedPixivLinkIfNeeded(newValue)
+                            viewModel.scheduleAutocomplete(for: newValue)
+                        }
+                    if viewModel.loadingAutocomplete {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
                     if !viewModel.searchText.isEmpty {
                         Button {
                             viewModel.searchText = ""
+                            viewModel.autocompleteTags = []
+                            isSearchFieldFocused = true
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.tertiary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 44)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .frame(maxWidth: 620)
+                .frame(height: 46)
+                .glassEffect(.regular, in: .capsule)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    isSearchFieldFocused = true
+                }
+                .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
 
-                if let numericID = Int(viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines)), numericID > 0 {
+                if let numericID = Int(trimmedQuery), numericID > 0 {
                     VStack(spacing: 0) {
                         quickJumpRow(title: "直达小说 #\(numericID)", subtitle: "Novel ID", symbol: "book") {
+                            isSearchFieldFocused = false
                             onOpenNovelId(numericID)
                         }
                         Divider().padding(.leading, 48)
                         quickJumpRow(title: "直达系列 #\(numericID)", subtitle: "Series ID", symbol: "books.vertical") {
+                            isSearchFieldFocused = false
                             onOpenSeries(numericID)
                         }
                         Divider().padding(.leading, 48)
                         quickJumpRow(title: "查看作者 #\(numericID)", subtitle: "User ID", symbol: "person") {
+                            isSearchFieldFocused = false
                             onOpenAuthor(numericID)
                         }
                     }
                     .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .frame(maxWidth: 620)
+                    .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
+                }
+
+                if !trimmedQuery.isEmpty && !viewModel.autocompleteTags.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(viewModel.autocompleteTags.prefix(10).enumerated()), id: \.offset) { idx, item in
+                            if idx > 0 {
+                                Divider().padding(.leading, 46)
+                            }
+                            HStack(spacing: 10) {
+                                Button {
+                                    let finalQuery = viewModel.applyAutocompleteTag(item.tag, appendOnly: false)
+                                    submitNovelSearch(finalQuery)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 22)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.tag)
+                                                .font(.system(size: 15, weight: .medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            if let tr = item.translatedName, !tr.isEmpty, tr != item.tag {
+                                                Text(tr)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    _ = viewModel.applyAutocompleteTag(item.tag, appendOnly: true)
+                                    isSearchFieldFocused = true
+                                } label: {
+                                    Image(systemName: "arrow.up.left")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 34, height: 34)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("追加标签")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        }
+                    }
+                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                    )
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                }
+
+                if trimmedQuery.isEmpty && !viewModel.recentTags.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("最近搜索")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(viewModel.recentTags, id: \.self) { keyword in
+                                    Button {
+                                        viewModel.searchText = keyword
+                                        submitNovelSearch(keyword)
+                                    } label: {
+                                        Text(keyword)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(Color.pixapCardBackground, in: Capsule())
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                    }
                 }
 
                 Text("热门小说标签")
                     .font(.system(size: 16, weight: .bold))
                     .padding(.horizontal, 4)
 
-                let tagCols = Array(repeating: GridItem(.flexible(), spacing: 12), count: UIDevice.current.isPadOrMac ? 4 : 2)
-                LazyVGrid(columns: tagCols, spacing: 12) {
+                // 用户决策：iPad 小说搜索标签网格收窄居中并加大单个标签卡片纵横比，避免过宽过矮。
+                let tagCols = Array(repeating: GridItem(.flexible(), spacing: isPad ? 14 : 12), count: isPad ? 4 : 2)
+                LazyVGrid(columns: tagCols, spacing: isPad ? 14 : 12) {
                     ForEach(Array(viewModel.trendTags.enumerated()), id: \.offset) { _, tag in
                         Button {
-                            onOpenSearch(tag.tag)
+                            submitNovelSearch(tag.tag)
                         } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                NovelAsyncImageView(source: tag.coverURL, contentMode: .fill)
-                                    .frame(height: 112)
-                                    .clipped()
-                                LinearGradient(
-                                    colors: [.clear, .black.opacity(0.68)],
-                                    startPoint: .center,
-                                    endPoint: .bottom
-                                )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("#\(tag.tag)")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    if let tr = tag.translatedName, !tr.isEmpty {
-                                        Text(tr)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.white.opacity(0.82))
+                            GeometryReader { cardGeo in
+                                ZStack(alignment: .bottomLeading) {
+                                    NovelAsyncImageView(source: tag.coverURL, contentMode: .fill)
+                                        .frame(width: cardGeo.size.width, height: cardGeo.size.height)
+                                        .clipped()
+                                    LinearGradient(
+                                        colors: [.clear, .black.opacity(0.72)],
+                                        startPoint: .center,
+                                        endPoint: .bottom
+                                    )
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("#\(tag.tag)")
+                                            .font(.system(size: isPad ? 15 : 14, weight: .bold))
+                                            .foregroundStyle(.white)
                                             .lineLimit(1)
+                                        if let tr = tag.translatedName, !tr.isEmpty {
+                                            Text(tr)
+                                                .font(.system(size: isPad ? 12.5 : 11.5))
+                                                .foregroundStyle(.white.opacity(0.86))
+                                                .lineLimit(1)
+                                        }
                                     }
+                                    .padding(12)
                                 }
-                                .padding(10)
                             }
-                            .frame(height: 112)
+                            .aspectRatio(isPad ? 1.05 : 1.12, contentMode: .fit)
+                            .frame(minHeight: isPad ? 164 : 132)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .frame(maxWidth: isPad ? 860 : .infinity)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, isPad ? 24 : 16)
             .padding(.bottom, 32)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func quickJumpRow(title: String, subtitle: String, symbol: String, action: @escaping () -> Void) -> some View {

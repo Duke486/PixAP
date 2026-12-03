@@ -1080,6 +1080,77 @@ struct NovelCardRowView: View {
     }
 }
 
+// MARK: - Series Next-Episode Bounded In-Memory Preload Cache
+// 用户决策：小说系列连载读至后段自动后台轻量预载下一话，切换章节零等待。
+
+@MainActor
+final class NovelPreloadCache {
+    static let shared = NovelPreloadCache()
+
+    struct Entry {
+        let novel: PixivNovel
+        let webData: PixivNovelWebResponse
+        let storedAt: TimeInterval
+    }
+
+    private let maxEntries = 3
+    private let ttl: TimeInterval = 10 * 60
+    private var entries: [Int: Entry] = [:]
+    private var order: [Int] = []
+
+    private init() {}
+
+    func contains(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        pruneExpired(now: now)
+        return entries[novelId] != nil
+    }
+
+    func peekNovel(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> PixivNovel? {
+        pruneExpired(now: now)
+        return entries[novelId]?.novel
+    }
+
+    func store(
+        novelId: Int,
+        novel: PixivNovel,
+        webData: PixivNovelWebResponse,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) {
+        pruneExpired(now: now)
+        entries[novelId] = Entry(novel: novel, webData: webData, storedAt: now)
+        order.removeAll { $0 == novelId }
+        order.append(novelId)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+
+    func take(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> Entry? {
+        pruneExpired(now: now)
+        guard let entry = entries.removeValue(forKey: novelId) else { return nil }
+        order.removeAll { $0 == novelId }
+        return entry
+    }
+
+    func clear() {
+        entries.removeAll()
+        order.removeAll()
+    }
+
+    private func pruneExpired(now: TimeInterval) {
+        let expiredIDs = entries.compactMap { id, entry in
+            (now - entry.storedAt) > ttl ? id : nil
+        }
+        guard !expiredIDs.isEmpty else { return }
+        for id in expiredIDs {
+            entries.removeValue(forKey: id)
+        }
+        let expiredSet = Set(expiredIDs)
+        order.removeAll { expiredSet.contains($0) }
+    }
+}
+
 // MARK: - Pure-Swift Native Novel Presenter (Replaces LazyFlutterNovelPresenter on iPhone, iPad & Mac)
 
 @MainActor
