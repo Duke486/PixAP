@@ -1,0 +1,636 @@
+import PixAPCore
+import UIKit
+
+/// Pure UIKit Manga hub feed (`推荐 / 最新 / 排行`) replacing Flutter `RecomMangaPage`.
+///
+/// Reuses `WaterfallLayout`, `ArtworkGridCell`, `NsfwStarMaskView`, AI translation,
+/// single-layer `LiquidGlassSegmentedControl`, and full native iOS Zoom Transitions
+/// (`ArtworkZoomSourceProviding`) to/from `ArtworkPagerViewController`.
+final class NativeMangaFeedViewController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding
+{
+    private enum FeedTab: Int, CaseIterable {
+        case recommended = 0
+        case newest = 1
+        case ranking = 2
+
+        func title(language: AppLanguage) -> String {
+            switch self {
+            case .recommended:
+                return PixAPL10n.text("recommend", language: language, fallback: "推荐")
+            case .newest:
+                return PixAPL10n.text("manga_tab_newest", language: language, fallback: "最新")
+            case .ranking:
+                return PixAPL10n.text("rank", language: language, fallback: "排行")
+            }
+        }
+
+        func emptyMessage(language: AppLanguage) -> String {
+            switch self {
+            case .recommended:
+                return PixAPL10n.text("manga_empty_recommended", language: language, fallback: "暂无推荐漫画")
+            case .newest:
+                return PixAPL10n.text("manga_empty_newest", language: language, fallback: "暂无最新漫画")
+            case .ranking:
+                return PixAPL10n.text("manga_empty_ranking", language: language, fallback: "暂无漫画排行")
+            }
+        }
+    }
+
+    private struct RankModeOption: Equatable {
+        let key: String
+        let l10nKey: String
+        let fallback: String
+        let isR18: Bool
+
+        func title(language: AppLanguage) -> String {
+            PixAPL10n.text(l10nKey, language: language, fallback: fallback)
+        }
+
+        static let all: [RankModeOption] = [
+            RankModeOption(key: "day_manga", l10nKey: "manga_rank_day", fallback: "日榜", isR18: false),
+            RankModeOption(key: "week_manga", l10nKey: "manga_rank_week", fallback: "周榜", isR18: false),
+            RankModeOption(key: "month_manga", l10nKey: "manga_rank_month", fallback: "月榜", isR18: false),
+            RankModeOption(key: "week_rookie_manga", l10nKey: "manga_rank_rookie", fallback: "新人", isR18: false),
+            RankModeOption(key: "day_r18_manga", l10nKey: "manga_rank_day_r18", fallback: "R-18 日榜", isR18: true),
+            RankModeOption(key: "week_r18_manga", l10nKey: "manga_rank_week_r18", fallback: "R-18 周榜", isR18: true),
+        ]
+
+        static var available: [RankModeOption] {
+            if PixAPRuntime.shared.isDemoMode {
+                return all.filter { !$0.isR18 }
+            }
+            return all
+        }
+    }
+
+    private var currentTab: FeedTab = .recommended
+    private var selectedRankModeKey: String = "day_manga"
+    private var artworks: [ArtworkCardItem] = []
+    private var nextUrl: String?
+    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var isLoading = false
+    private var fetchGeneration = 0
+    private weak var activePager: ArtworkPagerViewController?
+
+    private let topBar = UIView()
+    private let backButton = UIButton(type: .system)
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let segmentedControl = LiquidGlassSegmentedControl()
+    private let rankModeButton = UIButton(type: .system)
+    private var segmentTrailingToBar: NSLayoutConstraint!
+    private var segmentTrailingToRankButton: NSLayoutConstraint!
+
+    private let waterfall = WaterfallLayout()
+    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    private let refreshControl = UIRefreshControl()
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyLabel = UILabel()
+    private let errorStateView = NativeErrorStateView()
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("Use init()")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+
+        waterfall.delegate = self
+        collectionView.backgroundColor = .clear
+        collectionView.alwaysBounceVertical = true
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        collectionView.refreshControl = refreshControl
+        view.addSubview(collectionView)
+
+        buildStatusViews()
+        buildTopBar()
+
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+
+        applyLayoutMetrics()
+        syncNsfwModeFromDefaults()
+        fetch(reset: true)
+    }
+
+    private var pendingCoreRefetch = false
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        syncNsfwModeFromDefaults()
+        if pendingCoreRefetch {
+            pendingCoreRefetch = false
+            rebuildHeaderTitles()
+            rebuildRankModeMenu()
+            fetch(reset: true)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyLayoutMetrics()
+    }
+
+    @objc private func handleCoreStateDidChange(_ notification: Notification) {
+        guard isViewLoaded else { return }
+        if notification.name == .pixapSettingsDidChange {
+            let category = AppSettingsStore.changeCategory(from: notification)
+            if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
+                config = NativeCoreService.shared.currentDisplayConfig()
+                applyLayoutMetrics()
+                syncNsfwModeFromDefaults()
+                collectionView.reloadData()
+                return
+            }
+            guard category.requiresFeedRefetch else { return }
+        }
+        if !RankModeOption.available.contains(where: { $0.key == selectedRankModeKey }) {
+            selectedRankModeKey = RankModeOption.available.first?.key ?? "day_manga"
+        }
+        rebuildHeaderTitles()
+        rebuildRankModeMenu()
+        if isPixAPActivelyVisible {
+            pendingCoreRefetch = false
+            fetch(reset: true)
+        } else {
+            pendingCoreRefetch = true
+        }
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        collectionView.reloadData()
+    }
+
+    private func buildTopBar() {
+        let lang = PixAPRuntime.shared.settings.language
+        topBar.backgroundColor = .clear
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topBar)
+
+        var backCfg = UIButton.Configuration.glass()
+        backCfg.cornerStyle = .capsule
+        backCfg.image = UIImage(
+            systemName: "chevron.backward",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        )
+        backCfg.baseForegroundColor = .label
+        backCfg.contentInsets = .zero
+        backButton.configuration = backCfg
+        backButton.applyLiquidGlassButtonStyle()
+        backButton.accessibilityLabel = PixAPL10n.text("back", language: lang, fallback: "返回")
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
+        topBar.addSubview(backButton)
+
+        segmentedControl.preferredControlHeight = 38
+        segmentedControl.horizontalItemPadding = 12
+        segmentedControl.apportionsSegmentWidthsByContent = true
+        segmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        segmentedControl.addTarget(self, action: #selector(handleTabChanged), for: .valueChanged)
+        rebuildHeaderTitles()
+        topBar.addSubview(segmentedControl)
+
+        rankModeButton.showsMenuAsPrimaryAction = true
+        rankModeButton.translatesAutoresizingMaskIntoConstraints = false
+        rankModeButton.setContentHuggingPriority(.required, for: .horizontal)
+        rankModeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        rebuildRankModeMenu()
+        rankModeButton.isHidden = currentTab != .ranking
+        topBar.addSubview(rankModeButton)
+
+        let safe = view.safeAreaLayoutGuide
+        let centerX = segmentedControl.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        centerX.priority = .defaultLow
+
+        segmentTrailingToBar = segmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: topBar.trailingAnchor)
+        segmentTrailingToRankButton = segmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: rankModeButton.leadingAnchor, constant: -8)
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
+            topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            topBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+
+            backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 40),
+            backButton.heightAnchor.constraint(equalToConstant: 40),
+
+            centerX,
+            segmentedControl.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            segmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
+            segmentedControl.heightAnchor.constraint(equalToConstant: 38),
+
+            rankModeButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            rankModeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            rankModeButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        updateRankModeButtonVisibility()
+    }
+
+    private func rebuildHeaderTitles() {
+        let lang = PixAPRuntime.shared.settings.language
+        backButton.accessibilityLabel = PixAPL10n.text("back", language: lang, fallback: "返回")
+        let titles = FeedTab.allCases.map { $0.title(language: lang) }
+        segmentedControl.configure(titles: titles, selectedIndex: currentTab.rawValue)
+    }
+
+    private func rebuildRankModeMenu() {
+        let lang = PixAPRuntime.shared.settings.language
+        let options = RankModeOption.available
+        let activeOption = options.first(where: { $0.key == selectedRankModeKey }) ?? options[0]
+        selectedRankModeKey = activeOption.key
+
+        var cfg = UIButton.Configuration.glass()
+        cfg.cornerStyle = .capsule
+        cfg.title = activeOption.title(language: lang)
+        cfg.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 4
+        cfg.baseForegroundColor = .label
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 11, bottom: 6, trailing: 9)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            return out
+        }
+        rankModeButton.configuration = cfg
+        rankModeButton.applyLiquidGlassButtonStyle()
+
+        let actions = options.map { option in
+            UIAction(
+                title: option.title(language: lang),
+                state: option.key == selectedRankModeKey ? .on : .off
+            ) { [weak self] _ in
+                guard let self, self.selectedRankModeKey != option.key else { return }
+                PixAPHaptics.selection()
+                self.selectedRankModeKey = option.key
+                self.rebuildRankModeMenu()
+                self.artworks = []
+                self.nextUrl = nil
+                self.collectionView.reloadData()
+                self.fetch(reset: true)
+            }
+        }
+        rankModeButton.menu = UIMenu(
+            title: PixAPL10n.text("manga_rank_mode_menu", language: lang, fallback: "漫画榜单"),
+            children: actions
+        )
+    }
+
+    private func updateRankModeButtonVisibility() {
+        let showRank = currentTab == .ranking
+        rankModeButton.isHidden = !showRank
+        segmentTrailingToBar.isActive = !showRank
+        segmentTrailingToRankButton.isActive = showRank
+    }
+
+    private func buildStatusViews() {
+        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingIndicator)
+
+        emptyLabel.font = .preferredFont(forTextStyle: .callout)
+        emptyLabel.textColor = .secondaryLabel
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+
+        view.addSubview(errorStateView)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+
+            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 56),
+            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+    }
+
+    private func applyLayoutMetrics() {
+        let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
+        let side: CGFloat = pad ? 16 : 12
+        waterfall.columnSpacing = pad ? 14 : 10
+        waterfall.rowSpacing = pad ? 14 : 10
+        waterfall.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        let topInset: CGFloat = 56
+        if abs(collectionView.contentInset.top - topInset) > 0.5 {
+            collectionView.contentInset.top = topInset
+            collectionView.verticalScrollIndicatorInsets.top = topInset
+        }
+    }
+
+    private func syncNsfwModeFromDefaults() {
+        let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        guard saved != config.effectiveNsfwMode else { return }
+        config = FeedDisplayConfig(
+            columns: config.columns,
+            pureImageMode: config.pureImageMode,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: saved
+        )
+        collectionView.reloadData()
+    }
+
+    @objc private func handleClose() {
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
+    @objc private func handleTabChanged() {
+        guard let nextTab = FeedTab(rawValue: segmentedControl.selectedSegmentIndex) else { return }
+        PixAPHaptics.selection()
+        if nextTab == currentTab {
+            let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
+            collectionView.setContentOffset(top, animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
+        currentTab = nextTab
+        updateRankModeButtonVisibility()
+        artworks = []
+        nextUrl = nil
+        errorStateView.hide()
+        emptyLabel.isHidden = true
+        waterfall.invalidateLayout()
+        collectionView.reloadData()
+        fetch(reset: true)
+    }
+
+    @objc private func handleRefresh() {
+        fetch(reset: true)
+    }
+
+    private func fetch(reset: Bool) {
+        if reset {
+            fetchGeneration += 1
+            isLoading = true
+            errorStateView.hide()
+            if artworks.isEmpty {
+                loadingIndicator.startAnimating()
+                emptyLabel.isHidden = true
+            }
+        } else {
+            guard !isLoading, let cursor = nextUrl, !cursor.isEmpty else { return }
+            isLoading = true
+        }
+        let gen = fetchGeneration
+        let tab = currentTab
+        let rankKey = selectedRankModeKey
+        let cursor = reset ? nil : nextUrl
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let snapshot: RecommendedMangaSnapshot
+            switch tab {
+            case .recommended:
+                snapshot = await NativeCoreService.shared.fetchRecommendedManga(nextUrl: cursor)
+            case .newest:
+                snapshot = await NativeCoreService.shared.fetchNewIllusts(contentType: "manga", nextUrl: cursor)
+            case .ranking:
+                snapshot = await NativeCoreService.shared.fetchMangaRanking(mode: rankKey, date: nil, nextUrl: cursor)
+            }
+            guard self.fetchGeneration == gen else { return }
+            self.isLoading = false
+            self.loadingIndicator.stopAnimating()
+            self.refreshControl.endRefreshing()
+            if let err = snapshot.error {
+                if self.artworks.isEmpty {
+                    self.emptyLabel.isHidden = true
+                    self.errorStateView.show(message: err) { [weak self] in
+                        self?.fetch(reset: true)
+                    }
+                } else {
+                    NativeHUD.showError(err)
+                }
+                return
+            }
+            self.errorStateView.hide()
+            let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+            self.config = FeedDisplayConfig(
+                columns: snapshot.config.columns,
+                pureImageMode: snapshot.config.pureImageMode,
+                showAIBadge: snapshot.config.showAIBadge,
+                nsfwMode: resolvedNsfw
+            )
+            self.nextUrl = snapshot.nextUrl
+            if reset {
+                self.artworks = snapshot.artworks
+            } else {
+                let seen = Set(self.artworks.map(\.id))
+                self.artworks.append(contentsOf: snapshot.artworks.filter { !seen.contains($0.id) })
+            }
+            let lang = PixAPRuntime.shared.settings.language
+            self.emptyLabel.text = tab.emptyMessage(language: lang)
+            self.emptyLabel.isHidden = !self.artworks.isEmpty
+            self.waterfall.defaultColumns = max(1, self.config.columns)
+            self.waterfall.invalidateLayout()
+            self.collectionView.reloadData()
+            self.activePager?.updateItems(self.artworks)
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource & Delegate
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        artworks.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
+            for: indexPath
+        )
+        if let artworkCell = cell as? ArtworkGridCell, artworks.indices.contains(indexPath.item) {
+            let item = artworks[indexPath.item]
+            artworkCell.configure(with: item, config: config) { [weak self] in
+                self?.toggleBookmark(id: item.id, isPrivate: false)
+            }
+        }
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        guard artworks.indices.contains(indexPath.item) else { return }
+        let pager = ArtworkPagerViewController(
+            items: artworks,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+        if !isLoading, !artworks.isEmpty, indexPath.item >= max(artworks.count - 6, 0) {
+            fetch(reset: false)
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard artworks.indices.contains(indexPath.item) else { return nil }
+        let item = artworks[indexPath.item]
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    self?.artworks.removeAll { $0.id == item.id }
+                    self?.waterfall.invalidateLayout()
+                    self?.collectionView.reloadData()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    self?.artworks.removeAll { $0.authorId == item.authorId }
+                    self?.waterfall.invalidateLayout()
+                    self?.collectionView.reloadData()
+                }
+            }
+        )
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        guard scrolled > 0 else { return }
+        let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
+        if remaining < 600 { fetch(reset: false) }
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool) {
+        guard let index = artworks.firstIndex(where: { $0.id == id }) else { return }
+        let current = artworks[index]
+        let nextBookmarked = isPrivate ? true : !current.isBookmarked
+        let updated = ArtworkCardItem(
+            id: current.id,
+            title: current.title,
+            authorName: current.authorName,
+            authorId: current.authorId,
+            imagePath: current.imagePath,
+            imageUrl: current.imageUrl,
+            width: current.width,
+            height: current.height,
+            pageCount: current.pageCount,
+            isBookmarked: nextBookmarked,
+            isAI: current.isAI,
+            isUgoira: current.isUgoira,
+            isMuted: current.isMuted,
+            isNsfw: current.isNsfw,
+            tags: current.tags,
+            maskMode: current.maskMode,
+            totalBookmarks: current.totalBookmarks
+        )
+        artworks[index] = updated
+        if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
+            cell.configure(with: updated, config: config) { [weak self] in
+                self?.toggleBookmark(id: id, isPrivate: false)
+            }
+        }
+        activePager?.updateItems(artworks)
+        Task {
+            await NativeCoreService.shared.bookmarkArtwork(id: current.id, isPrivate: isPrivate)
+        }
+    }
+
+    // MARK: - WaterfallLayoutDelegate
+
+    func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
+        guard artworks.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
+        return ArtworkGridCell.preferredHeight(for: artworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
+        max(1, config.columns)
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return nil }
+        let path = IndexPath(item: idx, section: 0)
+        if let cell = collectionView.cellForItem(at: path) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: path) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        fetch(reset: false)
+    }
+}

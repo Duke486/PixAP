@@ -54,8 +54,10 @@ final class PixAPStorageTests: XCTestCase {
         """)
         raw.close()
 
-        // Open via AccountStore — must auto-create account.db.pre_p3.bak and preserve exact row
-        let store = AccountStore(locations: locations)
+        // Open via AccountStore with in-memory Keychain vault — must auto-create account.db.pre_p3.bak,
+        // migrate plaintext tokens to Keychain, redact live SQLite, and preserve exact backup row.
+        let vault = InMemoryAccountCredentialVault()
+        let store = AccountStore(locations: locations, credentialVault: vault)
         let accounts = try store.allAccounts()
         XCTAssertEqual(accounts.count, 1)
         XCTAssertEqual(accounts[0].userId, "424242")
@@ -63,18 +65,45 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(accounts[0].refreshToken, "ref_old")
         XCTAssertTrue(accounts[0].isPremiumBool)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.backupPath))
+        XCTAssertEqual(vault.load(userId: "424242")?.accessToken, "tok_old")
 
-        // Mutate live DB — backup MUST retain original `tok_old`
+        // Mutate live DB — Keychain gets `tok_new`, live SQLite holds sentinel, backup retains `tok_old`
         var updated = accounts[0]
         updated.accessToken = "tok_new"
         try store.update(updated)
         XCTAssertEqual(try store.allAccounts().first?.accessToken, "tok_new")
+        XCTAssertEqual(vault.load(userId: "424242")?.accessToken, "tok_new")
+
+        let liveConn = try SQLiteConnection(path: store.path, readOnly: true)
+        let liveRawTok = try liveConn.query("SELECT access_token FROM account;").first?.string("access_token")
+        liveConn.close()
+        XCTAssertEqual(liveRawTok, AccountStore.keychainSentinel)
 
         let backupConn = try SQLiteConnection(path: store.backupPath, readOnly: true)
         let backupTok = try backupConn.query("SELECT access_token FROM account;").first?.string("access_token")
         backupConn.close()
         XCTAssertEqual(backupTok, "tok_old")
         store.close()
+    }
+
+    func testFourDimensionContentFilterRules() {
+        let user = PixivUser(id: 1, name: "Tester")
+        let imgs = PixivImageUrls(squareMedium: "a", medium: "a", large: "a")
+        let normal = PixivIllust(id: 1, title: "Normal", imageUrls: imgs, user: user)
+        let r18 = PixivIllust(id: 2, title: "R18", imageUrls: imgs, user: user, xRestrict: 1)
+        let r18g = PixivIllust(id: 3, title: "R18G", imageUrls: imgs, user: user, xRestrict: 2)
+        let spoiler = PixivIllust(id: 4, title: "Spoiler", imageUrls: imgs, user: user, tags: [PixivTag(name: "ネタバレ")])
+        let ai = PixivIllust(id: 5, title: "AI", imageUrls: imgs, user: user, illustAIType: 2)
+
+        XCTAssertEqual(r18.evaluateContentFilter(r18Rule: .mask, r18gRule: .hide, spoilerRule: .show, aiRule: .show), .mask)
+        XCTAssertEqual(r18g.evaluateContentFilter(r18Rule: .mask, r18gRule: .hide, spoilerRule: .show, aiRule: .show), .hide)
+        XCTAssertEqual(spoiler.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .mask, aiRule: .show), .mask)
+        XCTAssertEqual(ai.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .show, aiRule: .hide), .hide)
+        XCTAssertEqual(ai.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .show, aiRule: .hide, allowAI: true), .show)
+
+        // `.only` mode keeps matching works and hides non-matching works
+        XCTAssertEqual(normal.evaluateContentFilter(r18Rule: .only, r18gRule: .show, spoilerRule: .show, aiRule: .show), .hide)
+        XCTAssertEqual(r18.evaluateContentFilter(r18Rule: .only, r18gRule: .show, spoilerRule: .show, aiRule: .show), .show)
     }
 
     func testMuteStoresRegexAndJsonRoundTrip() throws {
@@ -267,12 +296,14 @@ final class PixAPStorageTests: XCTestCase {
         testDefaults.set(["星辰", "海洋"], forKey: "flutter.book_tag_list")
 
         // 2) Cold-boot P3 pure-Swift PixAPRuntime over legacy container.
+        let testVault = InMemoryAccountCredentialVault()
         let liveRuntime = PixAPRuntime(
             demoModeOverride: false,
             defaults: testDefaults,
             documentsDirectory: tempDocs,
             appGroupDirectory: tempGroup,
-            cachesDirectory: tempCaches
+            cachesDirectory: tempCaches,
+            credentialVault: testVault
         )
         liveRuntime.bootstrap()
 
@@ -323,5 +354,316 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(try restoredLive.tagHistoryStore.all(type: 0).map(\.name), ["風景"])
         XCTAssertEqual(try restoredLive.historyStore.all().map(\.illustId), [88888])
         restoredLive.closeAllDatabases()
+    }
+
+    func testLocalizationSingleSourceOfTruthAllFiveLanguages() throws {
+        let verifiedKeys = [
+            "home",
+            "about_origin",
+            "network_mode_compat",
+            "more",
+            "menu_navigate",
+            "menu_focus_search",
+            "menu_artwork",
+            "menu_previous_artwork",
+            "menu_next_artwork",
+            "menu_toggle_bookmark",
+            "menu_close",
+            "photos",
+            "files",
+            "photos_library",
+            "finder_save_folder",
+            "save_destination",
+            "choose_finder_folder",
+            "use_photos_library",
+            "restored_photos_library",
+            "currently_saving_to_photos",
+            "download_added_to_queue",
+            "download_all_pages_in_queue",
+            "download_already_in_queue",
+            "download_readded_to_queue",
+            "ugoira_encoding_gif",
+            "ugoira_gif_saved_finder",
+            "ugoira_gif_saved_photos",
+            "ranking_mode_week_r18",
+            "ranking_mode_week_r18g",
+        ]
+
+        for language in AppLanguage.allCases {
+            for key in verifiedKeys {
+                let value = PixAPL10n.text(key, language: language)
+                XCTAssertFalse(value.isEmpty, "Empty localization for \(key) in \(language)")
+                XCTAssertNotEqual(value, key, "Unresolved key \(key) in \(language)")
+            }
+        }
+
+        // Verify distinct language-specific translations are actually loaded from Bundle.module
+        XCTAssertEqual(PixAPL10n.text("home", language: .enUS), "Home")
+        XCTAssertEqual(PixAPL10n.text("home", language: .zhCN), "首页")
+        XCTAssertEqual(PixAPL10n.text("home", language: .zhTW), "首頁")
+        XCTAssertEqual(PixAPL10n.text("home", language: .ja), "ホーム")
+        XCTAssertEqual(PixAPL10n.text("home", language: .ko), "홈")
+
+        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .enUS), "Bypass SNI and use DoH")
+        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .zhCN), "绕过SNI并使用DoH")
+        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .zhTW), "略過SNI並使用DoH")
+        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .ja), "SNIを回避してDoHを使用")
+        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .ko), "SNI 우회 및 DoH 사용")
+
+        XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .enUS), "Navigate")
+        XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .zhCN), "导航")
+        XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .zhTW), "導覽")
+        XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .ja), "ナビゲート")
+        XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .ko), "이동")
+
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18", language: .enUS), "🆁18 Weekly")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18", language: .zhCN), "🆁18 周榜")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18g", language: .ja), "🆁18 グロテスク")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18g", language: .ko), "🆁18 그로테스크")
+
+        // Verify format helpers and missing-key fallback behavior
+        XCTAssertEqual(PixAPL10n.format("download_added_count_format", language: .enUS, "3"), "Added 3 download tasks")
+        XCTAssertEqual(PixAPL10n.format("download_added_count_format", language: .zhCN, "3"), "已加入 3 项下载任务")
+        XCTAssertEqual(PixAPL10n.text("__nonexistent_key__", language: .enUS, fallback: "Fallback"), "Fallback")
+    }
+
+    func testConcurrentMultiThreadedStoreAccess() async throws {
+        let isolatedDocs = tempRoot.appendingPathComponent("ConcurrentDocs", isDirectory: true)
+        let isolatedGroup = tempRoot.appendingPathComponent("ConcurrentGroup", isDirectory: true)
+        let isolatedCaches = tempRoot.appendingPathComponent("ConcurrentCaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedDocs, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: isolatedGroup, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: isolatedCaches, withIntermediateDirectories: true)
+
+        let locations = StorageLocations(
+            documentsDirectory: isolatedDocs,
+            demoMode: false,
+            appGroupDirectory: isolatedGroup,
+            cachesDirectory: isolatedCaches
+        )
+        let settings = AppSettingsStore(
+            defaults: testDefaults,
+            appGroupDefaults: testDefaults,
+            isDemoMode: false
+        )
+        let muteStore = MuteStore(locations: locations)
+        let historyStore = IllustHistoryStore(locations: locations)
+        let tagHistoryStore = TagHistoryStore(locations: locations)
+        let accountStore = AccountStore(locations: locations)
+
+        defer {
+            muteStore.close()
+            historyStore.close()
+            tagHistoryStore.close()
+            accountStore.close()
+        }
+
+        let workerCount = 12
+        let iterationsPerWorker = 16
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            // 1) AppSettingsStore concurrent reads, writes, compound prefs & book-tag JSON imports
+            for worker in 0..<workerCount {
+                group.addTask {
+                    let languages = AppLanguage.allCases
+                    for i in 0..<iterationsPerWorker {
+                        settings.language = languages[(worker + i) % languages.count]
+                        settings.crossCount = 2 + ((worker + i) % 3)
+                        settings.networkMode = NetworkMode.selectableValues[(worker + i) % NetworkMode.selectableValues.count]
+                        let isAlt = (worker + i) % 2 == 0
+                        settings.searchFilterPreferences = SearchFilterPreferences(
+                            rememberSelection: isAlt,
+                            sort: isAlt ? "popular_desc" : "date_desc",
+                            searchTarget: isAlt ? "exact_match_for_tags" : "partial_match_for_tags",
+                            ugoiraFilter: isAlt ? 1 : 0,
+                            searchAIType: isAlt ? 2 : 0
+                        )
+                        let snapshot = settings.searchFilterPreferences
+                        // Verify searchFilterPreferences is never torn across concurrent writers
+                        if snapshot.rememberSelection {
+                            XCTAssertEqual(snapshot.sort, "popular_desc")
+                            XCTAssertEqual(snapshot.searchTarget, "exact_match_for_tags")
+                            XCTAssertEqual(snapshot.ugoiraFilter, 1)
+                            XCTAssertEqual(snapshot.searchAIType, 2)
+                        } else {
+                            XCTAssertEqual(snapshot.sort, "date_desc")
+                            XCTAssertEqual(snapshot.searchTarget, "partial_match_for_tags")
+                            XCTAssertEqual(snapshot.ugoiraFilter, 0)
+                            XCTAssertEqual(snapshot.searchAIType, 0)
+                        }
+                        if i % 4 == 0 {
+                            let tag = "book_w\(worker)_i\(i)"
+                            let payload = try JSONEncoder().encode(ExportTagHistoryPayload(tagHisotry: nil, bookTags: [tag]))
+                            try settings.importBookTagsJSON(payload)
+                        }
+                        _ = settings.effectiveColumns(isLandscape: isAlt, containerWidth: 800)
+                        _ = settings.nsfwDisplayMode
+                    }
+                }
+            }
+
+            // 2) MuteStore concurrent mutations, queries, JSON export & JSON import
+            for worker in 0..<workerCount {
+                group.addTask {
+                    for i in 0..<iterationsPerWorker {
+                        let tagName = "mute_tag_\(worker)_\(i)"
+                        _ = try muteStore.addBanTag(name: tagName, translateName: "tr_\(tagName)")
+                        _ = try muteStore.addBanIllust(illustId: "\(10_000 + worker * 100 + i)", name: "Illust \(worker)-\(i)")
+                        _ = try muteStore.addBanUser(userId: "\(20_000 + worker * 100 + i)", name: "User \(worker)-\(i)")
+                        _ = try muteStore.addBanComment(commentId: "\(30_000 + worker * 100 + i)", name: "Comment \(worker)-\(i)")
+
+                        _ = muteStore.isMuted(
+                            illustId: 10_000 + worker * 100 + i,
+                            userId: 1,
+                            tags: [(name: tagName, translated: nil)],
+                            isAI: false,
+                            banAIEnabled: false
+                        )
+                        _ = muteStore.isUserMuted(userId: 20_000 + worker * 100 + i)
+                        _ = muteStore.isCommentMuted(commentId: 30_000 + worker * 100 + i)
+                        _ = muteStore.banTags.count
+
+                        if i % 8 == 0 {
+                            let exported = try muteStore.exportJSON()
+                            try muteStore.importJSON(exported)
+                        }
+                    }
+                }
+            }
+
+            // 3) IllustHistoryStore concurrent upserts, reads & searches
+            for worker in 0..<workerCount {
+                group.addTask {
+                    for i in 0..<iterationsPerWorker {
+                        let illustId = 50_000 + (worker * 10) + (i % 10)
+                        _ = try historyStore.insert(IllustHistoryRecord(
+                            illustId: illustId,
+                            userId: 500 + worker,
+                            pictureUrl: "https://i.pximg.net/\(illustId).jpg",
+                            title: "Artwork \(worker)-\(i)",
+                            userName: "Artist \(worker)",
+                            time: Int64(1_700_000_000_000 + worker * 1000 + i)
+                        ))
+                        if i % 4 == 0 {
+                            _ = try historyStore.all()
+                            _ = try historyStore.search("Artist \(worker)")
+                        }
+                    }
+                }
+            }
+
+            // 4) TagHistoryStore concurrent inserts, reads & atomic JSON imports
+            for worker in 0..<workerCount {
+                group.addTask {
+                    for i in 0..<iterationsPerWorker {
+                        let name = "search_tag_w\(worker)_\(i % 6)"
+                        _ = try tagHistoryStore.insert(name: name, translatedName: "tr_\(name)", type: i % 2)
+                        if i % 5 == 0 {
+                            _ = try tagHistoryStore.all(type: 0)
+                            let importPayload = ExportTagHistoryPayload(
+                                tagHisotry: [TagHistoryRecord(name: "imported_shared_\(i % 3)", translatedName: "imp", type: 0)],
+                                bookTags: nil
+                            )
+                            try tagHistoryStore.importJSON(try JSONEncoder().encode(importPayload))
+                        }
+                    }
+                }
+            }
+
+            // 5) AccountStore concurrent upsertByUserId (both distinct & shared userIds) + reads
+            for worker in 0..<workerCount {
+                group.addTask {
+                    for i in 0..<iterationsPerWorker {
+                        let sharedUserId = "shared_user_\(i % 4)"
+                        let record = AccountRecord(
+                            accessToken: "acc_w\(worker)_i\(i)",
+                            refreshToken: "ref_w\(worker)_i\(i)",
+                            deviceToken: "",
+                            userId: sharedUserId,
+                            userImage: "https://i.pximg.net/avatar.png",
+                            name: "User \(sharedUserId)",
+                            account: "acct_\(sharedUserId)",
+                            mailAddress: "\(sharedUserId)@example.com",
+                            isPremium: i % 2,
+                            xRestrict: 2,
+                            isMailAuthorized: 1
+                        )
+                        _ = try accountStore.upsertByUserId(record)
+                        _ = try accountStore.account(userId: sharedUserId)
+                        if i % 4 == 0 {
+                            _ = try accountStore.allAccounts()
+                        }
+                    }
+                }
+            }
+
+            try await group.waitForAll()
+        }
+
+        // Verify post-stress integrity invariants
+        let expectedBookTagCount = workerCount * (iterationsPerWorker / 4)
+        let savedBookTags = Set(settings.bookTagList)
+        XCTAssertEqual(savedBookTags.count, expectedBookTagCount)
+
+        let expectedMuteEntries = workerCount * iterationsPerWorker
+        XCTAssertEqual(muteStore.banTags.count, expectedMuteEntries)
+        XCTAssertEqual(muteStore.banIllusts.count, expectedMuteEntries)
+        XCTAssertEqual(muteStore.banUsers.count, expectedMuteEntries)
+        XCTAssertEqual(muteStore.banComments.count, expectedMuteEntries)
+
+        let historyRows = try historyStore.all()
+        XCTAssertEqual(historyRows.count, workerCount * 10)
+
+        let tagRows = try tagHistoryStore.all(type: nil)
+        XCTAssertFalse(tagRows.isEmpty)
+        let uniqueTagKeys = Set(tagRows.map { "\($0.name)|\($0.type ?? 0)" })
+        XCTAssertEqual(uniqueTagKeys.count, tagRows.count, "TagHistoryStore must not contain duplicate (name, type) rows")
+
+        let accounts = try accountStore.allAccounts()
+        XCTAssertEqual(accounts.count, 4, "AccountStore.upsertByUserId must never create duplicate rows per user_id")
+        XCTAssertEqual(Set(accounts.map(\.userId)), Set(["shared_user_0", "shared_user_1", "shared_user_2", "shared_user_3"]))
+    }
+
+    func testSettingsChangeCategoryPreventsUnnecessaryFeedRefetches() {
+        let settings = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        var settingsCategories: [AppSettingsChangeCategory] = []
+        var muteNotifCount = 0
+
+        let nc = NotificationCenter.default
+        let sToken = nc.addObserver(forName: .pixapSettingsDidChange, object: settings, queue: nil) { note in
+            settingsCategories.append(AppSettingsStore.changeCategory(from: note))
+        }
+        let mToken = nc.addObserver(forName: .pixapMuteDidChange, object: settings, queue: nil) { _ in
+            muteNotifCount += 1
+        }
+        defer {
+            nc.removeObserver(sToken)
+            nc.removeObserver(mToken)
+        }
+
+        // Novel typography adjustments must NEVER trigger feed refetches and must suppress no-op writes
+        settings.novelFontSize = 20.0
+        settings.novelFontSize = 20.0 // no-op
+        settings.novelLineSpacing = 1.95
+        settings.novelReaderFontFamily = "serif"
+        settings.novelReadingMode = "paged"
+        XCTAssertEqual(settingsCategories.count, 4)
+        XCTAssertTrue(settingsCategories.allSatisfy { $0 == .novelReader && !$0.requiresFeedRefetch && !$0.requiresLayoutRefresh })
+
+        // Appearance / layout changes must NOT trigger feed refetches
+        settingsCategories.removeAll()
+        settings.themeMode = 2
+        settings.crossCount = 4
+        XCTAssertEqual(settingsCategories, [.appearance, .layout])
+        XCTAssertTrue(settingsCategories.allSatisfy { !$0.requiresFeedRefetch && $0.requiresLayoutRefresh })
+
+        // Language / network / content filter changes DO require feed refetch, and must NOT double-post `.pixapMuteDidChange`
+        settingsCategories.removeAll()
+        settings.language = .ja
+        settings.networkMode = .compat
+        settings.r18FilterRule = .hide
+        XCTAssertEqual(settingsCategories.count, 3)
+        XCTAssertTrue(settingsCategories.allSatisfy { $0.requiresFeedRefetch })
+        XCTAssertEqual(muteNotifCount, 0, "Content filter setters must emit a single categorized settings notification rather than double-posting muteDidChange")
     }
 }

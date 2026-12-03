@@ -95,6 +95,15 @@ Xcode 프로젝트는 [Flutter 빌드 스크립트](ios/Flutter/build_with_xcode
 
 PixAP는 Apple, pixiv 또는 원본 프로젝트와 공식적인 관계가 없습니다. 소스는 [GNU GPL v3](LICENSE)로 공개합니다. 원래의 저작권 및 라이선스 표기는 소스와 서드파티 구성요소 디렉터리에 있습니다.
 
+### 감사의 말과 영감을 준 프로젝트
+
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** ([Perol_Notsfsssf](https://github.com/Notsfsssf)): PixAP의 기반이 된 원본 프로젝트입니다.
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** ([Eslzzyl](https://github.com/Eslzzyl)): 다차원 콘텐츠 필터링, 통합 탐색 경험, Apple 네이티브 사용성 설계에 큰 영감을 받았습니다.
+- **[Hanairo](https://github.com/youshen2/Hanairo)** ([youshen2](https://github.com/youshen2)): Liquid Glass 디자인 미학, Keychain 인증, 매끄러운 Apple 클라이언트 흐름 설계를 참고했습니다.
+- **[LINUX DO 커뮤니티](https://linux.do/)**: 소중한 피드백과 응원을 보내주신 커뮤니티 여러분께 감사드립니다.
+
+> 참고: Pixiv-SwiftUI와 Hanairo에 대한 감사는 제품 아이디어와 사용자 경험 영감에 한정되며, PixAP는 해당 프로젝트의 소스코드를 복사·포함·파생하지 않고 자체 아키텍처로 모든 기능을 독립 구현했습니다.
+
 ### 원작자와 기여자
 
 PixEz Flutter의 원작자와 프로젝트에 기여해 주신 모든 분께 감사드립니다.

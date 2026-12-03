@@ -1,0 +1,2520 @@
+import SwiftUI
+import PixAPCore
+import UIKit
+
+// MARK: - Shared Artist Preview Cell (reused by Search Results & QuickView)
+
+final class NativeArtistPreviewCell: UICollectionViewCell {
+    static let reuseIdentifier = "NativeArtistPreviewCell"
+
+    /// Exact card height matching original Flutter `PainterCard` inside `IPadGalleryCard(radius: 22, inset: 3)`:
+    /// top 3 seamless 1:1 square artwork previews + bottom 76pt author row (`60pt` circular avatar + `8pt` top/bottom padding).
+    static func preferredHeight(forWidth cardWidth: CGFloat) -> CGFloat {
+        let innerWidth = max(90, cardWidth - 6)
+        let tileSide = floor(innerWidth / 3.0)
+        return 3 + tileSide + 76 + 3
+    }
+
+    private let outerCard = UIView()
+    private let innerClipView = UIView()
+    private let thumbsStack = UIStackView()
+    private let footerRow = UIView()
+    private let avatarView = UIImageView()
+    private let nameLabel = UILabel()
+    private let followButton = UIButton(type: .system)
+    private var thumbSlots: [UIView] = []
+    private var thumbImageViews: [UIImageView] = []
+    private var thumbButtons: [UIButton] = []
+    private var thumbNsfwOverlays: [NsfwStarMaskView] = []
+
+    private var avatarToken: UUID?
+    private var thumbTokens: [UUID?] = [nil, nil, nil]
+    private var generation = 0
+    private var representedArtistID: Int = 0
+    private var currentIllusts: [ArtworkCardItem] = []
+
+    var onTapArtist: (() -> Void)?
+    var onToggleFollow: (() -> Void)?
+    var onTogglePrivateFollow: ((Bool) -> Void)?
+    var onTapArtwork: ((Int, UIView) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateCardBorderAndShadow()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        generation += 1
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        avatarToken = nil
+        for i in 0..<thumbTokens.count {
+            NativeArtworkImageLoader.shared.cancel(thumbTokens[i])
+            thumbTokens[i] = nil
+        }
+        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+        for iv in thumbImageViews {
+            iv.image = nil
+            iv.isHidden = false
+            iv.alpha = 1
+        }
+        for ov in thumbNsfwOverlays {
+            ov.reset()
+        }
+        currentIllusts = []
+        onTapArtist = nil
+        onToggleFollow = nil
+        onTogglePrivateFollow = nil
+        onTapArtwork = nil
+    }
+
+    private func updateCardBorderAndShadow() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        layer.shadowOpacity = isDark ? 0.22 : 0.08
+        outerCard.layer.borderColor = UIColor.separator.withAlphaComponent(isDark ? 0.42 : 0.30).cgColor
+        avatarView.layer.borderColor = UIColor.separator.withAlphaComponent(0.28).cgColor
+    }
+
+    private func buildView() {
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        layer.masksToBounds = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 1.5)
+
+        outerCard.backgroundColor = .pixapCardBackground
+        outerCard.layer.cornerRadius = 22
+        outerCard.layer.cornerCurve = .continuous
+        outerCard.layer.borderWidth = 0.75
+        outerCard.clipsToBounds = true
+        outerCard.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(outerCard)
+
+        innerClipView.backgroundColor = .pixapCardBackground
+        innerClipView.layer.cornerRadius = 18
+        innerClipView.layer.cornerCurve = .continuous
+        innerClipView.clipsToBounds = true
+        innerClipView.translatesAutoresizingMaskIntoConstraints = false
+        outerCard.addSubview(innerClipView)
+
+        // Top: 3 seamless edge-to-edge 1:1 square artwork previews
+        thumbsStack.axis = .horizontal
+        thumbsStack.distribution = .fillEqually
+        thumbsStack.spacing = 0
+        thumbsStack.translatesAutoresizingMaskIntoConstraints = false
+        innerClipView.addSubview(thumbsStack)
+
+        for idx in 0..<3 {
+            let slot = UIView()
+            slot.backgroundColor = .tertiarySystemFill
+            slot.clipsToBounds = true
+            slot.translatesAutoresizingMaskIntoConstraints = false
+
+            let iv = UIImageView()
+            iv.contentMode = .scaleAspectFill
+            iv.clipsToBounds = true
+            iv.backgroundColor = .clear
+            iv.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(iv)
+
+            let nsfw = NsfwStarMaskView()
+            nsfw.translatesAutoresizingMaskIntoConstraints = false
+            nsfw.isHidden = true
+            nsfw.isUserInteractionEnabled = false
+            slot.addSubview(nsfw)
+
+            let btn = UIButton(type: .custom)
+            btn.tag = idx
+            btn.backgroundColor = .clear
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.addTarget(self, action: #selector(handleThumbTap(_:)), for: .touchUpInside)
+            slot.addSubview(btn)
+
+            NSLayoutConstraint.activate([
+                iv.topAnchor.constraint(equalTo: slot.topAnchor),
+                iv.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                iv.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+                iv.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+
+                nsfw.topAnchor.constraint(equalTo: slot.topAnchor),
+                nsfw.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                nsfw.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+                nsfw.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+
+                btn.topAnchor.constraint(equalTo: slot.topAnchor),
+                btn.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                btn.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+                btn.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+            ])
+
+            thumbSlots.append(slot)
+            thumbImageViews.append(iv)
+            thumbButtons.append(btn)
+            thumbNsfwOverlays.append(nsfw)
+            thumbsStack.addArrangedSubview(slot)
+        }
+
+        // Bottom: 60pt circular avatar + author name + follow button (8pt padding)
+        let footerTap = UITapGestureRecognizer(target: self, action: #selector(handleArtistTap))
+        footerRow.backgroundColor = .clear
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addGestureRecognizer(footerTap)
+        innerClipView.addSubview(footerRow)
+
+        avatarView.contentMode = .scaleAspectFill
+        avatarView.clipsToBounds = true
+        avatarView.layer.cornerRadius = 30
+        avatarView.layer.borderWidth = 0.5
+        avatarView.tintColor = .tertiaryLabel
+        avatarView.backgroundColor = .tertiarySystemFill
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addSubview(avatarView)
+
+        nameLabel.font = .systemFont(ofSize: 15.5, weight: .medium)
+        nameLabel.textColor = .label
+        nameLabel.numberOfLines = 2
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        footerRow.addSubview(nameLabel)
+
+        followButton.translatesAutoresizingMaskIntoConstraints = false
+        followButton.setContentHuggingPriority(.required, for: .horizontal)
+        followButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        followButton.addTarget(self, action: #selector(handleFollowTap), for: .touchUpInside)
+        footerRow.addSubview(followButton)
+
+        NSLayoutConstraint.activate([
+            outerCard.topAnchor.constraint(equalTo: contentView.topAnchor),
+            outerCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            outerCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            outerCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            innerClipView.topAnchor.constraint(equalTo: outerCard.topAnchor, constant: 3),
+            innerClipView.leadingAnchor.constraint(equalTo: outerCard.leadingAnchor, constant: 3),
+            innerClipView.trailingAnchor.constraint(equalTo: outerCard.trailingAnchor, constant: -3),
+            innerClipView.bottomAnchor.constraint(equalTo: outerCard.bottomAnchor, constant: -3),
+
+            thumbsStack.topAnchor.constraint(equalTo: innerClipView.topAnchor),
+            thumbsStack.leadingAnchor.constraint(equalTo: innerClipView.leadingAnchor),
+            thumbsStack.trailingAnchor.constraint(equalTo: innerClipView.trailingAnchor),
+            thumbsStack.bottomAnchor.constraint(equalTo: footerRow.topAnchor),
+
+            footerRow.leadingAnchor.constraint(equalTo: innerClipView.leadingAnchor),
+            footerRow.trailingAnchor.constraint(equalTo: innerClipView.trailingAnchor),
+            footerRow.bottomAnchor.constraint(equalTo: innerClipView.bottomAnchor),
+            footerRow.heightAnchor.constraint(equalToConstant: 76),
+
+            avatarView.leadingAnchor.constraint(equalTo: footerRow.leadingAnchor, constant: 8),
+            avatarView.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+            avatarView.widthAnchor.constraint(equalToConstant: 60),
+            avatarView.heightAnchor.constraint(equalToConstant: 60),
+
+            nameLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            nameLabel.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -10),
+
+            followButton.trailingAnchor.constraint(equalTo: footerRow.trailingAnchor, constant: -8),
+            followButton.centerYAnchor.constraint(equalTo: footerRow.centerYAnchor),
+        ])
+
+        updateCardBorderAndShadow()
+    }
+
+    func configure(with artist: UserPreviewItem, nsfwMode: String) {
+        representedArtistID = artist.id
+        currentIllusts = artist.illusts
+        nameLabel.text = artist.name
+        updateFollowButton(isFollowed: artist.isFollowed)
+
+        generation += 1
+        let gen = generation
+
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
+            path: artist.avatarPath,
+            url: artist.avatarUrl
+        ) {
+            avatarView.image = cachedAvatar
+        } else {
+            avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(
+                path: artist.avatarPath,
+                url: artist.avatarUrl
+            ) { [weak self] image in
+                guard let self, self.generation == gen, let image else { return }
+                self.avatarView.image = image
+            }
+        }
+
+        for idx in 0..<3 {
+            NativeArtworkImageLoader.shared.cancel(thumbTokens[idx])
+            thumbTokens[idx] = nil
+            let slot = thumbSlots[idx]
+            let iv = thumbImageViews[idx]
+            let btn = thumbButtons[idx]
+            let nsfw = thumbNsfwOverlays[idx]
+            if idx < artist.illusts.count {
+                let art = artist.illusts[idx]
+                slot.backgroundColor = .tertiarySystemFill
+                btn.isEnabled = true
+
+                // Exact 1:1 4-dimension content filter & NSFW handling parity with `ArtworkGridCell` (`show`, `mask`, `replace`).
+                let effectiveMode = art.effectiveOverlayMode(fallbackNsfwMode: nsfwMode)
+                let replacesArtwork = effectiveMode == "replace"
+                let needsBlur = effectiveMode == "mask"
+                iv.isHidden = replacesArtwork
+                nsfw.apply(mode: effectiveMode, seed: art.id)
+
+                guard !replacesArtwork else {
+                    iv.image = nil
+                    continue
+                }
+
+                if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                    path: art.imagePath,
+                    url: art.imageUrl,
+                    blurred: needsBlur
+                ) {
+                    iv.setArtworkImage(cached, animated: false)
+                } else {
+                    iv.image = nil
+                    iv.alpha = 0
+                    thumbTokens[idx] = NativeArtworkImageLoader.shared.loadImage(
+                        path: art.imagePath,
+                        url: art.imageUrl,
+                        blurred: needsBlur
+                    ) { [weak self] image in
+                        guard let self, self.generation == gen, let image else { return }
+                        iv.setArtworkImage(image, animated: true)
+                    }
+                }
+            } else {
+                slot.backgroundColor = .clear
+                iv.image = nil
+                iv.isHidden = false
+                iv.alpha = 1
+                nsfw.reset()
+                btn.isEnabled = false
+            }
+        }
+    }
+
+    func transitionImageView(forArtworkID id: Int) -> UIView? {
+        guard let idx = currentIllusts.firstIndex(where: { $0.id == id }),
+              idx < thumbImageViews.count else { return nil }
+        return thumbImageViews[idx]
+    }
+
+    private func updateFollowButton(isFollowed: Bool) {
+        var cfg = isFollowed ? UIButton.Configuration.tinted() : UIButton.Configuration.filled()
+        cfg.cornerStyle = .capsule
+        cfg.title = isFollowed ? "已关注" : "关注"
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            return out
+        }
+        followButton.configuration = cfg
+
+        let publicAction = UIAction(
+            title: isFollowed ? "取消关注" : "公开关注",
+            image: UIImage(systemName: isFollowed ? "person.badge.minus" : "person.badge.plus")
+        ) { [weak self] _ in
+            self?.onToggleFollow?()
+        }
+        let privateAction = UIAction(
+            title: "悄悄关注",
+            image: UIImage(systemName: "lock")
+        ) { [weak self] _ in
+            self?.onTogglePrivateFollow?(true)
+        }
+        followButton.menu = UIMenu(title: "", children: [publicAction, privateAction])
+        followButton.showsMenuAsPrimaryAction = false
+    }
+
+    @objc private func handleArtistTap() {
+        onTapArtist?()
+    }
+
+    @objc private func handleFollowTap() {
+        PixAPHaptics.impact(.light)
+        onToggleFollow?()
+    }
+
+    @objc private func handleThumbTap(_ sender: UIButton) {
+        let idx = sender.tag
+        guard idx < currentIllusts.count, idx < thumbImageViews.count else { return }
+        onTapArtwork?(idx, thumbImageViews[idx])
+    }
+}
+
+// MARK: - Native Novel Search Result Cell
+
+private final class NativeNovelSearchResultCell: UICollectionViewCell {
+    static let reuseIdentifier = "NativeNovelSearchResultCell"
+    static let preferredHeight: CGFloat = 142
+
+    private let cardView = UIView()
+    private let coverView = UIImageView()
+    private let badgeStack = UIStackView()
+    private let r18Badge = UILabel()
+    private let aiBadge = UILabel()
+    private let titleLabel = UILabel()
+    private let bookmarkButton = UIButton(type: .system)
+    private let authorRow = UIStackView()
+    private let avatarView = UIImageView()
+    private let authorLabel = UILabel()
+    private let metaLabel = UILabel()
+    private let tagsLabel = UILabel()
+
+    private var coverToken: UUID?
+    private var avatarToken: UUID?
+    private var generation = 0
+
+    var onToggleBookmark: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorder()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        generation += 1
+        NativeArtworkImageLoader.shared.cancel(coverToken)
+        coverToken = nil
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        avatarToken = nil
+        coverView.image = nil
+        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+        onToggleBookmark = nil
+    }
+
+    private func updateBorder() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        cardView.layer.borderColor = UIColor.separator.withAlphaComponent(isDark ? 0.36 : 0.22).cgColor
+    }
+
+    private func buildView() {
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        cardView.backgroundColor = .pixapCardBackground
+        cardView.layer.cornerRadius = 18
+        cardView.layer.cornerCurve = .continuous
+        cardView.layer.borderWidth = 0.5
+        cardView.clipsToBounds = true
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardView)
+
+        coverView.contentMode = .scaleAspectFill
+        coverView.clipsToBounds = true
+        coverView.layer.cornerRadius = 12
+        coverView.layer.cornerCurve = .continuous
+        coverView.backgroundColor = .tertiarySystemFill
+        coverView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(coverView)
+
+        badgeStack.axis = .horizontal
+        badgeStack.spacing = 3
+        badgeStack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(badgeStack)
+
+        r18Badge.text = "R-18"
+        r18Badge.font = .systemFont(ofSize: 9, weight: .bold)
+        r18Badge.textColor = .white
+        r18Badge.textAlignment = .center
+        r18Badge.backgroundColor = UIColor.systemRed.withAlphaComponent(0.88)
+        r18Badge.layer.cornerRadius = 6
+        r18Badge.clipsToBounds = true
+        r18Badge.isHidden = true
+        r18Badge.translatesAutoresizingMaskIntoConstraints = false
+
+        aiBadge.text = "AI"
+        aiBadge.font = .systemFont(ofSize: 9, weight: .bold)
+        aiBadge.textColor = .white
+        aiBadge.textAlignment = .center
+        aiBadge.backgroundColor = UIColor.black.withAlphaComponent(0.68)
+        aiBadge.layer.cornerRadius = 6
+        aiBadge.clipsToBounds = true
+        aiBadge.isHidden = true
+        aiBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        badgeStack.addArrangedSubview(r18Badge)
+        badgeStack.addArrangedSubview(aiBadge)
+
+        titleLabel.font = .systemFont(ofSize: 15.5, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(titleLabel)
+
+        bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
+        bookmarkButton.addTarget(self, action: #selector(handleBookmarkTap), for: .touchUpInside)
+        cardView.addSubview(bookmarkButton)
+
+        avatarView.contentMode = .scaleAspectFill
+        avatarView.clipsToBounds = true
+        avatarView.layer.cornerRadius = 9
+        avatarView.tintColor = .tertiaryLabel
+        avatarView.backgroundColor = .tertiarySystemFill
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+
+        authorLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        authorLabel.textColor = .secondaryLabel
+        authorLabel.numberOfLines = 1
+        authorLabel.lineBreakMode = .byTruncatingTail
+        authorLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        authorRow.axis = .horizontal
+        authorRow.alignment = .center
+        authorRow.spacing = 6
+        authorRow.translatesAutoresizingMaskIntoConstraints = false
+        authorRow.addArrangedSubview(avatarView)
+        authorRow.addArrangedSubview(authorLabel)
+        cardView.addSubview(authorRow)
+
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        metaLabel.textColor = .tertiaryLabel
+        metaLabel.numberOfLines = 1
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(metaLabel)
+
+        tagsLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        tagsLabel.textColor = .secondaryLabel
+        tagsLabel.numberOfLines = 1
+        tagsLabel.lineBreakMode = .byTruncatingTail
+        tagsLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(tagsLabel)
+
+        NSLayoutConstraint.activate([
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            coverView.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
+            coverView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            coverView.widthAnchor.constraint(equalToConstant: 82),
+            coverView.heightAnchor.constraint(equalToConstant: 116),
+
+            badgeStack.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 5),
+            badgeStack.leadingAnchor.constraint(equalTo: coverView.leadingAnchor, constant: 5),
+            r18Badge.widthAnchor.constraint(equalToConstant: 32),
+            r18Badge.heightAnchor.constraint(equalToConstant: 15),
+            aiBadge.widthAnchor.constraint(equalToConstant: 20),
+            aiBadge.heightAnchor.constraint(equalToConstant: 15),
+
+            bookmarkButton.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 8),
+            bookmarkButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
+            bookmarkButton.widthAnchor.constraint(equalToConstant: 34),
+            bookmarkButton.heightAnchor.constraint(equalToConstant: 34),
+
+            titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
+            titleLabel.leadingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: bookmarkButton.leadingAnchor, constant: -4),
+
+            avatarView.widthAnchor.constraint(equalToConstant: 18),
+            avatarView.heightAnchor.constraint(equalToConstant: 18),
+
+            authorRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+            authorRow.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            authorRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+
+            metaLabel.topAnchor.constraint(equalTo: authorRow.bottomAnchor, constant: 6),
+            metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            metaLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+
+            tagsLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
+            tagsLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            tagsLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+            tagsLabel.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -10),
+        ])
+
+        updateBorder()
+    }
+
+    func configure(with novel: PixivNovel) {
+        titleLabel.text = novel.title
+        authorLabel.text = novel.user.name
+        r18Badge.isHidden = !novel.isR18
+        aiBadge.isHidden = !novel.isAI
+
+        let lang = PixAPRuntime.shared.settings.language
+        let wordsText = "\(novel.textLength) \(PixAPL10n.text("novel_word_unit", language: lang, fallback: "字"))"
+        let likesText = "♥ \(novel.totalBookmarks)"
+        if novel.pageCount > 1 {
+            let pagesText = "\(novel.pageCount) \(PixAPL10n.text("novel_page_unit", language: lang, fallback: "页"))"
+            metaLabel.text = "\(wordsText)  \(likesText)  \(pagesText)"
+        } else {
+            metaLabel.text = "\(wordsText)  \(likesText)"
+        }
+
+        let showTranslated = TranslationService.shared.isFeatureAvailable
+        let tagStrings = novel.tags.prefix(5).map { tag -> String in
+            if showTranslated, let tr = tag.translatedName, !tr.isEmpty {
+                return "#\(tr)"
+            }
+            return "#\(tag.name)"
+        }
+        tagsLabel.text = tagStrings.joined(separator: "  ")
+        tagsLabel.isHidden = tagStrings.isEmpty
+
+        let heartSymbol = novel.isBookmarked ? "heart.fill" : "heart"
+        bookmarkButton.setImage(
+            UIImage(systemName: heartSymbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)),
+            for: .normal
+        )
+        bookmarkButton.tintColor = novel.isBookmarked ? .systemPink : .secondaryLabel
+
+        generation += 1
+        let gen = generation
+
+        NativeArtworkImageLoader.shared.cancel(coverToken)
+        let (covPath, covUrl) = NativeCoreService.shared.resolveLocalOrRemote(novel.imageUrls.medium)
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: covPath, url: covUrl) {
+            coverView.setArtworkImage(cached, animated: false)
+        } else {
+            coverView.image = nil
+            coverView.alpha = 0
+            coverToken = NativeArtworkImageLoader.shared.loadImage(path: covPath, url: covUrl) { [weak self] img in
+                guard let self, self.generation == gen, let img else { return }
+                self.coverView.setArtworkImage(img, animated: true)
+            }
+        }
+
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        let (avPath, avUrl) = NativeCoreService.shared.resolveLocalOrRemote(novel.user.profileImageUrls.medium)
+        if let cachedAv = NativeArtworkImageLoader.shared.cachedImage(path: avPath, url: avUrl) {
+            avatarView.image = cachedAv
+        } else {
+            avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(path: avPath, url: avUrl) { [weak self] img in
+                guard let self, self.generation == gen, let img else { return }
+                self.avatarView.image = img
+            }
+        }
+    }
+
+    @objc private func handleBookmarkTap() {
+        PixAPHaptics.impact(.light)
+        onToggleBookmark?()
+    }
+}
+
+// MARK: - Search Result Filter State
+
+struct NativeSearchFilterState: Equatable {
+    var sort: String = "date_desc"
+    var searchTarget: String = "partial_match_for_tags"
+    var ugoiraFilter: Int = 0 // 0=all, 1=only, 2=none
+    var starValue: Int = 0 // Pixiv users入り tag suffix
+    var minBookmarks: Int = 0 // Client-side numeric totalBookmarks threshold
+    var datePreset: String = "none" // none, day1, week1, month1, month6, year1, custom
+    var customStartDate: Date?
+    var customEndDate: Date?
+    var searchAIType: Int = 0 // 0=include/default, 1=hide AI
+    var rememberSelection: Bool = false
+    var popularPreview: Bool = false
+
+    static let starNumbers = [0, 100, 250, 500, 1000, 5000, 10000, 20000, 30000, 50000, 100000]
+    static let minBookmarkNumbers = [0, 50, 100, 500, 1000, 5000, 10000]
+
+    var activeFilterCount: Int {
+        var c = 0
+        if sort != "date_desc" || popularPreview { c += 1 }
+        if searchTarget != "partial_match_for_tags" { c += 1 }
+        if ugoiraFilter != 0 { c += 1 }
+        if searchAIType != 0 { c += 1 }
+        if starValue > 0 { c += 1 }
+        if minBookmarks > 0 { c += 1 }
+        if datePreset != "none" { c += 1 }
+        return c
+    }
+
+    func resolvedDateRange() -> (start: Date, end: Date)? {
+        let now = Date()
+        let cal = Calendar.current
+        switch datePreset {
+        case "day1":
+            return (cal.date(byAdding: .day, value: -1, to: now) ?? now, now)
+        case "week1":
+            return (cal.date(byAdding: .day, value: -7, to: now) ?? now, now)
+        case "month1":
+            return (cal.date(byAdding: .day, value: -30, to: now) ?? now, now)
+        case "month6":
+            return (cal.date(byAdding: .day, value: -180, to: now) ?? now, now)
+        case "year1":
+            return (cal.date(byAdding: .day, value: -365, to: now) ?? now, now)
+        case "custom":
+            if let s = customStartDate, let e = customEndDate {
+                return s <= e ? (s, e) : (e, s)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    mutating func reset() {
+        sort = "date_desc"
+        searchTarget = "partial_match_for_tags"
+        ugoiraFilter = 0
+        starValue = 0
+        minBookmarks = 0
+        datePreset = "none"
+        customStartDate = nil
+        customEndDate = nil
+        searchAIType = 0
+        popularPreview = false
+    }
+}
+
+// MARK: - SearchResultViewController
+
+/// Pure Swift native Search Results screen replacing Flutter `ResultPage` +
+/// `ResultIllustList` + `SearchResultChromeOverlay` on iOS & iPadOS.
+///
+/// Supports:
+/// - Liquid Glass header (Back + editable Query Capsule + Illust/Artist segments)
+/// - Scrollable Liquid Glass quick-filter pills (`UIMenu`) + SwiftUI full filter/date sheets
+/// - Native `WaterfallLayout` + `ArtworkGridCell` with AI translation & 2-line titles
+/// - Full native iOS Zoom Transition (`ArtworkZoomSourceProviding`) 一镜到底 to/from `ArtworkPagerViewController`
+/// - Native Artist search cards (`NativeArtistPreviewCell`) with inline follow & preview zoom
+final class SearchResultViewController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding
+{
+    private var queryWord: String
+    private let sessionKey = UUID().uuidString
+
+    var onEditQuery: ((String) -> Void)?
+
+    // State
+    private var selectedTab = 0 // 0 = Illust, 1 = Manga, 2 = Novel, 3 = Artist
+    private var isPremium = false
+    private var filterState = NativeSearchFilterState()
+
+    private var illustArtworks: [ArtworkCardItem] = []
+    private var illustNextUrl: String?
+    private var isLoadingIllusts = false
+    private var hasLoadedIllusts = false
+    private var illustError: String?
+    private var illustRequestToken = 0
+
+    private var mangaArtworks: [ArtworkCardItem] = []
+    private var mangaNextUrl: String?
+    private var isLoadingManga = false
+    private var hasLoadedManga = false
+    private var mangaError: String?
+    private var mangaRequestToken = 0
+
+    private var novels: [PixivNovel] = []
+    private var novelsNextUrl: String?
+    private var isLoadingNovels = false
+    private var hasLoadedNovels = false
+    private var novelsError: String?
+    private var novelRequestToken = 0
+
+    private var artists: [UserPreviewItem] = []
+    private var artistsNextUrl: String?
+    private var isLoadingArtists = false
+    private var hasLoadedArtists = false
+    private var artistsError: String?
+    private var artistRequestToken = 0
+
+    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var pendingTranslationReload = false
+
+    private weak var activePager: ArtworkPagerViewController?
+    private var activeArtistZoomID: Int?
+
+    // Header UI
+    private let headerContainer = UIView()
+    private let topRow = UIView()
+    private let backButton = UIButton(type: .system)
+    private let queryGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let queryIcon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
+    private let queryLabel = UILabel()
+    private let queryButton = UIButton(type: .custom)
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let tabControl = LiquidGlassSegmentedControl(items: [
+        PixAPL10n.text("illust", language: PixAPRuntime.shared.settings.language, fallback: "插画"),
+        PixAPL10n.text("manga", language: PixAPRuntime.shared.settings.language, fallback: "漫画"),
+        PixAPL10n.text("novel", language: PixAPRuntime.shared.settings.language, fallback: "小说"),
+        PixAPL10n.text("painter", language: PixAPRuntime.shared.settings.language, fallback: "画师"),
+    ])
+    private var responsiveHeaderConstraints: [NSLayoutConstraint] = []
+    private var appliedWideHeaderLayout: Bool?
+
+    private let filterScrollView = UIScrollView()
+    private let filterStack = UIStackView()
+    private let filterSheetButton = UIButton(type: .system)
+    private let sortMenuButton = UIButton(type: .system)
+    private let minBookmarksMenuButton = UIButton(type: .system)
+    private let starMenuButton = UIButton(type: .system)
+    private let dateMenuButton = UIButton(type: .system)
+    private let resetButton = UIButton(type: .system)
+
+    // Lists
+    private let waterfallLayout = WaterfallLayout()
+    private lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
+    private let illustRefresh = UIRefreshControl()
+
+    private let novelLayout = UICollectionViewFlowLayout()
+    private lazy var novelCollectionView = UICollectionView(frame: .zero, collectionViewLayout: novelLayout)
+    private let novelRefresh = UIRefreshControl()
+
+    private let artistLayout = UICollectionViewFlowLayout()
+    private lazy var artistCollectionView = UICollectionView(frame: .zero, collectionViewLayout: artistLayout)
+    private let artistRefresh = UIRefreshControl()
+
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyLabel = UILabel()
+    private let errorStateView = NativeErrorStateView()
+
+    private var displayedArtworks: [ArtworkCardItem] {
+        selectedTab == 1 ? mangaArtworks : illustArtworks
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.isPadOrMac && view.bounds.width >= 600
+    }
+
+    init(word: String) {
+        self.queryWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("Use init(word:)")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        view.accessibilityIdentifier = "native-search-result"
+        navigationController?.setNavigationBarHidden(true, animated: false)
+
+        buildCollectionViews()
+        buildHeader()
+        buildStatusViews()
+        updateFilterPillsAppearance()
+        updateTabVisibility()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
+
+        loadInitialPreferencesAndFetch()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        syncNsfwModeFromDefaults()
+        if pendingTranslationReload {
+            pendingTranslationReload = false
+            illustCollectionView.reloadData()
+            novelCollectionView.reloadData()
+        }
+    }
+
+    private func syncNsfwModeFromDefaults() {
+        let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        guard saved != config.effectiveNsfwMode else { return }
+        config = FeedDisplayConfig(
+            columns: config.columns,
+            pureImageMode: config.pureImageMode,
+            showAIBadge: config.showAIBadge,
+            nsfwMode: saved
+        )
+        illustCollectionView.reloadData()
+        artistCollectionView.reloadData()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyLayoutMetrics()
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            illustCollectionView.reloadData()
+            novelCollectionView.reloadData()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    // MARK: - Build UI
+
+    private func buildCollectionViews() {
+        waterfallLayout.delegate = self
+        illustCollectionView.backgroundColor = .clear
+        illustCollectionView.alwaysBounceVertical = true
+        illustCollectionView.keyboardDismissMode = .onDrag
+        illustCollectionView.dataSource = self
+        illustCollectionView.delegate = self
+        illustCollectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
+        illustCollectionView.translatesAutoresizingMaskIntoConstraints = false
+        illustRefresh.addTarget(self, action: #selector(handleIllustRefresh), for: .valueChanged)
+        illustCollectionView.refreshControl = illustRefresh
+        view.addSubview(illustCollectionView)
+
+        novelLayout.scrollDirection = .vertical
+        novelLayout.minimumLineSpacing = 12
+        novelLayout.minimumInteritemSpacing = 12
+        novelCollectionView.backgroundColor = .clear
+        novelCollectionView.alwaysBounceVertical = true
+        novelCollectionView.keyboardDismissMode = .onDrag
+        novelCollectionView.dataSource = self
+        novelCollectionView.delegate = self
+        novelCollectionView.register(
+            NativeNovelSearchResultCell.self,
+            forCellWithReuseIdentifier: NativeNovelSearchResultCell.reuseIdentifier
+        )
+        novelCollectionView.translatesAutoresizingMaskIntoConstraints = false
+        novelRefresh.addTarget(self, action: #selector(handleNovelRefresh), for: .valueChanged)
+        novelCollectionView.refreshControl = novelRefresh
+        novelCollectionView.isHidden = true
+        view.addSubview(novelCollectionView)
+
+        artistLayout.scrollDirection = .vertical
+        artistLayout.minimumLineSpacing = 12
+        artistLayout.minimumInteritemSpacing = 12
+        artistCollectionView.backgroundColor = .clear
+        artistCollectionView.alwaysBounceVertical = true
+        artistCollectionView.keyboardDismissMode = .onDrag
+        artistCollectionView.dataSource = self
+        artistCollectionView.delegate = self
+        artistCollectionView.register(
+            NativeArtistPreviewCell.self,
+            forCellWithReuseIdentifier: NativeArtistPreviewCell.reuseIdentifier
+        )
+        artistCollectionView.translatesAutoresizingMaskIntoConstraints = false
+        artistRefresh.addTarget(self, action: #selector(handleArtistRefresh), for: .valueChanged)
+        artistCollectionView.refreshControl = artistRefresh
+        artistCollectionView.isHidden = true
+        view.addSubview(artistCollectionView)
+
+        NSLayoutConstraint.activate([
+            illustCollectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            illustCollectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            illustCollectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            illustCollectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            novelCollectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            novelCollectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            novelCollectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            novelCollectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            artistCollectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            artistCollectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            artistCollectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            artistCollectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func buildHeader() {
+        headerContainer.backgroundColor = .clear
+        headerContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerContainer)
+
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(topRow)
+
+        var backCfg = UIButton.Configuration.glass()
+        backCfg.cornerStyle = .capsule
+        backCfg.image = UIImage(
+            systemName: "chevron.backward",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        )
+        backCfg.baseForegroundColor = .label
+        backCfg.contentInsets = .zero
+        backButton.configuration = backCfg
+        backButton.applyLiquidGlassButtonStyle()
+        backButton.accessibilityLabel = PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
+        topRow.addSubview(backButton)
+
+        queryGlass.cornerConfiguration = .capsule()
+        queryGlass.translatesAutoresizingMaskIntoConstraints = false
+        topRow.addSubview(queryGlass)
+
+        queryIcon.tintColor = .secondaryLabel
+        queryIcon.contentMode = .scaleAspectFit
+        queryIcon.isUserInteractionEnabled = false
+        queryIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        queryLabel.text = queryWord
+        queryLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        queryLabel.textColor = .label
+        queryLabel.numberOfLines = 1
+        queryLabel.lineBreakMode = .byTruncatingTail
+        queryLabel.isUserInteractionEnabled = false
+        queryLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        queryButton.backgroundColor = .clear
+        queryButton.translatesAutoresizingMaskIntoConstraints = false
+        queryButton.addTarget(self, action: #selector(handleEditQuery), for: .touchUpInside)
+
+        queryGlass.contentView.addSubview(queryIcon)
+        queryGlass.contentView.addSubview(queryLabel)
+        queryGlass.contentView.addSubview(queryButton)
+
+        tabControl.preferredControlHeight = 38
+        tabControl.selectedSegmentIndex = 0
+        tabControl.apportionsSegmentWidthsByContent = false
+        tabControl.horizontalItemPadding = 10
+        tabControl.translatesAutoresizingMaskIntoConstraints = false
+        tabControl.addTarget(self, action: #selector(handleTabChanged), for: .valueChanged)
+        headerContainer.addSubview(tabControl)
+
+        filterScrollView.showsHorizontalScrollIndicator = false
+        filterScrollView.alwaysBounceHorizontal = true
+        filterScrollView.clipsToBounds = false
+        filterScrollView.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(filterScrollView)
+
+        filterStack.axis = .horizontal
+        filterStack.alignment = .center
+        filterStack.spacing = 8
+        filterStack.translatesAutoresizingMaskIntoConstraints = false
+        filterScrollView.addSubview(filterStack)
+
+        filterSheetButton.addTarget(self, action: #selector(handleOpenFilterSheet), for: .touchUpInside)
+        sortMenuButton.showsMenuAsPrimaryAction = true
+        minBookmarksMenuButton.showsMenuAsPrimaryAction = true
+        starMenuButton.showsMenuAsPrimaryAction = true
+        dateMenuButton.showsMenuAsPrimaryAction = true
+        resetButton.addTarget(self, action: #selector(handleResetFilters), for: .touchUpInside)
+
+        for btn in [filterSheetButton, sortMenuButton, minBookmarksMenuButton, starMenuButton, dateMenuButton, resetButton] {
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            filterStack.addArrangedSubview(btn)
+        }
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            headerContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
+            headerContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            headerContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+
+            topRow.topAnchor.constraint(equalTo: headerContainer.topAnchor),
+            topRow.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
+            topRow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
+            topRow.heightAnchor.constraint(equalToConstant: 42),
+
+            backButton.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
+            backButton.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 40),
+            backButton.heightAnchor.constraint(equalToConstant: 40),
+
+            queryGlass.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
+            queryGlass.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            queryGlass.heightAnchor.constraint(equalToConstant: 40),
+
+            queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
+            queryIcon.centerYAnchor.constraint(equalTo: queryGlass.contentView.centerYAnchor),
+            queryIcon.widthAnchor.constraint(equalToConstant: 15),
+            queryIcon.heightAnchor.constraint(equalToConstant: 15),
+
+            queryLabel.leadingAnchor.constraint(equalTo: queryIcon.trailingAnchor, constant: 6),
+            queryLabel.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor, constant: -12),
+            queryLabel.centerYAnchor.constraint(equalTo: queryGlass.contentView.centerYAnchor),
+
+            queryButton.topAnchor.constraint(equalTo: queryGlass.contentView.topAnchor),
+            queryButton.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor),
+            queryButton.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor),
+            queryButton.bottomAnchor.constraint(equalTo: queryGlass.contentView.bottomAnchor),
+
+            filterScrollView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            filterScrollView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            filterScrollView.heightAnchor.constraint(equalToConstant: 36),
+            filterScrollView.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+
+            filterStack.topAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.topAnchor),
+            filterStack.bottomAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.bottomAnchor),
+            filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
+            filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
+            filterStack.heightAnchor.constraint(equalTo: filterScrollView.frameLayoutGuide.heightAnchor),
+        ])
+
+        applyResponsiveHeaderLayout(force: true)
+    }
+
+    private func applyResponsiveHeaderLayout(force: Bool = false) {
+        let wide = isPad
+        guard force || appliedWideHeaderLayout != wide else { return }
+        appliedWideHeaderLayout = wide
+        NSLayoutConstraint.deactivate(responsiveHeaderConstraints)
+        responsiveHeaderConstraints.removeAll()
+
+        if wide {
+            tabControl.preferredControlHeight = 40
+            responsiveHeaderConstraints = [
+                tabControl.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+                tabControl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+                tabControl.heightAnchor.constraint(equalToConstant: 40),
+                tabControl.widthAnchor.constraint(equalToConstant: 268),
+
+                queryGlass.trailingAnchor.constraint(equalTo: tabControl.leadingAnchor, constant: -10),
+                filterScrollView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
+            ]
+        } else {
+            tabControl.preferredControlHeight = 38
+            responsiveHeaderConstraints = [
+                queryGlass.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+
+                tabControl.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
+                tabControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
+                tabControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
+                tabControl.heightAnchor.constraint(equalToConstant: 38),
+
+                filterScrollView.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 8),
+            ]
+        }
+        NSLayoutConstraint.activate(responsiveHeaderConstraints)
+    }
+
+    private func buildStatusViews() {
+        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingIndicator)
+
+        emptyLabel.font = .preferredFont(forTextStyle: .callout)
+        emptyLabel.textColor = .secondaryLabel
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+
+        view.addSubview(errorStateView)
+
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+
+            errorStateView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            errorStateView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+    }
+
+    private func applyLayoutMetrics() {
+        applyResponsiveHeaderLayout()
+        let pad = isPad
+        let side: CGFloat = pad ? 16 : 12
+        waterfallLayout.columnSpacing = pad ? 14 : 10
+        waterfallLayout.rowSpacing = pad ? 14 : 10
+        waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+
+        let topChromeWithFilters: CGFloat = pad ? 94 : 142
+        let topChromeNoFilters: CGFloat = pad ? 54 : 100
+        if abs(illustCollectionView.contentInset.top - topChromeWithFilters) > 0.5 {
+            illustCollectionView.contentInset.top = topChromeWithFilters
+            illustCollectionView.verticalScrollIndicatorInsets.top = topChromeWithFilters
+        }
+        if abs(novelCollectionView.contentInset.top - topChromeWithFilters) > 0.5 {
+            novelCollectionView.contentInset.top = topChromeWithFilters
+            novelCollectionView.verticalScrollIndicatorInsets.top = topChromeWithFilters
+        }
+        if abs(artistCollectionView.contentInset.top - topChromeNoFilters) > 0.5 {
+            artistCollectionView.contentInset.top = topChromeNoFilters
+            artistCollectionView.verticalScrollIndicatorInsets.top = topChromeNoFilters
+        }
+        novelLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        artistLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+    }
+
+    // MARK: - Filter UI
+
+    private func makePillConfig(title: String, symbol: String?, active: Bool) -> UIButton.Configuration {
+        var cfg = active ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
+        cfg.cornerStyle = .capsule
+        cfg.title = title
+        if let symbol {
+            cfg.image = UIImage(
+                systemName: symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            )
+            cfg.imagePadding = 5
+        }
+        if active {
+            cfg.baseBackgroundColor = view.tintColor
+            cfg.baseForegroundColor = .white
+        } else {
+            cfg.baseForegroundColor = .label
+        }
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .medium)
+            return out
+        }
+        return cfg
+    }
+
+    private func sortDisplayTitle(_ key: String) -> String {
+        if filterState.popularPreview { return "热门预览" }
+        switch key {
+        case "date_asc": return "从旧到新"
+        case "estimated": return "热度估算"
+        case "popular_desc": return "按热度"
+        case "popular_male_desc": return "男性热门"
+        case "popular_female_desc": return "女性热门"
+        default: return "最新"
+        }
+    }
+
+    private func datePresetTitle(_ key: String) -> String {
+        switch key {
+        case "day1": return "24小时"
+        case "week1": return "1周内"
+        case "month1": return "1个月内"
+        case "month6": return "半年内"
+        case "year1": return "1年内"
+        case "custom": return "自定义日期"
+        default: return "时间不限"
+        }
+    }
+
+    private func updateFilterPillsAppearance() {
+        let lang = PixAPRuntime.shared.settings.language
+        let isNovelTab = selectedTab == 2
+        let count = filterState.activeFilterCount
+
+        filterSheetButton.isHidden = isNovelTab
+        starMenuButton.isHidden = isNovelTab
+
+        let filterBaseTitle = PixAPL10n.text("filter", language: lang, fallback: "筛选")
+        filterSheetButton.configuration = makePillConfig(
+            title: count > 0 ? "\(filterBaseTitle) (\(count))" : filterBaseTitle,
+            symbol: "slider.horizontal.3",
+            active: count > 0
+        )
+        filterSheetButton.applyLiquidGlassButtonStyle()
+
+        let sortActive = filterState.sort != "date_desc" || filterState.popularPreview
+        sortMenuButton.configuration = makePillConfig(
+            title: sortDisplayTitle(filterState.sort),
+            symbol: "arrow.up.arrow.down",
+            active: sortActive
+        )
+        sortMenuButton.applyLiquidGlassButtonStyle()
+        sortMenuButton.menu = buildSortMenu()
+
+        let minBookmarksActive = filterState.minBookmarks > 0
+        let minBookmarksDefault = PixAPL10n.text("min_bookmarks_filter", language: lang, fallback: "最低收藏")
+        minBookmarksMenuButton.configuration = makePillConfig(
+            title: minBookmarksActive ? "≥ \(filterState.minBookmarks)" : minBookmarksDefault,
+            symbol: "heart.circle",
+            active: minBookmarksActive
+        )
+        minBookmarksMenuButton.applyLiquidGlassButtonStyle()
+        minBookmarksMenuButton.menu = buildMinBookmarksMenu()
+
+        let starActive = filterState.starValue > 0
+        starMenuButton.configuration = makePillConfig(
+            title: starActive ? "\(filterState.starValue) users入り" : PixAPL10n.text("users_iri_tag_filter", language: lang, fallback: "users入り"),
+            symbol: "tag",
+            active: starActive
+        )
+        starMenuButton.applyLiquidGlassButtonStyle()
+        starMenuButton.menu = buildStarMenu()
+
+        let dateActive = filterState.datePreset != "none"
+        dateMenuButton.configuration = makePillConfig(
+            title: datePresetTitle(filterState.datePreset),
+            symbol: "calendar",
+            active: dateActive
+        )
+        dateMenuButton.applyLiquidGlassButtonStyle()
+        dateMenuButton.menu = buildDateMenu()
+
+        var resetCfg = UIButton.Configuration.glass()
+        resetCfg.cornerStyle = .capsule
+        resetCfg.image = UIImage(systemName: "arrow.counterclockwise")
+        resetCfg.title = PixAPL10n.text("reset", language: lang, fallback: "重置")
+        resetCfg.imagePadding = 4
+        resetCfg.baseForegroundColor = .secondaryLabel
+        resetCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        resetCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .medium)
+            return out
+        }
+        resetButton.configuration = resetCfg
+        resetButton.applyLiquidGlassButtonStyle()
+        resetButton.isHidden = count == 0
+    }
+
+    private func buildSortMenu() -> UIMenu {
+        var actions: [UIAction] = [
+            UIAction(
+                title: "最新（从新到旧）",
+                state: (!filterState.popularPreview && filterState.sort == "date_desc") ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.sort = "date_desc"; $0.popularPreview = false }
+            },
+            UIAction(
+                title: "从旧到新",
+                state: (!filterState.popularPreview && filterState.sort == "date_asc") ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.sort = "date_asc"; $0.popularPreview = false }
+            },
+            UIAction(
+                title: "热度估算（免会员）",
+                state: (!filterState.popularPreview && filterState.sort == "estimated") ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.sort = "estimated"; $0.popularPreview = false }
+            },
+            UIAction(
+                title: isPremium ? "按热度排序" : "热门预览（非会员）",
+                state: (filterState.popularPreview || filterState.sort == "popular_desc") ? .on : .off
+            ) { [weak self] _ in
+                guard let self else { return }
+                if self.isPremium {
+                    self.applyQuickFilter { $0.sort = "popular_desc"; $0.popularPreview = false }
+                } else {
+                    self.applyQuickFilter { $0.popularPreview = true }
+                }
+            },
+        ]
+        if isPremium {
+            actions.append(UIAction(
+                title: "男性热门",
+                state: filterState.sort == "popular_male_desc" ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.sort = "popular_male_desc"; $0.popularPreview = false }
+            })
+            actions.append(UIAction(
+                title: "女性热门",
+                state: filterState.sort == "popular_female_desc" ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.sort = "popular_female_desc"; $0.popularPreview = false }
+            })
+        }
+        return UIMenu(title: "排序方式", children: actions)
+    }
+
+    private func buildMinBookmarksMenu() -> UIMenu {
+        let lang = PixAPRuntime.shared.settings.language
+        let unlimited = PixAPL10n.text("filter_unlimited", language: lang, fallback: "默认不限")
+        let actions = NativeSearchFilterState.minBookmarkNumbers.map { num in
+            UIAction(
+                title: num == 0 ? unlimited : "≥ \(num)",
+                state: filterState.minBookmarks == num ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.minBookmarks = num; $0.popularPreview = false }
+            }
+        }
+        let menuTitle = PixAPL10n.text("min_bookmarks_filter_title", language: lang, fallback: "最低收藏数（客户端筛选）")
+        return UIMenu(title: menuTitle, children: actions)
+    }
+
+    private func buildStarMenu() -> UIMenu {
+        let actions = NativeSearchFilterState.starNumbers.map { num in
+            UIAction(
+                title: num == 0 ? "默认不限" : "\(num) users入り",
+                state: filterState.starValue == num ? .on : .off
+            ) { [weak self] _ in
+                self?.applyQuickFilter { $0.starValue = num; $0.popularPreview = false }
+            }
+        }
+        return UIMenu(title: "users入り 标签筛选", children: actions)
+    }
+
+    private func buildDateMenu() -> UIMenu {
+        let presets: [(String, String)] = [
+            ("none", "不限时间"),
+            ("day1", "最近 24 小时"),
+            ("week1", "最近 1 周"),
+            ("month1", "最近 1 个月"),
+            ("month6", "最近半年"),
+            ("year1", "最近 1 年"),
+            ("custom", "自定义日期范围…"),
+        ]
+        let actions = presets.map { key, label in
+            UIAction(title: label, state: filterState.datePreset == key ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                if key == "custom" {
+                    self.presentCustomDateSheet()
+                } else {
+                    self.applyQuickFilter {
+                        $0.datePreset = key
+                        $0.popularPreview = false
+                    }
+                }
+            }
+        }
+        return UIMenu(title: "投稿时间", children: actions)
+    }
+
+    private func applyQuickFilter(_ mutate: (inout NativeSearchFilterState) -> Void) {
+        PixAPHaptics.selection()
+        mutate(&filterState)
+        updateFilterPillsAppearance()
+        invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
+    }
+
+    private func invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: Bool = false) {
+        hasLoadedIllusts = false
+        hasLoadedManga = false
+        hasLoadedNovels = false
+        switch selectedTab {
+        case 0:
+            fetchArtworks(forTab: 0, reset: true, persistPreferences: persistPreferences)
+        case 1:
+            fetchArtworks(forTab: 1, reset: true, persistPreferences: persistPreferences)
+        case 2:
+            fetchNovels(reset: true)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func handleBack() {
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
+    @objc private func handleEditQuery() {
+        PixAPHaptics.selection()
+        if let onEditQuery {
+            let word = queryWord
+            if let nav = navigationController, nav.viewControllers.count > 1 {
+                nav.popViewController(animated: true)
+                onEditQuery(word)
+            } else {
+                dismiss(animated: true) {
+                    onEditQuery(word)
+                }
+            }
+            return
+        }
+        // Standalone modal presentation (opened from ArtworkDetail / Spotlight / deep link)
+        let alert = UIAlertController(title: "调整搜索词", message: nil, preferredStyle: .alert)
+        alert.addTextField { [weak self] tf in
+            tf.text = self?.queryWord
+            tf.clearButtonMode = .whileEditing
+            tf.returnKeyType = .search
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "搜索", style: .default) { [weak self] _ in
+            guard let self,
+                  let next = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !next.isEmpty,
+                  next != self.queryWord else { return }
+            self.queryWord = next
+            self.queryLabel.text = next
+            self.resetAllTabsForNewQuery()
+        })
+        present(alert, animated: true)
+    }
+
+    private func resetAllTabsForNewQuery() {
+        illustArtworks = []
+        illustNextUrl = nil
+        hasLoadedIllusts = false
+        illustError = nil
+
+        mangaArtworks = []
+        mangaNextUrl = nil
+        hasLoadedManga = false
+        mangaError = nil
+
+        novels = []
+        novelsNextUrl = nil
+        hasLoadedNovels = false
+        novelsError = nil
+
+        artists = []
+        artistsNextUrl = nil
+        hasLoadedArtists = false
+        artistsError = nil
+
+        illustCollectionView.reloadData()
+        novelCollectionView.reloadData()
+        artistCollectionView.reloadData()
+
+        retryCurrentTab()
+    }
+
+    @objc private func handleTabChanged() {
+        PixAPHaptics.selection()
+        selectedTab = tabControl.selectedSegmentIndex
+        updateFilterPillsAppearance()
+        updateTabVisibility()
+
+        switch selectedTab {
+        case 0:
+            illustCollectionView.reloadData()
+            waterfallLayout.invalidateLayout()
+            if !hasLoadedIllusts && !isLoadingIllusts {
+                fetchArtworks(forTab: 0, reset: true)
+            }
+        case 1:
+            illustCollectionView.reloadData()
+            waterfallLayout.invalidateLayout()
+            if !hasLoadedManga && !isLoadingManga {
+                fetchArtworks(forTab: 1, reset: true)
+            }
+        case 2:
+            if !hasLoadedNovels && !isLoadingNovels {
+                fetchNovels(reset: true)
+            }
+        case 3:
+            if !hasLoadedArtists && !isLoadingArtists {
+                fetchArtists(reset: true)
+            }
+        default:
+            break
+        }
+        updateStatusViews()
+    }
+
+    private func updateTabVisibility() {
+        let isArtworkTab = selectedTab == 0 || selectedTab == 1
+        let isNovelTab = selectedTab == 2
+        let isArtistTab = selectedTab == 3
+
+        illustCollectionView.isHidden = !isArtworkTab
+        novelCollectionView.isHidden = !isNovelTab
+        artistCollectionView.isHidden = !isArtistTab
+        filterScrollView.isHidden = isArtistTab
+        updateStatusViews()
+    }
+
+    @objc private func handleOpenFilterSheet() {
+        PixAPHaptics.selection()
+        let sheet = SearchResultFilterSheetView(
+            initial: filterState,
+            isPremium: isPremium,
+            onApply: { [weak self] updated in
+                guard let self else { return }
+                self.filterState = updated
+                self.updateFilterPillsAppearance()
+                self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
+            },
+            onPopularPreview: { [weak self] in
+                guard let self else { return }
+                self.filterState.popularPreview = true
+                self.updateFilterPillsAppearance()
+                self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: false)
+            }
+        )
+        let host = UIHostingController(rootView: sheet)
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
+        if let spc = host.sheetPresentationController {
+            spc.detents = [.large()]
+            spc.prefersGrabberVisible = true
+        }
+        present(host, animated: true)
+    }
+
+    private func presentCustomDateSheet() {
+        let sheet = SearchCustomDateSheetView(
+            start: filterState.customStartDate ?? Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date(),
+            end: filterState.customEndDate ?? Date()
+        ) { [weak self] start, end in
+            guard let self else { return }
+            self.filterState.datePreset = "custom"
+            self.filterState.customStartDate = start
+            self.filterState.customEndDate = end
+            self.filterState.popularPreview = false
+            self.updateFilterPillsAppearance()
+            self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: false)
+        }
+        let host = UIHostingController(rootView: sheet)
+        host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
+        if let spc = host.sheetPresentationController {
+            spc.detents = [.medium(), .large()]
+            spc.prefersGrabberVisible = true
+        }
+        present(host, animated: true)
+    }
+
+    @objc private func handleResetFilters() {
+        PixAPHaptics.selection()
+        filterState.reset()
+        updateFilterPillsAppearance()
+        invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
+    }
+
+    @objc private func handleIllustRefresh() {
+        let tab = selectedTab == 1 ? 1 : 0
+        fetchArtworks(forTab: tab, reset: true, force: true)
+    }
+
+    @objc private func handleNovelRefresh() {
+        fetchNovels(reset: true)
+    }
+
+    @objc private func handleArtistRefresh() {
+        fetchArtists(reset: true)
+    }
+
+    private func retryCurrentTab() {
+        switch selectedTab {
+        case 0:
+            fetchArtworks(forTab: 0, reset: true, force: true)
+        case 1:
+            fetchArtworks(forTab: 1, reset: true, force: true)
+        case 2:
+            fetchNovels(reset: true)
+        case 3:
+            fetchArtists(reset: true)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Networking
+
+    private func loadInitialPreferencesAndFetch() {
+        loadingIndicator.startAnimating()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let snapshot = await NativeCoreService.shared.fetchSearchFilterInit()
+            self.isPremium = snapshot.isPremium
+            self.filterState.rememberSelection = snapshot.rememberSelection
+            if !snapshot.sort.isEmpty { self.filterState.sort = snapshot.sort }
+            if !snapshot.searchTarget.isEmpty { self.filterState.searchTarget = snapshot.searchTarget }
+            self.filterState.ugoiraFilter = snapshot.ugoiraFilter
+            self.filterState.searchAIType = snapshot.searchAIType
+            self.updateFilterPillsAppearance()
+            self.fetchArtworks(forTab: 0, reset: true)
+        }
+    }
+
+    private func fetchArtworks(
+        forTab tab: Int,
+        reset: Bool,
+        force: Bool = false,
+        persistPreferences: Bool = false
+    ) {
+        let isManga = (tab == 1)
+        let currentNext = isManga ? mangaNextUrl : illustNextUrl
+        let alreadyLoading = isManga ? isLoadingManga : isLoadingIllusts
+        if !reset && (alreadyLoading || currentNext == nil) { return }
+
+        let token: Int
+        if isManga {
+            isLoadingManga = true
+            hasLoadedManga = true
+            mangaError = nil
+            mangaRequestToken += 1
+            token = mangaRequestToken
+        } else {
+            isLoadingIllusts = true
+            hasLoadedIllusts = true
+            illustError = nil
+            illustRequestToken += 1
+            token = illustRequestToken
+        }
+
+        let currentItemsEmpty = isManga ? mangaArtworks.isEmpty : illustArtworks.isEmpty
+        if reset && currentItemsEmpty && selectedTab == tab {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+        }
+
+        let range = filterState.resolvedDateRange()
+        let contentFilter = isManga ? "manga" : "illust"
+        let request = IllustSearchRequest(
+            word: queryWord,
+            sort: filterState.sort,
+            searchTarget: filterState.searchTarget,
+            ugoiraFilter: filterState.ugoiraFilter,
+            starValue: filterState.starValue,
+            minBookmarks: filterState.minBookmarks,
+            contentTypeFilter: contentFilter,
+            searchAIType: filterState.searchAIType,
+            popularPreview: filterState.popularPreview,
+            force: force,
+            nextUrl: reset ? nil : currentNext,
+            sessionKey: "\(sessionKey)_\(contentFilter)",
+            persistPreferences: persistPreferences,
+            rememberSelection: filterState.rememberSelection,
+            startDate: range?.start,
+            endDate: range?.end
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let snapshot = await NativeCoreService.shared.searchIllusts(request)
+            let expectedToken = isManga ? self.mangaRequestToken : self.illustRequestToken
+            guard expectedToken == token else { return }
+
+            if isManga {
+                self.isLoadingManga = false
+            } else {
+                self.isLoadingIllusts = false
+            }
+            self.loadingIndicator.stopAnimating()
+            self.illustRefresh.endRefreshing()
+
+            self.isPremium = snapshot.isPremium
+            let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+            self.config = FeedDisplayConfig(
+                columns: snapshot.config.columns,
+                pureImageMode: snapshot.config.pureImageMode,
+                showAIBadge: snapshot.config.showAIBadge,
+                nsfwMode: resolvedNsfw
+            )
+
+            if let err = snapshot.error, !err.isEmpty {
+                if reset {
+                    if isManga {
+                        self.mangaError = err
+                        if self.mangaArtworks.isEmpty { self.mangaNextUrl = nil }
+                    } else {
+                        self.illustError = err
+                        if self.illustArtworks.isEmpty { self.illustNextUrl = nil }
+                    }
+                } else {
+                    NativeHUD.showError(err)
+                }
+                self.updateStatusViews()
+                return
+            }
+
+            if isManga {
+                self.mangaNextUrl = snapshot.nextUrl
+                self.mangaError = nil
+                if reset {
+                    self.mangaArtworks = snapshot.artworks
+                    if self.selectedTab == 1 {
+                        self.illustCollectionView.reloadData()
+                        self.waterfallLayout.invalidateLayout()
+                    }
+                } else if !snapshot.artworks.isEmpty {
+                    let existing = Set(self.mangaArtworks.map(\.id))
+                    let appended = snapshot.artworks.filter { !existing.contains($0.id) }
+                    if !appended.isEmpty {
+                        let start = self.mangaArtworks.count
+                        self.mangaArtworks.append(contentsOf: appended)
+                        if self.selectedTab == 1 {
+                            let paths = (start..<self.mangaArtworks.count).map { IndexPath(item: $0, section: 0) }
+                            self.illustCollectionView.insertItems(at: paths)
+                        }
+                    }
+                }
+                if self.selectedTab == 1 {
+                    self.activePager?.updateItems(self.mangaArtworks)
+                }
+            } else {
+                self.illustNextUrl = snapshot.nextUrl
+                self.illustError = nil
+                if reset {
+                    self.illustArtworks = snapshot.artworks
+                    if self.selectedTab == 0 {
+                        self.illustCollectionView.reloadData()
+                        self.waterfallLayout.invalidateLayout()
+                    }
+                } else if !snapshot.artworks.isEmpty {
+                    let existing = Set(self.illustArtworks.map(\.id))
+                    let appended = snapshot.artworks.filter { !existing.contains($0.id) }
+                    if !appended.isEmpty {
+                        let start = self.illustArtworks.count
+                        self.illustArtworks.append(contentsOf: appended)
+                        if self.selectedTab == 0 {
+                            let paths = (start..<self.illustArtworks.count).map { IndexPath(item: $0, section: 0) }
+                            self.illustCollectionView.insertItems(at: paths)
+                        }
+                    }
+                }
+                if self.selectedTab == 0 {
+                    self.activePager?.updateItems(self.illustArtworks)
+                }
+            }
+            self.updateStatusViews()
+        }
+    }
+
+    private func fetchNovels(reset: Bool) {
+        if !reset && (isLoadingNovels || novelsNextUrl == nil) { return }
+        isLoadingNovels = true
+        hasLoadedNovels = true
+        novelsError = nil
+        novelRequestToken += 1
+        let token = novelRequestToken
+
+        if reset && novels.isEmpty && selectedTab == 2 {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+        }
+
+        let word = queryWord
+        let cursor = reset ? nil : novelsNextUrl
+        let range = filterState.resolvedDateRange()
+        let novelSort: String = {
+            switch filterState.sort {
+            case "date_asc":
+                return "date_asc"
+            case "popular_desc", "popular_male_desc", "popular_female_desc":
+                return isPremium ? "popular_desc" : "date_desc"
+            default:
+                return "date_desc"
+            }
+        }()
+        let novelTarget: String = {
+            switch filterState.searchTarget {
+            case "exact_match_for_tags":
+                return "exact_match_for_tags"
+            case "title_and_caption":
+                return "keyword"
+            default:
+                return "partial_match_for_tags"
+            }
+        }()
+        let minBm = filterState.minBookmarks
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let resp = try await PixAPRuntime.shared.api.searchNovels(
+                    word: word,
+                    sort: novelSort,
+                    searchTarget: novelTarget,
+                    startDate: range?.start,
+                    endDate: range?.end,
+                    nextURL: cursor
+                )
+                guard self.novelRequestToken == token else { return }
+                self.isLoadingNovels = false
+                self.loadingIndicator.stopAnimating()
+                self.novelRefresh.endRefreshing()
+                self.novelsError = nil
+                self.novelsNextUrl = resp.nextUrl
+
+                let filtered = minBm > 0 ? resp.novels.filter { $0.totalBookmarks >= minBm } : resp.novels
+                if reset {
+                    self.novels = filtered
+                } else {
+                    let existing = Set(self.novels.map(\.id))
+                    self.novels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
+                }
+                self.novelCollectionView.reloadData()
+                self.updateStatusViews()
+            } catch {
+                guard self.novelRequestToken == token else { return }
+                self.isLoadingNovels = false
+                self.loadingIndicator.stopAnimating()
+                self.novelRefresh.endRefreshing()
+                if reset {
+                    self.novelsError = error.localizedDescription
+                    if self.novels.isEmpty { self.novelsNextUrl = nil }
+                } else {
+                    NativeHUD.showError(error.localizedDescription)
+                }
+                self.updateStatusViews()
+            }
+        }
+    }
+
+    private func fetchArtists(reset: Bool) {
+        if !reset && (isLoadingArtists || artistsNextUrl == nil) { return }
+        isLoadingArtists = true
+        hasLoadedArtists = true
+        artistsError = nil
+        artistRequestToken += 1
+        let token = artistRequestToken
+        if reset && artists.isEmpty && selectedTab == 3 {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+        }
+
+        let word = queryWord
+        let cursor = reset ? nil : artistsNextUrl
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let snapshot = await NativeCoreService.shared.searchUsers(word: word, nextUrl: cursor)
+            guard self.artistRequestToken == token else { return }
+            self.isLoadingArtists = false
+            self.loadingIndicator.stopAnimating()
+            self.artistRefresh.endRefreshing()
+
+            let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+            self.config = FeedDisplayConfig(
+                columns: snapshot.config.columns,
+                pureImageMode: snapshot.config.pureImageMode,
+                showAIBadge: snapshot.config.showAIBadge,
+                nsfwMode: resolvedNsfw
+            )
+
+            if let err = snapshot.error, !err.isEmpty {
+                if reset {
+                    self.artistsError = err
+                    if self.artists.isEmpty { self.artistsNextUrl = nil }
+                } else {
+                    NativeHUD.showError(err)
+                }
+                self.updateStatusViews()
+                return
+            }
+
+            self.artistsError = nil
+            self.artistsNextUrl = snapshot.nextUrl
+            if reset {
+                self.artists = snapshot.users
+            } else {
+                let existing = Set(self.artists.map(\.id))
+                self.artists.append(contentsOf: snapshot.users.filter { !existing.contains($0.id) })
+            }
+            self.artistCollectionView.reloadData()
+            self.updateStatusViews()
+        }
+    }
+
+    private func updateStatusViews() {
+        let isLoadingCurrent: Bool
+        let currentIsEmpty: Bool
+        let currentError: String?
+        let emptyMessage: String
+
+        switch selectedTab {
+        case 0:
+            isLoadingCurrent = isLoadingIllusts
+            currentIsEmpty = illustArtworks.isEmpty
+            currentError = illustError
+            emptyMessage = "没有找到与“\(queryWord)”相关的插画"
+        case 1:
+            isLoadingCurrent = isLoadingManga
+            currentIsEmpty = mangaArtworks.isEmpty
+            currentError = mangaError
+            emptyMessage = "没有找到与“\(queryWord)”相关的漫画"
+        case 2:
+            isLoadingCurrent = isLoadingNovels
+            currentIsEmpty = novels.isEmpty
+            currentError = novelsError
+            emptyMessage = "没有找到与“\(queryWord)”相关的小说"
+        default:
+            isLoadingCurrent = isLoadingArtists
+            currentIsEmpty = artists.isEmpty
+            currentError = artistsError
+            emptyMessage = "没有找到与“\(queryWord)”相关的画师"
+        }
+
+        if isLoadingCurrent && currentIsEmpty {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+            return
+        }
+        loadingIndicator.stopAnimating()
+
+        if let err = currentError, currentIsEmpty {
+            emptyLabel.isHidden = true
+            errorStateView.show(message: err) { [weak self] in
+                self?.retryCurrentTab()
+            }
+            return
+        }
+
+        errorStateView.hide()
+        emptyLabel.text = emptyMessage
+        emptyLabel.isHidden = !currentIsEmpty
+    }
+
+    // MARK: - UICollectionViewDataSource & Delegate
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        if collectionView === illustCollectionView {
+            return displayedArtworks.count
+        }
+        if collectionView === novelCollectionView {
+            return novels.count
+        }
+        return artists.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        if collectionView === illustCollectionView {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
+                for: indexPath
+            )
+            let list = displayedArtworks
+            guard let artworkCell = cell as? ArtworkGridCell, list.indices.contains(indexPath.item) else {
+                return cell
+            }
+            let item = list[indexPath.item]
+            artworkCell.configure(with: item, config: config) { [weak self] in
+                self?.toggleBookmark(at: indexPath.item)
+            }
+            return artworkCell
+        } else if collectionView === novelCollectionView {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: NativeNovelSearchResultCell.reuseIdentifier,
+                for: indexPath
+            )
+            guard let novelCell = cell as? NativeNovelSearchResultCell, novels.indices.contains(indexPath.item) else {
+                return cell
+            }
+            let novel = novels[indexPath.item]
+            novelCell.configure(with: novel)
+            novelCell.onToggleBookmark = { [weak self] in
+                self?.toggleNovelBookmark(at: indexPath.item)
+            }
+            return novelCell
+        } else {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: NativeArtistPreviewCell.reuseIdentifier,
+                for: indexPath
+            )
+            guard let artistCell = cell as? NativeArtistPreviewCell, artists.indices.contains(indexPath.item) else {
+                return cell
+            }
+            let artist = artists[indexPath.item]
+            artistCell.configure(with: artist, nsfwMode: config.effectiveNsfwMode)
+            artistCell.onTapArtist = { [weak self] in
+                self?.openArtistProfile(artist)
+            }
+            artistCell.onToggleFollow = { [weak self] in
+                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+            }
+            artistCell.onTogglePrivateFollow = { [weak self] _ in
+                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
+            }
+            artistCell.onTapArtwork = { [weak self] artIndex, _ in
+                self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
+            }
+            return artistCell
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        if collectionView === novelCollectionView {
+            guard novels.indices.contains(indexPath.item) else { return }
+            openNovelReader(novels[indexPath.item])
+            return
+        }
+        let list = displayedArtworks
+        guard collectionView === illustCollectionView, list.indices.contains(indexPath.item) else { return }
+        activeArtistZoomID = nil
+        let pager = ArtworkPagerViewController(
+            items: list,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        let list = displayedArtworks
+        guard collectionView === illustCollectionView, list.indices.contains(indexPath.item) else { return nil }
+        let item = list[indexPath.item]
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onMuteWork: { [weak self] in
+                Task {
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                }
+                self?.removeArtwork(id: item.id)
+            },
+            onMuteAuthor: { [weak self] in
+                Task {
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                }
+                self?.illustArtworks.removeAll { $0.authorId == item.authorId }
+                self?.mangaArtworks.removeAll { $0.authorId == item.authorId }
+                self?.illustCollectionView.reloadData()
+            }
+        )
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        guard scrolled > 0 else { return }
+        let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
+        guard remaining < 650 else { return }
+
+        if scrollView === illustCollectionView {
+            if selectedTab == 1 {
+                if !isLoadingManga && mangaNextUrl != nil {
+                    fetchArtworks(forTab: 1, reset: false)
+                }
+            } else if !isLoadingIllusts && illustNextUrl != nil {
+                fetchArtworks(forTab: 0, reset: false)
+            }
+        } else if scrollView === novelCollectionView, !isLoadingNovels, novelsNextUrl != nil {
+            fetchNovels(reset: false)
+        } else if scrollView === artistCollectionView, !isLoadingArtists, artistsNextUrl != nil {
+            fetchArtists(reset: false)
+        }
+    }
+
+    // MARK: - WaterfallLayoutDelegate & FlowLayout
+
+    func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
+        let list = displayedArtworks
+        guard list.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
+        return ArtworkGridCell.preferredHeight(
+            for: list[indexPath.item],
+            width: width,
+            pureImageMode: config.pureImageMode
+        )
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
+        max(1, config.columns)
+    }
+
+    // MARK: - ArtworkZoomSourceProviding (一镜到底)
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        if let artistID = activeArtistZoomID,
+           let idx = artists.firstIndex(where: { $0.id == artistID }),
+           let cell = artistCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? NativeArtistPreviewCell {
+            return cell.transitionImageView(forArtworkID: id)
+        }
+        guard let itemIndex = displayedArtworks.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: itemIndex, section: 0)
+        if let cell = illustCollectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        illustCollectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        illustCollectionView.layoutIfNeeded()
+        return (illustCollectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        guard activeArtistZoomID == nil else { return }
+        if selectedTab == 1 {
+            guard !isLoadingManga, mangaNextUrl != nil else { return }
+            fetchArtworks(forTab: 1, reset: false)
+        } else {
+            guard !isLoadingIllusts, illustNextUrl != nil else { return }
+            fetchArtworks(forTab: 0, reset: false)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func toggleBookmark(at index: Int) {
+        let isManga = (selectedTab == 1)
+        let list = isManga ? mangaArtworks : illustArtworks
+        guard list.indices.contains(index) else { return }
+        let current = list[index]
+        let updated = ArtworkCardItem(
+            id: current.id,
+            title: current.title,
+            authorName: current.authorName,
+            authorId: current.authorId,
+            imagePath: current.imagePath,
+            imageUrl: current.imageUrl,
+            width: current.width,
+            height: current.height,
+            pageCount: current.pageCount,
+            isBookmarked: !current.isBookmarked,
+            isAI: current.isAI,
+            isUgoira: current.isUgoira,
+            isMuted: current.isMuted,
+            isNsfw: current.isNsfw,
+            tags: current.tags,
+            maskMode: current.maskMode,
+            totalBookmarks: current.totalBookmarks
+        )
+        if isManga {
+            mangaArtworks[index] = updated
+        } else {
+            illustArtworks[index] = updated
+        }
+        if let cell = illustCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
+            cell.configure(with: updated, config: config) { [weak self] in
+                self?.toggleBookmark(at: index)
+            }
+        }
+        Task {
+            await NativeCoreService.shared.bookmarkArtwork(id: current.id, isPrivate: false)
+        }
+    }
+
+    private func toggleNovelBookmark(at index: Int) {
+        guard novels.indices.contains(index) else { return }
+        let current = novels[index]
+        let next = !current.isBookmarked
+        novels[index].isBookmarked = next
+        novels[index].totalBookmarks += next ? 1 : -1
+        if let cell = novelCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? NativeNovelSearchResultCell {
+            cell.configure(with: novels[index])
+            cell.onToggleBookmark = { [weak self] in
+                self?.toggleNovelBookmark(at: index)
+            }
+        }
+        Task {
+            do {
+                try await PixAPRuntime.shared.api.setNovelBookmark(
+                    novelId: current.id,
+                    bookmarked: next,
+                    restrict: "public"
+                )
+                await MainActor.run {
+                    NativeHUD.showSuccess(next ? "已收藏小说" : "已取消收藏")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self, let idx = self.novels.firstIndex(where: { $0.id == current.id }) else { return }
+                    self.novels[idx].isBookmarked = !next
+                    self.novels[idx].totalBookmarks += next ? -1 : 1
+                    self.novelCollectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+                    NativeHUD.showError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func openNovelReader(_ novel: PixivNovel) {
+        let vc = NovelReaderViewController(novelId: novel.id, preloadedNovel: novel)
+        let nav = UINavigationController(rootViewController: vc)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
+    }
+
+    private func removeArtwork(id: Int) {
+        let isManga = (selectedTab == 1)
+        if isManga {
+            guard let idx = mangaArtworks.firstIndex(where: { $0.id == id }) else { return }
+            mangaArtworks.remove(at: idx)
+            illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
+        } else {
+            guard let idx = illustArtworks.firstIndex(where: { $0.id == id }) else { return }
+            illustArtworks.remove(at: idx)
+            illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
+        }
+    }
+
+    private func openArtistProfile(_ artist: UserPreviewItem) {
+        let profileVC = UserProfileViewController(
+            userId: artist.id,
+            initialName: artist.name,
+            initialAvatarPath: artist.avatarPath,
+            initialAvatarUrl: artist.avatarUrl
+        )
+        let nav = UINavigationController(rootViewController: profileVC)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.modalPresentationStyle = .overFullScreen
+        nav.modalPresentationCapturesStatusBarAppearance = true
+        present(nav, animated: true)
+    }
+
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    func selectDemoTab(_ index: Int) {
+        loadViewIfNeeded()
+        tabControl.selectedSegmentIndex = index
+        handleTabChanged()
+    }
+    #endif
+
+    private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
+        guard artists.indices.contains(index) else { return }
+        let nextFollowed = forcePrivate ? true : !artists[index].isFollowed
+        let userId = artists[index].id
+        artists[index].isFollowed = nextFollowed
+        artistCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
+        Task {
+            await NativeCoreService.shared.followAuthor(
+                userId: userId,
+                follow: nextFollowed,
+                isPrivate: forcePrivate
+            )
+        }
+    }
+
+    private func openArtistPreviewPager(artist: UserPreviewItem, initialIndex: Int) {
+        guard !artist.illusts.isEmpty else { return }
+        activeArtistZoomID = artist.id
+        let pager = ArtworkPagerViewController(
+            items: artist.illusts,
+            initialIndex: min(max(0, initialIndex), artist.illusts.count - 1),
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+}
+
+extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
+    func collectionView(
+        _ collectionView: UICollectionView,
+        layout collectionViewLayout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        let pad = isPad
+        let side: CGFloat = pad ? 16 : 12
+        let spacing: CGFloat = 12
+        let rawWidth = max(200, collectionView.bounds.width - side * 2)
+        if collectionView === novelCollectionView {
+            let cols: CGFloat = pad ? 2 : 1
+            let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
+            return CGSize(width: cardWidth, height: NativeNovelSearchResultCell.preferredHeight)
+        }
+        let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
+        let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
+        return CGSize(width: cardWidth, height: NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth))
+    }
+}
+
+// MARK: - SwiftUI Native Filter & Custom Date Sheets
+
+private struct SearchResultFilterSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: NativeSearchFilterState
+    @State private var customStart: Date
+    @State private var customEnd: Date
+    let isPremium: Bool
+    let onApply: (NativeSearchFilterState) -> Void
+    let onPopularPreview: () -> Void
+
+    init(
+        initial: NativeSearchFilterState,
+        isPremium: Bool,
+        onApply: @escaping (NativeSearchFilterState) -> Void,
+        onPopularPreview: @escaping () -> Void
+    ) {
+        _draft = State(initialValue: initial)
+        _customStart = State(initialValue: initial.customStartDate ?? Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date())
+        _customEnd = State(initialValue: initial.customEndDate ?? Date())
+        self.isPremium = isPremium
+        self.onApply = onApply
+        self.onPopularPreview = onPopularPreview
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("排序方式") {
+                    Picker("排序", selection: $draft.sort) {
+                        Text("最新（从新到旧）").tag("date_desc")
+                        Text("从旧到新").tag("date_asc")
+                        Text("热度估算").tag("estimated")
+                        if isPremium {
+                            Text("按热度").tag("popular_desc")
+                            Text("男性热门").tag("popular_male_desc")
+                            Text("女性热门").tag("popular_female_desc")
+                        }
+                    }
+                    if !isPremium {
+                        Button {
+                            dismiss()
+                            onPopularPreview()
+                        } label: {
+                            Label("查看热门预览（非会员）", systemImage: "flame")
+                        }
+                    }
+                }
+
+                Section("匹配范围") {
+                    Picker("匹配", selection: $draft.searchTarget) {
+                        Text("标签部分一致").tag("partial_match_for_tags")
+                        Text("标签完全一致").tag("exact_match_for_tags")
+                        Text("标题与简介").tag("title_and_caption")
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+
+                Section {
+                    Picker(
+                        PixAPL10n.text("min_bookmarks_filter", language: PixAPRuntime.shared.settings.language, fallback: "最低收藏数"),
+                        selection: $draft.minBookmarks
+                    ) {
+                        ForEach(NativeSearchFilterState.minBookmarkNumbers, id: \.self) { num in
+                            Text(num == 0 ? PixAPL10n.text("filter_unlimited", language: PixAPRuntime.shared.settings.language, fallback: "默认不限") : "≥ \(num)").tag(num)
+                        }
+                    }
+                    Picker(
+                        PixAPL10n.text("users_iri_tag_filter", language: PixAPRuntime.shared.settings.language, fallback: "users入り 标签"),
+                        selection: $draft.starValue
+                    ) {
+                        ForEach(NativeSearchFilterState.starNumbers, id: \.self) { num in
+                            Text(num == 0 ? PixAPL10n.text("filter_unlimited", language: PixAPRuntime.shared.settings.language, fallback: "默认不限") : "\(num) users入り").tag(num)
+                        }
+                    }
+                    Picker("动图筛选", selection: $draft.ugoiraFilter) {
+                        Text("全部").tag(0)
+                        Text("仅动图").tag(1)
+                        Text("排除动图").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("收藏数与动图")
+                } footer: {
+                    Text(PixAPL10n.text("min_bookmarks_filter_hint", language: PixAPRuntime.shared.settings.language, fallback: "「最低收藏数」按实际收藏量进行客户端过滤，可筛选尚未被添加 users入り 标签的新作。"))
+                }
+
+                Section("投稿时间") {
+                    Picker("时间范围", selection: $draft.datePreset) {
+                        Text("不限").tag("none")
+                        Text("24小时").tag("day1")
+                        Text("1周内").tag("week1")
+                        Text("1个月内").tag("month1")
+                        Text("半年内").tag("month6")
+                        Text("1年内").tag("year1")
+                        Text("自定义").tag("custom")
+                    }
+                    if draft.datePreset == "custom" {
+                        DatePicker("开始日期", selection: $customStart, in: ...Date(), displayedComponents: .date)
+                        DatePicker("结束日期", selection: $customEnd, in: ...Date(), displayedComponents: .date)
+                    }
+                }
+
+                Section("偏好设置") {
+                    Toggle("排除 AI 生成作品", isOn: Binding(
+                        get: { draft.searchAIType == 1 },
+                        set: { draft.searchAIType = $0 ? 1 : 0 }
+                    ))
+                    Toggle("记住当前筛选条件", isOn: $draft.rememberSelection)
+                }
+
+                Section {
+                    Button("恢复默认筛选", role: .destructive) {
+                        draft.reset()
+                    }
+                }
+            }
+            .navigationTitle("筛选与排序")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        draft.popularPreview = false
+                        if draft.datePreset == "custom" {
+                            draft.customStartDate = customStart
+                            draft.customEndDate = customEnd
+                        }
+                        dismiss()
+                        onApply(draft)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
+private struct SearchCustomDateSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var start: Date
+    @State var end: Date
+    let onApply: (Date, Date) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                DatePicker("开始日期", selection: $start, in: ...Date(), displayedComponents: .date)
+                DatePicker("结束日期", selection: $end, in: ...Date(), displayedComponents: .date)
+            }
+            .navigationTitle("自定义日期范围")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("应用") {
+                        dismiss()
+                        onApply(start, end)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}

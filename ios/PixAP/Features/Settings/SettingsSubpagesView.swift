@@ -1,0 +1,1503 @@
+import PixAPCore
+import SwiftUI
+
+// MARK: - Shared Row Components
+
+struct SettingsRowLabel: View {
+    let title: String
+    var detail: String? = nil
+    var symbol: String? = nil
+
+    var body: some View {
+        HStack {
+            if let symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsPageStyleModifier: ViewModifier {
+    let title: String
+    let pageKey: String
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .accessibilityIdentifier("settings-page-\(pageKey)")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private extension View {
+    func settingsSubpageStyle(title: String, pageKey: String) -> some View {
+        modifier(SettingsPageStyleModifier(title: title, pageKey: pageKey))
+    }
+
+    func settingsRowBackground() -> some View {
+        listRowBackground(Color.pixapCardBackground)
+    }
+}
+
+// MARK: - Quality & General Settings
+
+struct QualitySettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    private let welcomeCodes = ["home", "rank", "quick_view", "search"]
+    private let widgetTypes = ["recom", "rank", "follow_illust"]
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let s = model.settings
+
+        List {
+            Section(header: Text(model.l10n("more"))) {
+                NavigationLink(value: SettingsDestination.network.rawValue) {
+                    SettingsRowLabel(title: model.l10n("network"), symbol: "network")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-network")
+
+                Picker(
+                    selection: Binding(
+                        get: { s.languageNum },
+                        set: { model.setLanguage($0) }
+                    )
+                ) {
+                    ForEach(Array(AppLanguage.allCases.enumerated()), id: \.offset) { idx, lang in
+                        Text(lang.displayName).tag(idx)
+                    }
+                } label: {
+                    SettingsRowLabel(title: model.l10n("select_language"))
+                }
+                .pickerStyle(.menu)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-language")
+            }
+
+            Section(header: Text(model.l10n("artwork_quality"))) {
+                qualityPicker(
+                    id: "feed_preview_quality",
+                    title: model.l10n("feed_preview_quality"),
+                    options: [model.l10n("medium"), model.l10n("large"), model.l10n("source")],
+                    selection: Binding(
+                        get: { s.feedPreviewQuality },
+                        set: { s.feedPreviewQuality = $0; model.bumpRevision() }
+                    )
+                )
+                qualityPicker(
+                    id: "picture_quality",
+                    title: model.l10n("illustration_detail_page_quality"),
+                    options: [model.l10n("medium"), model.l10n("large"), model.l10n("source")],
+                    selection: Binding(
+                        get: { s.pictureQuality },
+                        set: { s.pictureQuality = $0; model.bumpRevision() }
+                    )
+                )
+                qualityPicker(
+                    id: "manga_quality",
+                    title: model.l10n("manga_detail_page_quality"),
+                    options: [model.l10n("medium"), model.l10n("large"), model.l10n("source")],
+                    selection: Binding(
+                        get: { s.mangaQuality },
+                        set: { s.mangaQuality = $0; model.bumpRevision() }
+                    )
+                )
+                qualityPicker(
+                    id: "zoom_quality",
+                    title: model.l10n("large_preview_zoom_quality"),
+                    options: [model.l10n("large"), model.l10n("source")],
+                    selection: Binding(
+                        get: { s.zoomQuality },
+                        set: { s.zoomQuality = $0; model.bumpRevision() }
+                    )
+                )
+            }
+
+            Section(header: Text(model.l10n("layout_mode"))) {
+                qualityPicker(
+                    id: "welcome_page",
+                    title: model.l10n("welcome_page"),
+                    options: [model.l10n("home"), model.l10n("rank"), model.l10n("quick_view"), model.l10n("search")],
+                    selection: Binding(
+                        get: { s.welcomeTabIndex },
+                        set: { idx in
+                            if welcomeCodes.indices.contains(idx) {
+                                s.welcomePageType = welcomeCodes[idx]
+                                model.bumpRevision()
+                            }
+                        }
+                    )
+                )
+
+                qualityPicker(
+                    id: "pad_mode",
+                    title: model.l10n("layout_mode"),
+                    options: ["V:H", "V:V", "H:H"],
+                    selection: Binding(
+                        get: { s.padMode },
+                        set: { s.padMode = $0; model.bumpRevision() }
+                    )
+                )
+
+                qualityPicker(
+                    id: "cross_portrait",
+                    title: model.l10n("crosscount"),
+                    symbol: "rectangle.portrait",
+                    options: ["2", "3", "4", "Adapt"],
+                    selection: Binding(
+                        get: { s.crossAdapt ? 3 : min(max(0, s.crossCount - 2), 2) },
+                        set: { idx in
+                            if idx == 3 {
+                                s.crossAdapt = true
+                            } else {
+                                s.crossAdapt = false
+                                s.crossCount = idx + 2
+                            }
+                            model.bumpRevision()
+                        }
+                    )
+                )
+
+                if !isPhone {
+                    qualityPicker(
+                        id: "cross_landscape",
+                        title: model.l10n("crosscount"),
+                        symbol: "rectangle",
+                        options: ["2", "3", "4", "Adapt"],
+                        selection: Binding(
+                            get: { s.hCrossAdapt ? 3 : min(max(0, s.hCrossCount - 2), 2) },
+                            set: { idx in
+                                if idx == 3 {
+                                    s.hCrossAdapt = true
+                                } else {
+                                    s.hCrossAdapt = false
+                                    s.hCrossCount = idx + 2
+                                }
+                                model.bumpRevision()
+                            }
+                        )
+                    )
+                }
+
+                qualityPicker(
+                    id: "max_running_task",
+                    title: model.l10n("max_download_task_running_count"),
+                    options: (1...10).map(String.init),
+                    selection: Binding(
+                        get: { max(0, s.maxRunningTask - 1) },
+                        set: { s.maxRunningTask = $0 + 1; model.bumpRevision() }
+                    )
+                )
+
+                #if targetEnvironment(macCatalyst)
+                let folderLabel = MacFinderSaveManager.shared.folderDisplayName
+                    ?? model.l10n("photos_library")
+                Button {
+                    model.presentMacSaveFolderOptions()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(
+                            title: model.l10n("finder_save_folder"),
+                            detail: folderLabel,
+                            symbol: "folder"
+                        )
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-mac_save_folder")
+                #endif
+
+                qualityPicker(
+                    id: "widget_type",
+                    title: model.l10n("appwidget_recommend_type"),
+                    options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
+                    selection: Binding(
+                        get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 },
+                        set: { idx in
+                            if widgetTypes.indices.contains(idx) {
+                                model.setWidgetRecommendType(widgetTypes[idx])
+                            }
+                        }
+                    )
+                )
+
+                NavigationLink(value: SettingsDestination.shield.rawValue) {
+                    SettingsRowLabel(
+                        title: model.l10n("content_filter_section", fallback: "内容分级与过滤"),
+                        detail: model.l10n("content_filter_shortcut_detail", fallback: "R-18 / R-18G / 剧透 / AI 独立规则"),
+                        symbol: "eye.slash"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-content_filter")
+            }
+
+            Section(header: Text(model.l10n("privacy_and_security", fallback: "隐私与安全"))) {
+                settingsToggle(
+                    id: "app_lock",
+                    title: model.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）"),
+                    get: { s.appLockEnabled },
+                    set: { enabled in
+                        model.triggerHaptic()
+                        s.appLockEnabled = enabled
+                        model.bumpRevision()
+                    }
+                )
+
+                if s.appLockEnabled {
+                    Picker(
+                        selection: Binding(
+                            get: { s.appLockTimeoutSeconds },
+                            set: { newValue in
+                                model.triggerHaptic()
+                                s.appLockTimeoutSeconds = newValue
+                                model.bumpRevision()
+                            }
+                        )
+                    ) {
+                        Text(model.l10n("app_lock_timeout_immediate", fallback: "立即")).tag(0)
+                        Text(model.l10n("app_lock_timeout_1m", fallback: "1 分钟")).tag(60)
+                        Text(model.l10n("app_lock_timeout_5m", fallback: "5 分钟")).tag(300)
+                    } label: {
+                        SettingsRowLabel(
+                            title: model.l10n("app_lock_timeout_title", fallback: "自动锁定时间"),
+                            symbol: "timer"
+                        )
+                    }
+                    .pickerStyle(.menu)
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-quality-app_lock_timeout")
+                }
+
+                settingsToggle(
+                    id: "nsfw_mask",
+                    title: model.l10n("recent_screen_mask"),
+                    get: { s.nsfwAppSwitcherMask },
+                    set: { model.triggerHaptic(); s.nsfwAppSwitcherMask = $0; model.bumpRevision() }
+                )
+            }
+
+            Section(header: Text(model.l10n("browsing_gestures"))) {
+                settingsToggle(
+                    id: "long_press_save_confirm",
+                    title: model.l10n("long_press_save_confirm"),
+                    get: { s.longPressSaveConfirm },
+                    set: { model.triggerHaptic(); s.longPressSaveConfirm = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "swipe_change_artwork",
+                    title: model.l10n("swipe_to_switch_artworks"),
+                    get: { s.swipeChangeArtwork },
+                    set: { model.triggerHaptic(); s.swipeChangeArtwork = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "artwork_right_edge_back",
+                    title: model.l10n("artwork_right_edge_back"),
+                    detail: model.l10n("artwork_right_edge_back_description"),
+                    get: { s.artworkRightEdgeBack },
+                    set: { model.triggerHaptic(); s.artworkRightEdgeBack = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "haptic_feedback",
+                    title: model.l10n("haptic_feedback"),
+                    get: { s.hapticFeedback },
+                    set: { enabled in
+                        s.hapticFeedback = enabled
+                        if enabled { PixAPHaptics.impact(.light) }
+                        model.bumpRevision()
+                    }
+                )
+                settingsToggle(
+                    id: "illust_detail_save_skip_confirm",
+                    title: model.l10n("illust_detail_save_skip_confirm"),
+                    get: { s.illustDetailSaveSkipLongPress },
+                    set: { model.triggerHaptic(); s.illustDetailSaveSkipLongPress = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "feed_ai_badge",
+                    title: model.l10n("show_feed_ai_badge"),
+                    get: { s.feedAIBadge },
+                    set: { model.triggerHaptic(); s.feedAIBadge = $0; model.bumpRevision() }
+                )
+            }
+
+            Section(header: Text(model.l10n("bookmark"))) {
+                settingsToggle(
+                    id: "follow_after_star",
+                    title: model.l10n("follow_after_star"),
+                    get: { s.followAfterStar },
+                    set: { model.triggerHaptic(); s.followAfterStar = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "default_private_like",
+                    title: model.l10n("private_like_by_default"),
+                    get: { s.defaultPrivateLike },
+                    set: { model.triggerHaptic(); s.defaultPrivateLike = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "save_after_star",
+                    title: model.l10n("automatically_download_when_bookmarking"),
+                    get: { s.saveAfterStar },
+                    set: { model.triggerHaptic(); s.saveAfterStar = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "star_after_save",
+                    title: model.l10n("automatically_bookmark_when_downloading"),
+                    get: { s.starAfterSave },
+                    set: { model.triggerHaptic(); s.starAfterSave = $0; model.bumpRevision() }
+                )
+                settingsToggle(
+                    id: "auto_tag_when_star",
+                    title: model.l10n("automatically_tag_when_bookmarking"),
+                    get: { s.autoTagWhenStar },
+                    set: { model.triggerHaptic(); s.autoTagWhenStar = $0; model.bumpRevision() }
+                )
+            }
+
+            Section(header: Text(model.l10n("more"))) {
+                settingsToggle(
+                    id: "demo_mode",
+                    title: model.l10n("demo_mode_title"),
+                    detail: model.l10n("demo_mode_hint"),
+                    get: { s.isDemoMode },
+                    set: { model.toggleDemoMode($0) }
+                )
+            }
+
+            if s.crossAdapt || (!isPhone && s.hCrossAdapt) {
+                Section(header: Text(model.l10n("layout_mode"))) {
+                    if s.crossAdapt {
+                        ColumnWidthSliderRow(
+                            title: model.l10n("grid_column_width"),
+                            columnCountLabel: model.l10n("crosscount"),
+                            symbol: "rectangle.portrait",
+                            value: s.crossAdaptWidth
+                        ) { newWidth in
+                            s.crossAdaptWidth = newWidth
+                            model.bumpRevision()
+                        }
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-quality-portraitWidth")
+                    }
+                    if !isPhone && s.hCrossAdapt {
+                        ColumnWidthSliderRow(
+                            title: model.l10n("grid_column_width"),
+                            columnCountLabel: model.l10n("crosscount"),
+                            symbol: "rectangle",
+                            value: s.hCrossAdaptWidth
+                        ) { newWidth in
+                            s.hCrossAdaptWidth = newWidth
+                            model.bumpRevision()
+                        }
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-quality-landscapeWidth")
+                    }
+                }
+            }
+        }
+        .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality")
+    }
+
+    private func qualityPicker(
+        id: String,
+        title: String,
+        symbol: String? = nil,
+        options: [String],
+        selection: Binding<Int>
+    ) -> some View {
+        Picker(selection: selection) {
+            ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
+                Text(option).tag(idx)
+            }
+        } label: {
+            SettingsRowLabel(title: title, symbol: symbol)
+        }
+        .pickerStyle(.menu)
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-quality-\(id)")
+    }
+
+    private func settingsToggle(
+        id: String,
+        title: String,
+        detail: String? = nil,
+        get: @escaping () -> Bool,
+        set: @escaping (Bool) -> Void
+    ) -> some View {
+        Toggle(isOn: Binding(get: get, set: set)) {
+            SettingsRowLabel(title: title, detail: detail)
+        }
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-quality-\(id)")
+    }
+}
+
+private struct ColumnWidthSliderRow: View {
+    let title: String
+    let columnCountLabel: String
+    let symbol: String
+    let value: Int
+    let submit: (Int) -> Void
+
+    @State private var draft: Double?
+
+    var body: some View {
+        let current = draft ?? Double(value)
+        VStack(alignment: .leading) {
+            Label(title, systemImage: symbol)
+            Slider(
+                value: Binding(get: { current }, set: { draft = $0 }),
+                in: 50...2160,
+                step: 1
+            ) { editing in
+                if !editing, let draft {
+                    submit(Int(draft))
+                    self.draft = nil
+                }
+            }
+            .accessibilityLabel(title)
+            GeometryReader { geometry in
+                let count = max(1, Int(geometry.size.width / max(1, current)))
+                VStack(alignment: .leading) {
+                    Text("\(Int(current)) pt · \(columnCountLabel) \(count)")
+                        .font(.caption)
+                    HStack {
+                        ForEach(0..<count, id: \.self) { _ in
+                            Rectangle().fill(.quaternary)
+                        }
+                    }
+                }
+            }
+            .frame(height: 52)
+        }
+    }
+}
+
+// MARK: - Theme Settings
+
+struct ThemeSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private static let presetColors: [(hex: String, argb: UInt32)] = [
+        ("FF0096FA", 0xFF0096FA),
+        ("FF00ACC1", 0xFF00ACC1),
+        ("FF43A047", 0xFF43A047),
+        ("FFFF9800", 0xFFFF9800),
+        ("FFFB7299", 0xFFFB7299),
+        ("FF8E63CE", 0xFF8E63CE),
+    ]
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let s = model.settings
+
+        List {
+            Section {
+                Picker(
+                    selection: Binding(
+                        get: { s.themeMode },
+                        set: { model.setThemeMode($0) }
+                    )
+                ) {
+                    Text(model.l10n("system")).tag(0)
+                    Text(model.l10n("light")).tag(1)
+                    Text(model.l10n("dark")).tag(2)
+                } label: {
+                    SettingsRowLabel(title: model.l10n("theme"))
+                }
+                .pickerStyle(.segmented)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-theme-appearance")
+
+                Button {
+                    model.presentColorPicker()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: model.l10n("seed_color"), symbol: "eyedropper")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-theme-picker")
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(Self.presetColors, id: \.hex) { preset in
+                            let argbInt = Int(preset.argb)
+                            Button {
+                                model.setSeedColorARGB(argbInt)
+                            } label: {
+                                Circle()
+                                    .fill(
+                                        Color(
+                                            red: Double((preset.argb >> 16) & 255) / 255,
+                                            green: Double((preset.argb >> 8) & 255) / 255,
+                                            blue: Double(preset.argb & 255) / 255
+                                        )
+                                    )
+                                    .frame(width: 28, height: 28)
+                                    .overlay {
+                                        if s.seedColorARGB == argbInt {
+                                            Image(systemName: "checkmark")
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("#" + String(preset.hex.suffix(6)))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-theme-presets")
+            }
+        }
+        .settingsSubpageStyle(title: model.l10n("theme"), pageKey: "theme")
+    }
+}
+
+// MARK: - Shield / Mute Settings
+
+struct ShieldSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @State private var showAddTagPrompt = false
+    @State private var newTagInput = ""
+
+    private static let orderedFilterRules: [ContentFilterRule] = [.show, .mask, .replace, .hide, .only]
+
+    private func filterRuleLabel(_ rule: ContentFilterRule) -> String {
+        switch rule {
+        case .show:
+            return model.l10n("content_filter_rule_show", fallback: "正常显示")
+        case .mask:
+            return model.l10n("content_filter_rule_mask", fallback: "星尘模糊")
+        case .replace:
+            return model.l10n("content_filter_rule_replace", fallback: "替换隐藏图")
+        case .hide:
+            return model.l10n("content_filter_rule_hide", fallback: "完全屏蔽")
+        case .only:
+            return model.l10n("content_filter_rule_only", fallback: "仅显示")
+        }
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let s = model.settings
+        let sortedTags: [(id: Int, record: BanTagRecord)] = model.muteStore.banTags
+            .compactMap { tag in tag.id.map { ($0, tag) } }
+            .sorted { $0.record.name.localizedCaseInsensitiveCompare($1.record.name) == .orderedAscending }
+        let banUsers: [(id: Int, record: BanUserRecord)] = model.muteStore.banUsers
+            .compactMap { user in user.id.map { ($0, user) } }
+        let banIllusts: [(id: Int, record: BanIllustRecord)] = model.muteStore.banIllusts
+            .compactMap { work in work.id.map { ($0, work) } }
+        let banComments: [(id: Int, record: BanCommentRecord)] = model.muteStore.banComments
+            .compactMap { comment in comment.id.map { ($0, comment) } }
+
+        List {
+            Section(header: Text(model.l10n("content_filter_section", fallback: "内容分级与过滤"))) {
+                contentFilterPicker(
+                    id: "r18",
+                    title: model.l10n("filter_dimension_r18", fallback: "R-18"),
+                    symbol: "18.circle",
+                    selection: Binding(
+                        get: { s.r18FilterRule },
+                        set: { model.triggerHaptic(); s.r18FilterRule = $0; model.bumpRevision() }
+                    )
+                )
+                contentFilterPicker(
+                    id: "r18g",
+                    title: model.l10n("filter_dimension_r18g", fallback: "R-18G"),
+                    symbol: "exclamationmark.triangle",
+                    selection: Binding(
+                        get: { s.r18gFilterRule },
+                        set: { model.triggerHaptic(); s.r18gFilterRule = $0; model.bumpRevision() }
+                    )
+                )
+                contentFilterPicker(
+                    id: "spoiler",
+                    title: model.l10n("filter_dimension_spoiler", fallback: "剧透（Spoiler）"),
+                    symbol: "eye.slash",
+                    selection: Binding(
+                        get: { s.spoilerFilterRule },
+                        set: { model.triggerHaptic(); s.spoilerFilterRule = $0; model.bumpRevision() }
+                    )
+                )
+                contentFilterPicker(
+                    id: "ai",
+                    title: model.l10n("filter_dimension_ai", fallback: "AI 生成作品"),
+                    symbol: "sparkles",
+                    selection: Binding(
+                        get: { s.aiFilterRule },
+                        set: { model.triggerHaptic(); s.aiFilterRule = $0; model.bumpRevision() }
+                    )
+                )
+            }
+
+            Section(header: Text(model.l10n("pixiv_account_shield_section", fallback: "Pixiv 账号级设置"))) {
+                Button {
+                    model.presentAIShowSettingsSheet()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: model.l10n("ai_work_display_settings"), symbol: "sparkles")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-shield-ai")
+
+                Button {
+                    model.presentRestrictedModeSettingsSheet()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(
+                            title: model.l10n("restricted_mode_settings", fallback: "限制模式（安全模式）"),
+                            symbol: "shield.lefthalf.filled"
+                        )
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-shield-restricted_mode")
+
+                Button {
+                    model.syncOfficialMuteList()
+                } label: {
+                    HStack {
+                        SettingsRowLabel(
+                            title: model.l10n("sync_official_mute_list", fallback: "同步 Pixiv 官方屏蔽列表"),
+                            symbol: "arrow.triangle.2.circlepath"
+                        )
+                        Spacer()
+                        if model.isSyncingOfficialMute {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isSyncingOfficialMute)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-shield-sync_official")
+            }
+
+            Section(header: Text(model.l10n("tag"))) {
+                Button {
+                    newTagInput = ""
+                    showAddTagPrompt = true
+                } label: {
+                    Label(model.l10n("input"), systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-shield-add")
+
+                ForEach(sortedTags, id: \.id) { item in
+                    Button {
+                        model.confirmRemoveBanTag(id: item.id, displayName: item.record.name)
+                    } label: {
+                        SettingsRowLabel(title: item.record.name)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(model.l10n("copy")) {
+                            UIPasteboard.general.string = item.record.name
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            model.removeBanTag(id: item.id)
+                        } label: {
+                            Label(model.l10n("delete"), systemImage: "trash")
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-shield-tag-\(item.id)")
+                }
+            }
+
+            Section(header: Text(model.l10n("painter"))) {
+                ForEach(banUsers, id: \.id) { item in
+                    let display = item.record.name.isEmpty ? item.record.userId : item.record.name
+                    Button {
+                        model.confirmRemoveBanUser(id: item.id, displayName: display)
+                    } label: {
+                        HStack {
+                            SettingsRowLabel(title: display)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            model.removeBanUser(id: item.id)
+                        } label: {
+                            Label(model.l10n("delete"), systemImage: "trash")
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-shield-user-\(item.id)")
+                }
+            }
+
+            Section(header: Text(model.l10n("illust"))) {
+                ForEach(banIllusts, id: \.id) { item in
+                    let display = item.record.name.isEmpty ? item.record.illustId : item.record.name
+                    Button {
+                        model.confirmRemoveBanIllust(id: item.id, displayName: display)
+                    } label: {
+                        HStack {
+                            SettingsRowLabel(title: display)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            model.removeBanIllust(id: item.id)
+                        } label: {
+                            Label(model.l10n("delete"), systemImage: "trash")
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-shield-work-\(item.id)")
+                }
+            }
+
+            Section(header: Text(model.l10n("banned_comments", fallback: "已屏蔽评论"))) {
+                ForEach(banComments, id: \.id) { item in
+                    let display = item.record.name.isEmpty ? "#\(item.record.commentId)" : item.record.name
+                    let detail = item.record.name.isEmpty ? nil : "#\(item.record.commentId)"
+                    Button {
+                        model.confirmRemoveBanComment(id: item.id, displayName: display)
+                    } label: {
+                        HStack {
+                            SettingsRowLabel(title: display, detail: detail, symbol: "bubble.left.and.exclamationmark.bubble.right")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            model.removeBanComment(id: item.id)
+                        } label: {
+                            Label(model.l10n("delete"), systemImage: "trash")
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-shield-comment-\(item.id)")
+                }
+            }
+        }
+        .alert(model.l10n("input"), isPresented: $showAddTagPrompt) {
+            TextField(model.l10n("input_regexp_hint"), text: $newTagInput)
+            Button(model.l10n("ok")) {
+                model.addBanTag(newTagInput)
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        } message: {
+            Text("regex example: r'pattern'")
+        }
+        .settingsSubpageStyle(title: model.l10n("shielding_settings"), pageKey: "shield")
+    }
+
+    private func contentFilterPicker(
+        id: String,
+        title: String,
+        symbol: String,
+        selection: Binding<ContentFilterRule>
+    ) -> some View {
+        Picker(selection: selection) {
+            ForEach(Self.orderedFilterRules, id: \.self) { rule in
+                Text(filterRuleLabel(rule)).tag(rule)
+            }
+        } label: {
+            SettingsRowLabel(title: title, symbol: symbol)
+        }
+        .pickerStyle(.menu)
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-shield-filter-\(id)")
+    }
+}
+
+// MARK: - App Data Settings
+
+struct AppDataSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    var body: some View {
+        let _ = model.settingsRevision
+
+        List {
+            Section {
+                ForEach(DataBackupKind.allCases) { kind in
+                    HStack(spacing: 8) {
+                        SettingsRowLabel(title: model.l10n(kind.l10nKey), symbol: kind.symbol)
+                        Spacer(minLength: 8)
+                        Button {
+                            model.importBackup(kind)
+                        } label: {
+                            Text(model.l10n("import_title"))
+                                .font(.footnote)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            model.exportBackup(kind)
+                        } label: {
+                            Text(model.l10n("export"))
+                                .font(.footnote)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-data-\(kind.rawValue)")
+                }
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    model.clearCache()
+                } label: {
+                    HStack {
+                        Image(systemName: "trash")
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.l10n("clear_all_cache"))
+                            if let sizeText = model.cacheSizeText, !sizeText.isEmpty {
+                                Text(sizeText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-data-clear")
+            }
+        }
+        .task {
+            model.refreshCacheSize()
+        }
+        .settingsSubpageStyle(title: model.l10n("app_data"), pageKey: "data")
+    }
+}
+
+// MARK: - Network Settings
+
+struct NetworkSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @State private var showCustomHostPrompt = false
+    @State private var customHostInput = ""
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let s = model.settings
+        let oauthMode = s.oauthNetworkMode
+        let apiMode = s.networkMode
+        let picSource = s.rawPictureSource
+
+        List {
+            Section(header: Text(model.l10n("network_mode_oauth"))) {
+                checkRow(
+                    id: "oauth_standard",
+                    title: model.l10n("network_mode_standard"),
+                    checked: oauthMode == .standard
+                ) {
+                    model.setOAuthNetworkMode(.standard)
+                }
+                checkRow(
+                    id: "oauth_compat",
+                    title: model.l10n("network_mode_compat"),
+                    checked: oauthMode == .compat
+                ) {
+                    model.setOAuthNetworkMode(.compat)
+                }
+                checkRow(
+                    id: "oauth_ech",
+                    title: model.l10n("network_mode_ech"),
+                    checked: oauthMode == .ech
+                ) {
+                    model.setOAuthNetworkMode(.ech)
+                }
+            }
+
+            Section(header: Text(model.l10n("network_mode_api_service"))) {
+                checkRow(
+                    id: "api_standard",
+                    title: model.l10n("network_mode_standard"),
+                    checked: apiMode == .standard
+                ) {
+                    model.setAPINetworkMode(.standard)
+                }
+                checkRow(
+                    id: "api_compat",
+                    title: model.l10n("network_mode_compat"),
+                    checked: apiMode == .compat
+                ) {
+                    model.setAPINetworkMode(.compat)
+                }
+                checkRow(
+                    id: "api_ech",
+                    title: model.l10n("network_mode_ech"),
+                    checked: apiMode == .ech
+                ) {
+                    model.setAPINetworkMode(.ech)
+                }
+            }
+
+            if apiMode.allowsImageSource {
+                let isCustom = picSource != AppSettingsStore.defaultImageHost && picSource != AppSettingsStore.mirrorImageHost
+                Section(header: Text(model.l10n("image_site"))) {
+                    checkRow(
+                        id: "host_default",
+                        title: "\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))",
+                        checked: picSource == AppSettingsStore.defaultImageHost
+                    ) {
+                        model.setPictureSource(AppSettingsStore.defaultImageHost)
+                    }
+                    checkRow(
+                        id: "host_cat",
+                        title: AppSettingsStore.mirrorImageHost,
+                        checked: picSource == AppSettingsStore.mirrorImageHost
+                    ) {
+                        model.setPictureSource(AppSettingsStore.mirrorImageHost)
+                    }
+                    Button {
+                        customHostInput = isCustom ? picSource : ""
+                        showCustomHostPrompt = true
+                    } label: {
+                        HStack {
+                            SettingsRowLabel(
+                                title: model.l10n("custom_host"),
+                                detail: isCustom ? picSource : nil,
+                                symbol: "plus"
+                            )
+                            Spacer()
+                            if isCustom {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-network-host_custom")
+                }
+            }
+        }
+        .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
+            TextField(AppSettingsStore.defaultImageHost, text: $customHostInput)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button(model.l10n("ok")) {
+                model.setPictureSource(customHostInput)
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        } message: {
+            Text(AppSettingsStore.defaultImageHost)
+        }
+        .settingsSubpageStyle(title: model.l10n("network"), pageKey: "network")
+    }
+
+    private func checkRow(
+        id: String,
+        title: String,
+        checked: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                SettingsRowLabel(title: title)
+                Spacer()
+                if checked {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.accentColor)
+                        .fontWeight(.semibold)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-network-\(id)")
+    }
+}
+
+// MARK: - Favorite Tags Settings
+
+struct FavoriteTagsSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @State private var showAddTagPrompt = false
+    @State private var newTagInput = ""
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let tags = model.settings.bookTagList
+
+        List {
+            Section {
+                Button {
+                    newTagInput = ""
+                    showAddTagPrompt = true
+                } label: {
+                    Label(model.l10n("add_favorite_tag", fallback: "添加收藏标签"), systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-tags-add")
+
+                if tags.isEmpty {
+                    SettingsRowLabel(title: model.l10n("no_more_data"), symbol: "bookmark")
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-tags-empty")
+                } else {
+                    ForEach(tags, id: \.self) { tag in
+                        Button {
+                            model.openSearchTag(tag)
+                        } label: {
+                            HStack {
+                                SettingsRowLabel(title: "#\(tag)", symbol: "number")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                model.removeFavoriteTag(tag)
+                            } label: {
+                                Label(model.l10n("delete"), systemImage: "trash")
+                            }
+                        }
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-tags-tag_\(tag)")
+                    }
+                }
+            }
+        }
+        .alert(model.l10n("add_favorite_tag", fallback: "添加收藏标签"), isPresented: $showAddTagPrompt) {
+            TextField(model.l10n("favorite_tag_placeholder", fallback: "输入标签名称"), text: $newTagInput)
+            Button(model.l10n("ok")) {
+                model.addFavoriteTag(newTagInput)
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        }
+        .settingsSubpageStyle(title: model.l10n("favorited_tag"), pageKey: "tags")
+    }
+}
+
+// MARK: - About & Credits Settings
+
+struct AboutSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private var versionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "v\(short) (\(build))"
+    }
+
+    private var resolvedAppIcon: UIImage? {
+        if let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+           let files = primary["CFBundleIconFiles"] as? [String],
+           let last = files.last,
+           let img = UIImage(named: last) {
+            return img
+        }
+        if let path = DemoAssetBundle.filePath(for: "assets/images/pixap_login_icon.png"),
+           let img = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
+            return img
+        }
+        return UIImage(named: "AppIcon")
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+
+        List {
+            Section {
+                VStack(spacing: 12) {
+                    Group {
+                        if let icon = resolvedAppIcon {
+                            Image(uiImage: icon)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 78, height: 78)
+                                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                )
+                                .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                    .fill(Color.accentColor.gradient)
+                                    .frame(width: 78, height: 78)
+                                    .shadow(color: Color.accentColor.opacity(0.28), radius: 12, y: 5)
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 34, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+
+                    VStack(spacing: 6) {
+                        Text("PixAP")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.primary)
+
+                        Text(versionLabel)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+
+                        Text(model.l10n("about_tagline", fallback: "果味的 PixEz · iPhone / iPad / Mac"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-brand")
+            }
+
+            Section(header: Text(model.l10n("about_project_section", fallback: "项目与支持"))) {
+                aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right") {
+                    model.openRepo()
+                }
+
+                Button {
+                    model.checkForUpdates()
+                } label: {
+                    HStack(spacing: 10) {
+                        SettingsRowLabel(
+                            title: model.l10n("check_for_updates"),
+                            symbol: "arrow.down.circle"
+                        )
+                        Spacer()
+                        if model.hasNewVersion {
+                            Text(model.l10n("new_version_update_information"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-updates")
+
+                aboutActionRow(
+                    id: "license",
+                    title: model.l10n("about_open_source_licenses"),
+                    detail: "GNU GPL v3",
+                    symbol: "doc.text"
+                ) {
+                    model.openLicense()
+                }
+
+                SettingsRowLabel(
+                    title: model.l10n("about_signing_certificate"),
+                    detail: model.l10n("about_signing_certificate_summary"),
+                    symbol: "checkmark.seal"
+                )
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-signing")
+
+                aboutActionRow(id: "share", title: model.l10n("about_share_app", fallback: "分享 PixAP"), symbol: "square.and.arrow.up") {
+                    model.shareApp()
+                }
+            }
+
+            Section(header: Text(model.l10n("about_acknowledgments_section", fallback: "致谢与灵感来源"))) {
+                aboutActionRow(
+                    id: "upstream",
+                    title: "PixEz Flutter",
+                    detail: model.l10n("about_credit_pixez_flutter", fallback: "Perol_Notsfsssf · 上游项目基线"),
+                    symbol: "shippingbox"
+                ) {
+                    model.openUpstream()
+                }
+
+                aboutActionRow(
+                    id: "pixiv-swiftui",
+                    title: "Pixiv-SwiftUI",
+                    detail: model.l10n("about_credit_pixiv_swiftui", fallback: "Eslzzyl · 功能与原生体验参考"),
+                    symbol: "sparkles.rectangle.stack"
+                ) {
+                    model.openURL("https://github.com/Eslzzyl/Pixiv-SwiftUI")
+                }
+
+                aboutActionRow(
+                    id: "hanairo",
+                    title: "Hanairo",
+                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 液态玻璃与交互架构参考"),
+                    symbol: "drop.halffull"
+                ) {
+                    model.openURL("https://github.com/youshen2/Hanairo")
+                }
+
+                aboutActionRow(
+                    id: "linuxdo",
+                    title: model.l10n("about_credit_linuxdo", fallback: "LINUX DO 社区"),
+                    detail: "linux.do",
+                    symbol: "person.3"
+                ) {
+                    model.openURL("https://linux.do/")
+                }
+
+                NavigationLink {
+                    UpstreamCreditsView(model: model)
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("about_upstream_contributors", fallback: "上游贡献者名单"),
+                        detail: model.l10n("about_upstream_contributors_detail", fallback: "PixEz Flutter 23 位贡献者"),
+                        symbol: "person.2.circle"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-upstream-credits")
+            }
+        }
+        .settingsSubpageStyle(title: model.l10n("about"), pageKey: "about")
+    }
+
+    private func aboutActionRow(
+        id: String,
+        title: String,
+        detail: String? = nil,
+        symbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                SettingsRowLabel(title: title, detail: detail, symbol: symbol)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-about-\(id)")
+    }
+}
+
+struct UpstreamCreditsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private struct CreditEntry: Identifiable {
+        let id: String
+        let name: String
+        let detail: String
+        let avatarSource: String
+    }
+
+    private static let contributors: [(name: String, id: String, detail: String)] = [
+        ("Tragic Life", "16817202", "🌍 繁體中文"),
+        ("Xian", "34748039", "🌍 English"),
+        ("karin722", "54385201", "🌍 日本語"),
+        ("Romani-Archman", "68731023", "📖"),
+        ("Henry-ZHR", "51886614", "💻"),
+        ("Takase", "20792268", "🌍"),
+        ("ChsBuffer", "33744752", "💻"),
+        ("媛天徵", "64569368", "🌍"),
+        ("Scighost", "61003590", "💻"),
+        ("sheason2019", "73812146", "💻"),
+        ("frg2089", "42184238", "💻 Windows"),
+        ("arrow2nd", "44780846", "🌍 日本語"),
+        ("San Kang", "40086827", "🌍 한국어"),
+        ("Vlad Afonin", "20505643", "🌍 Русский"),
+        ("SugarBlank", "64178604", "🌍 Español"),
+        ("KYOYA", "63583961", "🌍 Türkçe"),
+        ("ReikiAigawara", "66962815", "🌍 Bahasa Indonesia"),
+        ("searingmoonlight", "114207889", "🌍 Filipino"),
+        ("PanChi", "140990709", "🌍 Deutsch"),
+        ("aliafshany", "40741745", "🌍 فارسی"),
+    ]
+
+    private var creditEntries: [CreditEntry] {
+        let isDemo = model.isDemoMode
+        let meAvatar = DemoAssetBundle.filePath(for: "assets/images/me.jpg") ?? "assets/images/me.jpg"
+        let rightNowAvatar = DemoAssetBundle.filePath(for: "assets/images/right_now.jpg") ?? "assets/images/right_now.jpg"
+        let skimigeAvatar = isDemo
+            ? (DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: 32)) ?? DemoAssetBundle.canonicalAssetPath(index: 32))
+            : "https://avatars.githubusercontent.com/u/9017470?s=96"
+
+        var entries: [CreditEntry] = [
+            CreditEntry(id: "Perol_Notsfsssf", name: "Perol_Notsfsssf", detail: model.l10n("perol_message"), avatarSource: meAvatar),
+            CreditEntry(id: "Right now", name: "Right now", detail: model.l10n("right_now_message"), avatarSource: rightNowAvatar),
+            CreditEntry(id: "Skimige", name: "Skimige", detail: model.l10n("skimige_message"), avatarSource: skimigeAvatar),
+        ]
+        for contributor in Self.contributors {
+            let avatar: String
+            if isDemo {
+                let idx = 32 + ((Int(contributor.id) ?? 0) % 4)
+                avatar = DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: idx)) ?? DemoAssetBundle.canonicalAssetPath(index: idx)
+            } else {
+                avatar = "https://avatars.githubusercontent.com/u/\(contributor.id)?s=96"
+            }
+            entries.append(CreditEntry(id: contributor.name, name: contributor.name, detail: contributor.detail, avatarSource: avatar))
+        }
+        return entries
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+
+        List {
+            Section(header: Text(model.l10n("about_original_credits"))) {
+                ForEach(creditEntries) { credit in
+                    HStack(spacing: 12) {
+                        CreditAvatarView(source: credit.avatarSource)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(credit.name)
+                            if !credit.detail.isEmpty {
+                                Text(credit.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-about-\(credit.id)")
+                }
+            }
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("about_upstream_contributors", fallback: "上游贡献者名单"),
+            pageKey: "upstream_credits"
+        )
+    }
+}
+
+private struct CreditAvatarView: View {
+    let source: String
+
+    var body: some View {
+        Group {
+            if let localPath = DemoAssetBundle.filePath(for: source),
+               let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if !source.hasPrefix("http"),
+                      let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: source, url: nil) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AsyncImage(url: URL(string: source)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                    }
+                }
+            }
+        }
+        .frame(width: 40, height: 40)
+        .clipShape(Circle())
+    }
+}

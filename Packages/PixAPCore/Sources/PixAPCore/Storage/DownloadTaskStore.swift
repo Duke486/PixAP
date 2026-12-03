@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum DownloadTaskStatus: Int, Codable, Sendable {
     case queued = 0
@@ -46,42 +47,42 @@ public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public final class DownloadTaskStore: @unchecked Sendable {
+public final class DownloadTaskStore: Sendable {
     public static let filename = "task1.db"
     private let path: String
-    private let lock = NSRecursiveLock()
-    private var conn: SQLiteConnection?
+    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        lock.lock(); defer { lock.unlock() }
-        if let conn { return conn }
-        let c = try SQLiteConnection(path: path)
-        try c.migrate(to: 2, onCreate: { db in
-            try db.execute("""
-            CREATE TABLE IF NOT EXISTS task (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                user_name TEXT NOT NULL,
-                url TEXT NOT NULL,
-                sanity_level INTEGER,
-                illust_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                status INTEGER NOT NULL,
-                file_name TEXT NOT NULL,
-                medium TEXT
-            );
-            """)
-        }, onUpgrade: { db, oldVersion, _ in
-            if oldVersion < 2, try !db.hasColumn(table: "task", column: "medium") {
-                try db.execute("ALTER TABLE task ADD medium TEXT;")
-            }
-        })
-        conn = c
-        return c
+        try connLock.withLock { conn in
+            if let conn { return conn }
+            let c = try SQLiteConnection(path: path)
+            try c.migrate(to: 2, onCreate: { db in
+                try db.execute("""
+                CREATE TABLE IF NOT EXISTS task (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    user_name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    sanity_level INTEGER,
+                    illust_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    status INTEGER NOT NULL,
+                    file_name TEXT NOT NULL,
+                    medium TEXT
+                );
+                """)
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2, try !db.hasColumn(table: "task", column: "medium") {
+                    try db.execute("ALTER TABLE task ADD medium TEXT;")
+                }
+            })
+            conn = c
+            return c
+        }
     }
 
     @discardableResult
@@ -188,8 +189,12 @@ public final class DownloadTaskStore: @unchecked Sendable {
     }
 
     public func close() {
-        lock.lock(); defer { lock.unlock() }
-        conn?.close(); conn = nil
+        let old = connLock.withLock { conn -> SQLiteConnection? in
+            let existing = conn
+            conn = nil
+            return existing
+        }
+        old?.close()
     }
 
     private static func decodeRow(_ row: SQLiteRow) -> DownloadTaskRecord {

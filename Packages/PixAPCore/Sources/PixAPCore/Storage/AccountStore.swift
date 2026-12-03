@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 1:1 schema-compatible record for `account.db` (`table: account`).
 public struct AccountRecord: Codable, Equatable, Sendable, Identifiable {
@@ -55,30 +56,45 @@ public struct AccountRecord: Codable, Equatable, Sendable, Identifiable {
 ///
 /// Safety guarantee: before performing any write in live mode, automatically creates a one-time
 /// backup `account.db.pre_p3.bak` if an existing `account.db` is found and no backup exists yet.
-public final class AccountStore: @unchecked Sendable {
+public final class AccountStore: Sendable {
     public static let filename = "account.db"
     public static let backupFilename = "account.db.pre_p3.bak"
+    public static let keychainSentinel = "__keychain__"
     private static let table = "account"
+
+    private struct State: Sendable {
+        var connection: SQLiteConnection?
+        var didCheckBackup = false
+    }
 
     public let path: String
     public let backupPath: String
     private let isDemo: Bool
-    private let lock = NSRecursiveLock()
-    private var connection: SQLiteConnection?
-    private var didCheckBackup = false
+    private let credentialVault: (any AccountCredentialVault)?
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
 
-    public init(locations: StorageLocations) {
+    public init(
+        locations: StorageLocations,
+        credentialVault: (any AccountCredentialVault)? = nil
+    ) {
         self.path = locations.databasePath(named: Self.filename)
         self.backupPath = locations.databaseDirectory.appendingPathComponent(Self.backupFilename).path
         self.isDemo = locations.demoMode
+        if locations.demoMode {
+            self.credentialVault = nil
+        } else {
+            self.credentialVault = credentialVault ?? KeychainAccountCredentialVault()
+        }
     }
 
     @discardableResult
     public func ensurePreMigrationBackupIfNeeded() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !didCheckBackup else { return false }
-        didCheckBackup = true
+        state.withLock { ensurePreMigrationBackupLocked(&$0) }
+    }
+
+    private func ensurePreMigrationBackupLocked(_ s: inout State) -> Bool {
+        guard !s.didCheckBackup else { return false }
+        s.didCheckBackup = true
         guard !isDemo else { return false }
         let fm = FileManager.default
         guard fm.fileExists(atPath: path), !fm.fileExists(atPath: backupPath) else {
@@ -100,59 +116,83 @@ public final class AccountStore: @unchecked Sendable {
     }
 
     private func db(forWrite: Bool = false) throws -> SQLiteConnection {
-        lock.lock()
-        defer { lock.unlock() }
-        if forWrite {
-            ensurePreMigrationBackupIfNeeded()
+        try state.withLock { s in
+            if forWrite {
+                _ = ensurePreMigrationBackupLocked(&s)
+            }
+            if let connection = s.connection {
+                return connection
+            }
+            if !isDemo {
+                _ = ensurePreMigrationBackupLocked(&s)
+            }
+            let conn = try SQLiteConnection(path: path)
+            try conn.migrate(to: 1) { db in
+                try db.execute("""
+                CREATE TABLE IF NOT EXISTS \(Self.table) (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    access_token TEXT NOT NULL,
+                    refresh_token TEXT NOT NULL,
+                    device_token TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    user_image TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    password TEXT NOT NULL,
+                    account TEXT NOT NULL,
+                    mail_address TEXT NOT NULL,
+                    is_premium INTEGER NOT NULL,
+                    x_restrict INTEGER NOT NULL,
+                    is_mail_authorized INTEGER NOT NULL
+                );
+                """)
+            }
+            s.connection = conn
+            return conn
         }
-        if let connection {
-            return connection
-        }
-        if !isDemo {
-            ensurePreMigrationBackupIfNeeded()
-        }
-        let conn = try SQLiteConnection(path: path)
-        try conn.migrate(to: 1) { db in
-            try db.execute("""
-            CREATE TABLE IF NOT EXISTS \(Self.table) (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                access_token TEXT NOT NULL,
-                refresh_token TEXT NOT NULL,
-                device_token TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                user_image TEXT NOT NULL,
-                name TEXT NOT NULL,
-                password TEXT NOT NULL,
-                account TEXT NOT NULL,
-                mail_address TEXT NOT NULL,
-                is_premium INTEGER NOT NULL,
-                x_restrict INTEGER NOT NULL,
-                is_mail_authorized INTEGER NOT NULL
-            );
-            """)
-        }
-        self.connection = conn
-        return conn
     }
 
     public func allAccounts() throws -> [AccountRecord] {
-        let rows = try db().query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
-        return rows.map(Self.decodeRow)
+        let conn = try db()
+        let rows = try conn.query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
+        return rows.map { decodeAndMigrateRow($0, on: conn) }
     }
 
     public func account(id: Int) throws -> AccountRecord? {
-        let rows = try db().query("SELECT * FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)])
-        return rows.first.map(Self.decodeRow)
+        let conn = try db()
+        let rows = try conn.query("SELECT * FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)])
+        return rows.first.map { decodeAndMigrateRow($0, on: conn) }
     }
 
     public func account(userId: String) throws -> AccountRecord? {
-        let rows = try db().query("SELECT * FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
-        return rows.first.map(Self.decodeRow)
+        let conn = try db()
+        let rows = try conn.query("SELECT * FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
+        return rows.first.map { decodeAndMigrateRow($0, on: conn) }
     }
 
     @discardableResult
     public func insert(_ record: AccountRecord) throws -> AccountRecord {
         let conn = try db(forWrite: true)
+        return try insert(record, on: conn)
+    }
+
+    private func storedTokensForSQLite(_ record: AccountRecord) -> (access: String, refresh: String, device: String, password: String) {
+        guard let vault = credentialVault, !record.userId.isEmpty else {
+            return (record.accessToken, record.refreshToken, record.deviceToken, record.password)
+        }
+        let payload = AccountCredentialPayload(
+            accessToken: record.accessToken,
+            refreshToken: record.refreshToken,
+            deviceToken: record.deviceToken,
+            password: record.password
+        )
+        if vault.save(payload, forUserId: record.userId) {
+            return (Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel)
+        }
+        return (record.accessToken, record.refreshToken, record.deviceToken, record.password)
+    }
+
+    private func insert(_ record: AccountRecord, on conn: SQLiteConnection) throws -> AccountRecord {
+        let stored = storedTokensForSQLite(record)
         var saved = record
         if let existingId = record.id {
             try conn.execute("""
@@ -161,13 +201,13 @@ public final class AccountStore: @unchecked Sendable {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, params: [
                 .int(existingId),
-                .text(record.accessToken),
-                .text(record.refreshToken),
-                .text(record.deviceToken),
+                .text(stored.access),
+                .text(stored.refresh),
+                .text(stored.device),
                 .text(record.userId),
                 .text(record.userImage),
                 .text(record.name),
-                .text(record.password),
+                .text(stored.password),
                 .text(record.account),
                 .text(record.mailAddress),
                 .int(record.isPremium),
@@ -180,13 +220,13 @@ public final class AccountStore: @unchecked Sendable {
             (access_token, refresh_token, device_token, user_id, user_image, name, password, account, mail_address, is_premium, x_restrict, is_mail_authorized)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, params: [
-                .text(record.accessToken),
-                .text(record.refreshToken),
-                .text(record.deviceToken),
+                .text(stored.access),
+                .text(stored.refresh),
+                .text(stored.device),
                 .text(record.userId),
                 .text(record.userImage),
                 .text(record.name),
-                .text(record.password),
+                .text(stored.password),
                 .text(record.account),
                 .text(record.mailAddress),
                 .int(record.isPremium),
@@ -203,35 +243,45 @@ public final class AccountStore: @unchecked Sendable {
     public func upsertByUserId(_ record: AccountRecord) throws -> AccountRecord {
         let conn = try db(forWrite: true)
         return try conn.transaction {
-            if let existing = try account(userId: record.userId), let existingId = existing.id {
+            let rows = try conn.query(
+                "SELECT id FROM \(Self.table) WHERE user_id = ? LIMIT 1;",
+                params: [.text(record.userId)]
+            )
+            if let existingId = rows.first?.int("id") {
                 var updated = record
                 updated.id = existingId
-                try update(updated)
+                try update(updated, on: conn)
                 return updated
             }
-            return try insert(record)
+            return try insert(record, on: conn)
         }
     }
 
     public func update(_ record: AccountRecord) throws {
+        let conn = try db(forWrite: true)
+        try update(record, on: conn)
+    }
+
+    private func update(_ record: AccountRecord, on conn: SQLiteConnection) throws {
         guard let id = record.id else {
-            _ = try insert(record)
+            _ = try insert(record, on: conn)
             return
         }
-        try db(forWrite: true).execute("""
+        let stored = storedTokensForSQLite(record)
+        try conn.execute("""
         UPDATE \(Self.table)
         SET access_token = ?, refresh_token = ?, device_token = ?, user_id = ?, user_image = ?,
             name = ?, password = ?, account = ?, mail_address = ?,
             is_premium = ?, x_restrict = ?, is_mail_authorized = ?
         WHERE id = ?;
         """, params: [
-            .text(record.accessToken),
-            .text(record.refreshToken),
-            .text(record.deviceToken),
+            .text(stored.access),
+            .text(stored.refresh),
+            .text(stored.device),
             .text(record.userId),
             .text(record.userImage),
             .text(record.name),
-            .text(record.password),
+            .text(stored.password),
             .text(record.account),
             .text(record.mailAddress),
             .int(record.isPremium),
@@ -242,22 +292,77 @@ public final class AccountStore: @unchecked Sendable {
     }
 
     public func delete(id: Int) throws {
-        try db(forWrite: true).execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
+        let conn = try db(forWrite: true)
+        if let userId = try conn.query("SELECT user_id FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).first?.string("user_id"),
+           !userId.isEmpty {
+            credentialVault?.delete(userId: userId)
+        }
+        try conn.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
     }
 
     public func deleteByUserId(_ userId: String) throws {
+        credentialVault?.delete(userId: userId)
         try db(forWrite: true).execute("DELETE FROM \(Self.table) WHERE user_id = ?;", params: [.text(userId)])
     }
 
     public func deleteAll() throws {
+        credentialVault?.deleteAll()
         try db(forWrite: true).execute("DELETE FROM \(Self.table);")
     }
 
     public func close() {
-        lock.lock()
-        defer { lock.unlock() }
-        connection?.close()
-        connection = nil
+        let old = state.withLock { s -> SQLiteConnection? in
+            let existing = s.connection
+            s.connection = nil
+            return existing
+        }
+        old?.close()
+    }
+
+    private func decodeAndMigrateRow(_ row: SQLiteRow, on conn: SQLiteConnection) -> AccountRecord {
+        var record = Self.decodeRow(row)
+        guard let vault = credentialVault, !record.userId.isEmpty else {
+            return record
+        }
+        let isRedacted = record.accessToken == Self.keychainSentinel || record.refreshToken == Self.keychainSentinel
+        if isRedacted {
+            if let secret = vault.load(userId: record.userId) {
+                record.accessToken = secret.accessToken
+                record.refreshToken = secret.refreshToken
+                record.deviceToken = secret.deviceToken
+                record.password = secret.password
+            } else {
+                record.accessToken = ""
+                record.refreshToken = ""
+                record.deviceToken = ""
+            }
+            return record
+        }
+
+        // Legacy plaintext SQLite row -> transparently migrate secrets into Keychain
+        // (after `account.db.pre_p3.bak` was safely captured) and redact live SQLite row.
+        if !record.accessToken.isEmpty || !record.refreshToken.isEmpty {
+            let payload = AccountCredentialPayload(
+                accessToken: record.accessToken,
+                refreshToken: record.refreshToken,
+                deviceToken: record.deviceToken,
+                password: record.password
+            )
+            if vault.save(payload, forUserId: record.userId), let rowId = record.id {
+                try? conn.execute("""
+                UPDATE \(Self.table)
+                SET access_token = ?, refresh_token = ?, device_token = ?, password = ?
+                WHERE id = ?;
+                """, params: [
+                    .text(Self.keychainSentinel),
+                    .text(Self.keychainSentinel),
+                    .text(Self.keychainSentinel),
+                    .text(Self.keychainSentinel),
+                    .int(rowId),
+                ])
+            }
+        }
+        return record
     }
 
     private static func decodeRow(_ row: SQLiteRow) -> AccountRecord {

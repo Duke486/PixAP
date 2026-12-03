@@ -1,0 +1,932 @@
+import Foundation
+import PixAPCore
+import UIKit
+
+/// Pure-Swift native ranking feed powered directly by `PixAPCore` (`NativeCoreService.shared`).
+/// Renders the shared waterfall layout and single-layer Liquid Glass header (`RankingHeaderBar`).
+/// ZERO `Flutter` dependency.
+final class RankingViewController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding {
+
+    // MARK: - Snapshot payload (for instant 0ms disk cache hydration)
+
+    private struct FeedPayload: Codable {
+        let titles: [String]
+        let selectedIndex: Int
+        let dateMenuTitle: String
+        let editModesMenuTitle: String
+        let allModeKeys: [String]?
+        let allModeTitles: [String]?
+        let activeModeKeys: [String]?
+        let artworks: [ArtworkCardItem]
+        let config: FeedDisplayConfig
+    }
+
+    // MARK: - State
+
+    private weak var activePager: ArtworkPagerViewController?
+
+    private let headerBar = RankingHeaderBar()
+    private let waterfallLayout = WaterfallLayout()
+    private let refreshControl = UIRefreshControl()
+    private lazy var collectionView = UICollectionView(
+        frame: .zero,
+        collectionViewLayout: waterfallLayout
+    )
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let errorStateView = NativeErrorStateView()
+
+    private var items: [ArtworkCardItem] = []
+    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var allModeKeys: [String] = []
+    private var allModeTitles: [String] = []
+    private var activeModeKeys: [String] = []
+    private var selectedModeIndex = 0
+    private var selectedDate: Date?
+    private var nextUrl: String?
+    private var isFetching = false
+    private var fetchGeneration = 0
+    private var editModesTitle = "重选榜单"
+    private var loadMoreArmed = true
+    private(set) var hasContent = false
+    var onContentReady: (() -> Void)?
+
+    /// Extra leading space reserved by the floating iPad navigation rail.
+    ///
+    /// The header bar is pinned to the safe-area guide, which already absorbs
+    /// this inset, so `leadingContentInset` is deliberately kept at zero: adding
+    /// the rail again would double-indent the capsule on iPad.
+    var railInset: CGFloat = 0 {
+        didSet {
+            guard railInset != oldValue else { return }
+            additionalSafeAreaInsets.left = railInset
+            headerBar.leadingContentInset = 0
+            applyRailLayoutInsets()
+        }
+    }
+
+    private func applyRailLayoutInsets() {
+        let pad = UIDevice.current.isPadOrMac
+        let side: CGFloat = pad ? 16 : 12
+        waterfallLayout.columnSpacing = pad ? 14 : 10
+        waterfallLayout.rowSpacing = pad ? 14 : 10
+        waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side + railInset, bottom: 16, right: side)
+        waterfallLayout.invalidateLayout()
+    }
+
+    // MARK: - Init
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        syncModeCatalogFromSettings()
+        restoreSnapshotIfAvailable()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("Use init()")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: - Lifecycle
+
+    private var pendingTranslationReload = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        view.accessibilityIdentifier = "ranking-feed"
+        buildCollectionView()
+        buildStatusViews()
+        buildHeaderBar()
+        syncModeCatalogFromSettings()
+        refreshHeaderChrome()
+        if let pending = cachedInitialPayload {
+            cachedInitialPayload = nil
+            apply(pending, fromCache: true)
+        }
+        let nc = NotificationCenter.default
+        nc.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange(_:)),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange(_:)),
+            name: .pixapAccountDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange(_:)),
+            name: .pixapMuteDidChange,
+            object: nil
+        )
+        fetchRanking(reset: true)
+    }
+
+    private var pendingCoreRefetch = false
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if pendingCoreRefetch {
+            pendingCoreRefetch = false
+            pendingTranslationReload = false
+            syncModeCatalogFromSettings()
+            refreshHeaderChrome()
+            fetchRanking(reset: true)
+        } else if pendingTranslationReload {
+            pendingTranslationReload = false
+            collectionView.reloadData()
+        }
+    }
+
+    @objc private func handleCoreStateDidChange(_ notification: Notification) {
+        guard isViewLoaded else { return }
+        if notification.name == .pixapSettingsDidChange {
+            let category = AppSettingsStore.changeCategory(from: notification)
+            if category.contains(.rankingModes) {
+                let prevKey = activeModeKeys.indices.contains(selectedModeIndex) ? activeModeKeys[selectedModeIndex] : nil
+                syncModeCatalogFromSettings()
+                refreshHeaderChrome()
+                let nextKey = activeModeKeys.indices.contains(selectedModeIndex) ? activeModeKeys[selectedModeIndex] : nil
+                if prevKey != nextKey {
+                    if isPixAPActivelyVisible {
+                        fetchRanking(reset: true)
+                    } else {
+                        pendingCoreRefetch = true
+                    }
+                }
+                if !category.requiresFeedRefetch { return }
+            }
+            if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
+                config = NativeCoreService.shared.currentDisplayConfig()
+                waterfallLayout.defaultColumns = max(1, config.columns)
+                waterfallLayout.invalidateLayout()
+                if isPixAPActivelyVisible {
+                    collectionView.reloadData()
+                } else {
+                    pendingTranslationReload = true
+                }
+                return
+            }
+            guard category.requiresFeedRefetch else { return }
+        }
+        syncModeCatalogFromSettings()
+        refreshHeaderChrome()
+        if isPixAPActivelyVisible {
+            pendingCoreRefetch = false
+            fetchRanking(reset: true)
+        } else {
+            pendingCoreRefetch = true
+        }
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            collectionView.reloadData()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    private var cachedInitialPayload: FeedPayload?
+
+    private func restoreSnapshotIfAvailable() {
+        guard let payload = NativeFeedDiskCache.load(FeedPayload.self, slot: "ranking"),
+              !payload.artworks.isEmpty else {
+            return
+        }
+        items = payload.artworks
+        config = payload.config
+        hasContent = true
+        cachedInitialPayload = payload
+    }
+
+    private func buildCollectionView() {
+        waterfallLayout.delegate = self
+        waterfallLayout.defaultColumns = max(1, config.columns)
+        applyRailLayoutInsets()
+
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .clear
+        collectionView.alwaysBounceVertical = true
+        collectionView.contentInsetAdjustmentBehavior = .automatic
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(
+            ArtworkGridCell.self,
+            forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
+        )
+        // Leave room for the floating header while letting cards slide beneath it.
+        collectionView.contentInset.top = RankingHeaderBar.preferredHeight + 4
+
+        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        collectionView.refreshControl = refreshControl
+
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.bottomEdgeEffect.style = .soft
+        setContentScrollView(collectionView, for: .all)
+
+        view.addSubview(collectionView)
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    private func buildStatusViews() {
+        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingIndicator)
+
+        view.addSubview(errorStateView)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+
+            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: RankingHeaderBar.preferredHeight),
+            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+    }
+
+    private func buildHeaderBar() {
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.accessibilityIdentifier = "ranking-header"
+        headerBar.onSelectIndex = { [weak self] index in
+            guard let self, self.activeModeKeys.indices.contains(index), index != self.selectedModeIndex else { return }
+            self.selectedModeIndex = index
+            self.fetchRanking(reset: true)
+        }
+        headerBar.onPickDate = { [weak self] in
+            self?.presentDatePicker()
+        }
+        headerBar.onEditModes = { [weak self] in
+            self?.presentModeEditor()
+        }
+
+        view.addSubview(headerBar)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            headerBar.topAnchor.constraint(equalTo: safe.topAnchor),
+            headerBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            headerBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            headerBar.heightAnchor.constraint(equalToConstant: RankingHeaderBar.preferredHeight)
+        ])
+    }
+
+    // MARK: - Mode & Date Helpers
+
+    private func syncModeCatalogFromSettings() {
+        let runtime = PixAPRuntime.shared
+        let lang = runtime.settings.language
+        let keys = runtime.isDemoMode ? AppSettingsStore.demoRankingModeKeys : AppSettingsStore.allRankingModeKeys
+        allModeKeys = keys
+        allModeTitles = keys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+
+        let saved = runtime.settings.rankingModeList.filter { keys.contains($0) }
+        activeModeKeys = saved.isEmpty ? keys : saved
+        if !activeModeKeys.indices.contains(selectedModeIndex) {
+            selectedModeIndex = 0
+        }
+        editModesTitle = PixAPL10n.text("rank_reselect", language: lang, fallback: "重选榜单")
+    }
+
+    private var activeTitles: [String] {
+        let lang = PixAPRuntime.shared.settings.language
+        return activeModeKeys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+    }
+
+    private var formattedSelectedDate: String? {
+        guard let selectedDate else { return nil }
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: selectedDate)
+    }
+
+    private var currentDateMenuTitle: String {
+        if let formatted = formattedSelectedDate {
+            return formatted
+        }
+        let lang = PixAPRuntime.shared.settings.language
+        return PixAPL10n.text("select_date", language: lang, fallback: "选择日期")
+    }
+
+    private func refreshHeaderChrome() {
+        guard isViewLoaded else { return }
+        headerBar.configure(
+            titles: activeTitles,
+            selectedIndex: selectedModeIndex,
+            dateMenuTitle: currentDateMenuTitle,
+            editModesMenuTitle: editModesTitle
+        )
+    }
+
+    // MARK: - Pure-Swift Data Fetching
+
+    func fetchRanking(reset: Bool) {
+        if reset {
+            fetchGeneration += 1
+            isFetching = true
+            loadMoreArmed = false
+            nextUrl = nil
+            errorStateView.hide()
+            if items.isEmpty {
+                loadingIndicator.startAnimating()
+            }
+        } else {
+            guard !isFetching, let cursor = nextUrl, !cursor.isEmpty else { return }
+            isFetching = true
+            loadMoreArmed = false
+        }
+        let gen = fetchGeneration
+        let modeKey = activeModeKeys.indices.contains(selectedModeIndex) ? activeModeKeys[selectedModeIndex] : "day"
+        let dateStr = formattedSelectedDate
+        let cursor = reset ? nil : nextUrl
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let snap = try await NativeCoreService.shared.fetchRankingFeed(
+                    mode: modeKey,
+                    date: dateStr,
+                    nextURL: cursor
+                )
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    self.isFetching = false
+                    self.loadingIndicator.stopAnimating()
+                    self.errorStateView.hide()
+                    self.nextUrl = snap.nextUrl
+                    let merged: [ArtworkCardItem]
+                    if reset {
+                        merged = snap.artworks
+                    } else {
+                        let existing = Set(self.items.map(\.id))
+                        merged = self.items + snap.artworks.filter { !existing.contains($0.id) }
+                    }
+                    let payload = FeedPayload(
+                        titles: self.activeTitles,
+                        selectedIndex: self.selectedModeIndex,
+                        dateMenuTitle: self.currentDateMenuTitle,
+                        editModesMenuTitle: self.editModesTitle,
+                        allModeKeys: self.allModeKeys,
+                        allModeTitles: self.allModeTitles,
+                        activeModeKeys: self.activeModeKeys,
+                        artworks: merged,
+                        config: snap.config
+                    )
+                    if reset && self.selectedModeIndex == 0 && self.selectedDate == nil && !merged.isEmpty {
+                        NativeFeedDiskCache.save(payload, slot: "ranking")
+                    }
+                    self.apply(payload, fromCache: false)
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    self.isFetching = false
+                    self.loadingIndicator.stopAnimating()
+                    self.loadMoreArmed = true
+                    self.refreshControl.endRefreshing()
+                    if self.items.isEmpty {
+                        self.errorStateView.show(message: error.localizedDescription) { [weak self] in
+                            self?.fetchRanking(reset: true)
+                        }
+                    } else {
+                        NativeHUD.showError(error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    private func apply(_ payload: FeedPayload, fromCache: Bool) {
+        let oldIDs = items.map(\.id)
+        let hadPrevious = !oldIDs.isEmpty
+
+        items = payload.artworks
+        config = payload.config
+        if let keys = payload.allModeKeys, let labels = payload.allModeTitles, keys.count == labels.count {
+            allModeKeys = keys
+            allModeTitles = labels
+        }
+        if let active = payload.activeModeKeys, !active.isEmpty {
+            activeModeKeys = active
+        }
+        editModesTitle = payload.editModesMenuTitle
+        loadMoreArmed = true
+
+        guard isViewLoaded else {
+            cachedInitialPayload = payload
+            if !hasContent && !items.isEmpty {
+                hasContent = true
+                onContentReady?()
+            }
+            return
+        }
+
+        headerBar.configure(
+            titles: payload.titles,
+            selectedIndex: payload.selectedIndex,
+            dateMenuTitle: payload.dateMenuTitle,
+            editModesMenuTitle: payload.editModesMenuTitle
+        )
+
+        let newIDs = items.map(\.id)
+        let isAppend = hadPrevious && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+
+        waterfallLayout.defaultColumns = max(1, payload.config.columns)
+        collectionView.collectionViewLayout.invalidateLayout()
+        if !fromCache && hadPrevious && !isAppend && newIDs != oldIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+            UIView.transition(
+                with: collectionView,
+                duration: 0.25,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                self.collectionView.reloadData()
+            }
+        } else {
+            collectionView.reloadData()
+        }
+        refreshControl.endRefreshing()
+        if !hasContent && !items.isEmpty {
+            hasContent = true
+            onContentReady?()
+        }
+        activePager?.updateItems(items)
+    }
+
+    func scrollToTop() {
+        guard isViewLoaded else { return }
+        let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
+        collectionView.setContentOffset(top, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    func presentDatePicker() {
+        let calendar = Calendar(identifier: .gregorian)
+        let minDate = calendar.date(from: DateComponents(year: 2007, month: 8, day: 13)) ?? Date(timeIntervalSince1970: 1186963200)
+        let maxDate = Date()
+        let initial = selectedDate ?? maxDate
+        let lang = PixAPRuntime.shared.settings.language
+        let pickerTitle = PixAPL10n.text("select_date", language: lang, fallback: "选择日期")
+        guard let picker = RankDatePickerController(
+            initial: initial,
+            minimum: minDate,
+            maximum: maxDate,
+            title: pickerTitle,
+            cancel: PixAPL10n.text("cancel", language: lang, fallback: "取消"),
+            done: PixAPL10n.text("ok", language: lang, fallback: "确定"),
+            localeIdentifier: lang.localeIdentifier,
+            onSelect: { [weak self] parts in
+                guard let self, let parts, parts.count == 3 else { return }
+                var comps = DateComponents()
+                comps.year = parts[0]
+                comps.month = parts[1]
+                comps.day = parts[2]
+                if let picked = Calendar(identifier: .gregorian).date(from: comps) {
+                    self.selectedDate = picked
+                    self.refreshHeaderChrome()
+                    self.fetchRanking(reset: true)
+                }
+            }
+        ) else { return }
+        picker.configureSheetIfNeeded()
+        presentWhenMenuCleared(picker)
+    }
+
+    @objc private func handleRefresh() {
+        loadMoreArmed = true
+        fetchRanking(reset: true)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool? = nil) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let current = items[idx]
+        let nextBookmarked = isPrivate != nil ? true : !current.isBookmarked
+        items[idx] = ArtworkCardItem(
+            id: current.id,
+            title: current.title,
+            authorName: current.authorName,
+            authorId: current.authorId,
+            imagePath: current.imagePath,
+            imageUrl: current.imageUrl,
+            width: current.width,
+            height: current.height,
+            pageCount: current.pageCount,
+            isBookmarked: nextBookmarked,
+            isAI: current.isAI,
+            isUgoira: current.isUgoira,
+            isMuted: current.isMuted,
+            isNsfw: current.isNsfw,
+            tags: current.tags,
+            maskMode: current.maskMode,
+            totalBookmarks: current.totalBookmarks
+        )
+        collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+        activePager?.updateItems(items)
+        Task {
+            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate ?? false)
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        items.count
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
+            for: indexPath
+        )
+        guard let artworkCell = cell as? ArtworkGridCell, items.indices.contains(indexPath.item) else {
+            return cell
+        }
+        let item = items[indexPath.item]
+        artworkCell.configure(with: item, config: config) { [weak self] in
+            self?.toggleBookmark(id: item.id)
+        }
+        return artworkCell
+    }
+
+    // MARK: - UICollectionViewDelegate
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        guard items.indices.contains(indexPath.item) else { return }
+        let pager = ArtworkPagerViewController(
+            items: items,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard let itemIndex = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: itemIndex, section: 0)
+        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        guard loadMoreArmed, !items.isEmpty else { return }
+        fetchRanking(reset: false)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard items.indices.contains(indexPath.item) else { return nil }
+        let item = items[indexPath.item]
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] privateBookmark in
+                self?.toggleBookmark(id: item.id, isPrivate: privateBookmark)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    self?.items.removeAll { $0.id == item.id }
+                    self?.collectionView.reloadData()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    self?.items.removeAll { $0.authorId == item.authorId }
+                    self?.collectionView.reloadData()
+                }
+            }
+        )
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView, loadMoreArmed, !items.isEmpty else { return }
+        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        guard scrolled > 0 else { return }
+        let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
+        guard remaining < 600 else { return }
+        fetchRanking(reset: false)
+    }
+
+    // MARK: - WaterfallLayoutDelegate
+
+    func waterfallLayout(
+        _ layout: WaterfallLayout,
+        heightForItemAt indexPath: IndexPath,
+        width: CGFloat
+    ) -> CGFloat {
+        guard items.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
+        return ArtworkGridCell.preferredHeight(
+            for: items[indexPath.item],
+            width: width,
+            pureImageMode: config.pureImageMode
+        )
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
+        max(1, config.columns)
+    }
+
+    private func presentWhenMenuCleared(_ vc: UIViewController, attemptsLeft: Int = 18) {
+        var presenter: UIViewController = self
+        while let p = presenter.presentedViewController {
+            let typeName = String(describing: type(of: p))
+            if p.isBeingDismissed || typeName.hasPrefix("_UIContextMenu") || typeName.contains("ContextMenu") {
+                if attemptsLeft > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                        self?.presentWhenMenuCleared(vc, attemptsLeft: attemptsLeft - 1)
+                    }
+                }
+                return
+            }
+            presenter = p
+        }
+        presenter.present(vc, animated: true)
+    }
+
+    private func presentModeEditor() {
+        syncModeCatalogFromSettings()
+        guard !allModeKeys.isEmpty, allModeKeys.count == allModeTitles.count else { return }
+        // Requirement #16: Present as a rock-solid native formSheet/pageSheet modal
+        // once `UIMenu` finishes dismissing so it never collides with context-menu dismissal!
+        let editor = RankModeSelectionController(
+            title: editModesTitle,
+            modeKeys: allModeKeys,
+            modeTitles: allModeTitles,
+            selectedKeys: Set(activeModeKeys)
+        ) { [weak self] chosen in
+            guard let self, !chosen.isEmpty else { return }
+            self.activeModeKeys = chosen
+            if !self.activeModeKeys.indices.contains(self.selectedModeIndex) {
+                self.selectedModeIndex = 0
+            }
+            PixAPRuntime.shared.settings.rankingModeList = chosen
+            self.refreshHeaderChrome()
+            self.fetchRanking(reset: true)
+        }
+        editor.configureSheetIfNeeded()
+        presentWhenMenuCleared(editor)
+    }
+}
+
+// MARK: - Native Sheet Ranking Mode Reselection
+
+private final class RankModeSelectionController: UIViewController {
+    private let headerTitle: String
+    private let modeKeys: [String]
+    private let modeTitles: [String]
+    private var selected: Set<String>
+    private let onSave: ([String]) -> Void
+
+    private var pillButtons: [UIButton] = []
+
+    init(
+        title: String,
+        modeKeys: [String],
+        modeTitles: [String],
+        selectedKeys: Set<String>,
+        onSave: @escaping ([String]) -> Void
+    ) {
+        let lang = PixAPRuntime.shared.settings.language
+        self.headerTitle = title.isEmpty ? PixAPL10n.text("ranking_select_categories", language: lang, fallback: "选择排行分类") : title
+        self.modeKeys = modeKeys
+        self.modeTitles = modeTitles
+        self.selected = selectedKeys
+        self.onSave = onSave
+        super.init(nibName: nil, bundle: nil)
+        let rowCount = max(1, (modeKeys.count + 2) / 3)
+        let targetH = CGFloat(92 + rowCount * 52)
+        if UIDevice.current.isPadOrMac {
+            modalPresentationStyle = .formSheet
+            preferredContentSize = CGSize(width: 460, height: targetH)
+        } else {
+            modalPresentationStyle = .pageSheet
+            preferredContentSize = CGSize(width: 392, height: targetH + 16)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configureSheetIfNeeded() {
+        let rowCount = max(1, (modeKeys.count + 2) / 3)
+        let targetH = CGFloat(108 + rowCount * 52)
+        if let sheet = sheetPresentationController {
+            sheet.detents = [
+                .custom(identifier: .init("rankModesDetent")) { _ in targetH }
+            ]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 28
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        buildContent(in: view, inset: 20)
+    }
+
+    private func buildContent(in host: UIView, inset: CGFloat) {
+        let lang = PixAPRuntime.shared.settings.language
+        let topRow = UIView()
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancelBtn = UIButton(type: .system)
+        cancelBtn.setTitle(PixAPL10n.text("cancel", language: lang, fallback: "取消"), for: .normal)
+        cancelBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        cancelBtn.setTitleColor(.secondaryLabel, for: .normal)
+        cancelBtn.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
+        cancelBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = UILabel()
+        titleLbl.text = headerTitle
+        titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLbl.textColor = .label
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveBtn = UIButton(type: .system)
+        var saveCfg = UIButton.Configuration.prominentGlass()
+        saveCfg.cornerStyle = .capsule
+        saveCfg.baseBackgroundColor = .systemBlue
+        saveCfg.baseForegroundColor = .white
+        saveCfg.title = PixAPL10n.text("done", language: lang, fallback: "完成")
+        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+        saveBtn.configuration = saveCfg
+        saveBtn.addTarget(self, action: #selector(handleSave), for: .touchUpInside)
+        saveBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        topRow.addSubview(cancelBtn)
+        topRow.addSubview(titleLbl)
+        topRow.addSubview(saveBtn)
+
+        let gridStack = UIStackView()
+        gridStack.axis = .vertical
+        gridStack.spacing = 10
+        gridStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let cols = 3
+        var idx = 0
+        while idx < modeKeys.count {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.distribution = .fillEqually
+            row.spacing = 10
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 42).isActive = true
+
+            for offset in 0..<cols {
+                let i = idx + offset
+                if i < modeKeys.count {
+                    let btn = UIButton(type: .system)
+                    btn.tag = i
+                    btn.addTarget(self, action: #selector(toggleMode(_:)), for: .touchUpInside)
+                    pillButtons.append(btn)
+                    row.addArrangedSubview(btn)
+                } else {
+                    row.addArrangedSubview(UIView())
+                }
+            }
+            gridStack.addArrangedSubview(row)
+            idx += cols
+        }
+        refreshPillStyles()
+
+        host.addSubview(topRow)
+        host.addSubview(gridStack)
+
+        let safe = host.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            topRow.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
+            topRow.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inset),
+            topRow.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -inset),
+            topRow.heightAnchor.constraint(equalToConstant: 38),
+
+            cancelBtn.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
+            cancelBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            titleLbl.centerXAnchor.constraint(equalTo: topRow.centerXAnchor),
+            titleLbl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            saveBtn.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+            saveBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+
+            gridStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 18),
+            gridStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inset),
+            gridStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -inset),
+            gridStack.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -inset),
+        ])
+    }
+
+    private func refreshPillStyles() {
+        for btn in pillButtons {
+            let key = modeKeys[btn.tag]
+            let isOn = selected.contains(key)
+            var cfg = UIButton.Configuration.filled()
+            cfg.cornerStyle = .capsule
+            cfg.baseBackgroundColor = isOn ? .systemBlue : UIColor.secondarySystemFill.withAlphaComponent(0.85)
+            cfg.baseForegroundColor = isOn ? .white : .label
+            cfg.title = modeTitles[btn.tag]
+            cfg.titleLineBreakMode = .byTruncatingTail
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 14, weight: isOn ? .semibold : .medium)
+                return out
+            }
+            btn.configuration = cfg
+        }
+    }
+
+    @objc private func toggleMode(_ sender: UIButton) {
+        let key = modeKeys[sender.tag]
+        if selected.contains(key) {
+            guard selected.count > 1 else { return }
+            selected.remove(key)
+        } else {
+            selected.insert(key)
+        }
+        PixAPHaptics.selection()
+        refreshPillStyles()
+    }
+
+    @objc private func handleCancel() {
+        dismissAnimated(completion: nil)
+    }
+
+    @objc private func handleSave() {
+        let ordered = modeKeys.filter { selected.contains($0) }
+        dismissAnimated { [onSave] in
+            onSave(ordered)
+        }
+    }
+
+    private func dismissAnimated(completion: (() -> Void)?) {
+        dismiss(animated: true, completion: completion)
+    }
+}

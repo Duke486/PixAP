@@ -1,7 +1,9 @@
 import Foundation
 import SQLite3
 
-private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private var sqliteTransient: sqlite3_destructor_type {
+    unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+}
 
 public enum SQLiteError: Error, LocalizedError, Sendable {
     case openFailed(path: String, message: String)
@@ -134,18 +136,18 @@ public final class SQLiteConnection: @unchecked Sendable {
     }
 
     public func close() {
-        lock.lock()
-        defer { lock.unlock() }
-        if let handle {
-            sqlite3_close_v2(handle)
-            self.handle = nil
+        lock.withLock {
+            if let handle {
+                sqlite3_close_v2(handle)
+                self.handle = nil
+            }
         }
     }
 
     public func withLock<T>(_ body: (SQLiteConnection) throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body(self)
+        try lock.withLock {
+            try body(self)
+        }
     }
 
     public func userVersion() throws -> Int {
@@ -193,96 +195,96 @@ public final class SQLiteConnection: @unchecked Sendable {
     }
 
     public func transaction<T>(_ body: () throws -> T) throws -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        try execute("BEGIN IMMEDIATE TRANSACTION;")
-        do {
-            let result = try body()
-            try execute("COMMIT;")
-            return result
-        } catch {
-            _ = try? execute("ROLLBACK;")
-            throw error
+        try lock.withLock {
+            try execute("BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                let result = try body()
+                try execute("COMMIT;")
+                return result
+            } catch {
+                _ = try? execute("ROLLBACK;")
+                throw error
+            }
         }
     }
 
     @discardableResult
     public func execute(_ sql: String, params: [SQLiteValue] = []) throws -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let db = handle else {
-            throw SQLiteError.executeFailed(sql: sql, message: "Database is closed")
+        try lock.withLock {
+            guard let db = handle else {
+                throw SQLiteError.executeFailed(sql: sql, message: "Database is closed")
+            }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(stmt) }
+            try bind(params: params, to: stmt, sql: sql, db: db)
+            let rc = sqlite3_step(stmt)
+            guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
+                throw SQLiteError.stepFailed(sql: sql, message: lastErrorMessage(db))
+            }
+            return sqlite3_last_insert_rowid(db)
         }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
-        }
-        defer { sqlite3_finalize(stmt) }
-        try bind(params: params, to: stmt, sql: sql, db: db)
-        let rc = sqlite3_step(stmt)
-        guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
-            throw SQLiteError.stepFailed(sql: sql, message: lastErrorMessage(db))
-        }
-        return sqlite3_last_insert_rowid(db)
     }
 
     public func query(_ sql: String, params: [SQLiteValue] = []) throws -> [SQLiteRow] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let db = handle else {
-            throw SQLiteError.prepareFailed(sql: sql, message: "Database is closed")
-        }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
-        }
-        defer { sqlite3_finalize(stmt) }
-        try bind(params: params, to: stmt, sql: sql, db: db)
-
-        var rows: [SQLiteRow] = []
-        let colCount = Int(sqlite3_column_count(stmt))
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_ROW {
-                var dict: [String: SQLiteValue] = [:]
-                dict.reserveCapacity(colCount)
-                for idx in 0..<colCount {
-                    let i = Int32(idx)
-                    guard let namePtr = sqlite3_column_name(stmt, i) else { continue }
-                    let name = String(cString: namePtr)
-                    let colType = sqlite3_column_type(stmt, i)
-                    switch colType {
-                    case SQLITE_INTEGER:
-                        dict[name] = .int(sqlite3_column_int64(stmt, i))
-                    case SQLITE_FLOAT:
-                        dict[name] = .double(sqlite3_column_double(stmt, i))
-                    case SQLITE_TEXT:
-                        if let ptr = sqlite3_column_text(stmt, i) {
-                            let len = Int(sqlite3_column_bytes(stmt, i))
-                            let data = Data(bytes: ptr, count: len)
-                            dict[name] = .text(String(decoding: data, as: UTF8.self))
-                        } else {
-                            dict[name] = .text("")
-                        }
-                    case SQLITE_BLOB:
-                        let len = Int(sqlite3_column_bytes(stmt, i))
-                        if let ptr = sqlite3_column_blob(stmt, i), len > 0 {
-                            dict[name] = .blob(Data(bytes: ptr, count: len))
-                        } else {
-                            dict[name] = .blob(Data())
-                        }
-                    default:
-                        dict[name] = .null
-                    }
-                }
-                rows.append(SQLiteRow(values: dict))
-            } else if rc == SQLITE_DONE {
-                break
-            } else {
-                throw SQLiteError.stepFailed(sql: sql, message: lastErrorMessage(db))
+        try lock.withLock {
+            guard let db = handle else {
+                throw SQLiteError.prepareFailed(sql: sql, message: "Database is closed")
             }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
+            }
+            defer { sqlite3_finalize(stmt) }
+            try bind(params: params, to: stmt, sql: sql, db: db)
+
+            var rows: [SQLiteRow] = []
+            let colCount = Int(sqlite3_column_count(stmt))
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    var dict: [String: SQLiteValue] = [:]
+                    dict.reserveCapacity(colCount)
+                    for idx in 0..<colCount {
+                        let i = Int32(idx)
+                        guard let namePtr = sqlite3_column_name(stmt, i) else { continue }
+                        let name = String(cString: namePtr)
+                        let colType = sqlite3_column_type(stmt, i)
+                        switch colType {
+                        case SQLITE_INTEGER:
+                            dict[name] = .int(sqlite3_column_int64(stmt, i))
+                        case SQLITE_FLOAT:
+                            dict[name] = .double(sqlite3_column_double(stmt, i))
+                        case SQLITE_TEXT:
+                            if let ptr = sqlite3_column_text(stmt, i) {
+                                let len = Int(sqlite3_column_bytes(stmt, i))
+                                let data = Data(bytes: ptr, count: len)
+                                dict[name] = .text(String(decoding: data, as: UTF8.self))
+                            } else {
+                                dict[name] = .text("")
+                            }
+                        case SQLITE_BLOB:
+                            let len = Int(sqlite3_column_bytes(stmt, i))
+                            if let ptr = sqlite3_column_blob(stmt, i), len > 0 {
+                                dict[name] = .blob(Data(bytes: ptr, count: len))
+                            } else {
+                                dict[name] = .blob(Data())
+                            }
+                        default:
+                            dict[name] = .null
+                        }
+                    }
+                    rows.append(SQLiteRow(values: dict))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw SQLiteError.stepFailed(sql: sql, message: lastErrorMessage(db))
+                }
+            }
+            return rows
         }
-        return rows
     }
 
     private func bind(params: [SQLiteValue], to stmt: OpaquePointer, sql: String, db: OpaquePointer) throws {

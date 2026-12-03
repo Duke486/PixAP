@@ -95,6 +95,15 @@ The Xcode project uses the [Flutter build script](ios/Flutter/build_with_xcode.s
 
 PixAP has no official affiliation with Apple, pixiv, or the upstream project. The source is released under the [GNU GPL v3](LICENSE). The source and third-party component directories retain the original copyright and license notices.
 
+### Acknowledgments and inspirations
+
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** by [Perol_Notsfsssf](https://github.com/Notsfsssf): the upstream origin and foundation of PixAP.
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** by [Eslzzyl](https://github.com/Eslzzyl): inspiration for multi-dimensional content filtering, unified browsing, and Apple-native ergonomics.
+- **[Hanairo](https://github.com/youshen2/Hanairo)** by [youshen2](https://github.com/youshen2): inspiration for Liquid Glass aesthetics, Keychain authentication, and seamless Apple client flows.
+- **[LINUX DO Community](https://linux.do/)**: thank you to the community for feedback and support.
+
+> Note: Acknowledgments to Pixiv-SwiftUI and Hanairo are strictly for product ideas and UX inspiration; PixAP does not copy, include, or derive any source code from them, and all features are independently implemented from scratch within PixAP's own architecture.
+
 ### Upstream author and contributors
 
 Thank you to the author of PixEz Flutter and everyone who contributed to the project.

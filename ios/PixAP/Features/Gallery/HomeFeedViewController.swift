@@ -1,0 +1,1484 @@
+import Foundation
+import PixAPCore
+import UIKit
+
+/// Native home feed powered directly by `PixAPCore` (`NativeCoreService.shared`):
+/// spotlight carousel + recommended artists strip + masonry artwork waterfall.
+/// ZERO `Flutter` dependency.
+final class HomeFeedViewController: UIViewController,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate,
+    WaterfallLayoutDelegate,
+    ArtworkZoomSourceProviding {
+
+    // MARK: - Models
+
+    private enum HomeFeedMode: Int, CaseIterable {
+        case recommended = 0
+        case newestIllust = 1
+        case newestManga = 2
+        case myPixiv = 3
+
+        func title(language: AppLanguage) -> String {
+            switch self {
+            case .recommended:
+                return PixAPL10n.text("recommend_for_you", language: language, fallback: "为你推荐")
+            case .newestIllust:
+                return PixAPL10n.text("home_mode_newest_illust", language: language, fallback: "全站最新插画")
+            case .newestManga:
+                return PixAPL10n.text("home_mode_newest_manga", language: language, fallback: "全站最新漫画")
+            case .myPixiv:
+                return PixAPL10n.text("home_mode_mypixiv", language: language, fallback: "好 P 友")
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .recommended: return "sparkles"
+            case .newestIllust: return "paintbrush"
+            case .newestManga: return "book.pages"
+            case .myPixiv: return "person.2"
+            }
+        }
+    }
+
+    private enum FeedSection: Int, CaseIterable {
+        case highlights
+        case artworks
+    }
+
+    private struct UpdatePayload: Codable {
+        let spotlights: [SpotlightItem]?
+        let users: [RecommendedUserItem]?
+        let artworks: [ArtworkCardItem]?
+        let config: FeedDisplayConfig?
+        let spotlightTitle: String?
+        let moreTitle: String?
+        let recommendTitle: String?
+    }
+
+    private static let baseSectionInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    private static let loadMoreThreshold = 6
+
+    // MARK: - Stored properties
+
+    private let waterfallLayout: WaterfallLayout
+    private let collectionView: UICollectionView
+    private let refreshControl = UIRefreshControl()
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyLabel = UILabel()
+    private let errorStateView = NativeErrorStateView()
+    private weak var activePager: ArtworkPagerViewController?
+
+    private var feedMode: HomeFeedMode = .recommended
+    private var fetchGeneration = 0
+    private var spotlights: [SpotlightItem] = []
+    private var users: [RecommendedUserItem] = []
+    private var artworks: [ArtworkCardItem] = []
+    private var nextUrl: String?
+    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
+    private var spotlightTitle = "亮点"
+    private var moreTitle = "更多"
+    private var recommendTitle = "为你推荐"
+    private var isWaitingForLoadMore = false
+    private var isFetching = false
+    private var didApplyInitialOffset = false
+
+    /// Extra leading inset used by the iPad floating glass rail. The content
+    /// avoids it while the grouped background still reaches the screen edge.
+    var railInset: CGFloat = 0 {
+        didSet {
+            guard railInset != oldValue, isViewLoaded else { return }
+            additionalSafeAreaInsets.left = railInset
+            applyContentInsets()
+        }
+    }
+
+    private var isPad: Bool { UIDevice.current.isPadOrMac }
+    private(set) var hasContent = false
+    var onContentReady: (() -> Void)?
+
+    // MARK: - Lifecycle
+
+    init() {
+        let layout = WaterfallLayout()
+        waterfallLayout = layout
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(nibName: nil, bundle: nil)
+        restoreSnapshotIfAvailable()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        additionalSafeAreaInsets.left = railInset
+        configureCollectionView()
+        configureStatusViews()
+        applyContentInsets()
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
+        fetchFeed(reset: true)
+    }
+
+    private var pendingCoreRefetch = false
+    private var activeResetFetchTask: Task<Void, Never>?
+
+    @objc private func handleCoreStateDidChange(_ notification: Notification) {
+        guard isViewLoaded else { return }
+        if notification.name == .pixapSettingsDidChange {
+            let category = AppSettingsStore.changeCategory(from: notification)
+            if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
+                config = NativeCoreService.shared.currentDisplayConfig()
+                waterfallLayout.defaultColumns = max(1, config.columns)
+                waterfallLayout.invalidateLayout()
+                if isPixAPActivelyVisible {
+                    collectionView.reloadData()
+                } else {
+                    pendingTranslationReload = true
+                }
+                return
+            }
+            guard category.requiresFeedRefetch else { return }
+        }
+        if isPixAPActivelyVisible {
+            pendingCoreRefetch = false
+            fetchFeed(reset: true)
+        } else {
+            pendingCoreRefetch = true
+        }
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        if view.window != nil {
+            collectionView.reloadData()
+        } else {
+            pendingTranslationReload = true
+        }
+    }
+
+    private var pendingTranslationReload = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if pendingCoreRefetch {
+            pendingCoreRefetch = false
+            pendingTranslationReload = false
+            fetchFeed(reset: true)
+        } else if pendingTranslationReload {
+            pendingTranslationReload = false
+            collectionView.reloadData()
+        } else {
+            for cell in collectionView.visibleCells {
+                (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+                (cell as? SpotlightCarouselCell)?.ensureVisibleTranslationsIfNeeded()
+            }
+        }
+        // Keep navigation/tab bars observing this scroll view so the native
+        // iPhone tab bar minimizes and re-expands in sync with the feed.
+        setContentScrollView(collectionView, for: .all)
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyContentInsets()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyContentInsets()
+
+        // With `.never` adjustment the scroll view keeps a zero offset until it
+        // is told otherwise, so place the first row below the top safe area.
+        guard !didApplyInitialOffset else { return }
+        let insets = collectionView.adjustedContentInset
+        guard insets.top > 0 || insets.bottom > 0 else { return }
+        didApplyInitialOffset = true
+        collectionView.contentOffset = CGPoint(x: -insets.left, y: -insets.top)
+    }
+
+    // MARK: - Setup
+
+    private func configureCollectionView() {
+        waterfallLayout.delegate = self
+        waterfallLayout.defaultColumns = max(1, config.columns)
+        waterfallLayout.columnSpacing = isPad ? 14 : 10
+        waterfallLayout.rowSpacing = isPad ? 14 : 10
+        waterfallLayout.sectionInsets = Self.baseSectionInsets
+
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.backgroundColor = .clear
+        collectionView.alwaysBounceVertical = true
+        collectionView.alwaysBounceHorizontal = false
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.frame = view.bounds
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+        collectionView.topEdgeEffect.isHidden = true
+        collectionView.bottomEdgeEffect.style = .soft
+
+        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        collectionView.refreshControl = refreshControl
+
+        collectionView.register(
+            ArtworkGridCell.self,
+            forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
+        )
+        collectionView.register(
+            SpotlightCarouselCell.self,
+            forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier
+        )
+        collectionView.register(
+            RecommendedUserStripCell.self,
+            forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier
+        )
+
+        view.addSubview(collectionView)
+
+        // Bars observe the feed on every edge, so the iPhone tab bar can
+        // minimize while the waterfall scrolls.
+        setContentScrollView(collectionView, for: .all)
+    }
+
+    private func configureStatusViews() {
+        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingIndicator)
+
+        emptyLabel.font = .preferredFont(forTextStyle: .callout)
+        emptyLabel.textColor = .secondaryLabel
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+
+        view.addSubview(errorStateView)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+
+            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor),
+            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+    }
+
+    private func makeFeedModeMenu() -> UIMenu {
+        let lang = PixAPRuntime.shared.settings.language
+        let actions = HomeFeedMode.allCases.map { mode in
+            UIAction(
+                title: mode.title(language: lang),
+                image: UIImage(systemName: mode.symbolName),
+                state: mode == feedMode ? .on : .off
+            ) { [weak self] _ in
+                self?.switchFeedMode(to: mode)
+            }
+        }
+        return UIMenu(
+            title: PixAPL10n.text("home_feed_mode_menu", language: lang, fallback: "浏览内容"),
+            children: actions
+        )
+    }
+
+    private func switchFeedMode(to mode: HomeFeedMode) {
+        guard mode != feedMode else {
+            scrollToTop()
+            return
+        }
+        PixAPHaptics.selection()
+        feedMode = mode
+        fetchGeneration += 1
+        isFetching = false
+        isWaitingForLoadMore = false
+        nextUrl = nil
+        errorStateView.hide()
+        emptyLabel.isHidden = true
+
+        if mode == .recommended,
+           let cached = NativeFeedDiskCache.load(UpdatePayload.self, slot: "home"),
+           !(cached.artworks ?? []).isEmpty {
+            applyDecodedPayload(cached, fromCache: true)
+        } else {
+            artworks = []
+            waterfallLayout.invalidateLayout()
+            collectionView.reloadData()
+        }
+        fetchFeed(reset: true)
+    }
+
+    /// Applies the current safe area (which already includes `railInset`) to
+    /// the scroll view's content inset and to the waterfall's horizontal
+    /// padding. The collection view itself stays full-bleed so the grouped
+    /// background runs edge to edge.
+    private func applyContentInsets() {
+        guard isViewLoaded else { return }
+        let safe = view.safeAreaInsets
+        let additional = additionalSafeAreaInsets
+        let topOffset = safe.top
+        let contentInsets = UIEdgeInsets(top: topOffset, left: 0, bottom: safe.bottom, right: 0)
+        if collectionView.contentInset != contentInsets {
+            collectionView.contentInset = contentInsets
+        }
+        let systemRight = max(0, safe.right - additional.right)
+        collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
+            top: topOffset,
+            left: 0,
+            bottom: safe.bottom,
+            right: systemRight
+        )
+
+        // `railInset` is measured from the physical screen edge, so it already
+        // includes the system safe area. Avoid double-counting it.
+        let systemLeft = max(0, safe.left - additional.left)
+        var sectionInsets = Self.baseSectionInsets
+        sectionInsets.left += max(systemLeft, additional.left)
+        sectionInsets.right += systemRight
+        if waterfallLayout.sectionInsets != sectionInsets {
+            waterfallLayout.sectionInsets = sectionInsets
+            waterfallLayout.invalidateLayout()
+            for cell in collectionView.visibleCells {
+                if let spot = cell as? SpotlightCarouselCell {
+                    spot.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
+                } else if let strip = cell as? RecommendedUserStripCell {
+                    strip.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
+                }
+            }
+        }
+    }
+
+    // MARK: - Data Fetching (Pure Swift `PixAPCore`)
+
+    func fetchFeed(reset: Bool) {
+        if reset {
+            activeResetFetchTask?.cancel()
+            fetchGeneration += 1
+            isFetching = true
+            isWaitingForLoadMore = false
+            errorStateView.hide()
+            emptyLabel.isHidden = true
+            if artworks.isEmpty {
+                loadingIndicator.startAnimating()
+            }
+        } else {
+            guard !isFetching, !isWaitingForLoadMore, let cursor = nextUrl, !cursor.isEmpty else { return }
+            isWaitingForLoadMore = true
+            isFetching = true
+        }
+        let gen = fetchGeneration
+        let mode = feedMode
+        let cursor = reset ? nil : nextUrl
+        let task = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            switch mode {
+            case .recommended:
+                do {
+                    let snap = try await NativeCoreService.shared.fetchHomeFeed(nextURL: cursor)
+                    await MainActor.run {
+                        guard self.fetchGeneration == gen else { return }
+                        self.isFetching = false
+                        self.loadingIndicator.stopAnimating()
+                        self.refreshControl.endRefreshing()
+                        self.errorStateView.hide()
+                        self.nextUrl = snap.nextUrl
+                        let mergedArtworks: [ArtworkCardItem]
+                        if reset {
+                            mergedArtworks = snap.artworks
+                        } else {
+                            let existing = Set(self.artworks.map(\.id))
+                            mergedArtworks = self.artworks + snap.artworks.filter { !existing.contains($0.id) }
+                        }
+                        let payload = UpdatePayload(
+                            spotlights: reset ? snap.spotlights : self.spotlights,
+                            users: reset ? snap.users : self.users,
+                            artworks: mergedArtworks,
+                            config: snap.config,
+                            spotlightTitle: snap.spotlightTitle,
+                            moreTitle: snap.moreTitle,
+                            recommendTitle: snap.recommendTitle
+                        )
+                        if reset, !mergedArtworks.isEmpty {
+                            NativeFeedDiskCache.save(payload, slot: "home")
+                        }
+                        self.applyDecodedPayload(payload, fromCache: false)
+                        self.updateEmptyState()
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard self.fetchGeneration == gen else { return }
+                        self.handleFetchFailure(message: error.localizedDescription)
+                    }
+                }
+
+            case .newestIllust, .newestManga, .myPixiv:
+                let snap: RecommendedMangaSnapshot
+                switch mode {
+                case .newestIllust:
+                    snap = await NativeCoreService.shared.fetchNewIllusts(contentType: "illust", nextUrl: cursor)
+                case .newestManga:
+                    snap = await NativeCoreService.shared.fetchNewIllusts(contentType: "manga", nextUrl: cursor)
+                case .myPixiv:
+                    snap = await NativeCoreService.shared.fetchMyPixivIllusts(nextUrl: cursor)
+                case .recommended:
+                    return
+                }
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    if let err = snap.error {
+                        self.handleFetchFailure(message: err)
+                        return
+                    }
+                    self.isFetching = false
+                    self.loadingIndicator.stopAnimating()
+                    self.refreshControl.endRefreshing()
+                    self.errorStateView.hide()
+                    self.nextUrl = snap.nextUrl
+                    let mergedArtworks: [ArtworkCardItem]
+                    if reset {
+                        mergedArtworks = snap.artworks
+                    } else {
+                        let existing = Set(self.artworks.map(\.id))
+                        mergedArtworks = self.artworks + snap.artworks.filter { !existing.contains($0.id) }
+                    }
+                    let payload = UpdatePayload(
+                        spotlights: [],
+                        users: [],
+                        artworks: mergedArtworks,
+                        config: snap.config,
+                        spotlightTitle: self.spotlightTitle,
+                        moreTitle: self.moreTitle,
+                        recommendTitle: self.recommendTitle
+                    )
+                    self.applyDecodedPayload(payload, fromCache: false)
+                    self.updateEmptyState()
+                }
+            }
+        }
+        if reset {
+            activeResetFetchTask = task
+        }
+    }
+
+    private func handleFetchFailure(message: String) {
+        isFetching = false
+        isWaitingForLoadMore = false
+        loadingIndicator.stopAnimating()
+        refreshControl.endRefreshing()
+        emptyLabel.isHidden = true
+        if artworks.isEmpty {
+            errorStateView.show(message: message) { [weak self] in
+                self?.fetchFeed(reset: true)
+            }
+        } else {
+            NativeHUD.showError(message)
+        }
+    }
+
+    private func updateEmptyState() {
+        guard errorStateView.isHidden else {
+            emptyLabel.isHidden = true
+            return
+        }
+        let lang = PixAPRuntime.shared.settings.language
+        emptyLabel.text = PixAPL10n.text("empty_feed", language: lang, fallback: "暂无内容")
+        emptyLabel.isHidden = isFetching || !artworks.isEmpty
+    }
+
+    private func restoreSnapshotIfAvailable() {
+        guard let payload = NativeFeedDiskCache.load(UpdatePayload.self, slot: "home"),
+              !(payload.artworks ?? []).isEmpty else {
+            return
+        }
+        applyDecodedPayload(payload, fromCache: true)
+    }
+
+    private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool) {
+        let oldArtworkIDs = artworks.map(\.id)
+        let hadPreviousItems = !oldArtworkIDs.isEmpty
+
+        spotlights = payload.spotlights ?? []
+        users = payload.users ?? []
+        artworks = payload.artworks ?? []
+        if let newConfig = payload.config {
+            config = newConfig
+        }
+        let lang = PixAPRuntime.shared.settings.language
+        spotlightTitle = payload.spotlightTitle ?? PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
+        moreTitle = payload.moreTitle ?? PixAPL10n.text("more", language: lang, fallback: "更多")
+        recommendTitle = payload.recommendTitle ?? PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
+
+        waterfallLayout.defaultColumns = max(1, config.columns)
+        waterfallLayout.columnSpacing = isPad ? 14 : 10
+        waterfallLayout.rowSpacing = isPad ? 14 : 10
+
+        isWaitingForLoadMore = false
+        let newArtworkIDs = artworks.map(\.id)
+        let isPaginationAppend = hadPreviousItems
+            && newArtworkIDs.count > oldArtworkIDs.count
+            && Array(newArtworkIDs.prefix(oldArtworkIDs.count)) == oldArtworkIDs
+
+        if isViewLoaded {
+            waterfallLayout.invalidateLayout()
+            if !fromCache && hadPreviousItems && !isPaginationAppend && newArtworkIDs != oldArtworkIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                UIView.transition(
+                    with: collectionView,
+                    duration: 0.26,
+                    options: [.transitionCrossDissolve, .allowUserInteraction]
+                ) {
+                    self.collectionView.reloadData()
+                }
+            } else {
+                collectionView.reloadData()
+            }
+            applyContentInsets()
+        }
+
+        activePager?.updateItems(artworks)
+        if !hasContent && !artworks.isEmpty {
+            hasContent = true
+            onContentReady?()
+        }
+    }
+
+    func scrollToTop() {
+        guard isViewLoaded else { return }
+        let insets = collectionView.adjustedContentInset
+        let offset = CGPoint(x: -insets.left, y: -insets.top)
+        collectionView.setContentOffset(offset, animated: true)
+    }
+
+    @objc private func handleRefresh() {
+        fetchFeed(reset: true)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool) {
+        if let idx = artworks.firstIndex(where: { $0.id == id }) {
+            let old = artworks[idx]
+            let nextState = isPrivate ? true : !old.isBookmarked
+            artworks[idx] = ArtworkCardItem(
+                id: old.id, title: old.title, authorName: old.authorName, authorId: old.authorId,
+                imagePath: old.imagePath, imageUrl: old.imageUrl, width: old.width, height: old.height,
+                pageCount: old.pageCount, isBookmarked: nextState, isAI: old.isAI, isUgoira: old.isUgoira,
+                isMuted: old.isMuted, isNsfw: old.isNsfw, tags: old.tags,
+                maskMode: old.maskMode, totalBookmarks: old.totalBookmarks
+            )
+            collectionView.reloadItems(at: [IndexPath(item: idx, section: FeedSection.artworks.rawValue)])
+        }
+        Task {
+            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource
+
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        FeedSection.allCases.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        guard let feedSection = FeedSection(rawValue: section) else { return 0 }
+        switch feedSection {
+        case .highlights:
+            let spotlightRow = spotlights.isEmpty ? 0 : 1
+            let feedHeaderRow = (feedMode != .recommended || !users.isEmpty || !artworks.isEmpty) ? 1 : 0
+            return spotlightRow + feedHeaderRow
+        case .artworks:
+            return artworks.count
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        guard let feedSection = FeedSection(rawValue: indexPath.section) else {
+            return UICollectionViewCell()
+        }
+        switch feedSection {
+        case .highlights:
+            return makeHighlightCell(at: indexPath)
+        case .artworks:
+            guard artworks.indices.contains(indexPath.item) else {
+                return UICollectionViewCell()
+            }
+            let item = artworks[indexPath.item]
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
+                for: indexPath
+            ) as! ArtworkGridCell
+            cell.configure(with: item, config: config) { [weak self] in
+                self?.toggleBookmark(id: item.id, isPrivate: false)
+            }
+            return cell
+        }
+    }
+
+    private func makeHighlightCell(at indexPath: IndexPath) -> UICollectionViewCell {
+        let leadPad = waterfallLayout.sectionInsets.left
+        let trailPad = waterfallLayout.sectionInsets.right
+        if !spotlights.isEmpty, indexPath.item == 0 {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SpotlightCarouselCell.reuseIdentifier,
+                for: indexPath
+            ) as! SpotlightCarouselCell
+            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
+            cell.configure(spotlights: spotlights, title: spotlightTitle, moreTitle: moreTitle)
+            cell.onOpenMore = { [weak self] in
+                guard let self else { return }
+                let listVC = SpotlightListViewController(initialArticles: self.spotlights)
+                let nav = UINavigationController(rootViewController: listVC)
+                if self.isPad {
+                    // Requirement #6: Slightly narrower iPad Spotlight "更多" modal sheet, always 2 columns.
+                    nav.modalPresentationStyle = .formSheet
+                    nav.preferredContentSize = CGSize(width: 620, height: 700)
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                }
+                self.present(nav, animated: true)
+            }
+            cell.onSelectSpotlight = { [weak self] spotlight, sourceView in
+                guard let self else { return }
+                let reader = SpotlightArticleViewController(spotlight: spotlight)
+                reader.modalPresentationStyle = .fullScreen
+                if let sourceView {
+                    let options = UIViewController.Transition.ZoomOptions()
+                    reader.preferredTransition = .zoom(options: options) { [weak sourceView] _ in
+                        sourceView
+                    }
+                }
+                self.present(reader, animated: true)
+            }
+            return cell
+        }
+
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier,
+            for: indexPath
+        ) as! RecommendedUserStripCell
+        cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
+        let lang = PixAPRuntime.shared.settings.language
+        let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
+        cell.configure(
+            users: feedMode == .recommended ? users : [],
+            title: headerTitle,
+            modeMenu: makeFeedModeMenu()
+        )
+        cell.onSelectUser = { [weak self] user in
+            guard let self else { return }
+            let profileVC = UserProfileViewController(
+                userId: user.id,
+                initialName: user.name,
+                initialAvatarPath: user.avatarPath,
+                initialAvatarUrl: user.avatarUrl
+            )
+            let nav = UINavigationController(rootViewController: profileVC)
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.modalPresentationStyle = .overFullScreen
+            nav.modalPresentationCapturesStatusBarAppearance = true
+            self.present(nav, animated: true)
+        }
+        return cell
+    }
+
+    // MARK: - UICollectionViewDelegate
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        guard FeedSection(rawValue: indexPath.section) == .artworks,
+              artworks.indices.contains(indexPath.item) else {
+            return
+        }
+        let pager = ArtworkPagerViewController(
+            items: artworks,
+            initialIndex: indexPath.item,
+            nsfwMode: config.effectiveNsfwMode,
+            zoomSource: self
+        )
+        pager.modalPresentationStyle = .fullScreen
+        let options = UIViewController.Transition.ZoomOptions()
+        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+            guard let self, let pager else { return nil }
+            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        }
+        activePager = pager
+        present(pager, animated: true)
+    }
+
+    // MARK: - ArtworkZoomSourceProviding
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard let itemIndex = artworks.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: itemIndex, section: FeedSection.artworks.rawValue)
+        if let cell = collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+            return cell.transitionImageView
+        }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.transitionImageView
+    }
+
+    func requestMoreArtworksForPager() {
+        fetchFeed(reset: false)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard FeedSection(rawValue: indexPath.section) == .artworks,
+              artworks.indices.contains(indexPath.item) else {
+            return nil
+        }
+        let item = artworks[indexPath.item]
+        return ArtworkContextMenuFactory.makeConfiguration(
+            for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
+            },
+            onMuteWork: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteWork(id: item.id)
+                    self?.artworks.removeAll { $0.id == item.id }
+                    self?.collectionView.reloadData()
+                }
+            },
+            onMuteAuthor: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
+                    self?.artworks.removeAll { $0.authorId == item.authorId }
+                    self?.collectionView.reloadData()
+                }
+            }
+        )
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+        (cell as? SpotlightCarouselCell)?.ensureVisibleTranslationsIfNeeded()
+        guard FeedSection(rawValue: indexPath.section) == .artworks,
+              !isWaitingForLoadMore,
+              !artworks.isEmpty else {
+            return
+        }
+        let threshold = max(artworks.count - Self.loadMoreThreshold, 0)
+        guard indexPath.item >= threshold else { return }
+        fetchFeed(reset: false)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? ArtworkGridCell)?.cancelTranslation()
+    }
+
+    // MARK: - WaterfallLayoutDelegate
+
+    func waterfallLayout(
+        _ layout: WaterfallLayout,
+        heightForItemAt indexPath: IndexPath,
+        width: CGFloat
+    ) -> CGFloat {
+        guard let feedSection = FeedSection(rawValue: indexPath.section) else {
+            return max(1, width * 1.25)
+        }
+        switch feedSection {
+        case .highlights:
+            if !spotlights.isEmpty, indexPath.item == 0 {
+                return SpotlightCarouselCell.preferredHeight(isPad: isPad)
+            }
+            return RecommendedUserStripCell.preferredHeight
+        case .artworks:
+            guard artworks.indices.contains(indexPath.item) else {
+                return max(1, width * 1.25)
+            }
+            return ArtworkGridCell.preferredHeight(
+                for: artworks[indexPath.item],
+                width: width,
+                pureImageMode: config.pureImageMode
+            )
+        }
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
+        guard let feedSection = FeedSection(rawValue: section) else { return 0 }
+        return feedSection == .highlights ? 1 : 0
+    }
+
+    func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool {
+        FeedSection(rawValue: section) == .highlights
+    }
+}
+
+// MARK: - Spotlight header
+
+/// Compact horizontal spotlight carousel with a title / "more" bar.
+private final class SpotlightCarouselCell: UICollectionViewCell,
+    UICollectionViewDataSource,
+    UICollectionViewDelegate {
+
+    static let reuseIdentifier = "SpotlightCarouselCell"
+
+    private static let topInset: CGFloat = 2
+    private static let titleHeight: CGFloat = 32
+    private static let gap: CGFloat = 6
+    private static let bottomInset: CGFloat = 2
+
+    static func preferredHeight(isPad: Bool) -> CGFloat {
+        topInset + titleHeight + gap + cardHeight(isPad: isPad) + bottomInset
+    }
+
+    private static func cardHeight(isPad: Bool) -> CGFloat {
+        isPad ? 168 : 144
+    }
+
+    private static func cardWidth(isPad: Bool) -> CGFloat {
+        isPad ? 276 : 236
+    }
+
+    var onOpenMore: (() -> Void)?
+    var onSelectSpotlight: ((SpotlightItem, UIView?) -> Void)?
+
+    private let titleLabel = UILabel()
+    private let moreButton = UIButton(type: .system)
+    private let carouselLayout = UICollectionViewFlowLayout()
+    private lazy var carousel = UICollectionView(frame: .zero, collectionViewLayout: carouselLayout)
+    private var spotlights: [SpotlightItem] = []
+    private var titleLeadingConstraint: NSLayoutConstraint?
+    private var moreTrailingConstraint: NSLayoutConstraint?
+
+    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
+        titleLeadingConstraint?.constant = leading
+        moreTrailingConstraint?.constant = -trailing
+        let targetInset = UIEdgeInsets(top: 0, left: leading, bottom: 0, right: trailing)
+        if carouselLayout.sectionInset != targetInset {
+            carouselLayout.sectionInset = targetInset
+            carouselLayout.invalidateLayout()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onOpenMore = nil
+        onSelectSpotlight = nil
+        spotlights = []
+        carousel.reloadData()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pad = UIDevice.current.isPadOrMac
+        carouselLayout.minimumLineSpacing = pad ? 14 : 10
+        let headerHeight = Self.topInset + Self.titleHeight + Self.gap + Self.bottomInset
+        let cardHeight = max(1, contentView.bounds.height - headerHeight)
+        let size = CGSize(width: Self.cardWidth(isPad: pad), height: cardHeight)
+        if carouselLayout.itemSize != size {
+            carouselLayout.itemSize = size
+        }
+    }
+
+    func configure(spotlights: [SpotlightItem], title: String, moreTitle: String) {
+        self.spotlights = spotlights
+        titleLabel.text = title
+        var configuration = moreButton.configuration
+        configuration?.title = moreTitle
+        moreButton.configuration = configuration
+        carousel.reloadData()
+        carousel.setContentOffset(.zero, animated: false)
+    }
+
+    private func buildView() {
+        contentView.backgroundColor = .clear
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = UIFontMetrics(forTextStyle: .title2)
+            .scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var moreConfiguration = UIButton.Configuration.filled()
+        moreConfiguration.cornerStyle = .capsule
+        moreConfiguration.baseBackgroundColor = .tertiarySystemFill
+        moreConfiguration.baseForegroundColor = .secondaryLabel
+        moreConfiguration.image = UIImage(
+            systemName: "chevron.forward",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        )
+        moreConfiguration.imagePlacement = .trailing
+        moreConfiguration.imagePadding = 3
+        moreConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 9)
+        moreConfiguration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            return outgoing
+        }
+        moreButton.configuration = moreConfiguration
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.setContentHuggingPriority(.required, for: .horizontal)
+        moreButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
+
+        carouselLayout.scrollDirection = .horizontal
+        carouselLayout.minimumLineSpacing = 10
+        carouselLayout.minimumInteritemSpacing = 0
+        carouselLayout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 4)
+
+        carousel.translatesAutoresizingMaskIntoConstraints = false
+        carousel.backgroundColor = .clear
+        carousel.showsHorizontalScrollIndicator = false
+        carousel.alwaysBounceHorizontal = true
+        carousel.contentInsetAdjustmentBehavior = .never
+        carousel.dataSource = self
+        carousel.delegate = self
+        carousel.register(
+            SpotlightCardCell.self,
+            forCellWithReuseIdentifier: SpotlightCardCell.reuseIdentifier
+        )
+
+        contentView.addSubview(titleLabel)
+        contentView.addSubview(moreButton)
+        contentView.addSubview(carousel)
+
+        let titleLead = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        let moreTrail = moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        titleLeadingConstraint = titleLead
+        moreTrailingConstraint = moreTrail
+
+        NSLayoutConstraint.activate([
+            titleLead,
+            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.topInset),
+            titleLabel.heightAnchor.constraint(equalToConstant: Self.titleHeight),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
+
+            moreTrail,
+            moreButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+            carousel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            carousel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            carousel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: Self.gap),
+            carousel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.bottomInset)
+        ])
+    }
+
+    @objc private func handleMore() {
+        onOpenMore?()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        spotlights.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: SpotlightCardCell.reuseIdentifier,
+            for: indexPath
+        ) as! SpotlightCardCell
+        cell.configure(with: spotlights[indexPath.item])
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard spotlights.indices.contains(indexPath.item) else { return }
+        let sourceView = collectionView.cellForItem(at: indexPath)?.contentView
+        onSelectSpotlight?(spotlights[indexPath.item], sourceView)
+    }
+
+    func ensureVisibleTranslationsIfNeeded() {
+        for cell in carousel.visibleCells {
+            (cell as? SpotlightCardCell)?.ensureTranslationIfNeeded()
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? SpotlightCardCell)?.ensureTranslationIfNeeded()
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        (cell as? SpotlightCardCell)?.cancelTranslation()
+    }
+}
+
+/// Rounded spotlight card showing the thumbnail with a legible title overlay.
+private final class SpotlightCardCell: UICollectionViewCell {
+    static let reuseIdentifier = "SpotlightCardCell"
+
+    private let imageView = UIImageView()
+    private let categoryBadge = UILabel()
+    private let captionGradientView = UIImageView()
+    private let textStack = UIStackView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private var imageToken: UUID?
+    private var headlineTranslationHandle: TranslationHandle?
+    private var subtitleTranslationHandle: TranslationHandle?
+    private var hasResolvedHeadline = false
+    private var hasResolvedSubtitle = false
+    private var representedItem: SpotlightItem?
+
+    /// Static, softly fading scrim rendered once into a bitmap. Preferring a
+    /// rendered gradient over a live blur keeps the caption crisp and avoids
+    /// the hard cut-off line a backdrop blur leaves behind.
+    private static let captionGradientImage: UIImage = {
+        let size = CGSize(width: 1, height: 148)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cgContext = context.cgContext
+            let colors = [
+                UIColor.black.withAlphaComponent(0).cgColor,
+                UIColor.black.withAlphaComponent(0.32).cgColor,
+                UIColor.black.withAlphaComponent(0.80).cgColor
+            ] as CFArray
+            guard let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors,
+                locations: [0.0, 0.42, 1.0]
+            ) else { return }
+            cgContext.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: 0),
+                end: CGPoint(x: 0, y: size.height),
+                options: []
+            )
+        }
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hasResolvedHeadline = false
+        hasResolvedSubtitle = false
+        cancelTranslation()
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        imageToken = nil
+        representedItem = nil
+        imageView.image = nil
+        titleLabel.text = nil
+        subtitleLabel.text = nil
+        subtitleLabel.isHidden = true
+    }
+
+    func cancelTranslation() {
+        headlineTranslationHandle?.cancel()
+        headlineTranslationHandle = nil
+        subtitleTranslationHandle?.cancel()
+        subtitleTranslationHandle = nil
+        TranslationRevealAnimator.cancelAnimations(on: titleLabel)
+        TranslationRevealAnimator.cancelAnimations(on: subtitleLabel)
+    }
+
+    func ensureTranslationIfNeeded() {
+        guard let item = representedItem, TranslationService.shared.canTranslate else { return }
+        let parsed = item.parsedTitles
+        if !hasResolvedHeadline && headlineTranslationHandle == nil && !parsed.headline.isEmpty {
+            var completedSync = false
+            let h = TranslationService.shared.translate(
+                text: parsed.headline,
+                priority: .high,
+                debounceMs: 180
+            ) { [weak self] result in
+                completedSync = true
+                guard let self, self.representedItem == item else { return }
+                self.headlineTranslationHandle = nil
+                switch result {
+                case .translated(let out, let fromCache):
+                    self.hasResolvedHeadline = true
+                    if out != parsed.headline {
+                        TranslationRevealAnimator.applyMagicSweep(to: self.titleLabel, newText: out, animated: !fromCache)
+                    }
+                case .skipped:
+                    self.hasResolvedHeadline = true
+                case .fallbackOriginal:
+                    break
+                }
+            }
+            if !completedSync { headlineTranslationHandle = h }
+        }
+        if !hasResolvedSubtitle && subtitleTranslationHandle == nil, let sub = parsed.subtitle, !sub.isEmpty {
+            var completedSync = false
+            let h = TranslationService.shared.translate(
+                text: sub,
+                priority: .high,
+                debounceMs: 180
+            ) { [weak self] result in
+                completedSync = true
+                guard let self, self.representedItem == item else { return }
+                self.subtitleTranslationHandle = nil
+                switch result {
+                case .translated(let out, let fromCache):
+                    self.hasResolvedSubtitle = true
+                    if out != sub {
+                        TranslationRevealAnimator.applyMagicSweep(to: self.subtitleLabel, newText: out, animated: !fromCache)
+                    }
+                case .skipped:
+                    self.hasResolvedSubtitle = true
+                case .fallbackOriginal:
+                    break
+                }
+            }
+            if !completedSync { subtitleTranslationHandle = h }
+        }
+    }
+
+    func configure(with item: SpotlightItem) {
+        representedItem = item
+        let style = SpotlightCategoryStyle.resolve(for: item)
+        categoryBadge.text = "  \(style.displayLabel)  "
+        categoryBadge.backgroundColor = style.accentColor.withAlphaComponent(0.92)
+        let parsed = item.parsedTitles
+        titleLabel.text = parsed.headline
+        if let sub = parsed.subtitle, !sub.isEmpty {
+            subtitleLabel.text = sub
+            subtitleLabel.isHidden = false
+            accessibilityLabel = "\(parsed.headline)，\(sub)"
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.isHidden = true
+            accessibilityLabel = parsed.headline
+        }
+
+        cancelTranslation()
+        hasResolvedHeadline = false
+        hasResolvedSubtitle = false
+        ensureTranslationIfNeeded()
+
+        NativeArtworkImageLoader.shared.cancel(imageToken)
+        imageToken = nil
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.thumbnailPath, url: item.thumbnailUrl) {
+            imageView.setArtworkImage(cached, animated: false)
+            return
+        }
+        imageView.image = nil
+        imageView.alpha = 0
+        imageToken = NativeArtworkImageLoader.shared.loadImage(
+            path: item.thumbnailPath,
+            url: item.thumbnailUrl
+        ) { [weak self] image in
+            guard let self, self.representedItem == item, let image else { return }
+            self.imageView.setArtworkImage(image, animated: true)
+        }
+    }
+
+    private func buildView() {
+        contentView.backgroundColor = .pixapCardBackground
+        contentView.clipsToBounds = true
+        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 16
+        contentView.layer.cornerCurve = .continuous
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.backgroundColor = .tertiarySystemFill
+        contentView.addSubview(imageView)
+
+        categoryBadge.translatesAutoresizingMaskIntoConstraints = false
+        categoryBadge.font = .systemFont(ofSize: 10.5, weight: .bold)
+        categoryBadge.textColor = .white
+        categoryBadge.backgroundColor = .systemBlue
+        categoryBadge.layer.cornerRadius = 9
+        categoryBadge.layer.cornerCurve = .continuous
+        categoryBadge.clipsToBounds = true
+        contentView.addSubview(categoryBadge)
+
+        captionGradientView.translatesAutoresizingMaskIntoConstraints = false
+        captionGradientView.image = Self.captionGradientImage
+        captionGradientView.contentMode = .scaleToFill
+        captionGradientView.isUserInteractionEnabled = false
+        contentView.addSubview(captionGradientView)
+
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        subtitleLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.86)
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.isHidden = true
+
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+        contentView.addSubview(textStack)
+
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            categoryBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            categoryBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            categoryBadge.heightAnchor.constraint(equalToConstant: 20),
+
+            captionGradientView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            captionGradientView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            captionGradientView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            captionGradientView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.68),
+
+            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
+            textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12)
+        ])
+    }
+}
+
+// MARK: - Recommended author strip
+
+/// Compact row with the recommendation title on the leading edge and a
+/// horizontally scrolling list of circular author avatars.
+private final class RecommendedUserStripCell: UICollectionViewCell {
+    static let reuseIdentifier = "RecommendedUserStripCell"
+    static let preferredHeight: CGFloat = 56
+
+    var onSelectUser: ((RecommendedUserItem) -> Void)?
+
+    private let titleButton = UIButton(type: .system)
+    private let scrollView = UIScrollView()
+    private let stackView = UIStackView()
+    private var users: [RecommendedUserItem] = []
+    private var avatarTokens: [UUID] = []
+    private var titleLeadingConstraint: NSLayoutConstraint?
+
+    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
+        titleLeadingConstraint?.constant = leading
+        let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailing)
+        if scrollView.contentInset != targetInset {
+            scrollView.contentInset = targetInset
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onSelectUser = nil
+        users = []
+        titleButton.menu = nil
+        rebuildUsers()
+    }
+
+    func configure(users: [RecommendedUserItem], title: String, modeMenu: UIMenu) {
+        self.users = users
+        var cfg = UIButton.Configuration.plain()
+        cfg.title = title
+        cfg.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 5
+        cfg.baseForegroundColor = .label
+        cfg.contentInsets = .zero
+        let font = UIFontMetrics(forTextStyle: .title2)
+            .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = font
+            out.foregroundColor = UIColor.label
+            return out
+        }
+        cfg.imageColorTransformer = UIConfigurationColorTransformer { _ in .secondaryLabel }
+        titleButton.configuration = cfg
+        titleButton.menu = modeMenu
+        titleButton.showsMenuAsPrimaryAction = true
+        scrollView.isHidden = users.isEmpty
+        rebuildUsers()
+    }
+
+    private func buildView() {
+        contentView.backgroundColor = .clear
+
+        titleButton.translatesAutoresizingMaskIntoConstraints = false
+        titleButton.contentHorizontalAlignment = .leading
+        titleButton.setContentHuggingPriority(.required, for: .horizontal)
+        titleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceHorizontal = true
+        scrollView.contentInsetAdjustmentBehavior = .never
+
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        stackView.axis = .horizontal
+        stackView.alignment = .fill
+        stackView.distribution = .fill
+        stackView.spacing = 8
+
+        scrollView.addSubview(stackView)
+        contentView.addSubview(titleButton)
+        contentView.addSubview(scrollView)
+
+        let titleLead = titleButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        titleLeadingConstraint = titleLead
+
+        NSLayoutConstraint.activate([
+            titleLead,
+            titleButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            scrollView.leadingAnchor.constraint(equalTo: titleButton.trailingAnchor, constant: 12),
+            scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            scrollView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            scrollView.heightAnchor.constraint(equalToConstant: 38),
+
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor)
+        ])
+    }
+
+    private func rebuildUsers() {
+        avatarTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        avatarTokens.removeAll()
+
+        for view in stackView.arrangedSubviews {
+            stackView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        for (index, user) in users.enumerated() {
+            stackView.addArrangedSubview(makeUserItem(user, index: index))
+        }
+        scrollView.setContentOffset(.zero, animated: false)
+    }
+
+    private func makeUserItem(_ user: RecommendedUserItem, index: Int) -> UIView {
+        let container = UIControl()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.tag = index
+        container.isAccessibilityElement = true
+        container.accessibilityLabel = user.name
+        container.accessibilityTraits = .button
+        container.addTarget(self, action: #selector(handleUserTap(_:)), for: .touchUpInside)
+
+        let avatarView = UIImageView()
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        avatarView.contentMode = .center
+        avatarView.backgroundColor = .tertiarySystemFill
+        avatarView.tintColor = .tertiaryLabel
+        avatarView.image = UIImage(systemName: "person.fill")
+        avatarView.layer.cornerRadius = 19
+        avatarView.layer.cornerCurve = .continuous
+        avatarView.clipsToBounds = true
+
+        container.addSubview(avatarView)
+
+        NSLayoutConstraint.activate([
+            container.widthAnchor.constraint(equalToConstant: 38),
+
+            avatarView.widthAnchor.constraint(equalToConstant: 38),
+            avatarView.heightAnchor.constraint(equalToConstant: 38),
+            avatarView.topAnchor.constraint(equalTo: container.topAnchor),
+            avatarView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            avatarView.centerXAnchor.constraint(equalTo: container.centerXAnchor)
+        ])
+
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: user.avatarPath, url: user.avatarUrl) {
+            avatarView.image = cached
+            avatarView.tintColor = nil
+            avatarView.contentMode = .scaleAspectFill
+        } else if let token = NativeArtworkImageLoader.shared.loadImage(
+            path: user.avatarPath,
+            url: user.avatarUrl,
+            completion: { [weak avatarView] image in
+                guard let avatarView, let image else { return }
+                UIView.transition(
+                    with: avatarView,
+                    duration: 0.22,
+                    options: [.transitionCrossDissolve, .allowUserInteraction],
+                    animations: {
+                        avatarView.image = image
+                        avatarView.tintColor = nil
+                        avatarView.contentMode = .scaleAspectFill
+                    },
+                    completion: nil
+                )
+            }
+        ) {
+            avatarTokens.append(token)
+        }
+
+        return container
+    }
+
+    @objc private func handleUserTap(_ sender: UIControl) {
+        guard users.indices.contains(sender.tag) else { return }
+        onSelectUser?(users[sender.tag])
+    }
+}

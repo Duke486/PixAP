@@ -10,33 +10,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup mise
-        uses: jdx/mise-action@v5
+      - name: Show Xcode version
+        run: xcodebuild -version
 
-      - name: Flutter version
-        run: flutter --version
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -workspace ios/PixAP.xcworkspace \
+            -scheme PixAP
 
-      - name: Get app dependencies
-        run: flutter pub get
+      - name: Build iOS (Release, unsigned)
+        run: |
+          xcodebuild build \
+            -workspace ios/PixAP.xcworkspace \
+            -scheme PixAP \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
 
-      - name: Get rhttp dependencies
-        working-directory: plugins/rhttp/rhttp
-        run: flutter pub get
-
-      - name: Generate rhttp freezed files
-        working-directory: plugins/rhttp/rhttp
-        run: dart run build_runner build
-
-      - name: Generate app files
-        run: dart run build_runner build
-
-      - name: Build iOS
-        run: flutter build ios --release --no-codesign
-
-      - name: Create Payload directory and move Runner.app
+      - name: Package PixAP.app into Payload
         run: |
           mkdir -p build/ios/iphoneos/Payload
-          mv build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload
+          cp -R build/ios/DerivedData/Build/Products/Release-iphoneos/PixAP.app build/ios/iphoneos/Payload/
 
       - name: Zip ipa
         run: |
