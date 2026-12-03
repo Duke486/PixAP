@@ -1,4 +1,3 @@
-import Flutter
 import UIKit
 
 /// Native Apple-first Artist Profile screen (`UsersPage` replacement).
@@ -45,8 +44,7 @@ final class UserProfileViewController: UIViewController,
     }
 
     private let userId: Int
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let waterfallLayout = WaterfallLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let refreshControl = UIRefreshControl()
@@ -92,15 +90,12 @@ final class UserProfileViewController: UIViewController,
 
     init(
         userId: Int,
-        messenger: FlutterBinaryMessenger,
         initialName: String? = nil,
         initialAvatarPath: String? = nil,
         initialAvatarUrl: String? = nil,
         initialFollowed: Bool? = nil
     ) {
         self.userId = userId
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let initialConfig = FeedDisplayConfig(
             columns: isPad ? 3 : 2,
@@ -668,7 +663,6 @@ final class UserProfileViewController: UIViewController,
             items: items,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen

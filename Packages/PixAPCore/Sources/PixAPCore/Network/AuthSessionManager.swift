@@ -1,0 +1,429 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// Exact Pixiv OAuth protocol constants (PERMANENT PROTOCOL WHITELIST — required by Pixiv API).
+public enum PixivProtocolConstants {
+    public static let clientId = "MOBrBDS8blbauoSck0ZfDbtuzpyT"
+    public static let clientSecret = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"
+    public static let hashSalt = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c"
+    public static let redirectURI = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback"
+
+    public static let oauthUserAgent = "PixivAndroidApp/5.0.155 (Android 6.0; Pixel C)"
+    public static let apiUserAgent = "PixivAndroidApp/5.0.155 (Android 10.0; Pixel C)"
+    public static let appOS = "Android"
+    public static let oauthAppOSVersion = "Android 6.0"
+    public static let apiAppOSVersion = "Android 10.0"
+    public static let appVersion = "5.0.166"
+
+    public static func clientTimeAndHash(date: Date = Date()) -> (time: String, hash: String) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
+        let time = formatter.string(from: date)
+        let digest = Insecure.MD5.hash(data: Data((time + hashSalt).utf8))
+        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        return (time, hash)
+    }
+
+    public static func baseAPIHeaders(acceptLanguage: String) -> [String: String] {
+        let (time, hash) = clientTimeAndHash()
+        return [
+            "X-Client-Time": time,
+            "X-Client-Hash": hash,
+            "User-Agent": apiUserAgent,
+            "Accept-Language": acceptLanguage,
+            "App-OS": appOS,
+            "App-OS-Version": apiAppOSVersion,
+            "App-Version": appVersion,
+            "Host": PixivHosts.appApi,
+        ]
+    }
+
+    public static func baseOAuthHeaders() -> [String: String] {
+        let (time, hash) = clientTimeAndHash()
+        return [
+            "X-Client-Time": time,
+            "X-Client-Hash": hash,
+            "User-Agent": oauthUserAgent,
+            "Accept-Language": "zh-CN",
+            "App-OS": appOS,
+            "App-OS-Version": oauthAppOSVersion,
+            "App-Version": appVersion,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Host": PixivHosts.oauth,
+        ]
+    }
+}
+
+public enum PixivPKCE {
+    private static let charset = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    public static func generateCodeVerifier(length: Int = 128) -> String {
+        var bytes = [UInt8](repeating: 0, count: length)
+        _ = SecRandomCopyBytes(kSecRandomDefault, length, &bytes)
+        return String(bytes.map { charset[Int($0) % charset.count] })
+    }
+
+    public static func codeChallenge(for verifier: String) -> String {
+        let digest = Data(SHA256.hash(data: Data(verifier.utf8)))
+        return digest.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+public enum AuthError: Error, LocalizedError, Sendable {
+    case notLoggedIn
+    case missingCodeVerifier
+    case invalidCallbackURL
+    case oauthFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notLoggedIn: return "Not logged in"
+        case .missingCodeVerifier: return "Missing PKCE code_verifier"
+        case .invalidCallbackURL: return "Missing authorization code in callback URL"
+        case .oauthFailed(let msg): return msg
+        }
+    }
+}
+
+/// Actor managing Pixiv accounts, PKCE OAuth login, refresh-token login, and single-flight
+/// concurrent token refresh backed directly by `AccountStore` (`account.db`).
+public actor AuthSessionManager {
+    private let accountStore: AccountStore
+    private let settings: AppSettingsStore
+    private let network: PixivNetworkEngine
+
+    private var cachedAccounts: [AccountRecord] = []
+    private var activeCodeVerifier: String?
+    private var inFlightRefresh: Task<AccountRecord, Error>?
+    private var lastRefreshDate: Date?
+
+    /// Testability hook allowing unit tests to override the token endpoint call without hitting live Pixiv.
+    public var tokenRequestOverride: (@Sendable ([String: String]) async throws -> Data)?
+
+    public init(accountStore: AccountStore, settings: AppSettingsStore, network: PixivNetworkEngine) {
+        self.accountStore = accountStore
+        self.settings = settings
+        self.network = network
+        if settings.isDemoMode {
+            self.cachedAccounts = Self.demoAccounts()
+        } else {
+            self.cachedAccounts = (try? accountStore.allAccounts()) ?? []
+        }
+    }
+
+    public func reloadAccounts() {
+        if settings.isDemoMode {
+            cachedAccounts = Self.demoAccounts()
+            return
+        }
+        cachedAccounts = (try? accountStore.allAccounts()) ?? []
+        if !cachedAccounts.isEmpty && settings.accountSelectIndex >= cachedAccounts.count {
+            settings.accountSelectIndex = 0
+        }
+    }
+
+    public func allAccounts() -> [AccountRecord] {
+        cachedAccounts
+    }
+
+    public func activeIndex() -> Int {
+        guard !cachedAccounts.isEmpty else { return 0 }
+        return min(max(0, settings.accountSelectIndex), cachedAccounts.count - 1)
+    }
+
+    public func activeAccount() -> AccountRecord? {
+        guard !cachedAccounts.isEmpty else { return nil }
+        return cachedAccounts[activeIndex()]
+    }
+
+    public func isLoggedIn() -> Bool {
+        activeAccount() != nil
+    }
+
+    public func selectAccount(at index: Int) {
+        guard cachedAccounts.indices.contains(index) else { return }
+        settings.accountSelectIndex = index
+        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+    }
+
+    public func deleteAccount(id: Int) throws {
+        if settings.isDemoMode {
+            cachedAccounts.removeAll { $0.id == id }
+        } else {
+            try accountStore.delete(id: id)
+            cachedAccounts = try accountStore.allAccounts()
+        }
+        if settings.accountSelectIndex >= cachedAccounts.count {
+            settings.accountSelectIndex = max(0, cachedAccounts.count - 1)
+        }
+        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+    }
+
+    public func logoutAll() throws {
+        if settings.isDemoMode {
+            cachedAccounts = []
+        } else {
+            try accountStore.deleteAll()
+            cachedAccounts = []
+        }
+        settings.accountSelectIndex = 0
+        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+    }
+
+    // MARK: - PKCE Login & Token Exchange
+
+    public func generateLoginURL(create: Bool = false) -> (url: String, usesCompatibleConnection: Bool) {
+        let verifier = PixivPKCE.generateCodeVerifier(length: 128)
+        activeCodeVerifier = verifier
+        let challenge = PixivPKCE.codeChallenge(for: verifier)
+        let url: String
+        if create {
+            url = "https://\(PixivHosts.appApi)/web/v1/provisional-accounts/create?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
+        } else {
+            url = "https://\(PixivHosts.appApi)/web/v1/login?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
+        }
+        return (url, settings.oauthNetworkMode.usesCompatibleConnection)
+    }
+
+    public func completeOAuth(callbackURLString: String) async throws -> AccountRecord {
+        guard let components = URLComponents(string: callbackURLString),
+              let code = components.queryItems?.first(where: { $0.name == "code" })?.value,
+              !code.isEmpty else {
+            throw AuthError.invalidCallbackURL
+        }
+        guard let verifier = activeCodeVerifier, !verifier.isEmpty else {
+            throw AuthError.missingCodeVerifier
+        }
+        return try await exchangeAuthorizationCode(code, verifier: verifier)
+    }
+
+    public func exchangeAuthorizationCode(_ code: String, verifier: String) async throws -> AccountRecord {
+        let params: [String: String] = [
+            "code": code,
+            "redirect_uri": PixivProtocolConstants.redirectURI,
+            "grant_type": "authorization_code",
+            "include_policy": "true",
+            "client_id": PixivProtocolConstants.clientId,
+            "code_verifier": verifier,
+            "client_secret": PixivProtocolConstants.clientSecret,
+        ]
+        let record = try await performTokenExchange(params: params)
+        return try saveAuthenticatedAccount(record)
+    }
+
+    public func loginWithRefreshToken(_ refreshToken: String) async throws -> AccountRecord {
+        let trimmed = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AuthError.oauthFailed("Refresh token is empty")
+        }
+        let params: [String: String] = [
+            "client_id": PixivProtocolConstants.clientId,
+            "client_secret": PixivProtocolConstants.clientSecret,
+            "grant_type": "refresh_token",
+            "refresh_token": trimmed,
+            "include_policy": "true",
+        ]
+        let record = try await performTokenExchange(params: params)
+        return try saveAuthenticatedAccount(record)
+    }
+
+    /// Single-flight token refresh: concurrent callers passing the same stale `failedAccessToken`
+    /// share a single `/auth/token` network call and all receive the refreshed `AccountRecord`.
+    public func refreshActiveAccountIfNeeded(failedAccessToken: String?) async throws -> AccountRecord {
+        guard let current = activeAccount() else {
+            throw AuthError.notLoggedIn
+        }
+        if settings.isDemoMode {
+            return current
+        }
+        // If another request already refreshed the token, immediately return the fresh one!
+        if let failedAccessToken, !failedAccessToken.isEmpty, current.accessToken != failedAccessToken {
+            return current
+        }
+        // Coalesce concurrent callers into the single in-flight refresh Task
+        if let existingTask = inFlightRefresh {
+            return try await existingTask.value
+        }
+
+        let task = Task<AccountRecord, Error> { [current] in
+            let params: [String: String] = [
+                "client_id": PixivProtocolConstants.clientId,
+                "client_secret": PixivProtocolConstants.clientSecret,
+                "grant_type": "refresh_token",
+                "refresh_token": current.refreshToken,
+                "include_policy": "true",
+            ]
+            var refreshed = try await self.performTokenExchange(params: params)
+            refreshed.id = current.id
+            refreshed.deviceToken = current.deviceToken
+            refreshed.password = current.password
+            return refreshed
+        }
+        inFlightRefresh = task
+        do {
+            let refreshed = try await task.value
+            inFlightRefresh = nil
+            lastRefreshDate = Date()
+            try accountStore.update(refreshed)
+            cachedAccounts = try accountStore.allAccounts()
+            NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+            return refreshed
+        } catch {
+            inFlightRefresh = nil
+            throw error
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func saveAuthenticatedAccount(_ record: AccountRecord) throws -> AccountRecord {
+        if settings.isDemoMode {
+            var next = record
+            next.id = (cachedAccounts.compactMap(\.id).max() ?? 0) + 1
+            cachedAccounts.removeAll { $0.userId == record.userId }
+            cachedAccounts.append(next)
+            settings.accountSelectIndex = cachedAccounts.count - 1
+            NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+            return next
+        }
+        let saved = try accountStore.upsertByUserId(record)
+        cachedAccounts = try accountStore.allAccounts()
+        if let idx = cachedAccounts.firstIndex(where: { $0.userId == saved.userId }) {
+            settings.accountSelectIndex = idx
+        }
+        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+        return saved
+    }
+
+    private func performTokenExchange(params: [String: String]) async throws -> AccountRecord {
+        let data: Data
+        if let override = tokenRequestOverride {
+            data = try await override(params)
+        } else {
+            guard let url = URL(string: "https://\(PixivHosts.oauth)/auth/token") else {
+                throw PixAPTransportError.invalidURL("oauth/auth/token")
+            }
+            let bodyString = Self.formURLEncoded(params)
+            let req = PixAPHTTPRequest(
+                method: "POST",
+                url: url,
+                headers: PixivProtocolConstants.baseOAuthHeaders(),
+                body: Data(bodyString.utf8),
+                timeout: 25
+            )
+            let policy = await network.policyForPixivHost(PixivHosts.oauth, mode: settings.oauthNetworkMode)
+            let resp = try await network.send(req, policy: policy)
+            guard (200..<300).contains(resp.statusCode) else {
+                let msg = Self.extractOAuthError(from: resp.data) ?? "OAuth failed (HTTP \(resp.statusCode))"
+                throw AuthError.oauthFailed(msg)
+            }
+            data = resp.data
+        }
+        return try Self.parseAccountRecord(from: data)
+    }
+
+    public static func parseAccountRecord(from data: Data) throws -> AccountRecord {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AuthError.oauthFailed("Invalid OAuth JSON response")
+        }
+        let body = (root["response"] as? [String: Any]) ?? root
+        guard let accessToken = body["access_token"] as? String,
+              let refreshToken = body["refresh_token"] as? String,
+              let user = body["user"] as? [String: Any] else {
+            throw AuthError.oauthFailed(extractOAuthError(from: data) ?? "Missing OAuth token fields")
+        }
+        let userId: String
+        if let s = user["id"] as? String {
+            userId = s
+        } else if let n = user["id"] as? Int {
+            userId = String(n)
+        } else {
+            userId = ""
+        }
+        let profileUrls = user["profile_image_urls"] as? [String: Any]
+        let userImage = (profileUrls?["px_170x170"] as? String)
+            ?? (profileUrls?["px_50x50"] as? String)
+            ?? ""
+        let isPremium = (user["is_premium"] as? Bool == true || (user["is_premium"] as? Int ?? 0) != 0) ? 1 : 0
+        let isMailAuth = (user["is_mail_authorized"] as? Bool == true || (user["is_mail_authorized"] as? Int ?? 0) != 0) ? 1 : 0
+        let xRestrict = user["x_restrict"] as? Int ?? 0
+
+        return AccountRecord(
+            id: nil,
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            deviceToken: (body["device_token"] as? String) ?? "",
+            userId: userId,
+            userImage: userImage,
+            name: (user["name"] as? String) ?? "",
+            password: "no more",
+            account: (user["account"] as? String) ?? "",
+            mailAddress: (user["mail_address"] as? String) ?? "",
+            isPremium: isPremium,
+            xRestrict: xRestrict,
+            isMailAuthorized: isMailAuth
+        )
+    }
+
+    private static func extractOAuthError(from data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let errors = obj["errors"] as? [String: Any],
+           let sys = errors["system"] as? [String: Any],
+           let msg = sys["message"] as? String {
+            return msg
+        }
+        if let err = obj["error"] as? String { return err }
+        if let msg = obj["message"] as? String { return msg }
+        return nil
+    }
+
+    public static func formURLEncoded(_ params: [String: String]) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return params.sorted(by: { $0.key < $1.key }).map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+            return "\(ek)=\(ev)"
+        }.joined(separator: "&")
+    }
+
+    public static func demoAccounts() -> [AccountRecord] {
+        [
+            AccountRecord(
+                id: 1,
+                accessToken: "",
+                refreshToken: "",
+                deviceToken: "",
+                userId: "1",
+                userImage: "assets/demo/landscape-32.png",
+                name: "晴川",
+                password: "no more",
+                account: "studio1",
+                mailAddress: "studio1@example.invalid",
+                isPremium: 0,
+                xRestrict: 0,
+                isMailAuthorized: 1
+            ),
+            AccountRecord(
+                id: 2,
+                accessToken: "",
+                refreshToken: "",
+                deviceToken: "",
+                userId: "2",
+                userImage: "assets/demo/landscape-33.png",
+                name: "小舟",
+                password: "no more",
+                account: "studio2",
+                mailAddress: "studio2@example.invalid",
+                isPremium: 0,
+                xRestrict: 0,
+                isMailAuthorized: 1
+            ),
+        ]
+    }
+}

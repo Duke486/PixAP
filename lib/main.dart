@@ -31,7 +31,9 @@ import 'package:pixez/constants.dart';
 import 'package:pixez/er/fetcher.dart';
 import 'package:pixez/er/illust_cacher.dart';
 import 'package:pixez/i18n.dart';
+import 'package:pixez/er/leader.dart';
 import 'package:pixez/page/novel/history/novel_history_store.dart';
+import 'package:pixez/page/novel/novel_rail.dart';
 import 'package:pixez/page/splash/splash_page.dart';
 import 'package:pixez/page/splash/splash_store.dart';
 import 'package:pixez/src/generated/i18n/app_localizations.dart';
@@ -59,6 +61,8 @@ final SplashStore splashStore = SplashStore();
 final Fetcher fetcher = new Fetcher();
 final FullScreenStore fullScreenStore = FullScreenStore();
 
+bool isLazyNovelMode = false;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isIOS) {
@@ -77,8 +81,24 @@ Future<void> main() async {
   runApp(const ProviderScope(child: MyApp()));
 }
 
+/// Strictly on-demand Flutter entrypoint launched ONLY by `LazyFlutterNovelPresenter`
+/// when the user opens Novel (until P5's native Novel rewrite).
+@pragma('vm:entry-point')
+Future<void> novelMain() async {
+  isLazyNovelMode = true;
+  WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isIOS) {
+    await initializeAppleDevice();
+    await DemoMode.initialize();
+  }
+  await Rhttp.init();
+  await MmapCache.init();
+  runApp(const ProviderScope(child: MyApp(lazyNovelOnly: true)));
+}
+
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  final bool lazyNovelOnly;
+  const MyApp({super.key, this.lazyNovelOnly = false});
   @override
   _MyAppState createState() => _MyAppState();
 }
@@ -165,7 +185,9 @@ class _MyAppState extends State<MyApp> {
                           systemNavigationBarContrastEnforced: false,
                           statusBarColor: Colors.transparent,
                         ),
-                        child: SplashPage(accountReady: _initialAccount),
+                        child: widget.lazyNovelOnly
+                            ? _LazyNovelBootstrap(accountReady: _initialAccount)
+                            : SplashPage(accountReady: _initialAccount),
                       );
                     },
                   ),
@@ -233,5 +255,63 @@ class _MyAppState extends State<MyApp> {
                 );
       },
     );
+  }
+}
+
+class _LazyNovelBootstrap extends StatefulWidget {
+  final Future<void> accountReady;
+  const _LazyNovelBootstrap({required this.accountReady});
+
+  @override
+  State<_LazyNovelBootstrap> createState() => _LazyNovelBootstrapState();
+}
+
+class _LazyNovelBootstrapState extends State<_LazyNovelBootstrap> {
+  static const _hostChannel = MethodChannel('pixez/novelHost');
+  bool _ready = false;
+  String? _pendingUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _hostChannel.setMethodCallHandler((call) async {
+      if (call.method == 'openNovelUrl' && call.arguments is String) {
+        final raw = call.arguments as String;
+        if (_ready && mounted) {
+          final uri = Uri.tryParse(raw);
+          if (uri != null) {
+            Leader.pushWithUri(context, uri);
+          }
+        } else {
+          _pendingUrl = raw;
+        }
+      }
+      return null;
+    });
+    widget.accountReady.whenComplete(() {
+      if (!mounted) return;
+      setState(() => _ready = true);
+      final pending = _pendingUrl;
+      _pendingUrl = null;
+      if (pending != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final uri = Uri.tryParse(pending);
+          if (uri != null) {
+            Leader.pushWithUri(context, uri);
+          }
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return const Scaffold(
+        body: Center(child: Apple.CupertinoActivityIndicator()),
+      );
+    }
+    return NovelRail();
   }
 }

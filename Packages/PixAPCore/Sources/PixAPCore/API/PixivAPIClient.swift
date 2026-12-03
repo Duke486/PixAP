@@ -1,0 +1,832 @@
+import Foundation
+
+public enum PixivAPIError: Error, LocalizedError, Sendable {
+    case notLoggedIn
+    case apiError(statusCode: Int, message: String)
+    case decodingError(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notLoggedIn: return "Not logged in"
+        case .apiError(let code, let msg): return "Pixiv API (\(code)): \(msg)"
+        case .decodingError(let msg): return "Decode failed: \(msg)"
+        }
+    }
+}
+
+public struct SearchIllustQuery: Sendable {
+    public var word: String
+    public var sort: String
+    public var searchTarget: String
+    public var ugoiraFilter: Int
+    public var starValue: Int
+    public var searchAIType: Int
+    public var popularPreview: Bool
+    public var startDate: Date?
+    public var endDate: Date?
+    public var nextUrl: String?
+    public var sessionKey: String?
+    public var force: Bool
+
+    public init(
+        word: String,
+        sort: String = "date_desc",
+        searchTarget: String = "partial_match_for_tags",
+        ugoiraFilter: Int = 0,
+        starValue: Int = 0,
+        searchAIType: Int = 0,
+        popularPreview: Bool = false,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        nextUrl: String? = nil,
+        sessionKey: String? = nil,
+        force: Bool = false
+    ) {
+        self.word = word
+        self.sort = sort
+        self.searchTarget = searchTarget
+        self.ugoiraFilter = ugoiraFilter
+        self.starValue = starValue
+        self.searchAIType = searchAIType
+        self.popularPreview = popularPreview
+        self.startDate = startDate
+        self.endDate = endDate
+        self.nextUrl = nextUrl
+        self.sessionKey = sessionKey
+        self.force = force
+    }
+}
+
+/// Pure Swift Pixiv App API client backed by `PixivNetworkEngine` + `AuthSessionManager`
+/// (with automatic single-flight 400/401 OAuth token refresh, transient retry, in-memory
+/// illust cache, client-side 3-page estimated popularity ranking, and `DemoCatalog` routing).
+public actor PixivAPIClient {
+    private static let baseURL = "https://\(PixivHosts.appApi)"
+    private static let maxIllustCache = 600
+    private static let estimatedPagesPerBatch = 3
+
+    private struct EstimatedSession {
+        var seenIllustIds: Set<Int> = []
+        var visitedCursors: Set<String> = []
+        var lastUsed: Date = Date()
+    }
+
+    public let network: PixivNetworkEngine
+    public let auth: AuthSessionManager
+    public let settings: AppSettingsStore
+    public let demo: DemoCatalog
+
+    private var illustCache: [Int: PixivIllust] = [:]
+    private var illustCacheOrder: [Int] = []
+    private var estimatedSessions: [String: EstimatedSession] = [:]
+
+    private let decoder = JSONDecoder()
+
+    public init(
+        network: PixivNetworkEngine,
+        auth: AuthSessionManager,
+        settings: AppSettingsStore,
+        demo: DemoCatalog
+    ) {
+        self.network = network
+        self.auth = auth
+        self.settings = settings
+        self.demo = demo
+    }
+
+    // MARK: - In-Memory Illust Cache (for instant Detail / Save / Bookmark lookups)
+
+    public func cacheIllusts(_ items: [PixivIllust]) {
+        for item in items {
+            illustCache[item.id] = item
+            if let idx = illustCacheOrder.firstIndex(of: item.id) {
+                illustCacheOrder.remove(at: idx)
+            }
+            illustCacheOrder.append(item.id)
+        }
+        while illustCacheOrder.count > Self.maxIllustCache {
+            let evicted = illustCacheOrder.removeFirst()
+            illustCache.removeValue(forKey: evicted)
+        }
+    }
+
+    public func cachedIllust(id: Int) -> PixivIllust? {
+        illustCache[id]
+    }
+
+    public func updateCachedBookmark(illustId: Int, bookmarked: Bool) {
+        guard var item = illustCache[illustId] else { return }
+        if item.isBookmarked != bookmarked {
+            item.isBookmarked = bookmarked
+            item.totalBookmarks = max(0, item.totalBookmarks + (bookmarked ? 1 : -1))
+            illustCache[illustId] = item
+        }
+    }
+
+    public func updateCachedFollow(userId: Int, followed: Bool) {
+        for (id, var item) in illustCache where item.user.id == userId {
+            item.user.isFollowed = followed
+            illustCache[id] = item
+        }
+    }
+
+    // MARK: - Feeds & Rankings
+
+    public func getRecommend(nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.recommendIllusts(offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let loggedIn = await auth.isLoggedIn()
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else if !loggedIn {
+            resp = try await getWalkthroughIllusts()
+        } else {
+            resp = try await getJSON(
+                path: "/v1/illust/recommended",
+                query: ["filter": "for_ios", "include_ranking_label": "true"]
+            )
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getWalkthroughIllusts() async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let resp = await demo.recommendIllusts(offset: 0)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse = try await getJSON(
+            path: "/v1/walkthrough/illusts",
+            query: [:],
+            requiresAuth: false
+        )
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getMangaRecommend(nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.mangaRecommend(offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/manga/recommended",
+                query: ["filter": "for_ios", "include_ranking_label": "true"]
+            )
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getIllustRanking(mode: String, date: String? = nil, nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.rankingIllusts(mode: mode, date: date, offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            var q: [String: String] = ["filter": "for_android", "mode": mode]
+            if let date, !date.isEmpty { q["date"] = date }
+            resp = try await getJSON(path: "/v1/illust/ranking", query: q)
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    // MARK: - Detail, Related, Ugoira & Comments
+
+    public func getIllustDetail(id: Int, preferCache: Bool = false) async throws -> PixivIllust {
+        if preferCache, let cached = illustCache[id] {
+            return cached
+        }
+        if settings.isDemoMode {
+            let ill = await demo.illustDetail(id: id)
+            cacheIllusts([ill])
+            return ill
+        }
+        let resp: PixivIllustDetailResponse = try await getJSON(
+            path: "/v1/illust/detail",
+            query: ["filter": "for_android", "illust_id": String(id)]
+        )
+        cacheIllusts([resp.illust])
+        return resp.illust
+    }
+
+    public func getIllustRelated(id: Int, nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.relatedIllusts(id: id, offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v2/illust/related",
+                query: ["filter": "for_android", "illust_id": String(id)]
+            )
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getUgoiraMetadata(illustId: Int) async throws -> PixivUgoiraMetadata {
+        let resp: PixivUgoiraMetadataResponse = try await getJSON(
+            path: "/v1/ugoira/metadata",
+            query: ["illust_id": String(illustId)]
+        )
+        return resp.ugoiraMetadata
+    }
+
+    public func getIllustComments(illustId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
+        if settings.isDemoMode {
+            let list = await demo.comments(for: illustId)
+            return PixivCommentsResponse(comments: list, nextUrl: nil, totalComments: list.count)
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v3/illust/comments", query: ["illust_id": String(illustId)])
+    }
+
+    public func getIllustCommentReplies(commentId: Int) async throws -> PixivCommentsResponse {
+        if settings.isDemoMode {
+            return PixivCommentsResponse(comments: [], nextUrl: nil, totalComments: 0)
+        }
+        return try await getJSON(path: "/v2/illust/comment/replies", query: ["comment_id": String(commentId)])
+    }
+
+    public func postIllustComment(illustId: Int, comment: String, parentCommentId: Int? = nil) async throws {
+        if settings.isDemoMode {
+            await demo.postComment(illustId: illustId, text: comment)
+            return
+        }
+        var body: [String: String] = [
+            "illust_id": String(illustId),
+            "comment": comment,
+        ]
+        if let parentCommentId {
+            body["parent_comment_id"] = String(parentCommentId)
+        }
+        _ = try await postForm(path: "/v1/illust/comment/add", form: body)
+    }
+
+    // MARK: - Bookmarks & Follows
+
+    public func postLikeIllust(id: Int, restrict: String = "public", tags: [String]? = nil) async throws {
+        if settings.isDemoMode {
+            await demo.setBookmark(illustId: id, bookmarked: true)
+            updateCachedBookmark(illustId: id, bookmarked: true)
+            return
+        }
+        var form: [String: String] = [
+            "illust_id": String(id),
+            "restrict": restrict,
+        ]
+        if let tags, !tags.isEmpty {
+            // Exact Pixiv protocol quirk: space-joined single `tags[]` form field
+            form["tags[]"] = tags.joined(separator: " ")
+        }
+        _ = try await postForm(path: "/v2/illust/bookmark/add", form: form)
+        updateCachedBookmark(illustId: id, bookmarked: true)
+    }
+
+    public func postUnlikeIllust(id: Int) async throws {
+        if settings.isDemoMode {
+            await demo.setBookmark(illustId: id, bookmarked: false)
+            updateCachedBookmark(illustId: id, bookmarked: false)
+            return
+        }
+        _ = try await postForm(path: "/v1/illust/bookmark/delete", form: ["illust_id": String(id)])
+        updateCachedBookmark(illustId: id, bookmarked: false)
+    }
+
+    public func getUserBookmarks(
+        userId: Int,
+        restrict: String = "public",
+        tag: String? = nil,
+        nextURL: String? = nil
+    ) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let resp = await demo.userBookmarks(restrict: restrict, tag: tag)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            var q: [String: String] = ["user_id": String(userId), "restrict": restrict]
+            if let tag, !tag.isEmpty { q["tag"] = tag }
+            resp = try await getJSON(path: "/v1/user/bookmarks/illust", query: q)
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getUserBookmarkTags(userId: Int, restrict: String = "public") async throws -> [PixivBookmarkTag] {
+        if settings.isDemoMode {
+            return await demo.bookmarkTags()
+        }
+        let resp: PixivBookmarkTagsResponse = try await getJSON(
+            path: "/v1/user/bookmark-tags/illust",
+            query: ["user_id": String(userId), "restrict": restrict]
+        )
+        return resp.bookmarkTags
+    }
+
+    public func getFollowIllusts(restrict: String = "all", nextURL: String? = nil) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
+            let resp = await demo.followIllusts(restrict: restrict, offset: offset)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(path: "/v2/illust/follow", query: ["restrict": restrict])
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    // MARK: - Users, Artists & Profiles
+
+    public func getUserDetail(userId: Int) async throws -> PixivUserDetailResponse {
+        if settings.isDemoMode {
+            return await demo.userDetail(userId: userId)
+        }
+        return try await getJSON(
+            path: "/v1/user/detail",
+            query: ["filter": "for_android", "user_id": String(userId)]
+        )
+    }
+
+    public func getUserIllusts(
+        userId: Int,
+        type: String = "illust",
+        nextURL: String? = nil
+    ) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let resp = await demo.userIllusts(userId: userId, type: type)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/user/illusts",
+                query: ["filter": "for_android", "user_id": String(userId), "type": type]
+            )
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getUserRecommended() async throws -> PixivUserPreviewsResponse {
+        if settings.isDemoMode {
+            return await demo.userPreviews(onlyFollowing: false)
+        }
+        let resp: PixivUserPreviewsResponse = try await getJSON(
+            path: "/v1/user/recommended",
+            query: ["filter": "for_android"]
+        )
+        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
+        return resp
+    }
+
+    public func getUserFollowing(
+        userId: Int,
+        restrict: String = "public",
+        nextURL: String? = nil
+    ) async throws -> PixivUserPreviewsResponse {
+        if settings.isDemoMode {
+            return await demo.userPreviews(onlyFollowing: true)
+        }
+        let resp: PixivUserPreviewsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/user/following",
+                query: ["filter": "for_android", "user_id": String(userId), "restrict": restrict]
+            )
+        }
+        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
+        return resp
+    }
+
+    public func postFollowUser(userId: Int, restrict: String = "public") async throws {
+        if settings.isDemoMode {
+            await demo.setFollow(userId: userId, follow: true)
+            updateCachedFollow(userId: userId, followed: true)
+            return
+        }
+        _ = try await postForm(path: "/v1/user/follow/add", form: ["user_id": String(userId), "restrict": restrict])
+        updateCachedFollow(userId: userId, followed: true)
+    }
+
+    public func postUnfollowUser(userId: Int) async throws {
+        if settings.isDemoMode {
+            await demo.setFollow(userId: userId, follow: false)
+            updateCachedFollow(userId: userId, followed: false)
+            return
+        }
+        _ = try await postForm(path: "/v1/user/follow/delete", form: ["user_id": String(userId)])
+        updateCachedFollow(userId: userId, followed: false)
+    }
+
+    // MARK: - Search, Trends, Autocomplete & Estimated Popularity
+
+    public func getIllustTrendTags() async throws -> [PixivTrendTag] {
+        if settings.isDemoMode {
+            return await demo.trendTags()
+        }
+        let resp: PixivTrendTagsResponse = try await getJSON(
+            path: "/v1/trending-tags/illust",
+            query: ["filter": "for_android"]
+        )
+        cacheIllusts(resp.trendTags.compactMap(\.illust))
+        return resp.trendTags
+    }
+
+    public func getSearchAutocomplete(word: String) async throws -> [PixivTag] {
+        if settings.isDemoMode {
+            return await demo.autocomplete(word: word)
+        }
+        let resp: PixivAutocompleteResponse = try await getJSON(
+            path: "/v2/search/autocomplete",
+            query: ["merge_plain_keyword_results": "true", "word": word]
+        )
+        return resp.tags
+    }
+
+    public func searchIllusts(_ query: SearchIllustQuery) async throws -> PixivIllustsResponse {
+        if settings.isDemoMode {
+            let resp = await demo.searchIllusts(
+                word: query.word,
+                sort: query.sort,
+                ugoiraFilter: query.ugoiraFilter,
+                searchAIType: query.searchAIType
+            )
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+
+        let effectiveWord = query.starValue > 0 ? "\(query.word) \(query.starValue)users入り" : query.word
+
+        // 1) Client-side Estimated Popularity (3-page batch ranked by `total_bookmarks` desc)
+        if query.sort == "estimated" {
+            return try await fetchEstimatedPopularityBatch(query: query, effectiveWord: effectiveWord)
+        }
+
+        let resp: PixivIllustsResponse
+        if let nextUrl = query.nextUrl, !nextUrl.isEmpty {
+            resp = try await getNext(nextUrl)
+        } else if query.popularPreview {
+            resp = try await getJSON(
+                path: "/v1/search/popular-preview/illust",
+                query: [
+                    "filter": "for_android",
+                    "include_translated_tag_results": "true",
+                    "merge_plain_keyword_results": "true",
+                    "word": effectiveWord,
+                    "search_target": query.searchTarget,
+                ]
+            )
+        } else {
+            var q: [String: String] = [
+                "filter": "for_ios",
+                "merge_plain_keyword_results": "true",
+                "word": effectiveWord,
+                "sort": query.sort,
+                "search_target": query.searchTarget,
+                "search_ai_type": String(query.searchAIType),
+            ]
+            if let start = query.startDate {
+                q["start_date"] = Self.unpaddedDate(start)
+            }
+            if let end = query.endDate {
+                q["end_date"] = Self.unpaddedDate(end)
+            }
+            resp = try await getJSON(path: "/v1/search/illust", query: q)
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    private func fetchEstimatedPopularityBatch(
+        query: SearchIllustQuery,
+        effectiveWord: String
+    ) async throws -> PixivIllustsResponse {
+        let sessionKey = query.sessionKey ?? effectiveWord
+        if query.nextUrl == nil || query.force {
+            estimatedSessions[sessionKey] = EstimatedSession()
+            pruneEstimatedSessions()
+        }
+        var session = estimatedSessions[sessionKey] ?? EstimatedSession()
+        session.lastUsed = Date()
+
+        var cursor = query.nextUrl
+        var collected: [PixivIllust] = []
+        var pagesFetched = 0
+
+        while pagesFetched < Self.estimatedPagesPerBatch {
+            let page: PixivIllustsResponse
+            if let next = cursor, !next.isEmpty {
+                if session.visitedCursors.contains(next) { break }
+                session.visitedCursors.insert(next)
+                page = try await getNext(next)
+            } else if pagesFetched == 0 {
+                var q: [String: String] = [
+                    "filter": "for_ios",
+                    "merge_plain_keyword_results": "true",
+                    "word": effectiveWord,
+                    "sort": "date_desc",
+                    "search_target": query.searchTarget,
+                    "search_ai_type": String(query.searchAIType),
+                ]
+                if let start = query.startDate { q["start_date"] = Self.unpaddedDate(start) }
+                if let end = query.endDate { q["end_date"] = Self.unpaddedDate(end) }
+                page = try await getJSON(path: "/v1/search/illust", query: q)
+            } else {
+                break
+            }
+
+            pagesFetched += 1
+            for item in page.illusts where !session.seenIllustIds.contains(item.id) {
+                session.seenIllustIds.insert(item.id)
+                collected.append(item)
+            }
+            cursor = page.nextUrl
+            if cursor == nil || cursor?.isEmpty == true { break }
+        }
+
+        estimatedSessions[sessionKey] = session
+        collected.sort { lhs, rhs in
+            if lhs.totalBookmarks != rhs.totalBookmarks {
+                return lhs.totalBookmarks > rhs.totalBookmarks
+            }
+            return lhs.id > rhs.id
+        }
+        cacheIllusts(collected)
+        return PixivIllustsResponse(illusts: collected, nextUrl: cursor)
+    }
+
+    private func pruneEstimatedSessions() {
+        while estimatedSessions.count > 8 {
+            if let oldest = estimatedSessions.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                estimatedSessions.removeValue(forKey: oldest)
+            } else {
+                break
+            }
+        }
+    }
+
+    public func searchUsers(word: String, nextURL: String? = nil) async throws -> PixivUserPreviewsResponse {
+        if settings.isDemoMode {
+            return await demo.userPreviews(onlyFollowing: false, query: word)
+        }
+        let resp: PixivUserPreviewsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/search/user",
+                query: ["filter": "for_android", "word": word]
+            )
+        }
+        for p in resp.userPreviews { cacheIllusts(p.illusts) }
+        return resp
+    }
+
+    // MARK: - Spotlights, Watchlist, Series & Account Preferences
+
+    public func getSpotlightArticles(nextURL: String? = nil) async throws -> PixivSpotlightResponse {
+        if settings.isDemoMode {
+            return await demo.spotlightArticles()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(
+            path: "/v1/spotlight/articles",
+            query: ["filter": "for_android", "category": "all"]
+        )
+    }
+
+    public func getWatchlistManga(nextURL: String? = nil) async throws -> PixivWatchlistMangaResponse {
+        if settings.isDemoMode {
+            return await demo.watchlistManga()
+        }
+        if let nextURL, !nextURL.isEmpty {
+            return try await getNext(nextURL)
+        }
+        return try await getJSON(path: "/v1/watchlist/manga", query: [:])
+    }
+
+    public func toggleWatchlistManga(seriesId: Int, add: Bool) async throws {
+        if settings.isDemoMode {
+            await demo.setWatchlist(seriesId: seriesId, add: add)
+            return
+        }
+        let path = add ? "/v1/watchlist/manga/add" : "/v1/watchlist/manga/delete"
+        _ = try await postForm(path: path, form: ["series_id": String(seriesId)])
+    }
+
+    public func getIllustSeries(seriesId: Int, nextURL: String? = nil) async throws -> PixivIllustSeriesResponse {
+        if settings.isDemoMode {
+            let resp = await demo.illustSeries(seriesId: seriesId)
+            cacheIllusts(resp.illusts)
+            return resp
+        }
+        let resp: PixivIllustSeriesResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(path: "/v1/illust/series", query: ["illust_series_id": String(seriesId)])
+        }
+        cacheIllusts(resp.illusts)
+        return resp
+    }
+
+    public func getUserAIShowSettings() async throws -> Bool {
+        if settings.isDemoMode { return await demo.getShowAI() }
+        struct ShowAI: Decodable { let show_ai: Bool }
+        let resp: ShowAI = try await getJSON(path: "/v1/user/ai-show-settings", query: [:])
+        return resp.show_ai
+    }
+
+    public func postUserAIShowSettings(showAI: Bool) async throws {
+        if settings.isDemoMode { await demo.setShowAI(showAI); return }
+        _ = try await postForm(path: "/v1/user/ai-show-settings/edit", form: ["show_ai": showAI ? "true" : "false"])
+    }
+
+    public func getUserRestrictedModeSettings() async throws -> Bool {
+        if settings.isDemoMode { return await demo.getRestrictedMode() }
+        struct Restricted: Decodable { let is_restricted_mode_enabled: Bool }
+        let resp: Restricted = try await getJSON(path: "/v1/user/restricted-mode-settings", query: [:])
+        return resp.is_restricted_mode_enabled
+    }
+
+    public func postUserRestrictedModeSettings(enabled: Bool) async throws {
+        if settings.isDemoMode { await demo.setRestrictedMode(enabled); return }
+        _ = try await postForm(
+            path: "/v1/user/restricted-mode-settings",
+            form: ["is_restricted_mode_enabled": enabled ? "true" : "false"]
+        )
+    }
+
+    public func getNext<T: Decodable>(_ nextURLString: String) async throws -> T {
+        guard let url = URL(string: nextURLString) else {
+            throw PixAPTransportError.invalidURL(nextURLString)
+        }
+        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: true)
+        return try decode(T.self, from: data)
+    }
+
+    // MARK: - Core HTTP + Single-Flight Token Refresh Execution
+
+    private func getJSON<T: Decodable>(
+        path: String,
+        query: [String: String],
+        requiresAuth: Bool = true
+    ) async throws -> T {
+        guard var comps = URLComponents(string: Self.baseURL + path) else {
+            throw PixAPTransportError.invalidURL(path)
+        }
+        if !query.isEmpty {
+            comps.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = comps.url else {
+            throw PixAPTransportError.invalidURL(path)
+        }
+        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth)
+        return try decode(T.self, from: data)
+    }
+
+    private func postForm(path: String, form: [String: String]) async throws -> Data {
+        guard let url = URL(string: Self.baseURL + path) else {
+            throw PixAPTransportError.invalidURL(path)
+        }
+        let encoded = AuthSessionManager.formURLEncoded(form)
+        return try await sendAuthorized(
+            method: "POST",
+            url: url,
+            body: Data(encoded.utf8),
+            contentType: "application/x-www-form-urlencoded",
+            requiresAuth: true
+        )
+    }
+
+    private func sendAuthorized(
+        method: String,
+        url: URL,
+        body: Data?,
+        contentType: String?,
+        requiresAuth: Bool
+    ) async throws -> Data {
+        var didRefreshToken = false
+        var transientRetries = 0
+
+        while true {
+            var headers = PixivProtocolConstants.baseAPIHeaders(acceptLanguage: settings.language.acceptLanguage)
+            if let contentType {
+                headers["Content-Type"] = contentType
+            }
+            var usedToken: String?
+            if requiresAuth {
+                guard let account = await auth.activeAccount(), !account.accessToken.isEmpty else {
+                    throw PixivAPIError.notLoggedIn
+                }
+                usedToken = account.accessToken
+                headers["Authorization"] = "Bearer \(account.accessToken)"
+            }
+
+            let req = PixAPHTTPRequest(method: method, url: url, headers: headers, body: body, timeout: 25)
+            let policy = await network.policyForPixivHost(url.host ?? PixivHosts.appApi, mode: settings.networkMode)
+
+            let resp: PixAPHTTPResponse
+            do {
+                resp = try await network.send(req, policy: policy)
+            } catch {
+                if transientRetries < 2 {
+                    transientRetries += 1
+                    continue
+                }
+                throw error
+            }
+
+            if (200..<300).contains(resp.statusCode) {
+                return resp.data
+            }
+
+            // Handle Pixiv expired OAuth token (HTTP 400 with "OAuth" in error.message, or HTTP 401)
+            if requiresAuth && !didRefreshToken && (resp.statusCode == 400 || resp.statusCode == 401) {
+                let errMsg = Self.extractPixivErrorMessage(from: resp.data)
+                if resp.statusCode == 401 || errMsg.contains("OAuth") {
+                    didRefreshToken = true
+                    _ = try await auth.refreshActiveAccountIfNeeded(failedAccessToken: usedToken)
+                    continue
+                }
+            }
+
+            let msg = Self.extractPixivErrorMessage(from: resp.data)
+            throw PixivAPIError.apiError(statusCode: resp.statusCode, message: msg)
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw PixivAPIError.decodingError("\(error)")
+        }
+    }
+
+    private static func extractPixivErrorMessage(from data: Data) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let err = json["error"] as? [String: Any] {
+            if let userMsg = err["user_message"] as? String, !userMsg.isEmpty { return userMsg }
+            if let msg = err["message"] as? String, !msg.isEmpty { return msg }
+        }
+        return String(data: data.prefix(200), encoding: .utf8) ?? "Unknown Pixiv API error"
+    }
+
+    /// Exact unpadded date format (`YYYY-M-D`) matching `ApiClient.getSearchIllust`.
+    private static func unpaddedDate(_ date: Date) -> String {
+        let cal = Calendar(identifier: .gregorian)
+        let c = cal.dateComponents([.year, .month, .day], from: date)
+        return "\(c.year ?? 2026)-\(c.month ?? 1)-\(c.day ?? 1)"
+    }
+
+    private static func extractDemoIntParam(_ urlString: String?, name: String) -> Int? {
+        guard let urlString, let comps = URLComponents(string: urlString),
+              let val = comps.queryItems?.first(where: { $0.name == name })?.value else {
+            return nil
+        }
+        return Int(val)
+    }
+}

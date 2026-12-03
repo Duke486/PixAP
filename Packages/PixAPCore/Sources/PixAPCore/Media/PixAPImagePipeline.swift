@@ -1,0 +1,128 @@
+import CryptoKit
+import Foundation
+
+/// Pure Swift disk-backed image pipeline directly powered by `PixivNetworkEngine`
+/// (supports `standard` / `compat` SNI-less direct IP / custom mirror `PixivImageSource` / DemoMode bundle assets
+/// with ZERO `FlutterMethodChannel` round-trips).
+public actor PixAPImagePipeline {
+    public let locations: StorageLocations
+    public let settings: AppSettingsStore
+    public let network: PixivNetworkEngine
+
+    private var inFlight: [String: Task<URL, Error>] = [:]
+
+    public init(locations: StorageLocations, settings: AppSettingsStore, network: PixivNetworkEngine) {
+        self.locations = locations
+        self.settings = settings
+        self.network = network
+        try? FileManager.default.createDirectory(at: locations.imageCacheDirectory, withIntermediateDirectories: true)
+    }
+
+    public nonisolated func diskCacheURL(for remoteURLString: String) -> URL {
+        let digest = SHA256.hash(data: Data(remoteURLString.utf8))
+        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        let ext = (URL(string: remoteURLString)?.pathExtension.lowercased()).flatMap {
+            ["jpg", "jpeg", "png", "gif", "webp"].contains($0) ? $0 : nil
+        } ?? "img"
+        return locations.imageCacheDirectory.appendingPathComponent("\(hash).\(ext)")
+    }
+
+    public nonisolated func cachedFileURLIfPresent(for reference: String) -> URL? {
+        if let demoURL = DemoAssetBundle.fileURL(for: reference) {
+            return demoURL
+        }
+        if FileManager.default.fileExists(atPath: reference) {
+            return URL(fileURLWithPath: reference)
+        }
+        let diskURL = diskCacheURL(for: reference)
+        if FileManager.default.fileExists(atPath: diskURL.path) {
+            return diskURL
+        }
+        return nil
+    }
+
+    public func fetchImageFileURL(for reference: String) async throws -> URL {
+        if let local = cachedFileURLIfPresent(for: reference) {
+            return local
+        }
+        if let existing = inFlight[reference] {
+            return try await existing.value
+        }
+
+        let destination = diskCacheURL(for: reference)
+        let task = Task<URL, Error> {
+            guard let url = URL(string: reference) else {
+                throw PixAPTransportError.invalidURL(reference)
+            }
+            let (req, policy) = await self.network.prepareImageRequest(for: url, timeout: 30)
+            let resp = try await self.network.send(req, policy: policy)
+            guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
+                throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
+            }
+            let fm = FileManager.default
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let temp = destination.appendingPathExtension("tmp.\(UUID().uuidString)")
+            try resp.data.write(to: temp, options: .atomic)
+            if fm.fileExists(atPath: destination.path) {
+                try? fm.removeItem(at: destination)
+            }
+            try fm.moveItem(at: temp, to: destination)
+            return destination
+        }
+
+        inFlight[reference] = task
+        do {
+            let result = try await task.value
+            inFlight.removeValue(forKey: reference)
+            return result
+        } catch {
+            inFlight.removeValue(forKey: reference)
+            throw error
+        }
+    }
+
+    public func fetchImageData(for reference: String) async throws -> Data {
+        let fileURL = try await fetchImageFileURL(for: reference)
+        return try Data(contentsOf: fileURL)
+    }
+
+    public func cacheSizeBytes() -> Int64 {
+        if settings.isDemoMode {
+            return Int64(settings.demoCacheMB) * 1024 * 1024
+        }
+        var total: Int64 = 0
+        let fm = FileManager.default
+        let dirs: [URL] = [
+            locations.imageCacheDirectory,
+            locations.ugoiraCacheDirectory,
+            URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true),
+        ]
+        for dir in dirs where fm.fileExists(atPath: dir.path) {
+            if let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey]) {
+                for case let url as URL in enumerator {
+                    if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                        total += Int64(size)
+                    }
+                }
+            }
+        }
+        return total
+    }
+
+    public func clearCache() {
+        if settings.isDemoMode {
+            settings.demoCacheMB = 0
+            return
+        }
+        let fm = FileManager.default
+        let dirs: [URL] = [
+            locations.imageCacheDirectory,
+            locations.ugoiraCacheDirectory,
+            URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true),
+        ]
+        for dir in dirs where fm.fileExists(atPath: dir.path) {
+            try? fm.removeItem(at: dir)
+        }
+        try? fm.createDirectory(at: locations.imageCacheDirectory, withIntermediateDirectories: true)
+    }
+}

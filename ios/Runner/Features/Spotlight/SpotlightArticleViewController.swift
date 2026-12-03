@@ -1,4 +1,3 @@
-import Flutter
 import SafariServices
 import UIKit
 
@@ -175,8 +174,7 @@ final class SpotlightArticleViewController: UIViewController,
     }
 
     private var spotlight: SpotlightItem
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
 
     private let readerLayout = SpotlightReaderLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: readerLayout)
@@ -210,10 +208,8 @@ final class SpotlightArticleViewController: UIViewController,
     private var showingOriginalTranslation = false
     private var translationHandles: [TranslationHandle] = []
 
-    init(spotlight: SpotlightItem, messenger: FlutterBinaryMessenger) {
+    init(spotlight: SpotlightItem) {
         self.spotlight = spotlight
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -797,7 +793,6 @@ final class SpotlightArticleViewController: UIViewController,
         guard authorId > 0 else { return }
         let profileVC = UserProfileViewController(
             userId: authorId,
-            messenger: messenger,
             initialName: name,
             initialAvatarPath: avatarPath,
             initialAvatarUrl: avatarUrl
@@ -1285,7 +1280,6 @@ final class SpotlightArticleViewController: UIViewController,
                     items: cards,
                     initialIndex: initialIndex,
                     nsfwMode: nsfwMode,
-                    messenger: messenger,
                     zoomSource: self
                 )
                 pager.modalPresentationStyle = .fullScreen
@@ -1308,7 +1302,7 @@ final class SpotlightArticleViewController: UIViewController,
                 guard let entry = block.asCollectionEntry() else { return }
                 UISelectionFeedbackGenerator().selectionChanged()
                 let childItem = entry.asSpotlightItem()
-                let childReader = SpotlightArticleViewController(spotlight: childItem, messenger: messenger)
+                let childReader = SpotlightArticleViewController(spotlight: childItem)
                 childReader.modalPresentationStyle = .fullScreen
                 let options = UIViewController.Transition.ZoomOptions()
                 childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
@@ -1329,7 +1323,7 @@ final class SpotlightArticleViewController: UIViewController,
             }
             UISelectionFeedbackGenerator().selectionChanged()
             let childItem = entry.asSpotlightItem()
-            let childReader = SpotlightArticleViewController(spotlight: childItem, messenger: messenger)
+            let childReader = SpotlightArticleViewController(spotlight: childItem)
             childReader.modalPresentationStyle = .fullScreen
             let options = UIViewController.Transition.ZoomOptions()
             childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
@@ -1347,7 +1341,6 @@ final class SpotlightArticleViewController: UIViewController,
             items: cards,
             initialIndex: indexPath.item,
             nsfwMode: nsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -3828,8 +3821,7 @@ final class SpotlightListViewController: UIViewController,
         let articles: [SpotlightItem]?
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let flowLayout = UICollectionViewFlowLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
     private let refreshControl = UIRefreshControl()
@@ -3838,10 +3830,8 @@ final class SpotlightListViewController: UIViewController,
     private var nextUrl: String?
     private var isLoadingMore = false
 
-    init(initialArticles: [SpotlightItem], messenger: FlutterBinaryMessenger) {
+    init(initialArticles: [SpotlightItem]) {
         self.articles = initialArticles
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -3971,7 +3961,7 @@ final class SpotlightListViewController: UIViewController,
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard articles.indices.contains(indexPath.item) else { return }
         let article = articles[indexPath.item]
-        let reader = SpotlightArticleViewController(spotlight: article, messenger: messenger)
+        let reader = SpotlightArticleViewController(spotlight: article)
         reader.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()
         reader.preferredTransition = .zoom(options: options) { [weak collectionView] _ in

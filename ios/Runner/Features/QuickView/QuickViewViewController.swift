@@ -1,4 +1,4 @@
-import Flutter
+import PixAPCore
 import UIKit
 
 // MARK: - Watchlist Series Model & Cell
@@ -273,8 +273,7 @@ final class QuickViewViewController: UIViewController,
         let tags: [BookmarkTagItem]
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
 
     var onRequestLogin: (() -> Void)?
 
@@ -342,15 +341,13 @@ final class QuickViewViewController: UIViewController,
         currentTab == .activity ? activityItems : bookmarkItems
     }
 
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init() {
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(messenger:)")
+        fatalError("Use init()")
     }
 
     override func viewDidLoad() {
@@ -395,9 +392,8 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func syncNsfwModeFromDefaults() {
-        guard let saved = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode"),
-              ["show", "mask", "replace"].contains(saved),
-              saved != config.effectiveNsfwMode else { return }
+        let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        guard saved != config.effectiveNsfwMode else { return }
         config = FeedDisplayConfig(
             columns: config.columns,
             pureImageMode: config.pureImageMode,
@@ -874,10 +870,7 @@ final class QuickViewViewController: UIViewController,
 
             self.loggedIn = decoded.loggedIn
             if let cfg = decoded.config {
-                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
-                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
-                    ? liveNsfw
-                    : cfg.nsfwMode
+                let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
                 self.config = FeedDisplayConfig(
                     columns: cfg.columns,
                     pureImageMode: cfg.pureImageMode,
@@ -1023,7 +1016,6 @@ final class QuickViewViewController: UIViewController,
                 items: items,
                 initialIndex: indexPath.item,
                 nsfwMode: config.effectiveNsfwMode,
-                messenger: messenger,
                 zoomSource: self
             )
             pager.modalPresentationStyle = .fullScreen
@@ -1038,8 +1030,7 @@ final class QuickViewViewController: UIViewController,
             let series = watchlistItems[indexPath.item]
             let detail = NativeSeriesDetailViewController(
                 seriesId: series.id,
-                initialTitle: series.title,
-                messenger: messenger
+                initialTitle: series.title
             )
             let nav = UINavigationController(rootViewController: detail)
             nav.modalPresentationStyle = .fullScreen
@@ -1186,7 +1177,6 @@ final class QuickViewViewController: UIViewController,
     private func openArtistProfile(_ artist: NativeArtistPreviewItem) {
         let profileVC = UserProfileViewController(
             userId: artist.id,
-            messenger: messenger,
             initialName: artist.name,
             initialAvatarPath: artist.avatarPath,
             initialAvatarUrl: artist.avatarUrl
@@ -1200,6 +1190,7 @@ final class QuickViewViewController: UIViewController,
 
     #if targetEnvironment(simulator)
     func selectDemoSubTab(_ index: Int) {
+        loadViewIfNeeded()
         guard let next = SubTab(rawValue: index) else { return }
         primaryControl.selectedSegmentIndex = index
         currentTab = next
@@ -1231,7 +1222,6 @@ final class QuickViewViewController: UIViewController,
             items: [card],
             initialIndex: 0,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: nil
         )
         pager.modalPresentationStyle = .fullScreen
@@ -1258,7 +1248,6 @@ final class QuickViewViewController: UIViewController,
             items: artist.illusts,
             initialIndex: min(max(0, initialIndex), artist.illusts.count - 1),
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -1311,8 +1300,7 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     private let seriesId: Int
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private var artworks: [ArtworkCardItem] = []
     private var nextUrl: String?
     private var watchlistAdded = false
@@ -1324,17 +1312,15 @@ final class NativeSeriesDetailViewController: UIViewController,
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
     private let refresh = UIRefreshControl()
 
-    init(seriesId: Int, initialTitle: String, messenger: FlutterBinaryMessenger) {
+    init(seriesId: Int, initialTitle: String) {
         self.seriesId = seriesId
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         super.init(nibName: nil, bundle: nil)
         self.title = initialTitle
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(seriesId:initialTitle:messenger:)")
+        fatalError("Use init(seriesId:initialTitle:)")
     }
 
     override func viewDidLoad() {
@@ -1456,7 +1442,6 @@ final class NativeSeriesDetailViewController: UIViewController,
             items: artworks,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen

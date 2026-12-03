@@ -1,4 +1,4 @@
-import Flutter
+import PixAPCore
 import SwiftUI
 
 struct SettingEntry: Decodable, Identifiable {
@@ -15,6 +15,27 @@ struct SettingEntry: Decodable, Identifiable {
             else { self = .text(try box.decode(String.self)) }
         }
     }
+
+    init(
+        id: String,
+        title: String,
+        kind: String = "action",
+        detail: String? = nil,
+        symbol: String? = nil,
+        target: String? = nil,
+        options: [String]? = nil,
+        value: Value? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.detail = detail
+        self.symbol = symbol
+        self.target = target
+        self.options = options
+        self.value = value
+    }
+
     var flag: Bool { if case .flag(let flag) = value { return flag }; return false }
     var number: Int { if case .number(let n) = value { return n }; return 0 }
     var text: String? { if case .text(let text) = value { return text }; return nil }
@@ -46,6 +67,7 @@ struct AccountsSheetModel: Identifiable {
     let onFinish: (Any?) -> Void
 }
 
+@MainActor
 final class MoreSettingsModel: ObservableObject {
     @Published var pages: [String: SettingsPageModel] = [:]
     @Published var wide = false
@@ -54,56 +76,23 @@ final class MoreSettingsModel: ObservableObject {
     @Published var selected: String? = "quality"
     @Published var path: [String] = []
     @Published var accountsSheet: AccountsSheetModel?
-    let messenger: FlutterBinaryMessenger
+    private let controller = NativeSettingsController()
 
-    init(_ messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        FlutterMethodChannel(name: "pixez/settings", binaryMessenger: messenger)
-            .setMethodCallHandler { [weak self] call, result in
-                if call.method == "popToRoot" {
-                    self?.path = []
-                    result(nil)
-                    return
-                }
-                if call.method == "showAccounts", let args = call.arguments as? [String: Any],
-                   let raw = args["accounts"],
-                   let data = try? JSONSerialization.data(withJSONObject: raw),
-                   let accounts = try? JSONDecoder().decode([AccountSheetEntry].self, from: data) {
-                    var completed = false
-                    let finish: (Any?) -> Void = { value in
-                        guard !completed else { return }
-                        completed = true
-                        result(value)
-                    }
-                    self?.accountsSheet = AccountsSheetModel(
-                        title: args["title"] as? String ?? "账号切换",
-                        loginTitle: args["loginTitle"] as? String ?? "登录",
-                        cancelTitle: args["cancelTitle"] as? String ?? "取消",
-                        accounts: accounts,
-                        onFinish: finish
-                    )
-                    return
-                }
-                if call.method == "preferences" {
-                    self?.selected = "quality"
-                    self?.path = ["quality"]
-                    result(nil)
-                    return
-                }
-                guard call.method == "update", let args = call.arguments,
-                      let data = try? JSONSerialization.data(withJSONObject: args),
-                      let page = try? JSONDecoder().decode(SettingsPageModel.self, from: data) else {
-                    result(FlutterError(code: "invalid_settings_page", message: nil, details: nil)); return
-                }
-                self?.pages[page.page] = page
-                result(nil)
-            }
+    init() {
+        controller.model = self
+        controller.start()
     }
+
+    func reload() {
+        controller.rebuildAllPages()
+    }
+
+    func popToRoot() {
+        path = []
+    }
+
     func change(_ page: String, _ section: Int, _ row: SettingEntry, _ value: Any? = nil) {
-        var args: [String: Any] = ["group": section, "id": row.id]
-        args["value"] = value
-        FlutterMethodChannel(name: "pixez/settings/" + page, binaryMessenger: messenger)
-            .invokeMethod("change", arguments: args)
+        controller.handleChange(page: page, section: section, row: row, value: value)
     }
 }
 
@@ -211,17 +200,14 @@ struct MoreRootView: View {
     @ViewBuilder private func destinationView(_ key: String) -> some View {
         if key == "history" {
             NativeHistoryContainerView(
-                messenger: model.messenger,
                 title: model.pages["history"]?.title ?? "历史记录"
             )
         } else if key == "jobs" {
             NativeJobsView(
-                messenger: model.messenger,
                 title: model.pages["jobs"]?.title ?? "下载任务"
             )
         } else if key == "board" {
             NativeBoardView(
-                messenger: model.messenger,
                 title: model.pages["board"]?.title ?? "公告"
             )
         } else if key == "translation" && translationSettings.isFeatureAvailable {
@@ -302,7 +288,9 @@ struct MoreRootView: View {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: 44, height: 44).clipShape(Circle())
             } else if row.kind == "credit", let source = row.text {
                 Group {
-                    if source.hasPrefix("assets/"), let path = Bundle.main.path(forResource: FlutterDartProject.lookupKey(forAsset: source), ofType: nil), let image = UIImage(contentsOfFile: path) {
+                    if let localPath = DemoAssetBundle.filePath(for: source), let image = UIImage(contentsOfFile: localPath) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else if FileManager.default.fileExists(atPath: source), let image = UIImage(contentsOfFile: source) {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
                         AsyncImage(url: URL(string: source)) { phase in

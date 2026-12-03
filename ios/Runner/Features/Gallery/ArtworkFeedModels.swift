@@ -1,5 +1,5 @@
 import CoreImage
-import Flutter
+import PixAPCore
 import UIKit
 
 struct ArtworkCardItem: Codable, Hashable {
@@ -245,8 +245,8 @@ final class NativeArtworkImageLoader {
     private let decodeLimiter = DispatchSemaphore(value: 3)
     private let stateLock = NSLock()
     private var tasks: [UUID: URLSessionDataTask] = [:]
+    private var swiftTasks: [UUID: Task<Void, Never>] = [:]
     private var activeTokens = Set<UUID>()
-    private var imageChannel: FlutterMethodChannel?
 
     private init() {
         cache.countLimit = 300
@@ -257,10 +257,13 @@ final class NativeArtworkImageLoader {
         paletteCache.countLimit = 160
     }
 
-    func configure(messenger: FlutterBinaryMessenger) {
-        if imageChannel == nil {
-            imageChannel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
-        }
+    func clearMemoryCache() {
+        cache.removeAllObjects()
+        blurCache.removeAllObjects()
+        footerGlowCache.removeAllObjects()
+        edgeReflectionCache.removeAllObjects()
+        ambientBackdropCache.removeAllObjects()
+        paletteCache.removeAllObjects()
     }
 
     /// Returns an already loaded image synchronously without starting a request.
@@ -396,81 +399,70 @@ final class NativeArtworkImageLoader {
 
         let decodeQueue = priority ? highPriorityDecodeQueue : blurQueue
 
-        // Prefer Flutter's rhttp-backed `pixivCacheManager` so SNI bypass,
-        // mirror hosts (`pictureSource`), and disk cache match Flutter 100%.
-        if let channel = imageChannel {
-            let invokeBlock = { [weak self] in
-                guard let self else { return }
-                channel.invokeMethod("resolveImage", arguments: urlString) { [weak self] raw in
+        // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + `PixivImageSource` mirror +
+        // `compat` SNI-less direct IP + Referer headers + zero `MethodChannel` round-trips).
+        let fetchTask = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            do {
+                let fileURL = try await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(for: urlString)
+                self.stateLock.lock()
+                let stillActive = self.activeTokens.contains(token)
+                self.stateLock.unlock()
+                guard stillActive else { return }
+
+                decodeQueue.async { [weak self] in
                     guard let self else { return }
+                    self.decodeLimiter.wait()
+                    defer { self.decodeLimiter.signal() }
+
                     self.stateLock.lock()
-                    let stillActive = self.activeTokens.contains(token)
+                    let stillRunning = self.activeTokens.contains(token)
                     self.stateLock.unlock()
-                    guard stillActive else { return }
+                    guard stillRunning else { return }
 
-                    if let resolvedPath = raw as? String, !resolvedPath.isEmpty {
-                        decodeQueue.async { [weak self] in
-                            guard let self else { return }
-                            self.decodeLimiter.wait()
-                            defer { self.decodeLimiter.signal() }
+                    if let decoded = self.localImage(at: fileURL.path) {
+                        let image = decoded.preparingForDisplay() ?? decoded
+                        self.stateLock.lock()
+                        let valid = self.activeTokens.remove(token) != nil
+                        self.swiftTasks.removeValue(forKey: token)
+                        self.stateLock.unlock()
+                        guard valid else { return }
 
-                            self.stateLock.lock()
-                            let stillRunning = self.activeTokens.contains(token)
-                            self.stateLock.unlock()
-                            guard stillRunning else { return }
-
-                            if let decoded = self.localImage(at: resolvedPath) {
-                                let image = decoded.preparingForDisplay() ?? decoded
-                                self.stateLock.lock()
-                                let valid = self.activeTokens.remove(token) != nil
-                                self.stateLock.unlock()
-                                guard valid else { return }
-
-                                self.cache.setObject(image, forKey: key)
-                                if blurred {
-                                    self.deliverBlurred(image, forKey: key, priority: priority, completion: completion)
-                                } else {
-                                    DispatchQueue.main.async { completion(image) }
-                                }
-                            } else {
-                                self.fallbackURLSessionLoad(
-                                    remoteURL: remoteURL,
-                                    token: token,
-                                    key: key,
-                                    blurred: blurred,
-                                    priority: priority,
-                                    completion: completion
-                                )
-                            }
+                        self.cache.setObject(image, forKey: key)
+                        if blurred {
+                            self.deliverBlurred(image, forKey: key, priority: priority, completion: completion)
+                        } else {
+                            DispatchQueue.main.async { completion(image) }
                         }
                     } else {
-                        self.fallbackURLSessionLoad(
-                            remoteURL: remoteURL,
-                            token: token,
-                            key: key,
-                            blurred: blurred,
-                            priority: priority,
-                            completion: completion
-                        )
+                        self.stateLock.lock()
+                        let valid = self.activeTokens.remove(token) != nil
+                        self.swiftTasks.removeValue(forKey: token)
+                        self.stateLock.unlock()
+                        if valid {
+                            DispatchQueue.main.async { completion(nil) }
+                        }
                     }
                 }
+            } catch {
+                self.stateLock.lock()
+                self.swiftTasks.removeValue(forKey: token)
+                let stillActive = self.activeTokens.contains(token)
+                self.stateLock.unlock()
+                guard stillActive else { return }
+                self.fallbackURLSessionLoad(
+                    remoteURL: remoteURL,
+                    token: token,
+                    key: key,
+                    blurred: blurred,
+                    priority: priority,
+                    completion: completion
+                )
             }
-            if Thread.isMainThread {
-                invokeBlock()
-            } else {
-                DispatchQueue.main.async(execute: invokeBlock)
-            }
-            return token
         }
-
-        fallbackURLSessionLoad(
-            remoteURL: remoteURL,
-            token: token,
-            key: key,
-            blurred: blurred,
-            priority: priority,
-            completion: completion
-        )
+        stateLock.lock()
+        swiftTasks[token] = fetchTask
+        stateLock.unlock()
         return token
     }
 
@@ -912,8 +904,10 @@ final class NativeArtworkImageLoader {
         stateLock.lock()
         activeTokens.remove(token)
         let task = tasks.removeValue(forKey: token)
+        let sTask = swiftTasks.removeValue(forKey: token)
         stateLock.unlock()
         task?.cancel()
+        sTask?.cancel()
     }
 
     private func cacheKey(path: String?, url: String?) -> NSString {
@@ -925,10 +919,8 @@ final class NativeArtworkImageLoader {
 
     private func localImage(at path: String?) -> UIImage? {
         guard let path, !path.isEmpty else { return nil }
-        if path.hasPrefix("assets/") {
-            let key = FlutterDartProject.lookupKey(forAsset: path)
-            guard let resource = Bundle.main.path(forResource: key, ofType: nil) else { return nil }
-            return UIImage(contentsOfFile: resource)
+        if let demoPath = DemoAssetBundle.filePath(for: path) {
+            return UIImage(contentsOfFile: demoPath)
         }
         return UIImage(contentsOfFile: path)
     }

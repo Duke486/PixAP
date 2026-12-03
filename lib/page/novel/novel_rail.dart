@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart' as Apple;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/services.dart';
 /*
  * Copyright (C) 2020. by perol_notsf, All rights reserved
  *
@@ -114,7 +115,13 @@ class _NovelRailState extends State<NovelRail> {
     );
   }
 
-  void _openArtworks() => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HelloPage()));
+  void _openArtworks() {
+    if (isLazyNovelMode) {
+      const MethodChannel('pixez/novelHost').invokeMethod('dismiss');
+      return;
+    }
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HelloPage()));
+  }
 
   Widget _appleNavigation(BuildContext context, {required bool compact}) {
     final strings = I18n.of(context);

@@ -1,0 +1,246 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Central pure-Swift application runtime coordinating storage, network, auth, API,
+/// image pipeline, downloads, Ugoira, Widget publishing, and DemoMode isolation.
+public final class PixAPRuntime: @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var _shared: PixAPRuntime?
+
+    public static var shared: PixAPRuntime {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = _shared { return existing }
+        let instance = PixAPRuntime()
+        _shared = instance
+        return instance
+    }
+
+    /// Rebuilds the shared runtime after toggling DemoMode (switches seamlessly between
+    /// `<Documents>/` + `flutter.*` and `<Documents>/demo/` + `pixap.demo.*`).
+    @discardableResult
+    public static func resetShared(demoMode: Bool? = nil) -> PixAPRuntime {
+        lock.lock()
+        let old = _shared
+        let next = PixAPRuntime(demoModeOverride: demoMode)
+        _shared = next
+        lock.unlock()
+        old?.closeAllDatabases()
+        next.bootstrap()
+        return next
+    }
+
+    public let locations: StorageLocations
+    public let settings: AppSettingsStore
+    public let accountStore: AccountStore
+    public let muteStore: MuteStore
+    public let historyStore: IllustHistoryStore
+    public let tagHistoryStore: TagHistoryStore
+    public let kvStore: KeyValueStore
+    public let taskStore: DownloadTaskStore
+    public let glanceStore: GlanceIllustStore
+    public let novelHistoryStore: NovelHistoryStore
+    public let novelViewerStore: NovelViewerStore
+
+    public let hoster: HosterStore
+    public let network: PixivNetworkEngine
+    public let auth: AuthSessionManager
+    public let demo: DemoCatalog
+    public let api: PixivAPIClient
+    public let board: BoardClient
+    public let imagePipeline: PixAPImagePipeline
+    public let downloads: DownloadManager
+    public let ugoira: UgoiraEngine
+    public let widgetPublisher: WidgetTimelinePublisher
+
+    public var isDemoMode: Bool { settings.isDemoMode }
+
+    public init(
+        demoModeOverride: Bool? = nil,
+        defaults: UserDefaults = .standard,
+        documentsDirectory: URL? = nil,
+        appGroupDirectory: URL? = nil,
+        cachesDirectory: URL? = nil
+    ) {
+        #if canImport(UIKit)
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        let isPad = true
+        #endif
+        let demoActive = demoModeOverride ?? AppSettingsStore.isDemoModeEnabled(defaults: defaults)
+        self.locations = StorageLocations(
+            documentsDirectory: documentsDirectory,
+            demoMode: demoActive,
+            appGroupDirectory: appGroupDirectory,
+            cachesDirectory: cachesDirectory
+        )
+        self.settings = AppSettingsStore(
+            defaults: defaults,
+            appGroupDefaults: UserDefaults(suiteName: StorageLocations.appGroupIdentifier),
+            isDemoMode: demoActive,
+            isPadDevice: isPad
+        )
+        self.accountStore = AccountStore(locations: locations)
+        self.muteStore = MuteStore(locations: locations)
+        self.historyStore = IllustHistoryStore(locations: locations)
+        self.tagHistoryStore = TagHistoryStore(locations: locations)
+        self.kvStore = KeyValueStore(locations: locations)
+        self.taskStore = DownloadTaskStore(locations: locations)
+        self.glanceStore = GlanceIllustStore(locations: locations)
+        self.novelHistoryStore = NovelHistoryStore(locations: locations)
+        self.novelViewerStore = NovelViewerStore(locations: locations)
+
+        self.hoster = HosterStore(settings: settings)
+        self.network = PixivNetworkEngine(settings: settings, hoster: hoster)
+        self.auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: network)
+        self.demo = DemoCatalog()
+        self.api = PixivAPIClient(network: network, auth: auth, settings: settings, demo: demo)
+        self.board = BoardClient(settings: settings)
+        self.imagePipeline = PixAPImagePipeline(locations: locations, settings: settings, network: network)
+        self.downloads = DownloadManager(
+            taskStore: taskStore,
+            settings: settings,
+            network: network,
+            imagePipeline: imagePipeline
+        )
+        self.ugoira = UgoiraEngine(locations: locations, settings: settings, api: api, network: network)
+        self.widgetPublisher = WidgetTimelinePublisher(
+            glanceStore: glanceStore,
+            settings: settings,
+            muteStore: muteStore,
+            imagePipeline: imagePipeline
+        )
+    }
+
+    public func bootstrap() {
+        accountStore.ensurePreMigrationBackupIfNeeded()
+        try? muteStore.reload()
+        if settings.isDemoMode {
+            muteStore.seedDemoSamplesIfNeeded(settings: settings)
+        } else {
+            Task.detached(priority: .utility) { [hoster, network] in
+                await hoster.refreshImageHostsIfNeeded(using: network)
+            }
+        }
+    }
+
+    public func closeAllDatabases() {
+        accountStore.close()
+        muteStore.close()
+        historyStore.close()
+        tagHistoryStore.close()
+        kvStore.close()
+        taskStore.close()
+        glanceStore.close()
+        novelHistoryStore.close()
+        novelViewerStore.close()
+    }
+
+    // MARK: - High-Level Actions Used Across All Native Screens
+
+    /// Toggles bookmark state for an artwork (respecting `defaultPrivateLike`, `autoTagWhenStar`,
+    /// `saveAfterStar`, and `followAfterStar`). Returns the new `isBookmarked` state.
+    @discardableResult
+    public func toggleBookmark(
+        illustId: Int,
+        currentlyBookmarked: Bool? = nil,
+        forcePrivate: Bool? = nil
+    ) async throws -> Bool {
+        let cached = await api.cachedIllust(id: illustId)
+        let wasBookmarked: Bool
+        if let currentlyBookmarked {
+            wasBookmarked = currentlyBookmarked
+        } else if settings.isDemoMode {
+            wasBookmarked = await demo.isBookmarked(illustId)
+        } else {
+            wasBookmarked = cached?.isBookmarked ?? false
+        }
+
+        if wasBookmarked && forcePrivate == nil {
+            try await api.postUnlikeIllust(id: illustId)
+            return false
+        } else {
+            let isPrivate = forcePrivate ?? settings.defaultPrivateLike
+            let restrict = isPrivate ? "private" : "public"
+            let tags: [String]? = settings.autoTagWhenStar ? cached?.tags.map(\.name) : nil
+            try await api.postLikeIllust(id: illustId, restrict: restrict, tags: tags)
+            if settings.followAfterStar, let authorId = cached?.user.id, authorId > 0 {
+                try? await api.postFollowUser(userId: authorId, restrict: restrict)
+            }
+            if settings.saveAfterStar {
+                _ = try? await saveArtwork(illustId: illustId, pageIndex: 0)
+            }
+            return true
+        }
+    }
+
+    public func saveArtwork(illustId: Int, pageIndex: Int = 0, forceRetry: Bool = false) async throws -> EnqueueSaveOutcome {
+        let illust = try await api.getIllustDetail(id: illustId, preferCache: true)
+        let outcome = try await downloads.enqueue(illust: illust, pageIndex: pageIndex, forceRetry: forceRetry)
+        if settings.starAfterSave && !illust.isBookmarked {
+            let restrict = settings.defaultPrivateLike ? "private" : "public"
+            try? await api.postLikeIllust(id: illustId, restrict: restrict)
+        }
+        return outcome
+    }
+
+    public func saveAllPages(illustId: Int) async throws -> Int {
+        let illust = try await api.getIllustDetail(id: illustId, preferCache: true)
+        let added = try await downloads.enqueueAllPages(illust: illust)
+        if settings.starAfterSave && !illust.isBookmarked {
+            let restrict = settings.defaultPrivateLike ? "private" : "public"
+            try? await api.postLikeIllust(id: illustId, restrict: restrict)
+        }
+        return added
+    }
+
+    public func recordHistory(illust: PixivIllust) {
+        let record = IllustHistoryRecord(
+            illustId: illust.id,
+            userId: illust.user.id,
+            pictureUrl: illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium,
+            title: illust.title,
+            userName: illust.user.name,
+            time: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        Task.detached(priority: .utility) { [historyStore] in
+            _ = try? historyStore.insert(record)
+        }
+    }
+
+    public func muteWork(illustId: Int, title: String? = nil) async {
+        let resolvedTitle: String
+        if let title, !title.isEmpty {
+            resolvedTitle = title
+        } else {
+            resolvedTitle = await api.cachedIllust(id: illustId)?.title ?? "#\(illustId)"
+        }
+        _ = try? muteStore.addBanIllust(illustId: String(illustId), name: resolvedTitle)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+    }
+
+    public func muteAuthor(userId: Int, name: String? = nil) async {
+        let resolvedName = (name?.isEmpty == false) ? name! : "User \(userId)"
+        _ = try? muteStore.addBanUser(userId: String(userId), name: resolvedName)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+    }
+
+    public func muteTag(name: String, translatedName: String? = nil) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try? muteStore.addBanTag(name: trimmed, translateName: translatedName ?? trimmed)
+        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+    }
+
+    public func isIllustMuted(_ illust: PixivIllust, allowAI: Bool = false) async -> Bool {
+        let email = await auth.activeAccount()?.mailAddress
+        return illust.isHiddenByMute(
+            store: muteStore,
+            banAIEnabled: settings.banAIIllust,
+            allowAI: allowAI,
+            accountEmail: email
+        )
+    }
+}

@@ -1,4 +1,3 @@
-import Flutter
 import SwiftUI
 
 struct NativeDownloadJobItem: Decodable, Identifiable, Hashable {
@@ -19,7 +18,6 @@ struct NativeDownloadJobItem: Decodable, Identifiable, Hashable {
 
 /// Pure SwiftUI Download Task Manager replacing Flutter `JobPage` on both iPhone & iPad.
 struct NativeJobsView: View {
-    let messenger: FlutterBinaryMessenger
     let title: String
 
     @State private var filterIndex = 0 // 0=all, 1=running, 2=complete, 3=failed
@@ -28,13 +26,7 @@ struct NativeJobsView: View {
     @State private var loading = false
     @State private var showClearAllConfirm = false
 
-    private var channel: FlutterMethodChannel {
-        FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
-    }
-
-    private var rootChannel: FlutterMethodChannel {
-        FlutterMethodChannel(name: "pixez/rootShell", binaryMessenger: messenger)
-    }
+    private var channel: NativeCoreService { NativeCoreService.shared }
 
     private var statusParam: Int {
         switch filterIndex {
@@ -254,7 +246,7 @@ struct NativeJobsView: View {
 
     private func openArtwork(_ job: NativeDownloadJobItem) {
         guard job.illustId > 0 else { return }
-        rootChannel.invokeMethod("openArtworkById", arguments: [
+        PixAPNavigationBus.post(PixAPNavigationBus.openArtworkById, userInfo: [
             "id": job.illustId,
             "title": job.title,
             "authorName": job.userName,
@@ -301,16 +293,13 @@ struct NativeBoardItem: Decodable, Identifiable, Hashable {
 
 /// Pure SwiftUI Bulletin Board replacing Flutter `BoardPage`.
 struct NativeBoardView: View {
-    let messenger: FlutterBinaryMessenger
     let title: String
 
     @State private var items: [NativeBoardItem] = []
     @State private var loading = false
     @State private var failed = false
 
-    private var channel: FlutterMethodChannel {
-        FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
-    }
+    private var channel: NativeCoreService { NativeCoreService.shared }
 
     var body: some View {
         List {

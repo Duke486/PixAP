@@ -1,4 +1,3 @@
-import Flutter
 import UIKit
 
 /// Native iOS sheet controller for viewing and posting artwork comments.
@@ -25,7 +24,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private let artworkID: Int
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private let translationContext: TranslationContext
 
     private let glassBackdrop = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -51,11 +50,9 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     init(
         artworkID: Int,
-        channel: FlutterMethodChannel,
         translationContext: TranslationContext = .none
     ) {
         self.artworkID = artworkID
-        self.channel = channel
         self.translationContext = translationContext
         super.init(nibName: nil, bundle: nil)
     }

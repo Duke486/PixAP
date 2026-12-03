@@ -1,4 +1,4 @@
-import Flutter
+import PixAPCore
 import UIKit
 
 /// Pure UIKit Recommended Manga feed replacing Flutter `RecomMangaPage`.
@@ -19,8 +19,7 @@ final class NativeMangaFeedViewController: UIViewController,
         let error: String?
     }
 
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private var artworks: [ArtworkCardItem] = []
     private var nextUrl: String?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
@@ -38,15 +37,13 @@ final class NativeMangaFeedViewController: UIViewController,
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel = UILabel()
 
-    init(messenger: FlutterBinaryMessenger) {
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
+    init() {
         super.init(nibName: nil, bundle: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("Use init(messenger:)")
+        fatalError("Use init()")
     }
 
     override func viewDidLoad() {
@@ -175,9 +172,8 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     private func syncNsfwModeFromDefaults() {
-        guard let saved = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode"),
-              ["show", "mask", "replace"].contains(saved),
-              saved != config.effectiveNsfwMode else { return }
+        let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        guard saved != config.effectiveNsfwMode else { return }
         config = FeedDisplayConfig(
             columns: config.columns,
             pureImageMode: config.pureImageMode,
@@ -221,10 +217,7 @@ final class NativeMangaFeedViewController: UIViewController,
                 return
             }
             if let cfg = decoded.config {
-                let liveNsfw = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode")
-                let resolvedNsfw = (liveNsfw != nil && ["show", "mask", "replace"].contains(liveNsfw!))
-                    ? liveNsfw
-                    : cfg.nsfwMode
+                let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
                 self.config = FeedDisplayConfig(
                     columns: cfg.columns,
                     pureImageMode: cfg.pureImageMode,
@@ -273,7 +266,6 @@ final class NativeMangaFeedViewController: UIViewController,
             items: artworks,
             initialIndex: indexPath.item,
             nsfwMode: config.effectiveNsfwMode,
-            messenger: messenger,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen

@@ -61,10 +61,8 @@ enum NativeDialogService {
                 sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in result(nil) })
                 if let popover = sheet.popoverPresentationController {
                     popover.sourceView = presenter.view
-                    if let x = args["x"] as? Double, let y = args["y"] as? Double,
-                       let shell = window.rootViewController as? PhoneTabShellController {
-                        let anchor = shell.flutter.view.convert(CGPoint(x: x, y: y), to: presenter.view)
-                        popover.sourceRect = CGRect(x: anchor.x, y: anchor.y, width: 1, height: 1)
+                    if let x = args["x"] as? Double, let y = args["y"] as? Double {
+                        popover.sourceRect = CGRect(x: x, y: y, width: 1, height: 1)
                     } else {
                         popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
                     }

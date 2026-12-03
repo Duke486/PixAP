@@ -1,11 +1,25 @@
-import Flutter
+import PixAPCore
+import UIKit
 
+/// Pure-Swift application delegate — ZERO `FlutterAppDelegate` / ZERO `FlutterEngine` on launch!
+/// Legacy Novel pages (until P5) spin up `FlutterEngine` lazily via `LazyFlutterNovelPresenter`.
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-    private let bridge = PixezDataBridge()
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        PixAPRuntime.shared.bootstrap()
+        return true
+    }
 
-    func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-        GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-        bridge.bind(engineBridge)
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
     }
 }

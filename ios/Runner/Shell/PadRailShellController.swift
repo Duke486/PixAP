@@ -1,4 +1,4 @@
-import Flutter
+import PixAPCore
 import UIKit
 
 /// Pure UIKit iOS 26/27 Liquid Glass floating navigation rail for iPad (#15).
@@ -361,6 +361,10 @@ final class PadRailShellController: PhoneTabShellController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Reset `railShown` because `super.viewDidLoad()` invokes `refreshNavigation(animated: false)`
+        // before `railView` is added to the hierarchy; syncing again at the end ensures the
+        // floating Liquid Glass rail is visible on frame 0!
+        railShown = false
         railView.alpha = 0
         railView.transform = CGAffineTransform(translationX: -75, y: 0)
         railView.isUserInteractionEnabled = false
@@ -372,13 +376,26 @@ final class PadRailShellController: PhoneTabShellController {
             railView.widthAnchor.constraint(equalToConstant: Self.railWidth),
         ])
         railView.onSelectTab = { [weak self] index in
-            guard let self else { return }
-            self.select(index)
-            self.channel.invokeMethod("select", arguments: index)
+            self?.select(index)
         }
         railView.onTapProfile = { [weak self] in
-            self?.channel.invokeMethod("profile", arguments: nil)
+            Task { [weak self] in
+                let account = await PixAPRuntime.shared.auth.activeAccount()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if let uidStr = account?.userId, let uid = Int(uidStr), uid > 0 {
+                        PixAPNavigationBus.post(
+                            PixAPNavigationBus.openUserProfile,
+                            userInfo: ["id": uid, "name": account?.name ?? ""]
+                        )
+                    } else {
+                        self.presentNativeLogin()
+                    }
+                }
+            }
         }
+        railView.setSelection(min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), 4), animated: false)
+        refreshNavigation(animated: false)
     }
 
     override func viewDidLayoutSubviews() {
@@ -424,14 +441,11 @@ final class PadRailShellController: PhoneTabShellController {
         }
     }
 
-    override func updateAccount(_ args: [String: Any]) {
-        let titles = args["labels"] as? [String]
-        let account = args["account"] as? String
-        let path = args["avatar"] as? String
-        if avatarPath != path {
-            avatarPath = path
-            cachedAvatarImage = path.flatMap(UIImage.init(contentsOfFile:))
+    override func updateAccount(name: String?, avatarPath: String?, labels: [String]) {
+        if self.avatarPath != avatarPath {
+            self.avatarPath = avatarPath
+            cachedAvatarImage = avatarPath.flatMap(UIImage.init(contentsOfFile:))
         }
-        railView.configureAccount(name: account, avatar: cachedAvatarImage, labels: titles)
+        railView.configureAccount(name: name, avatar: cachedAvatarImage, labels: labels)
     }
 }

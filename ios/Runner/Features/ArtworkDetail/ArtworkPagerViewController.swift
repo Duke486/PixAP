@@ -1,4 +1,3 @@
-import Flutter
 import UIKit
 
 /// Horizontal paging container for native artwork detail screens.
@@ -15,22 +14,16 @@ final class ArtworkPagerViewController: UIViewController,
     private var items: [ArtworkCardItem]
     private var currentIndex: Int
     private let nsfwMode: String
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private weak var zoomSource: ArtworkZoomSourceProviding?
 
     private let pageVC: UIPageViewController
     private var pullDownPan: UIPanGestureRecognizer?
     private var leftEdgePan: UIScreenEdgePanGestureRecognizer?
     private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
-    var zoomAnchorCoordinator: FlutterZoomAnchorCoordinator?
     var zoomAnchorCleanup: (() -> Void)?
 
     deinit {
-        if let coord = zoomAnchorCoordinator {
-            zoomAnchorCoordinator = nil
-            DispatchQueue.main.async { coord.cleanup() }
-        }
         if let cleanup = zoomAnchorCleanup {
             zoomAnchorCleanup = nil
             DispatchQueue.main.async { cleanup() }
@@ -50,14 +43,11 @@ final class ArtworkPagerViewController: UIViewController,
         items: [ArtworkCardItem],
         initialIndex: Int,
         nsfwMode: String,
-        messenger: FlutterBinaryMessenger,
         zoomSource: ArtworkZoomSourceProviding?
     ) {
         self.items = items
         self.currentIndex = min(max(0, initialIndex), max(0, items.count - 1))
         self.nsfwMode = nsfwMode
-        self.messenger = messenger
-        self.channel = FlutterMethodChannel(name: "pixez/artworkDetail", binaryMessenger: messenger)
         self.zoomSource = zoomSource
         self.pageVC = UIPageViewController(
             transitionStyle: .scroll,
@@ -98,19 +88,15 @@ final class ArtworkPagerViewController: UIViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        zoomAnchorCoordinator?.setAnchorHidden(true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         guard isBeingDismissed else { return }
-        zoomAnchorCoordinator?.beginDismissScrollTracking()
         if let tc = transitionCoordinator {
             tc.animate(alongsideTransition: nil) { [weak self] context in
                 guard let self else { return }
-                if context.isCancelled {
-                    self.zoomAnchorCoordinator?.cancelDismissScrollTracking()
-                } else {
+                if !context.isCancelled {
                     self.performZoomAnchorCleanup()
                 }
             }
@@ -127,10 +113,6 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private func performZoomAnchorCleanup() {
-        if let coord = zoomAnchorCoordinator {
-            zoomAnchorCoordinator = nil
-            coord.cleanup()
-        }
         if let cleanup = zoomAnchorCleanup {
             zoomAnchorCleanup = nil
             cleanup()
@@ -275,8 +257,6 @@ final class ArtworkPagerViewController: UIViewController,
         return ArtworkDetailViewController(
             card: items[index],
             nsfwMode: nsfwMode,
-            messenger: messenger,
-            channel: channel,
             onDismiss: { [weak self] in
                 self?.dismiss(animated: true)
             },
@@ -320,7 +300,6 @@ final class ArtworkPagerViewController: UIViewController,
             items: relatedItems,
             initialIndex: initialIndex,
             nsfwMode: nsfwMode,
-            messenger: messenger,
             zoomSource: nil
         )
         pager.modalPresentationStyle = .fullScreen
@@ -374,201 +353,5 @@ final class ArtworkPagerViewController: UIViewController,
         if idx >= items.count - 3 {
             zoomSource?.requestMoreArtworksForPager()
         }
-    }
-}
-
-/// Hosts a transient native anchor container (`UIImageView` + `NsfwStarMaskView`)
-/// positioned directly inside `FlutterViewController.view` at the exact screen-space
-/// rect of a tapped Flutter `IllustCard`, giving Search Results, Dynamic Feed, and
-/// Bookmarks the identical iOS 26/27 `.zoom` open & interactive-dismiss transition
-/// as native Home/Ranking feeds without leaking unmasked NSFW frames or freezing in
-/// place if the user immediately scrolls the Flutter feed during the spring settle tail.
-final class FlutterZoomAnchorCoordinator: NSObject, UIGestureRecognizerDelegate {
-    private weak var hostView: UIView?
-    private let itemsByID: [Int: ArtworkCardItem]
-    private let sourceRects: [Int: CGRect]
-    private let nsfwMode: String
-    private let anchorContainer = UIView()
-    private let anchorImageView = UIImageView()
-    private let nsfwOverlay = NsfwStarMaskView()
-    private var dismissScrollPan: UIPanGestureRecognizer?
-    private var loadToken: UUID?
-    private var isCleanedUp = false
-    private var dismissedByUserScroll = false
-
-    init(
-        hostView: UIView,
-        initialID: Int,
-        items: [ArtworkCardItem],
-        sourceRects: [Int: CGRect],
-        cornerRadius: CGFloat,
-        nsfwMode: String
-    ) {
-        self.hostView = hostView
-        var byID: [Int: ArtworkCardItem] = [:]
-        for item in items {
-            byID[item.id] = item
-        }
-        self.itemsByID = byID
-        self.sourceRects = sourceRects
-        self.nsfwMode = nsfwMode
-        super.init()
-
-        anchorContainer.clipsToBounds = true
-        anchorContainer.isUserInteractionEnabled = false
-        anchorContainer.backgroundColor = .clear
-        anchorContainer.layer.cornerRadius = cornerRadius
-        anchorContainer.layer.cornerCurve = .continuous
-        anchorContainer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-
-        anchorImageView.contentMode = .scaleAspectFill
-        anchorImageView.clipsToBounds = true
-        anchorImageView.isUserInteractionEnabled = false
-        anchorImageView.backgroundColor = .clear
-        anchorImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        anchorContainer.addSubview(anchorImageView)
-
-        nsfwOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        anchorContainer.addSubview(nsfwOverlay)
-
-        if let initialRect = sourceRects[initialID] {
-            anchorContainer.frame = initialRect
-            anchorImageView.frame = anchorContainer.bounds
-            nsfwOverlay.frame = anchorContainer.bounds
-            applyMedia(for: initialID)
-            hostView.addSubview(anchorContainer)
-        }
-    }
-
-    func setAnchorHidden(_ hidden: Bool) {
-        guard !isCleanedUp else { return }
-        anchorContainer.isHidden = hidden
-    }
-
-    func beginDismissScrollTracking() {
-        guard !isCleanedUp, let hostView, dismissScrollPan == nil else { return }
-        dismissedByUserScroll = false
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleHostScrollDuringDismiss(_:)))
-        pan.cancelsTouchesInView = false
-        pan.delaysTouchesBegan = false
-        pan.delaysTouchesEnded = false
-        pan.delegate = self
-        hostView.addGestureRecognizer(pan)
-        dismissScrollPan = pan
-    }
-
-    func cancelDismissScrollTracking() {
-        removeDismissScrollTracker()
-        guard !isCleanedUp else { return }
-        dismissedByUserScroll = false
-        anchorContainer.transform = .identity
-        anchorContainer.alpha = 1
-        anchorContainer.isHidden = true
-    }
-
-    private func removeDismissScrollTracker() {
-        if let pan = dismissScrollPan {
-            pan.view?.removeGestureRecognizer(pan)
-            dismissScrollPan = nil
-        }
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
-    }
-
-    @objc private func handleHostScrollDuringDismiss(_ pan: UIPanGestureRecognizer) {
-        guard !isCleanedUp, let hostView else { return }
-        let ty = pan.translation(in: hostView).y
-        switch pan.state {
-        case .began, .changed:
-            guard abs(ty) > 2 else { return }
-            // Keep the anchor moving in lockstep with the user's scroll and fade it out
-            // immediately so it never hangs statically over the scrolled Flutter list.
-            anchorContainer.transform = CGAffineTransform(translationX: 0, y: ty)
-            if !dismissedByUserScroll {
-                dismissedByUserScroll = true
-                UIView.animate(withDuration: 0.06, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                    self.anchorContainer.alpha = 0
-                }
-            }
-        default:
-            break
-        }
-    }
-
-    func sourceView(for artworkID: Int) -> UIView? {
-        guard !isCleanedUp,
-              let hostView,
-              hostView.window != nil,
-              let rect = sourceRects[artworkID],
-              rect.width >= 8,
-              rect.height >= 8 else {
-            return nil
-        }
-        UIView.performWithoutAnimation {
-            if anchorContainer.superview !== hostView {
-                hostView.addSubview(anchorContainer)
-            }
-            anchorContainer.isHidden = false
-            anchorContainer.alpha = dismissedByUserScroll ? 0 : 1
-            anchorContainer.transform = .identity
-            anchorContainer.frame = rect
-            anchorImageView.frame = anchorContainer.bounds
-            nsfwOverlay.frame = anchorContainer.bounds
-            applyMedia(for: artworkID)
-        }
-        return anchorContainer
-    }
-
-    private func applyMedia(for artworkID: Int) {
-        NativeArtworkImageLoader.shared.cancel(loadToken)
-        loadToken = nil
-        guard let item = itemsByID[artworkID] else {
-            anchorImageView.image = nil
-            nsfwOverlay.reset()
-            return
-        }
-
-        let effectiveMode = item.nsfw ? nsfwMode : "show"
-        let replacesArtwork = effectiveMode == "replace"
-        let needsBlur = effectiveMode == "mask"
-        anchorImageView.isHidden = replacesArtwork
-        nsfwOverlay.apply(mode: effectiveMode, seed: item.id)
-
-        guard !replacesArtwork else {
-            anchorImageView.image = nil
-            return
-        }
-
-        if let immediate = NativeArtworkImageLoader.shared.cachedOrLocalImage(
-            path: item.imagePath,
-            url: item.imageUrl,
-            blurred: needsBlur
-        ) {
-            anchorImageView.image = immediate
-            return
-        }
-        loadToken = NativeArtworkImageLoader.shared.loadImage(
-            path: item.imagePath,
-            url: item.imageUrl,
-            blurred: needsBlur,
-            priority: true
-        ) { [weak self] img in
-            guard let self, !self.isCleanedUp, let img else { return }
-            self.anchorImageView.image = img
-        }
-    }
-
-    func cleanup() {
-        guard !isCleanedUp else { return }
-        isCleanedUp = true
-        removeDismissScrollTracker()
-        NativeArtworkImageLoader.shared.cancel(loadToken)
-        loadToken = nil
-        anchorContainer.removeFromSuperview()
     }
 }

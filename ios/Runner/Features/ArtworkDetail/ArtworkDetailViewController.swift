@@ -1,4 +1,3 @@
-import Flutter
 import UIKit
 
 /// Native Apple-first artwork detail screen.
@@ -48,8 +47,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     let artworkID: Int
     private let initialCard: ArtworkCardItem
-    private let messenger: FlutterBinaryMessenger
-    private let channel: FlutterMethodChannel
+    private let channel = NativeCoreService.shared
     private var detail: ArtworkDetailPayload
     private let onDismiss: () -> Void
     private let onDismissToHome: () -> Void
@@ -179,8 +177,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     init(
         card: ArtworkCardItem,
         nsfwMode: String,
-        messenger: FlutterBinaryMessenger,
-        channel: FlutterMethodChannel,
         onDismiss: @escaping () -> Void,
         onDismissToHome: @escaping () -> Void,
         onOpenRelated: @escaping (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void,
@@ -189,8 +185,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         self.artworkID = card.id
         self.initialCard = card
         self.detail = ArtworkDetailPayload.fromCard(card, nsfwMode: nsfwMode)
-        self.messenger = messenger
-        self.channel = channel
         self.onDismiss = onDismiss
         self.onDismissToHome = onDismissToHome
         self.onOpenRelated = onOpenRelated
@@ -2137,13 +2131,16 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     @objc private func handleSaveTap() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        channel.invokeMethod("save", arguments: ["id": artworkID, "page": 0])
+        if detail.isUgoira {
+            channel.invokeMethod("exportUgoiraGIF", arguments: artworkID)
+        } else {
+            channel.invokeMethod("save", arguments: ["id": artworkID, "page": 0])
+        }
     }
 
     @objc private func handleOpenComments() {
         let commentsVC = ArtworkCommentsSheetController(
             artworkID: artworkID,
-            channel: channel,
             translationContext: currentTranslationContext
         )
         let nav = UINavigationController(rootViewController: commentsVC)
@@ -2391,7 +2388,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     @objc private func handleOpenAuthor() {
         let profileVC = UserProfileViewController(
             userId: detail.authorId,
-            messenger: messenger,
             initialName: detail.authorName,
             initialAvatarPath: detail.authorAvatarPath,
             initialAvatarUrl: detail.authorAvatarUrl,
