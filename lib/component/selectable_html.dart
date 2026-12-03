@@ -20,8 +20,7 @@ import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:pixez/component/picker/utils.dart';
 import 'package:pixez/er/leader.dart';
 import 'package:pixez/er/lprinter.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 class SelectableHtml extends StatefulWidget {
   final String data;
@@ -60,11 +59,13 @@ class _SelectableHtmlState extends State<SelectableHtml> {
             LPrinter.d("html tap url: $url");
             bool result = await Leader.pushWithUri(context, Uri.parse(url));
             if (!result) {
-              await launchUrl(Uri.parse(url),
-                  mode: LaunchMode.externalNonBrowserApplication);
+              final opened = await NativeApplePlatform.openUrl(url);
+              if (!opened) {
+                await NativeApplePlatform.shareText(url);
+              }
             }
           } catch (e) {
-            SharePlus.instance.share(ShareParams(text: url));
+            await NativeApplePlatform.shareText(url);
           }
           return true;
         },

@@ -31,7 +31,7 @@ import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/page/user/detail/user_detail.dart';
 import 'package:pixez/page/user/user_store.dart';
 import 'package:pixez/utils/haptic_util.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 class NovelUsersPage extends StatefulWidget {
   final int id;
@@ -131,14 +131,8 @@ class _NovelUsersPageState extends State<NovelUsersPage>
                 return IconButton(
                   icon: Icon(Apple.CupertinoIcons.share),
                   onPressed: () {
-                    final box = context.findRenderObject() as RenderBox?;
-                    final pos = box != null
-                        ? box.localToGlobal(Offset.zero) & box.size
-                        : null;
                     final link = "https://www.pixiv.net/users/${widget.id}";
-                    SharePlus.instance.share(
-                      ShareParams(text: link, sharePositionOrigin: pos),
-                    );
+                    NativeApplePlatform.shareText(link);
                   },
                 );
               },

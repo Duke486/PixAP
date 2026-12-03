@@ -32,7 +32,7 @@ import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/novel_web_response.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
-import 'package:url_launcher/url_launcher_string.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 //这一堆都是专门给小说特殊约定写的
 //🎵 EGOIST - Lovely Icecream Princess Sweetie
@@ -355,7 +355,7 @@ class NovelSpansGenerator {
               action: I18n.of(context).open_link,
             );
             if (confirmed) {
-              launchUrlString(data.text);
+              NativeApplePlatform.openUrl(data.text);
             }
           },
       );

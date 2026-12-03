@@ -26,7 +26,7 @@ import 'package:pixez/models/ban_illust_id.dart';
 import 'package:pixez/models/ban_tag.dart';
 import 'package:pixez/models/ban_user_id.dart';
 import 'package:pixez/models/comment_response.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 part 'mute_store.g.dart';
 
@@ -186,7 +186,7 @@ abstract class _MuteStoreBase with Store {
   }
 
   importFile() async {
-    final uri = await (await FilePicker.pickFile())?.readAsBytes();
+    final uri = await NativeApplePlatform.pickFileBytes();
     if (uri != null) {
       final data = utf8.decode(uri);
       final entity = jsonDecode(data);

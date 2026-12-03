@@ -22,7 +22,7 @@ import 'package:pixez/constants.dart';
 import 'package:pixez/er/sharer.dart';
 import 'package:pixez/models/export_tag_history_data.dart';
 import 'package:pixez/models/tags.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 part 'tag_history_store.g.dart';
 
@@ -72,7 +72,7 @@ abstract class _TagHistoryStoreBase with Store {
   String _tagKey(TagsPersist tag) => '${tag.name}\u0000${tag.type ?? 0}';
 
   Future<void> importData() async {
-    final result = await (await FilePicker.pickFile())?.readAsBytes();
+    final result = await NativeApplePlatform.pickFileBytes();
     if (result == null) return;
     final json = utf8.decode(result);
     final decoder = JsonDecoder();

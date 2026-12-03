@@ -1,8 +1,7 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/services.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 import 'package:pixez/component/confirm_action.dart';
 import 'package:pixez/i18n.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class Reporter {
   static Future<void> show(BuildContext context, Uri target) async {
@@ -10,12 +9,7 @@ class Reporter {
     final proceed = await confirmAction(context, title: strings.report,
       message: strings.report_on_pixiv_hint, action: strings.open_pixiv);
     if (!proceed || !context.mounted) return;
-    bool opened;
-    try {
-      opened = await launchUrl(target, mode: LaunchMode.inAppBrowserView);
-    } on PlatformException {
-      opened = false;
-    }
+    final opened = await NativeApplePlatform.openUrl(target.toString(), inApp: true);
     if (!opened && context.mounted) {
       await showCupertinoDialog<void>(
         context: context,

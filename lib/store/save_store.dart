@@ -30,8 +30,8 @@ import 'package:pixez/i18n.dart';
 import 'package:pixez/js_eval_plugin.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/illust.dart';
+import 'package:pixez/bridge/native_artwork_detail_bridge.dart';
 import 'package:pixez/models/task_persist.dart';
-import 'package:pixez/page/task/job_page.dart';
 
 part 'save_store.g.dart';
 
@@ -164,7 +164,7 @@ abstract class _SaveStoreBase with Store {
     if (already) {
       redo(stream.data, stream.index ?? 0);
     } else if (action == 0) {
-      Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(builder: (_) => JobPage()));
+      NativeArtworkDetailBridge.openJobs();
     } else if (retry is QueueRetryEntity && retry.taskPersist.id != null) {
       await fetcher.taskPersistProvider.remove(retry.taskPersist.id!);
       await _joinQueue(retry.url, retry.illusts, retry.fileName);

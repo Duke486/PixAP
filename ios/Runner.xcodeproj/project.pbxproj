@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F4668D1D16955DE4A8251127 /* LiquidGlassSegmentedControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */; };
+		E385AF4AC648570FB739CBB8 /* NativeMangaFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */; };
+		79E3086C83F75B7B9CF24843 /* NativeJobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */; };
+		AAB38243B9395D99B42FCFE6 /* NativeApplePlatformBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF505F74E2C5998A08BF404 /* NativeApplePlatformBridge.swift */; };
 		D48605260000000000000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D48605260000000000000001 /* Localizable.xcstrings */; };
 		F02E83A79C214BA0B6139002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F02E83A79C214BA0B6139001 /* AppIcon.icon */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -99,6 +103,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiquidGlassSegmentedControl.swift; path = DesignSystem/LiquidGlassSegmentedControl.swift; sourceTree = "<group>"; };
+		24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeMangaFeedViewController.swift; path = Features/Gallery/NativeMangaFeedViewController.swift; sourceTree = "<group>"; };
+		997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeJobsView.swift; path = Features/Settings/NativeJobsView.swift; sourceTree = "<group>"; };
+		6BF505F74E2C5998A08BF404 /* NativeApplePlatformBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeApplePlatformBridge.swift; path = Bridge/NativeApplePlatformBridge.swift; sourceTree = "<group>"; };
 		D48605260000000000000001 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		F02E83A79C214BA0B6139001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; name = AppIcon.icon; path = ../AppIcon.icon; sourceTree = SOURCE_ROOT; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -270,6 +278,10 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */,
+				24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */,
+				997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */,
+				6BF505F74E2C5998A08BF404 /* NativeApplePlatformBridge.swift */,
 				DC1F98130704F93EFF7BEE4C /* GIFExporter.swift */,
 				E74F82E492C5179A853156A0 /* NativeHUD.swift */,
 				42CEFECAA79C88133EFD68BD /* MoreRootView.swift */,
@@ -493,6 +505,10 @@
 				CFB8EE8C28C4437500B8D74E /* AppWidgetDBManager.swift in Sources */,
 				CFC7D9302FCE8606004A2613 /* SceneDelegate.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				F4668D1D16955DE4A8251127 /* LiquidGlassSegmentedControl.swift in Sources */,
+				E385AF4AC648570FB739CBB8 /* NativeMangaFeedViewController.swift in Sources */,
+				79E3086C83F75B7B9CF24843 /* NativeJobsView.swift in Sources */,
+				AAB38243B9395D99B42FCFE6 /* NativeApplePlatformBridge.swift in Sources */,
 				F6776616DC87918AE11BD272 /* GIFExporter.swift in Sources */,
 				C0E4C7B0663DC7CB730768A5 /* NativeHUD.swift in Sources */,
 				A94981A173ACF16418E0AAEE /* MoreRootView.swift in Sources */,

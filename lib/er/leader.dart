@@ -29,8 +29,7 @@ import 'package:pixez/page/hello/hello_page.dart';
 import 'package:pixez/page/hello/setting/save_eval_page.dart';
 import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher_string.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 class Leader {
   static Future<void> pushUntilHome(BuildContext context, {bool startup = false}) async {
@@ -100,7 +99,7 @@ class Leader {
         }
       } catch (e) {
         try {
-          launchUrlString(link.toString());
+          NativeApplePlatform.openUrl(link.toString());
         } catch (e) {}
       }
       return true;
@@ -230,12 +229,7 @@ class Leader {
             link.pathSegments[0] == "info.php") {
           try {
             NativeFeedback.showText(text: "info.php not supported yet");
-            SharePlus.instance.share(
-              ShareParams(
-                text: link.toString(),
-                sharePositionOrigin: Rect.zero,
-              ),
-            );
+            NativeApplePlatform.shareText(link.toString());
             return true;
           } catch (e) {}
         }

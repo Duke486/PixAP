@@ -510,7 +510,8 @@ final class SearchResultViewController: UIViewController,
     private let queryIcon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
     private let queryLabel = UILabel()
     private let queryButton = UIButton(type: .custom)
-    private let tabControl = UISegmentedControl(items: ["插画", "画师"])
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let tabControl = LiquidGlassSegmentedControl(items: ["插画", "画师"])
 
     private let filterScrollView = UIScrollView()
     private let filterStack = UIStackView()
@@ -707,6 +708,7 @@ final class SearchResultViewController: UIViewController,
         queryGlass.contentView.addSubview(queryLabel)
         queryGlass.contentView.addSubview(queryButton)
 
+        tabControl.preferredControlHeight = 40
         tabControl.selectedSegmentIndex = 0
         tabControl.apportionsSegmentWidthsByContent = false
         tabControl.translatesAutoresizingMaskIntoConstraints = false

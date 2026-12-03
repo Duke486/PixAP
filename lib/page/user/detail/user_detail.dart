@@ -27,8 +27,7 @@ import 'package:pixez/component/selectable_html.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/models/user_detail.dart';
 import 'package:pixez/page/follow/follow_list.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher_string.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 class UserDetailPage extends StatefulWidget {
   final UserDetail? userDetail;
@@ -155,17 +154,9 @@ class _UserDetailPageState extends State<UserDetailPage> {
             onTap: () async {
               final url = profile?.twitter_url;
               if (url != null) {
-                try {
-                  if (Platform.isIOS) {
-                    await launchUrlString(
-                      url,
-                      mode: LaunchMode.externalApplication,
-                    );
-                  } else {
-                    await launchUrlString(url);
-                  }
-                } catch (e) {
-                  SharePlus.instance.share(ShareParams(text: url));
+                final opened = await NativeApplePlatform.openUrl(url);
+                if (!opened) {
+                  await NativeApplePlatform.shareText(url);
                 }
               }
             },
@@ -192,9 +183,9 @@ class _UserDetailPageState extends State<UserDetailPage> {
             onTap: () async {
               if (public?.pawoo == null || !public!.pawoo) return;
               var url = detail?.profile.pawoo_url;
-              try {
-                await launchUrlString(url!);
-              } catch (e) {}
+              if (url != null) {
+                await NativeApplePlatform.openUrl(url);
+              }
             },
           ),
         ],

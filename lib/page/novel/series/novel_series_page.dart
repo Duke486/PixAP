@@ -15,7 +15,7 @@ import 'package:pixez/page/novel/new/novel_watch_list_notifier.dart';
 import 'package:pixez/page/novel/user/novel_users_page.dart';
 import 'package:pixez/page/novel/viewer/novel_store.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 final novelSeriesProvider =
     NotifierProvider<NovelSeriesNotifier, NovelSeriesState?>(() {
@@ -142,13 +142,8 @@ class NovelSeriesPage extends HookConsumerWidget {
           Builder(builder: (context) {
             return IconButton(
                 onPressed: () {
-                  final box = context.findRenderObject() as RenderBox?;
-                  final pos = box != null
-                      ? box.localToGlobal(Offset.zero) & box.size
-                      : null;
                   final link = "https://www.pixiv.net/novel/series/$id";
-                  SharePlus.instance
-                      .share(ShareParams(text: link, sharePositionOrigin: pos));
+                  NativeApplePlatform.shareText(link);
                 },
                 icon: Icon(Apple.CupertinoIcons.share));
           })

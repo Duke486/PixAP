@@ -10,3 +10,11 @@ PixAP 仅面向 iPhone、iPad 和 Mac，维护者署名为 Duke486。每次 Rele
 
 - iPhone 模拟器统一使用 **iPhone Air**。
 - iPad 模拟器统一使用 **iPad Pro (12.9-inch) (6th generation)**。
+
+## 视觉设计与液态玻璃铁律（严禁擅自降级）
+
+1. **禁止未经授权的设计退化**：重构与去 Dart 化迁移必须严格 1:1 忠于原有视觉设计（例如画师卡片必须保留顶部 3 张无缝 `1:1` 方图 + 底部 `60pt` 圆形头像栏的双层圆角卡片框架，并完整接入 `NsfwStarMaskView` 的 `mask` 与 `replace` 模式）。
+2. **分页器 / 分段切换器必须使用单层真液态玻璃 `LiquidGlassSegmentedControl`**：
+   - 全项目所有悬浮分页器与切换器（速览、搜索结果、排行、画师主页等）统一使用 [LiquidGlassSegmentedControl.swift](file:///Users/mark/Mark/Pixez-Apple/ios/Runner/DesignSystem/LiquidGlassSegmentedControl.swift)（单层 `UIGlassEffect(style: .regular)` 光学折射胶囊 + 透明底轨 + 交互式 `UIGlassEffect(style: .clear)` 滑动镜头）。
+   - **严禁**退回裸 `UISegmentedControl`（在内容区会渲染成无折射的平面灰底样式）。
+   - **严禁**把自带灰底轨的 `UISegmentedControl` 套进第二层 `UIGlassEffect` 胶囊造成丑陋的双重液态玻璃包裹。

@@ -267,11 +267,19 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                                         vc.triggerDemoPreviewSearch()
                                     }
                                 }
-                            } else if preview == "history" {
-                                self.moreModel.selected = "history"
-                                self.moreModel.path = ["history"]
+                            } else if preview == "history" || preview == "jobs" || preview == "board" {
+                                self.moreModel.selected = preview
                                 self.select(4)
                                 self.channel.invokeMethod("select", arguments: 4)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    self.moreModel.path = [preview]
+                                }
+                            } else if preview == "manga" {
+                                let vc = NativeMangaFeedViewController(messenger: self.flutter.binaryMessenger)
+                                let nav = UINavigationController(rootViewController: vc)
+                                nav.setNavigationBarHidden(true, animated: false)
+                                nav.modalPresentationStyle = .fullScreen
+                                self.topMostPresenter().present(nav, animated: false)
                             } else if preview == "search_result" || preview == "search_artists" {
                                 let vc = SearchResultViewController(word: "風景", messenger: self.flutter.binaryMessenger)
                                 let nav = UINavigationController(rootViewController: vc)
@@ -462,6 +470,51 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
                 result(nil)
             case "openOOBE":
                 self.presentNativeOOBE()
+                result(nil)
+            case "openMangaFeed":
+                let vc = NativeMangaFeedViewController(messenger: self.flutter.binaryMessenger)
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(nav, animated: true)
+                result(nil)
+            case "openJobs":
+                self.moreModel.selected = "jobs"
+                self.moreModel.path = ["jobs"]
+                self.select(4)
+                self.channel.invokeMethod("select", arguments: 4)
+                result(nil)
+            case "openArtworkById":
+                if let dict = call.arguments as? [String: Any],
+                   let artworkId = dict["id"] as? Int, artworkId > 0 {
+                    let card = ArtworkCardItem(
+                        id: artworkId,
+                        title: dict["title"] as? String ?? "",
+                        authorName: dict["authorName"] as? String ?? "",
+                        authorId: dict["authorId"] as? Int ?? 0,
+                        imagePath: nil,
+                        imageUrl: nil,
+                        width: 800,
+                        height: 1000,
+                        pageCount: 1,
+                        isBookmarked: false,
+                        isAI: false,
+                        isUgoira: false,
+                        isMuted: false,
+                        isNsfw: false,
+                        tags: []
+                    )
+                    let nsfwMode = UserDefaults.standard.string(forKey: "flutter.nsfw_display_mode") ?? "mask"
+                    let pager = ArtworkPagerViewController(
+                        items: [card],
+                        initialIndex: 0,
+                        nsfwMode: nsfwMode,
+                        messenger: self.flutter.binaryMessenger,
+                        zoomSource: nil
+                    )
+                    pager.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(pager, animated: true)
+                }
                 result(nil)
             case "openWebView":
                 if let dict = call.arguments as? [String: Any],
