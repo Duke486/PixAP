@@ -93,6 +93,11 @@ struct CommentPageSnapshot: Sendable {
     let error: String?
 }
 
+struct CommentCountResult: Sendable, Equatable {
+    let count: Int
+    let isLowerBound: Bool
+}
+
 struct UserProfileSnapshot: Sendable {
     let id: Int
     let name: String
@@ -193,6 +198,23 @@ struct SauceNaoEntry: Sendable {
 
 struct SauceNaoSnapshot: Sendable {
     let results: [SauceNaoEntry]
+    let error: String?
+}
+
+struct ReverseSearchEntry: Sendable {
+    let engine: ReverseSearchEngine
+    let title: String
+    let subtitle: String
+    let similarity: String?
+    let thumbnailPath: String?
+    let thumbnailUrl: String?
+    let externalUrl: String?
+    let card: ArtworkCardItem?
+}
+
+struct ReverseSearchSnapshot: Sendable {
+    let engine: ReverseSearchEngine
+    let results: [ReverseSearchEntry]
     let error: String?
 }
 
@@ -750,10 +772,23 @@ final class NativeCoreService: Sendable {
         }
     }
 
-    func fetchCommentCount(illustId: Int) async -> Int {
-        guard illustId > 0 else { return 0 }
-        let resp = try? await runtime.api.getIllustComments(illustId: illustId)
-        return resp?.totalComments ?? resp?.comments.count ?? 0
+    func fetchCommentCount(illustId: Int) async -> CommentCountResult? {
+        guard illustId > 0 else { return nil }
+        // Feed list endpoints omit `total_comments`, so a cached `PixivIllust` may lack it.
+        // Request fresh `/v1/illust/detail` first to retrieve Pixiv's exact `total_comments`
+        // (and hydrate the cache) instead of capping at `/v3/illust/comments`'s 30-item page size.
+        if let freshDetail = try? await runtime.api.getIllustDetail(id: illustId, preferCache: false),
+           let exactTotal = freshDetail.totalComments {
+            return CommentCountResult(count: exactTotal, isLowerBound: false)
+        }
+        guard let resp = try? await runtime.api.getIllustComments(illustId: illustId) else {
+            return nil
+        }
+        if let total = resp.totalComments {
+            return CommentCountResult(count: total, isLowerBound: false)
+        }
+        let hasMore = resp.nextUrl.map { !$0.isEmpty } ?? false
+        return CommentCountResult(count: resp.comments.count, isLowerBound: hasMore)
     }
 
     @discardableResult
@@ -982,25 +1017,23 @@ final class NativeCoreService: Sendable {
         try? runtime.historyStore.deleteAll()
     }
 
-    // MARK: - SauceNAO
+    // MARK: - Reverse Image Search (SauceNAO / Ascii2D / Trace.moe)
 
     func searchSauceNao(imagePath: String) async -> SauceNaoSnapshot {
         guard !imagePath.isEmpty else {
-            return SauceNaoSnapshot(results: [], error: "Invalid image path")
+            return SauceNaoSnapshot(results: [], error: "无效的图片路径")
         }
         let fileURL = URL(fileURLWithPath: imagePath)
-        let jpegData: Data
-        if let thumb = Self.prepareThumbnailJPEG(at: fileURL, maxPixelSize: 1440, compressionQuality: 0.78) {
-            jpegData = thumb
-        } else if let raw = try? Data(contentsOf: fileURL) {
-            jpegData = raw
-        } else {
-            return SauceNaoSnapshot(results: [], error: "Unable to read image file")
+        guard let jpegData = Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
+            ?? (try? Data(contentsOf: fileURL)) else {
+            return SauceNaoSnapshot(results: [], error: "无法读取图片文件")
         }
 
         do {
+            let apiKey = runtime.settings.sauceNaoApiKey
             let matches = try await SauceNaoClient.search(
                 jpegData: jpegData,
+                apiKey: apiKey.isEmpty ? nil : apiKey,
                 apiClient: runtime.api,
                 isDemoMode: runtime.isDemoMode
             )
@@ -1010,6 +1043,82 @@ final class NativeCoreService: Sendable {
             return SauceNaoSnapshot(results: results, error: nil)
         } catch {
             return SauceNaoSnapshot(results: [], error: error.localizedDescription)
+        }
+    }
+
+    func searchReverseImage(imagePath: String, engine: ReverseSearchEngine) async -> ReverseSearchSnapshot {
+        guard !imagePath.isEmpty else {
+            return ReverseSearchSnapshot(engine: engine, results: [], error: "无效的图片路径")
+        }
+        let fileURL = URL(fileURLWithPath: imagePath)
+        guard let jpegData = Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
+            ?? (try? Data(contentsOf: fileURL)) else {
+            return ReverseSearchSnapshot(engine: engine, results: [], error: "无法读取图片文件")
+        }
+
+        do {
+            let apiKey = runtime.settings.sauceNaoApiKey
+            let matches = try await SauceNaoClient.searchReverseImage(
+                jpegData: jpegData,
+                engine: engine,
+                apiKey: apiKey.isEmpty ? nil : apiKey,
+                apiClient: runtime.api,
+                isDemoMode: runtime.isDemoMode
+            )
+            let results: [ReverseSearchEntry] = matches.map { item in
+                if let ill = item.illust {
+                    let card = cardItem(from: ill)
+                    let resolvedThumb: (path: String?, url: String?)
+                    if card.imagePath != nil || (card.imageUrl?.isEmpty == false) {
+                        resolvedThumb = (card.imagePath, card.imageUrl)
+                    } else {
+                        resolvedThumb = resolveLocalOrRemote(item.thumbnailURL)
+                    }
+                    let title = card.title.isEmpty ? item.title : card.title
+                    let subtitle: String
+                    if !card.authorName.isEmpty {
+                        subtitle = "\(card.authorName) · #\(card.id)"
+                    } else if let sub = item.subtitle, !sub.isEmpty {
+                        subtitle = sub
+                    } else {
+                        subtitle = "#\(card.id)"
+                    }
+                    return ReverseSearchEntry(
+                        engine: item.engine,
+                        title: title,
+                        subtitle: subtitle,
+                        similarity: item.similarity,
+                        thumbnailPath: resolvedThumb.path,
+                        thumbnailUrl: resolvedThumb.url,
+                        externalUrl: item.externalURL ?? "https://www.pixiv.net/artworks/\(card.id)",
+                        card: card
+                    )
+                }
+
+                let (thumbPath, thumbUrl) = resolveLocalOrRemote(item.thumbnailURL)
+                let fallbackSubtitle: String
+                switch item.engine {
+                case .traceMoe:
+                    fallbackSubtitle = item.subtitle ?? "番剧场景"
+                case .ascii2d:
+                    fallbackSubtitle = item.subtitle ?? "Ascii2D 站外来源"
+                case .sauceNao:
+                    fallbackSubtitle = item.subtitle ?? "SauceNAO 站外来源"
+                }
+                return ReverseSearchEntry(
+                    engine: item.engine,
+                    title: item.title,
+                    subtitle: fallbackSubtitle,
+                    similarity: item.similarity,
+                    thumbnailPath: thumbPath,
+                    thumbnailUrl: thumbUrl,
+                    externalUrl: item.externalURL,
+                    card: nil
+                )
+            }
+            return ReverseSearchSnapshot(engine: engine, results: results, error: nil)
+        } catch {
+            return ReverseSearchSnapshot(engine: engine, results: [], error: error.localizedDescription)
         }
     }
 
@@ -1570,6 +1679,26 @@ final class NativeCoreService: Sendable {
         presenter.present(alert, animated: true)
     }
 
+    static func prepareNormalizedJPEG(at url: URL, maxPixelSize: Int = 1280, compressionQuality: CGFloat = 0.88) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        // If the input file is already an upright JPEG within size/dimension bounds,
+        // send it directly to avoid destructive double JPEG re-compression.
+        if let uti = CGImageSourceGetType(source) as String?,
+           uti == "public.jpeg",
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let w = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
+            let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
+            let orient = (props[kCGImagePropertyOrientation] as? Int) ?? 1
+            if w > 0, h > 0, max(w, h) <= maxPixelSize + 32, orient == 1,
+               let raw = try? Data(contentsOf: url), raw.count <= 2_000_000 {
+                return raw
+            }
+        }
+        return prepareThumbnailJPEG(at: url, maxPixelSize: maxPixelSize, compressionQuality: compressionQuality)
+    }
+
     static func prepareThumbnailJPEG(at url: URL, maxPixelSize: Int, compressionQuality: CGFloat) -> Data? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -1578,9 +1707,18 @@ final class NativeCoreService: Sendable {
             kCGImageSourceShouldCache: false,
         ]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil
         }
-        return UIImage(cgImage: image).jpegData(compressionQuality: compressionQuality)
+        let size = CGSize(width: cgImage.width, height: cgImage.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: size))
+        }
+        return rendered.jpegData(compressionQuality: compressionQuality)
     }
 }

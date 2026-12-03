@@ -666,4 +666,106 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(settingsCategories.allSatisfy { $0.requiresFeedRefetch })
         XCTAssertEqual(muteNotifCount, 0, "Content filter setters must emit a single categorized settings notification rather than double-posting muteDidChange")
     }
+
+    func testFullSettingsBackupExportImportRoundTripAndLegacyFallback() throws {
+        let srcDir = tempRoot.appendingPathComponent("BackupSrc", isDirectory: true)
+        let dstDir = tempRoot.appendingPathComponent("BackupDst", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dstDir, withIntermediateDirectories: true)
+
+        let srcLoc = StorageLocations(documentsDirectory: srcDir, demoMode: false, appGroupDirectory: srcDir, cachesDirectory: srcDir)
+        let dstLoc = StorageLocations(documentsDirectory: dstDir, demoMode: false, appGroupDirectory: dstDir, cachesDirectory: dstDir)
+
+        let srcSuite = "com.duke486.pixap.backup.src.\(UUID().uuidString)"
+        let dstSuite = "com.duke486.pixap.backup.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let srcSettings = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: srcDefaults, isDemoMode: false)
+        let srcMute = MuteStore(locations: srcLoc)
+        let srcTags = TagHistoryStore(locations: srcLoc)
+        defer {
+            srcMute.close()
+            srcTags.close()
+        }
+
+        // Configure comprehensive preferences including newly added fields
+        srcSettings.language = .ja
+        srcSettings.welcomePageType = "quick_view"
+        srcSettings.themeMode = 2
+        srcSettings.crossCount = 3
+        srcSettings.hCrossCount = 5
+        srcSettings.networkMode = .ech
+        srcSettings.oauthNetworkMode = .compat
+        srcSettings.r18FilterRule = .hide
+        srcSettings.r18gFilterRule = .replace
+        srcSettings.spoilerFilterRule = .mask
+        srcSettings.aiFilterRule = .only
+        srcSettings.mangaZoomRTL = true
+        srcSettings.novelBilingualMode = true
+        srcSettings.novelFontSize = 21.5
+        srcSettings.novelLineSpacing = 1.85
+        srcSettings.novelReaderFontFamily = "serif"
+        srcSettings.novelReadingMode = "paged"
+        srcSettings.bookTagList = ["星辰", "風景", "オリジナル"]
+        srcSettings.rankingModeList = ["day", "week", "month"]
+
+        _ = try srcMute.addBanTag(name: "r'^spam_.*'", translateName: "垃圾标签")
+        _ = try srcMute.addBanIllust(illustId: "123450", name: "Muted Art")
+        _ = try srcMute.addBanUser(userId: "67890", name: "Muted User")
+        _ = try srcMute.addBanComment(commentId: "54321", name: "Muted Comment")
+        _ = try srcTags.insert(name: "星空", translatedName: "Starry Sky", type: 0)
+
+        let exportedData = try srcSettings.exportFullBackupJSON(muteStore: srcMute, tagHistoryStore: srcTags)
+
+        // Import into a clean destination store
+        let dstSettings = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: dstDefaults, isDemoMode: false)
+        let dstMute = MuteStore(locations: dstLoc)
+        let dstTags = TagHistoryStore(locations: dstLoc)
+        defer {
+            dstMute.close()
+            dstTags.close()
+        }
+
+        try dstSettings.importFullBackupJSON(exportedData, muteStore: dstMute, tagHistoryStore: dstTags)
+
+        XCTAssertEqual(dstSettings.language, .ja)
+        XCTAssertEqual(dstSettings.welcomePageType, "quick_view")
+        XCTAssertEqual(dstSettings.themeMode, 2)
+        XCTAssertEqual(dstSettings.crossCount, 3)
+        XCTAssertEqual(dstSettings.hCrossCount, 5)
+        XCTAssertEqual(dstSettings.networkMode, .ech)
+        XCTAssertEqual(dstSettings.oauthNetworkMode, .compat)
+        XCTAssertEqual(dstSettings.r18FilterRule, .hide)
+        XCTAssertEqual(dstSettings.r18gFilterRule, .replace)
+        XCTAssertEqual(dstSettings.spoilerFilterRule, .mask)
+        XCTAssertEqual(dstSettings.aiFilterRule, .only)
+        XCTAssertTrue(dstSettings.mangaZoomRTL)
+        XCTAssertTrue(dstSettings.novelBilingualMode)
+        XCTAssertEqual(dstSettings.novelFontSize, 21.5, accuracy: 0.01)
+        XCTAssertEqual(dstSettings.novelLineSpacing, 1.85, accuracy: 0.01)
+        XCTAssertEqual(dstSettings.novelReaderFontFamily, "serif")
+        XCTAssertEqual(dstSettings.novelReadingMode, "paged")
+        XCTAssertEqual(dstSettings.bookTagList, ["星辰", "風景", "オリジナル"])
+        XCTAssertEqual(dstSettings.rankingModeList, ["day", "week", "month"])
+
+        XCTAssertEqual(dstMute.banTags.map(\.name), ["r'^spam_.*'"])
+        XCTAssertEqual(dstMute.banIllusts.map(\.illustId), ["123450"])
+        XCTAssertEqual(dstMute.banUsers.map(\.userId), ["67890"])
+        XCTAssertEqual(dstMute.banComments.map(\.commentId), ["54321"])
+        XCTAssertEqual(try dstTags.all(type: 0).map(\.name), ["星空"])
+
+        // Legacy tag-only JSON backup must remain importable without overwriting restored settings
+        let legacyPayload = ExportTagHistoryPayload(tagHisotry: nil, bookTags: ["風景", "legacy_bookmark_tag"])
+        let legacyData = try JSONEncoder().encode(legacyPayload)
+        try dstSettings.importFullBackupJSON(legacyData, muteStore: dstMute, tagHistoryStore: dstTags)
+
+        XCTAssertEqual(dstSettings.bookTagList, ["星辰", "風景", "オリジナル", "legacy_bookmark_tag"])
+        XCTAssertTrue(dstSettings.mangaZoomRTL, "Legacy tag-only import must not reset existing settings")
+        XCTAssertEqual(dstSettings.r18FilterRule, .hide)
+    }
 }

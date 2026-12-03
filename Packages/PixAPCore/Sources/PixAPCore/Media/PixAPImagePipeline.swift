@@ -1,15 +1,29 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Pure Swift disk-backed image pipeline directly powered by `PixivNetworkEngine`
 /// (supports `standard` / `compat` SNI-less direct IP / custom mirror `PixivImageSource` / DemoMode bundle assets
 /// with ZERO `FlutterMethodChannel` round-trips).
 public actor PixAPImagePipeline {
+    private typealias ProgressHandler = @Sendable (Int64, Int64?) -> Void
+
+    private struct ProgressSnapshot: Sendable {
+        let received: Int64
+        let expected: Int64?
+    }
+
+    private struct ProgressRegistry: Sendable {
+        var listeners: [String: [UUID: ProgressHandler]] = [:]
+        var latest: [String: ProgressSnapshot] = [:]
+    }
+
     public let locations: StorageLocations
     public let settings: AppSettingsStore
     public let network: PixivNetworkEngine
 
     private var inFlight: [String: Task<URL, Error>] = [:]
+    private let progressRegistry = OSAllocatedUnfairLock<ProgressRegistry>(initialState: ProgressRegistry())
     private var writesSincePrune = 0
 
     public static let defaultMaxDiskCacheBytes: Int64 = 400 * 1024 * 1024
@@ -45,21 +59,64 @@ public actor PixAPImagePipeline {
         return nil
     }
 
-    public func fetchImageFileURL(for reference: String) async throws -> URL {
+    public func fetchImageFileURL(
+        for reference: String,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil
+    ) async throws -> URL {
         if let local = cachedFileURLIfPresent(for: reference) {
+            onProgress?(1, 1)
             return local
         }
+
+        let listenerID: UUID?
+        if let onProgress {
+            let id = UUID()
+            listenerID = id
+            let snapshot = progressRegistry.withLock { reg -> ProgressSnapshot? in
+                reg.listeners[reference, default: [:]][id] = onProgress
+                return reg.latest[reference]
+            }
+            if let snapshot {
+                onProgress(snapshot.received, snapshot.expected)
+            }
+        } else {
+            listenerID = nil
+        }
+
+        defer {
+            if let listenerID {
+                progressRegistry.withLock { reg in
+                    reg.listeners[reference]?.removeValue(forKey: listenerID)
+                    if reg.listeners[reference]?.isEmpty == true {
+                        reg.listeners.removeValue(forKey: reference)
+                    }
+                }
+            }
+        }
+
         if let existing = inFlight[reference] {
             return try await existing.value
         }
 
         let destination = diskCacheURL(for: reference)
+        let registry = progressRegistry
+        let progressCallback: ProgressHandler = { received, expected in
+            let callbacks = registry.withLock { reg -> [ProgressHandler] in
+                reg.latest[reference] = ProgressSnapshot(received: received, expected: expected)
+                guard let map = reg.listeners[reference], !map.isEmpty else { return [] }
+                return Array(map.values)
+            }
+            for cb in callbacks {
+                cb(received, expected)
+            }
+        }
+
         let task = Task<URL, Error> {
             guard let url = URL(string: reference) else {
                 throw PixAPTransportError.invalidURL(reference)
             }
             let (req, policy) = await self.network.prepareImageRequest(for: url, timeout: 30)
-            let resp = try await self.network.send(req, policy: policy)
+            let resp = try await self.network.send(req, policy: policy, onProgress: progressCallback)
             guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
                 throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
             }
@@ -78,6 +135,9 @@ public actor PixAPImagePipeline {
         do {
             let result = try await task.value
             inFlight.removeValue(forKey: reference)
+            progressRegistry.withLock { reg in
+                _ = reg.latest.removeValue(forKey: reference)
+            }
             writesSincePrune += 1
             if writesSincePrune >= 250 {
                 writesSincePrune = 0
@@ -86,6 +146,9 @@ public actor PixAPImagePipeline {
             return result
         } catch {
             inFlight.removeValue(forKey: reference)
+            progressRegistry.withLock { reg in
+                _ = reg.latest.removeValue(forKey: reference)
+            }
             throw error
         }
     }

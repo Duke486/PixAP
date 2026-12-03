@@ -538,6 +538,147 @@ public actor AliDnsECHConfigProvider {
     }
 }
 
+// MARK: - Fast Chunked URLSession Streaming Delegate (for real byte-level download progress)
+
+private final class StreamingSessionDispatcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    typealias ProgressHandler = @Sendable (Int64, Int64?) -> Void
+
+    private final class TaskContext: @unchecked Sendable {
+        var response: HTTPURLResponse?
+        var expectedBytes: Int64?
+        var data = Data()
+        var receivedBytes: Int64 = 0
+        var lastProgressUptime: UInt64 = 0
+        let onProgress: ProgressHandler
+        var continuation: CheckedContinuation<PixAPHTTPResponse, Error>?
+
+        init(
+            onProgress: @escaping ProgressHandler,
+            continuation: CheckedContinuation<PixAPHTTPResponse, Error>
+        ) {
+            self.onProgress = onProgress
+            self.continuation = continuation
+        }
+    }
+
+    private let lock = OSAllocatedUnfairLock<[Int: TaskContext]>(initialState: [:])
+
+    func run(
+        request: URLRequest,
+        on session: URLSession,
+        onProgress: @escaping ProgressHandler
+    ) async throws -> PixAPHTTPResponse {
+        let task = session.dataTask(with: request)
+        let taskID = task.taskIdentifier
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PixAPHTTPResponse, Error>) in
+                let cancelledBeforeStart = lock.withLock { state -> Bool in
+                    if Task.isCancelled {
+                        return true
+                    }
+                    state[taskID] = TaskContext(onProgress: onProgress, continuation: continuation)
+                    return false
+                }
+                if cancelledBeforeStart {
+                    task.cancel()
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    task.resume()
+                }
+            }
+        } onCancel: {
+            task.cancel()
+            let pending = lock.withLock { state -> CheckedContinuation<PixAPHTTPResponse, Error>? in
+                guard let ctx = state.removeValue(forKey: taskID) else { return nil }
+                let cont = ctx.continuation
+                ctx.continuation = nil
+                return cont
+            }
+            pending?.resume(throwing: CancellationError())
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        let callbackInfo: (ProgressHandler, Int64?)? = lock.withLock { state in
+            guard let ctx = state[dataTask.taskIdentifier],
+                  let http = response as? HTTPURLResponse else {
+                return nil
+            }
+            ctx.response = http
+            let expected: Int64?
+            if http.expectedContentLength > 0 {
+                expected = http.expectedContentLength
+            } else if let cl = http.value(forHTTPHeaderField: "Content-Length"),
+                      let parsed = Int64(cl.trimmingCharacters(in: .whitespaces)),
+                      parsed > 0 {
+                expected = parsed
+            } else {
+                expected = nil
+            }
+            ctx.expectedBytes = expected
+            if let expected {
+                ctx.data.reserveCapacity(Int(min(expected, 16_000_000)))
+            }
+            return (ctx.onProgress, expected)
+        }
+        if let (cb, expected) = callbackInfo {
+            cb(0, expected)
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let callbackInfo: (ProgressHandler, Int64, Int64?)? = lock.withLock { state in
+            guard let ctx = state[dataTask.taskIdentifier] else { return nil }
+            ctx.data.append(data)
+            ctx.receivedBytes += Int64(data.count)
+            let now = DispatchTime.now().uptimeNanoseconds
+            let reachedEnd = ctx.expectedBytes.map { ctx.receivedBytes >= $0 } ?? false
+            let shouldEmit = reachedEnd
+                || ctx.lastProgressUptime == 0
+                || (now &- ctx.lastProgressUptime) >= 33_000_000 // ~30 Hz progress cadence
+            if shouldEmit {
+                ctx.lastProgressUptime = now
+                return (ctx.onProgress, ctx.receivedBytes, ctx.expectedBytes)
+            }
+            return nil
+        }
+        if let (cb, received, expected) = callbackInfo {
+            cb(received, expected)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let finished: (TaskContext, CheckedContinuation<PixAPHTTPResponse, Error>)? = lock.withLock { state in
+            guard let ctx = state.removeValue(forKey: task.taskIdentifier),
+                  let cont = ctx.continuation else {
+                return nil
+            }
+            ctx.continuation = nil
+            return (ctx, cont)
+        }
+        guard let (ctx, cont) = finished else { return }
+        if let error {
+            cont.resume(throwing: error)
+            return
+        }
+        guard let http = ctx.response else {
+            cont.resume(throwing: PixAPTransportError.malformedHTTPResponse("Non-HTTP response"))
+            return
+        }
+        let finalExpected = ctx.expectedBytes ?? (ctx.receivedBytes > 0 ? ctx.receivedBytes : nil)
+        ctx.onProgress(ctx.receivedBytes, finalExpected)
+        let headers = PixivNetworkEngine.extractHeaders(http)
+        cont.resume(returning: PixAPHTTPResponse(statusCode: http.statusCode, headers: headers, data: ctx.data))
+    }
+}
+
 // MARK: - Unified Network Engine (`standard` + `compat` + `ech` with Keep-Alive Pool)
 
 public actor PixivNetworkEngine {
@@ -556,6 +697,8 @@ public actor PixivNetworkEngine {
     public let hoster: HosterStore
     public let echProvider: AliDnsECHConfigProvider
     private let standardSession: URLSession
+    private let streamingDispatcher: StreamingSessionDispatcher
+    private let streamingSession: URLSession
     private var pool: [PoolKey: [PooledEntry]] = [:]
 
     public init(settings: AppSettingsStore, hoster: HosterStore) {
@@ -568,6 +711,13 @@ public actor PixivNetworkEngine {
         config.httpMaximumConnectionsPerHost = 8
         config.urlCache = nil // Disk caching is managed explicitly by PixAPImagePipeline
         self.standardSession = URLSession(configuration: config)
+        let dispatcher = StreamingSessionDispatcher()
+        let delegateQueue = OperationQueue()
+        delegateQueue.name = "com.duke486.pixap.streaming.delegate"
+        delegateQueue.maxConcurrentOperationCount = 1
+        delegateQueue.qualityOfService = .userInitiated
+        self.streamingDispatcher = dispatcher
+        self.streamingSession = URLSession(configuration: config, delegate: dispatcher, delegateQueue: delegateQueue)
     }
 
     public func invalidateConnections() {
@@ -688,31 +838,11 @@ public actor PixivNetworkEngine {
         }
 
         if let onProgress {
-            let (bytes, response) = try await standardSession.bytes(for: urlReq)
-            guard let http = response as? HTTPURLResponse else {
-                throw PixAPTransportError.malformedHTTPResponse("Non-HTTP response")
-            }
-            let expected = http.expectedContentLength > 0 ? http.expectedContentLength : nil
-            var data = Data()
-            if let expected { data.reserveCapacity(Int(min(expected, 16_000_000))) }
-            var buffer = [UInt8]()
-            buffer.reserveCapacity(16_384)
-            var received: Int64 = 0
-            for try await byte in bytes {
-                buffer.append(byte)
-                if buffer.count >= 16_384 {
-                    data.append(contentsOf: buffer)
-                    received += Int64(buffer.count)
-                    buffer.removeAll(keepingCapacity: true)
-                    onProgress(received, expected)
-                }
-            }
-            if !buffer.isEmpty {
-                data.append(contentsOf: buffer)
-                received += Int64(buffer.count)
-                onProgress(received, expected)
-            }
-            return PixAPHTTPResponse(statusCode: http.statusCode, headers: Self.extractHeaders(http), data: data)
+            return try await streamingDispatcher.run(
+                request: urlReq,
+                on: streamingSession,
+                onProgress: onProgress
+            )
         } else {
             let (data, response) = try await standardSession.data(for: urlReq)
             guard let http = response as? HTTPURLResponse else {
@@ -795,7 +925,7 @@ public actor PixivNetworkEngine {
         pool[key] = entries
     }
 
-    private static func extractHeaders(_ http: HTTPURLResponse) -> [String: String] {
+    fileprivate static func extractHeaders(_ http: HTTPURLResponse) -> [String: String] {
         var out: [String: String] = [:]
         for (k, v) in http.allHeaderFields {
             out[String(describing: k)] = String(describing: v)
