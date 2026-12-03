@@ -861,7 +861,7 @@ struct ShieldSettingsView: View {
             }
             Button(model.l10n("cancel"), role: .cancel) {}
         } message: {
-            Text("支持正则，如 r'关键词'")
+            Text(model.l10n("regex_hint", fallback: "支持正则，如 r'关键词'"))
         }
         .settingsSubpageStyle(title: model.l10n("content_filter_and_shield", fallback: "内容过滤与屏蔽"), pageKey: "shield")
     }
@@ -898,8 +898,8 @@ struct AppDataSettingsView: View {
             Section {
                 HStack(spacing: 8) {
                     SettingsRowLabel(
-                        title: "完整设置与数据备份",
-                        detail: "偏好、标签、屏蔽与搜索历史",
+                        title: model.l10n("full_settings_backup", fallback: "完整设置与数据备份"),
+                        detail: model.l10n("full_settings_backup_detail", fallback: "偏好、标签、屏蔽与搜索历史"),
                         symbol: "externaldrive.badge.timemachine"
                     )
                     Spacer(minLength: 8)
@@ -928,12 +928,12 @@ struct AppDataSettingsView: View {
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-data-full-backup")
             } header: {
-                Text("设置与数据备份")
+                Text(model.l10n("settings_and_data_backup", fallback: "设置与数据备份"))
             } footer: {
-                Text("兼容旧版备份文件")
+                Text(model.l10n("backup_legacy_compatible_hint", fallback: "兼容旧版备份文件"))
             }
 
-            Section(header: Text("浏览历史备份")) {
+            Section(header: Text(model.l10n("browsing_history_backup", fallback: "浏览历史备份"))) {
                 ForEach(DataBackupKind.allCases) { kind in
                     HStack(spacing: 8) {
                         SettingsRowLabel(title: model.l10n(kind.l10nKey), symbol: kind.symbol)
@@ -1403,26 +1403,39 @@ struct AboutSettingsView: View {
             }
         }
         .alert(
-            model.availableUpdateInfo.map { "发现新版本 \($0.tagName)" } ?? "发现新版本",
+            model.availableUpdateInfo.map {
+                String(
+                    format: model.l10n("update_available_title_format", fallback: "发现新版本 %@"),
+                    $0.tagName
+                )
+            } ?? model.l10n("update_available_title", fallback: "发现新版本"),
             isPresented: Binding(
                 get: { model.availableUpdateInfo != nil },
                 set: { if !$0 { model.availableUpdateInfo = nil } }
             ),
             presenting: model.availableUpdateInfo
         ) { info in
-            Button("前往下载") {
+            Button(model.l10n("go_to_download", fallback: "前往下载")) {
                 model.openUpdateDownload(info)
             }
-            Button("跳过此版本") {
+            Button(model.l10n("skip_this_version", fallback: "跳过此版本")) {
                 model.skipUpdateVersion(info)
             }
-            Button("稍后", role: .cancel) {
+            Button(model.l10n("later", fallback: "稍后"), role: .cancel) {
                 model.availableUpdateInfo = nil
             }
         } message: { info in
             let notes = info.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
             if notes.isEmpty {
-                Text("PixAP \(info.tagName) 已发布，可前往 GitHub 下载最新安装包。")
+                Text(
+                    String(
+                        format: model.l10n(
+                            "update_available_message_format",
+                            fallback: "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"
+                        ),
+                        info.tagName
+                    )
+                )
             } else if notes.count > 260 {
                 Text(String(notes.prefix(260)) + "…")
             } else {

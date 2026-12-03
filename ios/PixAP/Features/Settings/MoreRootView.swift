@@ -531,7 +531,7 @@ final class MoreSettingsModel: ObservableObject {
                     tagHistoryStore: self.runtime.tagHistoryStore
                 )
                 PixAPNavigationBus.postRefreshShellAppearance()
-                NativeHUD.showSuccess("已导入完整设置与数据备份")
+                NativeHUD.showSuccess(self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份"))
                 self.bumpRevision()
             } catch {
                 NativeHUD.showError(error.localizedDescription)
@@ -591,10 +591,12 @@ final class MoreSettingsModel: ObservableObject {
                 if info.hasUpdate {
                     self.availableUpdateInfo = info
                 } else {
-                    NativeHUD.showSuccess("当前已是最新版本 (v\(currentVersion))")
+                    let fmt = self.l10n("already_latest_version_format", fallback: "当前已是最新版本 (v%@)")
+                    NativeHUD.showSuccess(String(format: fmt, currentVersion))
                 }
             } catch {
-                NativeHUD.showError("检查更新失败：\(error.localizedDescription)")
+                let fmt = self.l10n("check_update_failed_format", fallback: "检查更新失败：%@")
+                NativeHUD.showError(String(format: fmt, error.localizedDescription))
             }
         }
     }
@@ -603,7 +605,8 @@ final class MoreSettingsModel: ObservableObject {
         runtime.settings.ignoreUpdateVersion = info.version
         hasNewVersion = false
         availableUpdateInfo = nil
-        NativeHUD.showInfo("已跳过版本 \(info.tagName)")
+        let fmt = l10n("skipped_version_format", fallback: "已跳过版本 %@")
+        NativeHUD.showInfo(String(format: fmt, info.tagName))
     }
 
     func openUpdateDownload(_ info: ReleaseUpdateInfo) {
@@ -1253,7 +1256,10 @@ private struct NativeAccountSwitcherSheet: View {
                                 Button(role: .destructive) {
                                     complete(.delete(id: account.id))
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Label(
+                                        PixAPL10n.text("delete", language: PixAPRuntime.shared.settings.language, fallback: "删除"),
+                                        systemImage: "trash"
+                                    )
                                 }
                             }
                             .listRowBackground(Color.pixapCardBackground)
