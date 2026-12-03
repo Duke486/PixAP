@@ -214,6 +214,16 @@ struct MoreRootView: View {
                 messenger: model.messenger,
                 title: model.pages["history"]?.title ?? "历史记录"
             )
+        } else if key == "jobs" {
+            NativeJobsView(
+                messenger: model.messenger,
+                title: model.pages["jobs"]?.title ?? "下载任务"
+            )
+        } else if key == "board" {
+            NativeBoardView(
+                messenger: model.messenger,
+                title: model.pages["board"]?.title ?? "公告"
+            )
         } else if key == "translation" && translationSettings.isFeatureAvailable {
             AITranslationSettingsView()
         } else {

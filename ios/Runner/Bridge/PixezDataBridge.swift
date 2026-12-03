@@ -66,6 +66,7 @@ final class PixezDataBridge {
             GIFExporter.save(path: path, delay: delay, message: message, result: result)
         })
         NativeDialogService.bind(engineBridge.applicationRegistrar.messenger())
+        NativeApplePlatformBridge.bind(engineBridge.applicationRegistrar.messenger())
         DocumentPlugin.bind(engineBridge)
         DeepLinkPlugin.register(with: engineBridge.pluginRegistry.registrar(forPlugin: "DeepLinkPlugin")!)
         bindAppWidgetChannel(engineBridge)

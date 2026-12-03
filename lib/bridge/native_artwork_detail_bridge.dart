@@ -16,6 +16,7 @@ import 'package:pixez/main.dart';
 import 'package:pixez/models/account.dart';
 import 'package:pixez/models/ban_illust_id.dart';
 import 'package:pixez/models/ban_tag.dart';
+import 'package:pixez/models/board_info.dart';
 import 'package:pixez/models/comment_response.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/illust_persist.dart';
@@ -23,6 +24,7 @@ import 'package:pixez/models/illust_series_with_id_model.dart';
 import 'package:pixez/models/recommend.dart';
 import 'package:pixez/models/spotlight_response.dart';
 import 'package:pixez/models/tags.dart';
+import 'package:pixez/models/task_persist.dart';
 import 'package:pixez/models/user_detail.dart';
 import 'package:pixez/models/user_preview.dart';
 import 'package:pixez/models/watchlist_manga_model.dart';
@@ -289,6 +291,16 @@ class NativeArtworkDetailBridge {
   static Future<void> openUserProfile(int userId) async {
     if (!Platform.isIOS) return;
     await _rootShellChannel.invokeMethod<void>('openUserProfile', userId);
+  }
+
+  static Future<void> openMangaFeed() async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openMangaFeed');
+  }
+
+  static Future<void> openJobs() async {
+    if (!Platform.isIOS) return;
+    await _rootShellChannel.invokeMethod<void>('openJobs');
   }
 
   static Future<void> openSearchResult({
@@ -667,6 +679,53 @@ class NativeArtworkDetailBridge {
         await userSetting.setLanguageNum(userSetting.languageNum);
         await Prefer.setBool('guide_enable', false);
         return true;
+
+      case 'fetchDownloadJobs':
+        final args = call.arguments is Map
+            ? Map<Object?, Object?>.from(call.arguments as Map)
+            : const <Object?, Object?>{};
+        return _fetchDownloadJobs(
+          status: args['status'] is int ? args['status'] as int : 10,
+          asc: args['asc'] == true,
+        );
+
+      case 'retryDownloadJob':
+        if (call.arguments is Map) {
+          final id = call.arguments['id'] is int ? call.arguments['id'] as int : null;
+          final url = call.arguments['url']?.toString();
+          await _retryDownloadJob(id: id, url: url);
+          return true;
+        }
+        return false;
+
+      case 'retryFailedDownloadJobs':
+        await _retryFailedDownloadJobs();
+        return true;
+
+      case 'deleteDownloadJob':
+        if (call.arguments is Map && call.arguments['id'] is int) {
+          final provider = TaskPersistProvider();
+          await provider.open();
+          await provider.remove(call.arguments['id'] as int);
+          return true;
+        }
+        return false;
+
+      case 'clearDownloadJobs':
+        final onlyCompleted =
+            call.arguments is Map && call.arguments['onlyCompleted'] == true;
+        await _clearDownloadJobs(onlyCompleted: onlyCompleted);
+        return true;
+
+      case 'fetchBoardNotices':
+        final refresh = call.arguments is Map && call.arguments['refresh'] == true;
+        return _fetchBoardNotices(refresh: refresh);
+
+      case 'fetchRecommendedManga':
+        final nextUrl = call.arguments is Map && call.arguments['nextUrl'] is String
+            ? call.arguments['nextUrl'] as String
+            : null;
+        return _fetchRecommendedManga(nextUrl: nextUrl);
 
       case 'authGenerateLoginUrl':
         final create = call.arguments is Map && call.arguments['create'] == true;
@@ -2037,6 +2096,189 @@ class NativeArtworkDetailBridge {
       };
     } catch (e) {
       return {'ok': false, 'error': e.toString()};
+    }
+  }
+
+  static Future<List<Map<String, Object?>>> _fetchDownloadJobs({
+    required int status,
+    required bool asc,
+  }) async {
+    try {
+      if (status == 1) {
+        return [
+          for (final e in fetcher.queue
+              .where((el) => fetcher.urlPool.contains(el.url)))
+            () {
+              final job = e.url != null ? fetcher.jobMaps[e.url!] : null;
+              final progress = (job != null && (job.max ?? 0) > 0)
+                  ? ((job.min ?? 0) / job.max!).clamp(0.0, 1.0)
+                  : null;
+              return <String, Object?>{
+                'id': 0,
+                'illustId': e.illusts?.id ?? 0,
+                'userId': e.illusts?.user.id ?? 0,
+                'title': e.illusts?.title ?? '',
+                'userName': e.illusts?.user.name ?? '',
+                'fileName': e.fileName ?? '',
+                'url': e.url ?? '',
+                'status': 1,
+                if (progress != null) 'progress': progress,
+              };
+            }(),
+        ];
+      }
+      final provider = TaskPersistProvider();
+      await provider.open();
+      final all = await provider.getAllAccount();
+      final filtered = status == 10
+          ? all
+          : all.where((t) => t.status == status).toList();
+      if (!asc) {
+        filtered.sort((a, b) => (b.id ?? 0).compareTo(a.id ?? 0));
+      }
+      return [
+        for (final t in filtered.take(120))
+          () {
+            final job = fetcher.jobMaps[t.url];
+            final progress = (job != null && (job.max ?? 0) > 0)
+                ? ((job.min ?? 0) / job.max!).clamp(0.0, 1.0)
+                : null;
+            return <String, Object?>{
+              'id': t.id ?? 0,
+              'illustId': t.illustId,
+              'userId': t.userId,
+              'title': t.title,
+              'userName': t.userName,
+              'fileName': t.fileName,
+              'url': t.url,
+              'status': t.status,
+              if (progress != null) 'progress': progress,
+            };
+          }(),
+      ];
+    } catch (_) {
+      return const <Map<String, Object?>>[];
+    }
+  }
+
+  static Future<void> _retryDownloadJob({int? id, String? url}) async {
+    try {
+      final provider = TaskPersistProvider();
+      await provider.open();
+      TaskPersist? target;
+      if (url != null && url.isNotEmpty) {
+        target = await provider.getAccount(url);
+      }
+      if (target == null && id != null && id > 0) {
+        final all = await provider.getAllAccount();
+        for (final t in all) {
+          if (t.id == id) {
+            target = t;
+            break;
+          }
+        }
+      }
+      if (target == null) return;
+      final resp = await apiClient.getIllustDetail(target.illustId);
+      final illust = Illusts.fromJson(resp.data['illust']);
+      if (target.id != null) {
+        await provider.remove(target.id!);
+      }
+      await saveStore.saveImage(illust);
+    } catch (_) {}
+  }
+
+  static Future<void> _retryFailedDownloadJobs() async {
+    try {
+      final provider = TaskPersistProvider();
+      await provider.open();
+      final all = await provider.getAllAccount();
+      final failed = all.where((t) => t.status == 3).take(20).toList();
+      for (final task in failed) {
+        await _retryDownloadJob(id: task.id, url: task.url);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _clearDownloadJobs({required bool onlyCompleted}) async {
+    try {
+      final provider = TaskPersistProvider();
+      await provider.open();
+      if (!onlyCompleted) {
+        await provider.deleteAll();
+        return;
+      }
+      final all = await provider.getAllAccount();
+      for (final t in all) {
+        if (t.status == 2 && t.id != null) {
+          await provider.remove(t.id!);
+        }
+      }
+    } catch (_) {}
+  }
+
+  static Future<Map<String, Object?>> _fetchBoardNotices({
+    required bool refresh,
+  }) async {
+    try {
+      if (!refresh && BoardInfo.boardDataLoaded && BoardInfo.boardList.isNotEmpty) {
+        return {
+          'failed': false,
+          'items': [
+            for (final b in BoardInfo.boardList)
+              {
+                'title': b.title,
+                'content': b.content,
+                'startDate': b.startDate,
+                'endDate': b.endDate,
+              },
+          ],
+        };
+      }
+      final list = await BoardInfo.load();
+      BoardInfo.boardList = list;
+      BoardInfo.boardDataLoaded = true;
+      return {
+        'failed': false,
+        'items': [
+          for (final b in list)
+            {
+              'title': b.title,
+              'content': b.content,
+              'startDate': b.startDate,
+              'endDate': b.endDate,
+            },
+        ],
+      };
+    } catch (_) {
+      return const {'failed': true, 'items': <Map<String, Object?>>[]};
+    }
+  }
+
+  static Future<Map<String, Object?>> _fetchRecommendedManga({
+    String? nextUrl,
+  }) async {
+    try {
+      final response = nextUrl != null && nextUrl.isNotEmpty
+          ? await apiClient.getNext(nextUrl)
+          : await apiClient.getMangaRecommend();
+      final parsed = Recommend.fromJson(response.data);
+      return {
+        'artworks': [
+          for (final illust in parsed.illusts)
+            if (!_isIllustMuted(illust))
+              NativeFeedBridge.serializeArtwork(illust),
+        ],
+        if (parsed.nextUrl != null && parsed.nextUrl!.isNotEmpty)
+          'nextUrl': parsed.nextUrl,
+        'config': _currentFeedConfig(),
+      };
+    } catch (e) {
+      return {
+        'error': e.toString(),
+        'artworks': const <Map<String, Object?>>[],
+        'config': _currentFeedConfig(),
+      };
     }
   }
 }

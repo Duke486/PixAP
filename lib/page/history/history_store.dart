@@ -6,7 +6,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:pixez/er/sharer.dart';
 import 'package:pixez/models/illust.dart';
 import 'package:pixez/models/illust_persist.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'history_store.freezed.dart';
@@ -81,7 +81,7 @@ class History extends Notifier<HistoryState> {
   }
 
   Future<void> importData() async {
-    final result = await (await FilePicker.pickFile())?.readAsBytes();
+    final result = await NativeApplePlatform.pickFileBytes();
     if (result == null) return;
     final json = utf8.decode(result);
     final decoder = JsonDecoder();

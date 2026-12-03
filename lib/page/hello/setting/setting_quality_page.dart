@@ -35,7 +35,6 @@ import 'package:pixez/i18n.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/page/hello/setting/copy_text_page.dart';
 import 'package:pixez/page/hello/setting/setting_cross_adapter_page.dart';
-import 'package:pixez/page/network/network_page.dart';
 import 'package:pixez/store/welcome_page_type.dart';
 import 'package:pixez/utils/haptic_util.dart';
 
@@ -130,10 +129,7 @@ class _SettingQualityPageState extends State<SettingQualityPage>
                 leading: const Icon(Apple.CupertinoIcons.wifi),
                 title: Text(I18n.of(context).network),
                 trailing: const Icon(Apple.CupertinoIcons.chevron_forward),
-                onTap: () => pushSetting(
-                  context,
-                  NetworkPage(automaticallyImplyLeading: true),
-                ),
+                onTap: () {},
               ),
               ListTile(
                 key: const ValueKey('target:copy_text'),

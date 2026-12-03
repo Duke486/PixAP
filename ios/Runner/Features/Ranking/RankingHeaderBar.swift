@@ -34,7 +34,8 @@ final class RankingHeaderBar: UIView {
     var menuAnchorView: UIView { menuButton }
 
     private let scrollView = UIScrollView()
-    private let segmentedControl = UISegmentedControl()
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let segmentedControl = LiquidGlassSegmentedControl()
     private let menuButton = UIButton(type: .system)
     private let selectionFeedback = UISelectionFeedbackGenerator()
 
@@ -125,9 +126,8 @@ final class RankingHeaderBar: UIView {
         scrollView.layer.cornerCurve = .continuous
         scrollView.clipsToBounds = true
 
-        // A native segmented control on iOS 26/27 already renders a single-layer
-        // Liquid Glass capsule + pressed/dragged bubble feedback; avoid wrapping it
-        // in a second UIGlassEffect container.
+        // 铁律：使用单层真液态玻璃 LiquidGlassSegmentedControl，避免退回平面灰底或双层玻璃套壳。
+        segmentedControl.preferredControlHeight = Self.segmentedHeight
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
         segmentedControl.apportionsSegmentWidthsByContent = true
         segmentedControl.setContentHuggingPriority(.required, for: .horizontal)
@@ -229,58 +229,10 @@ final class RankingHeaderBar: UIView {
     }
 
     private func segmentCenterX(at index: Int) -> CGFloat? {
-        if let rects = titleLabelRects(), rects.count == segmentedControl.numberOfSegments {
-            return rects[index].midX
+        if let midX = segmentedControl.segmentMidX(at: index) {
+            return segmentedControl.convert(CGPoint(x: midX, y: segmentedControl.bounds.midY), to: scrollView).x
         }
-        return estimatedSegmentCenterX(at: index)
-    }
-
-    /// Finds the system-rendered segment title labels so the selected segment can
-    /// be centered precisely, without relying on any private API. Liquid Glass can
-    /// mirror a title while it animates, so overlapping duplicates are collapsed.
-    private func titleLabelRects() -> [CGRect]? {
-        var rects: [CGRect] = []
-
-        func collect(_ view: UIView) {
-            for subview in view.subviews {
-                if let label = subview as? UILabel,
-                   let text = label.text, !text.isEmpty,
-                   !label.isHidden, label.alpha > 0.01 {
-                    rects.append(label.convert(label.bounds, to: scrollView))
-                }
-                collect(subview)
-            }
-        }
-        collect(segmentedControl)
-
-        rects.sort { $0.midX < $1.midX }
-        var deduplicated: [CGRect] = []
-        for rect in rects where (deduplicated.last.map { abs($0.midX - rect.midX) >= 2 } ?? true) {
-            deduplicated.append(rect)
-        }
-        return deduplicated.isEmpty ? nil : deduplicated
-    }
-
-    /// Fallback when the system's title labels cannot be inspected: apportion the
-    /// control's width by measured text widths (plus typical segment padding).
-    private func estimatedSegmentCenterX(at index: Int) -> CGFloat? {
-        let count = segmentedControl.numberOfSegments
-        guard count > 0 else { return nil }
-
-        let font = (segmentedControl.titleTextAttributes(for: .normal)?[.font] as? UIFont)
-            ?? UIFont.preferredFont(forTextStyle: .subheadline)
-
-        let widths: [CGFloat] = (0..<count).map { segment in
-            let title = segmentedControl.titleForSegment(at: segment) ?? ""
-            return (title as NSString).size(withAttributes: [.font: font]).width + 32
-        }
-        let total = widths.reduce(0, +)
-        guard total > 0, segmentedControl.bounds.width > 0 else { return nil }
-
-        let scale = segmentedControl.bounds.width / total
-        let offset = widths.prefix(index).reduce(0, +) * scale
-        let center = offset + widths[index] * scale / 2
-        return segmentedControl.convert(CGPoint(x: center, y: segmentedControl.bounds.midY), to: scrollView).x
+        return nil
     }
 
     // MARK: - Layout

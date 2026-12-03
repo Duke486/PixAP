@@ -312,11 +312,11 @@ final class QuickViewViewController: UIViewController,
     private weak var activePager: ArtworkPagerViewController?
     private var activeArtistZoomID: Int?
 
-    // Floating Liquid Glass Header (native iOS 26/27 UISegmentedControl already provides single-layer Liquid Glass)
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
     private let headerStack = UIStackView()
-    private let primaryControl = UISegmentedControl(items: SubTab.allCases.map(\.title))
+    private let primaryControl = LiquidGlassSegmentedControl(items: SubTab.allCases.map(\.title))
     private let filterRow = UIStackView()
-    private let filterControl = UISegmentedControl()
+    private let filterControl = LiquidGlassSegmentedControl()
     private let tagFilterButton = UIButton(type: .system)
     private var suppressControlEvents = false
 
@@ -500,11 +500,13 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func buildHeader() {
+        primaryControl.preferredControlHeight = 40
         primaryControl.selectedSegmentIndex = 0
         primaryControl.apportionsSegmentWidthsByContent = true
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(handlePrimaryChanged), for: .valueChanged)
 
+        filterControl.preferredControlHeight = 36
         filterControl.apportionsSegmentWidthsByContent = true
         filterControl.translatesAutoresizingMaskIntoConstraints = false
         filterControl.addTarget(self, action: #selector(handleFilterChanged), for: .valueChanged)

@@ -57,8 +57,8 @@ final class UserProfileViewController: UIViewController,
     private let shareButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
 
-    // Pinned floating Liquid Glass segmented bar when scrolled past header
-    private let pinnedSegmented = UISegmentedControl(items: ["作品", "收藏", "详情"])
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let pinnedSegmented = LiquidGlassSegmentedControl(items: ["作品", "收藏", "详情"])
 
     private var profile: ProfilePayload
     private var primaryTab = 0 // 0: works, 1: bookmarks, 2: bio
@@ -771,8 +771,9 @@ private final class ProfileHeaderCell: UICollectionViewCell {
     private let statsLabel = UILabel()
     private let followButton = UIButton(type: .system)
 
-    private let primaryControl = UISegmentedControl(items: ["作品", "收藏", "详情"])
-    private let subControl = UISegmentedControl()
+    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    private let primaryControl = LiquidGlassSegmentedControl(items: ["作品", "收藏", "详情"])
+    private let subControl = LiquidGlassSegmentedControl()
 
     private var bannerToken: UUID?
     private var avatarToken: UUID?

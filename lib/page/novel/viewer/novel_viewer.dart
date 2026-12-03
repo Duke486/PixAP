@@ -44,7 +44,7 @@ import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/user/novel_users_page.dart';
 import 'package:pixez/page/novel/viewer/image_text.dart';
 import 'package:pixez/page/novel/viewer/novel_store.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:pixez/bridge/native_apple_platform.dart';
 
 class NovelViewerPage extends StatefulWidget {
   final int id;
@@ -650,15 +650,9 @@ class _NovelViewerPageState extends State<NovelViewerPage> {
                     leading: Icon(Apple.CupertinoIcons.share),
                     onTap: () {
                       Navigator.of(context).pop();
-                      final box = context.findRenderObject() as RenderBox?;
-                      final pos = box != null
-                          ? box.localToGlobal(Offset.zero) & box.size
-                          : null;
                       final link =
                           "https://www.pixiv.net/novel/show.php?id=${widget.id}";
-                      SharePlus.instance.share(
-                        ShareParams(text: link, sharePositionOrigin: pos),
-                      );
+                      NativeApplePlatform.shareText(link);
                     },
                   );
                 },
