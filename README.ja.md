@@ -2,111 +2,200 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語** · [한국어](README.ko.md)
 
-<img src="assets/images/pixap_login_icon.png" alt="" width="96">
+<img src="assets/images/pixap_login_icon.png" alt="PixAP" width="96">
 
 # PixAP
 
-**Apple らしさを取り入れた PixEz。iPhone、iPad、Mac に対応。**
+**iPhone、iPad、Mac のために磨き上げた、純ネイティブ Pixiv クライアント。**
 
-PixAP は PixEz Flutter をベースにした非公式の pixiv クライアントです。iPhone と iPad にフローティングナビゲーションを採用し、検索、作品のプレビュー、設定を Apple デバイス向けに再設計しました。
+Pure Swift で全面刷新 · クロスプラットフォームランタイム不要 · ネイティブ Liquid Glass デザイン · Apple Books 級の小説リーダー · オフライン＆AI デュアル翻訳
 
-[iOS 用 IPA をダウンロード](https://github.com/Duke486/PixAP/releases/latest/download/PixAP-iOS.ipa) · [インストール](#インストール) · [ソースからビルド](#ソースからビルド) · [不具合を報告](https://github.com/Duke486/PixAP/issues)
+[最新リリースをダウンロード](https://github.com/Duke486/PixAP/releases/latest) · [主な特長](#主な特長) · [インストール](#インストール) · [ソースからビルド](#ソースからビルド) · [不具合を報告](https://github.com/Duke486/PixAP/issues)
 
 </div>
 
-![iPad Pro と iPhone Air のホーム画面。サイドバーと下部バーがそれぞれ浮かぶ](docs/posters/01-liquid-glass.webp)
+<!-- POSTER_SLOT_01: docs/posters/v2-01-hero-home.webp -->
+> 🖼️ **【ポスター枠 01 · ホームと Liquid Glass】** `docs/posters/v2-01-hero-home.webp`  
+> 掲載内容：iPhone Air と iPad Pro のホーム・ウォーターフォールギャラリー、単層 Liquid Glass のフローティング下部バー／サイドバー、光彩を映すカード、ゆらめく Pixiv ブルーの背景。
 
-## インターフェースのデザイン
+---
 
-- **光を映すカード**。イラストの表紙や作者の作品プレビューの下端を取り込み、ぼかした反射をタイトル欄に重ねます。色は画像ごとに異なり、反射の強さはライトモードとダークモードで変わります。ホーム、ランキング、ブックマークの作品カードや、「フォロー中」の作者カードで見られます。
-- **フローティングガラス**。iOS／iPadOS 26 以降では、ネイティブの Liquid Glass を使用します。iPhone では横スワイプによる画面の切り替えに合わせて、下部バーの選択表示が移動します。iPad ではナビゲーションを左に置き、ギャラリーが画面の高さを使えるようにしています。ランキングとブクマの上部バーは下に向かって透明になり、その下を作品がスクロールします。
-- **ゆっくり動く Pixiv ブルー**。iPhone と iPad のメイン画面には、淡い青の光がゆっくりと流れます。システムの「視差効果を減らす」をオンにすると静止します。
+## 主な特長
 
-**ホーム**では、最初に前回のおすすめ作品を表示します。自動更新後は、通知が表示されてから 3 秒以内に取り消せます。
+PixAP 2.1 は **100% Pure Swift ネイティブ設計**（SwiftUI・UIKit・CoreText・Apple Translation）へと一新され、Apple デバイスならではの操作感、なめらかさ、美しい質感を隅々まで追求しています。
 
-## ハイライト
+- **純ネイティブ単層 Liquid Glass**：iPhone のフローティングカプセルナビゲーション、iPad の左サイドレール、光学屈折を備えたセグメント切替、全画面で使えるシステム標準の左端スワイプバックを一体感あるデザインに統一。
+- **120Hz スクロールと長編マンガの安定動作**：表示サイズに応じたスマートな画像最適化、100 ページ超のマンガでも負荷を抑える表示範囲ベースのメモリ解放、ローカルスナップショットによる即時起動、バックグラウンド移行時の自動キャッシュ整理で、大量の作品も軽快に閲覧可能。
+- **没入型ビューアとうごイラ再生**：3 段階ダブルタップズーム（画面いっぱい → さらに拡大 → 元の全体表示）、実バイト基準のダウンロード進捗バー、うごイラのフルスクリーン自動再生＆フレームシーク、マンガの右スワイプ送り（日本のマンガ仕様）、指に追従する下スワイプ閉じに対応。
+- **Apple Books 級の小説リーダー**：CoreText による画面実寸の行単位ページ分割、iPad・Mac 横画面での見開き 2 ページ表示、段落ごとの対訳表示、Apple 公式中国語フォントのオンデマンド取得と起動をまたいだ自動有効化、段落長押しによる再翻訳／コピー、次話のシームレスな先読みに対応。
+- **デュアルエンジン自動翻訳**：**Apple 標準のオフライン翻訳** と **カスタム AI エンドポイント** が連携。API キー不要でそのままオフライン翻訳が使え、カスタム AI 設定時に通信エラーや応答拒否が起きた場合も自動でオフライン翻訳に切り替わります。
+- **3 エンジン画像検索とリンク即時ジャンプ**：SauceNAO・Ascii2D・Trace.moe の 3 エンジンとカメラ検索を内蔵。検索バーに Pixiv／Pixivision の URL を貼り付けるだけで、該当する作品・作者・小説・シリーズ・特集ページへ直接移動します。
 
-![iPad と iPhone のハイライト一覧](docs/posters/08-spotlight.webp)
+---
 
-**ホーム → ハイライト → もっと見る** で特集一覧を開けます。iPhone では 2 列、iPad では 3 列で表示します。表紙の比率とタイトル欄の高さをそろえ、一覧はぼかしが徐々に薄くなる上部バーの下をスクロールします。
+## ホームとインターフェースデザイン
 
-## ランキング
+- **光を映すカード**：作品カバーや作者プレビューの下端カラーを自動抽出し、柔らかな反射光をタイトル欄へ自然に溶け込ませます。ライトモードと OLED ピュアブラックのダークモードそれぞれに最適化。
+- **フローティングガラスと即座の起動**：ホームとクイックビューはローカルのディスクスナップショットから瞬時に表示し、バックグラウンドで静かに最新化。自動更新は 3 秒以内なら取り消せます。
+- **全画面で使える左端スワイプバック**：すべてのプッシュ遷移画面およびフルスクリーン画面で、システム標準のなめらかな左端スワイプ戻りが機能します。
 
-![iPhone と iPad の作品一覧の上に浮かぶランキング切り替え](docs/posters/02-rankings.webp)
+---
 
-**ランキング**の上部にあるガラスの切り替えボタンで、表示するランキングを選べます。カレンダーボタンをタップすると、システムの日付選択画面で日付を指定できます。
+## 作品詳細と没入型ビューア
 
-## ブックマークとフォロー
+<!-- POSTER_SLOT_02: docs/posters/v2-02-artwork-detail-zoom.webp -->
+> 🖼️ **【ポスター枠 02 · 作品詳細と没入型ビューア】** `docs/posters/v2-02-artwork-detail-zoom.webp`  
+> 掲載内容：iPhone／iPad の動的カラー抽出詳細カード、コメント自動翻訳と正確なコメント総数、フルスクリーン画像の実ダウンロード進捗バー／うごイラ再生バー。
 
-![iPad のブックマーク一覧と、iPhone のブックマークおよびフォロー中の画面](docs/posters/03-library.webp)
+- **動的カラー抽出**：閲覧中の作品からテーマカラーを抽出し、タグや情報カードを彩ります。複数枚作品では現在のページ読み込みを最優先し、アイドル状態になってから隣接ページを軽量に先読みします。
+- **3 段階ダブルタップズーム**：1 回目で画面いっぱいに拡大（`cover`）、2 回目で細部までさらに拡大、3 回目で元の全体表示へ戻ります。
+- **実ダウンロード進捗と快適ジェスチャー**：オリジナル画像の読み込み中は実際の受信量に基づく進捗バーとパーセンテージを表示。`1x` 表示での下スワイプ閉じや、長押しメニュー（元画像を保存／コピー／画像検索）にも対応。
+- **うごイラとマンガ閲覧**：うごイラ作品には右上に `GIF` バッジを表示し、詳細画面・フルスクリーンともに自動再生（Liquid Glass フレームシークバー付き）。マンガビューアでは「右スワイプで次ページ（日本のマンガ仕様）」を切り替え可能。
+- **コメントとタグ**：正確なコメント総数を表示し、コメントの自動翻訳、公式スタンプ、スレッド返信に対応します。
 
-ハートの **ブクマ** を開き、上部から「ブックマーク」と「フォロー中」を切り替えられます。表示の切り替えと公開・非公開のフィルターをフローティングバーにまとめました。iPad では作品を複数列で表示し、「フォロー中」では作者ごとに作品をプレビューできます。
+---
 
-## 作者プロフィール
+## 検索・人気フィルター・3 エンジン画像検索
 
-![iPad と iPhone の作者プロフィール、バナー、作品一覧](docs/posters/09-artist.webp)
+<!-- POSTER_SLOT_03: docs/posters/v2-03-search-reverse.webp -->
+> 🖼️ **【ポスター枠 03 · 検索、ブックマーク数フィルター、3 エンジン画像検索】** `docs/posters/v2-03-search-reverse.webp`  
+> 掲載内容：iPhone／iPad の検索結果に表示される単層 Liquid Glass の「すべて / 1000+ / 5000+ / 10000+」カプセルと、SauceNAO／Ascii2D／Trace.moe 画像検索画面。
 
-**ブクマ → フォロー中** の作者カード、または作品詳細の作者アイコンをタップします。バナー、フローティングの操作ボタン、作品一覧は iPhone と iPad それぞれに合わせて配置しています。iPad ではプロフィールを中央に置き、作品を複数列に並べます。
+- **クイック・ブックマーク数フィルター**：検索結果画面に単層 Liquid Glass カプセル（`すべて` / `1000+` / `5000+` / `10000+`）を常設。検索ワードを汚さずワンタップで人気作品を絞り込めます。
+- **URL 貼り付けで即時ジャンプ**：Pixiv／Pixivision のリンク（タイトル付きの共有テキストも含む）を検索バーに貼り付けるだけで、作品・作者・小説・シリーズ・特集ページを直接開きます。
+- **3 エンジン画像検索**：写真、カメラ、ファイル、クリップボード、さらに画像ビューアの長押しメニューから検索可能。**SauceNAO**（個人 API キー設定対応）、**Ascii2D**、**Trace.moe** をワンタップで切り替えられます。
 
-## 検索
+---
 
-![iPad と iPhone の検索画面に並ぶおすすめタグの表紙](docs/posters/04-search.webp)
+## ランキングと特集（Pixivision）
 
-![iPad と iPhone でキーボードの上に表示された検索候補](docs/posters/07-search-suggestions.webp)
+<!-- POSTER_SLOT_04: docs/posters/v2-04-ranking-spotlight.webp -->
+> 🖼️ **【ポスター枠 04 · ランキングと Pixivision 特集】** `docs/posters/v2-04-ranking-spotlight.webp`  
+> 掲載内容：iPhone／iPad の単層 Liquid Glass ランキング切替バーとカレンダー日付選択、Pixivision 特集一覧とネイティブ記事リーダー。
 
-**検索**では、おすすめタグを作品の表紙と一緒に表示します。新しい画像の読み込みが終わるまで元の表紙を表示し、準備できた画像にフェードで切り替えます。入力欄をタップすると検索バーが上に移動し、キーボードの上に候補が表示されます。画像検索ボタンから「写真」や「ファイル」の画像を選び、プレビューしてから送信できます。
+- **多彩なランキングと過去日の閲覧**：上部の単層 Liquid Glass セグメントでデイリー／ウィークリー／マンスリー／AI／R-18 などの各ランキングを瞬時に切り替え。カレンダーから任意の過去日へさかのぼれます。
+- **Pixivision 特集**：イラスト、インタビュー、コラム、豆知識、マンガの各カテゴリをネイティブ画面で快適に閲覧でき、記事内の関連作品もタップひとつで詳細ページへ移動します。
 
-## R18 コンテンツの表示
+---
 
-![iPad と iPhone のランキングカードに適用されたパーティクルマスク](docs/posters/05-content-display.webp)
+## クイックビュー：ブックマーク・新着・フォロー
 
-**もっと見る → 設定 → NSFWコンテンツの表示方法** を開きます。画像全体の色合いや形を残したまま、作品カードをパーティクルのマスクで覆えます。「画像を置き換える」または「表示」も選べます。
+<!-- POSTER_SLOT_05: docs/posters/v2-05-quickview.webp -->
+> 🖼️ **【ポスター枠 05 · クイックビューとフォロー新着】** `docs/posters/v2-05-quickview.webp`  
+> 掲載内容：iPhone／iPad クイックビューの単層 Liquid Glass「公開／非公開」ダイレクト切替カプセル、ブックマークギャラリー、3 枚プレビュー付きフォロー作者カード。
 
-## 2 ペインの設定
+- **公開／非公開のダイレクト切替**：ブックマークとフォロー画面では単層 Liquid Glass カプセルから直接切り替えられ、ドロップダウンメニューを開く手間がありません。
+- **ローカルスナップショットによる即時表示**：各タブは開いた瞬間に前回のスナップショットを描画して白画面を防ぎ、裏側で最新データを取得します。
+- **作者プレビューカード**：フォロー中の作者は、上部に 3 枚のシームレスな `1:1` 作品プレビュー、下部に円形アイコン欄を配した二層角丸カードで表示します。
 
-![左に設定項目の一覧、右に選択中の設定を表示する iPad の画面](docs/posters/06-preferences.webp)
+---
 
-**もっと見る → 設定** を開きます。iPad では設定項目の一覧と選択中の画面を同時に表示します。作品カード、イラスト詳細、マンガ詳細、全画面表示の画質を個別に設定できます。起動時に開く画面の選択や、作品詳細と全画面表示での「右端からのスワイプで戻る」にも対応しています。
+## 作者プロフィールとシリーズ作品
 
-## 作品とスクリーンショットについて
+<!-- POSTER_SLOT_06: docs/posters/v2-06-artist-profile.webp -->
+> 🖼️ **【ポスター枠 06 · 作者プロフィールとシリーズ】** `docs/posters/v2-06-artist-profile.webp`  
+> 掲載内容：iPhone／iPad の作者バナー、プロフィールカード、イラスト／マンガ／小説／ブックマークのマルチカラムギャラリー。
 
-ポスターやスクリーンショット内のイラスト、マンガ、作品名、作者名などは、PixAP の画面と機能の紹介にのみ使用しています。作者の皆さまに感謝します。著作権はそれぞれの権利者に帰属します。権利を侵害する内容があれば、[GitHub Issues](https://github.com/Duke486/PixAP/issues) から管理者にご連絡ください。該当する内容を削除します。
+- **デバイスごとの最適レイアウト**：iPhone では縦スクロール中心の没入レイアウト、iPad ではバナーとプロフィールを中央に際立たせたマルチカラムギャラリーを採用。イラスト、マンガ、小説、公開／非公開ブックマーク、シリーズ一覧を網羅します。
+
+---
+
+## Apple Books 級の小説リーダー
+
+<!-- POSTER_SLOT_07: docs/posters/v2-07-novel-reader.webp -->
+> 🖼️ **【ポスター枠 07 · 小説リーダーと iPad 見開き対訳】** `docs/posters/v2-07-novel-reader.webp`  
+> 掲載内容：iPad 横画面の見開き 2 ページ対訳表示、iPhone のテーマ＆組版パネル（目に優しい 5 種＋OLED ピュアブラックテーマ、公式中国語フォント 5 書体）。
+
+- **CoreText による画面実寸ページ分割**：Pixiv 固有の `[newpage]` による強制改ページを排し、フォント・文字サイズ・行間・画面サイズに合わせて行単位で正確に組版。ページ内の縦スクロールをなくし、指に追従する横ページめくりを実現します。iPad・Mac の横画面では見開き 2 ページ表示に対応。
+- **段落ごとの対訳表示＆長押しメニュー**：訳文と原文を段落ごとに並べて表示。任意の段落を長押しして「この段落を再翻訳」「訳文をコピー」「原文をコピー」「対訳をコピー」を実行できます。
+- **統一感のある中国語組版**：PingFang・Songti・Kaiti・FangSong・Yuanti の 5 書体に対応。Apple 公式中国語フォントをオンデマンドでダウンロードし、再起動後も自動で有効化して字形の混在を防ぎます。
+- **連載作品のための快適機能**：3 タブ構成の目次（章＆シリーズ一覧／ページサムネイル／クラウドしおり）、章末での次話バックグラウンド先読みに対応。小説検索ではリアルタイムのタグ補完と URL 直接ジャンプも利用できます。
+
+---
+
+## 翻訳：Apple オフライン＆カスタム AI
+
+<!-- POSTER_SLOT_08: docs/posters/v2-08-translation.webp -->
+> 🖼️ **【ポスター枠 08 · 翻訳設定と多シーン訳文】** `docs/posters/v2-08-translation.webp`  
+> 掲載内容：見やすく整理された翻訳設定画面（Apple オフライン言語パック管理＋カスタム AI 設定）と、作品タイトル／キャプション／コメントの自動翻訳表示。
+
+- **すぐに使える Apple オフライン翻訳**：システムの言語パックをダウンロードするだけで、作品タイトル、キャプション、タグ、コメント、小説本文を追加費用なしでオフライン翻訳できます。
+- **カスタム AI と自動フォールバック**：互換性のある任意の AI エンドポイントと API キー・モデルを設定可能（キーは端末のキーチェーンにのみ安全に保存）。カスタム AI を優先しつつ、通信障害や応答拒否が発生した場合は自動で Apple オフライン翻訳に切り替えます。
+- **小説の文脈保持とローカルキャッシュ**：長編小説では文脈記憶をオンにして人名や固有名詞の訳語を統一可能。ローカルキャッシュにより、再閲覧時は待ち時間ゼロで訳文を表示します。
+
+---
+
+## コンテンツ表示・プライバシー・4 軸フィルター
+
+<!-- POSTER_SLOT_09: docs/posters/v2-09-content-privacy.webp -->
+> 🖼️ **【ポスター枠 09 · コンテンツフィルターとプライバシー保護】** `docs/posters/v2-09-content-privacy.webp`  
+> 掲載内容：iPhone／iPad の R-18 星屑パーティクルマスク表示と、コンテンツフィルター／プライバシー設定画面。
+
+- **4 軸の独立した表示ルール**：**R-18 / R-18G / ネタバレ / AI 生成** ごとに「そのまま表示／パーティクルマスク／画像差し替え／非表示」を個別設定。正規表現タグミュート、作者・作品・コメントのミュート、Pixiv 公式ミュートリスト同期にも対応。
+- **プライバシー保護**：Face ID／パスコードによるアプリロック（即時／1 分／5 分の自動ロック対応）と、App スイッチャー表示時のプライバシー保護カバーを内蔵。
+
+---
+
+## すっきりした設定・完全バックアップ・多言語対応
+
+<!-- POSTER_SLOT_10: docs/posters/v2-10-more-settings.webp -->
+> 🖼️ **【ポスター枠 10 · 「その他」タブと 2 カラム環境設定】** `docs/posters/v2-10-more-settings.webp`  
+> 掲載内容：iPhone「その他」タブ上部のマンガ／小説の大型カード入口と、iPad の 2 カラム環境設定・設定データバックアップ画面。
+
+- **迷わない階層設計**：「その他」タブの最上部にマンガと小説の大きな 2 枚カードを並べて配置。iPad では 2 カラムの環境設定を採用し、画質・列数・ジェスチャー・テーマ・翻訳・フィルター・バックアップを明快に整理しています。
+- **設定の完全バックアップ＆アプリ内アップデート確認**：すべての設定、ブックマークタグ、ミュートリスト、検索履歴をワンタップで書き出し／復元。設定画面から GitHub の最新リリースを確認でき、「このバージョンをスキップ」にも対応します。
+- **5 言語に完全対応**：简体中文、繁體中文、English、日本語、한국어 をサポート。
+
+---
+
+## スクリーンショット・作品クレジット
+
+ポスターやスクリーンショットに掲載されているイラスト、マンガ、小説のタイトルおよび作者名は、PixAP の画面と機能を紹介する目的でのみ使用しています。すべての著作権は各権利者に帰属します。削除のご希望がある場合は [GitHub Issues](https://github.com/Duke486/PixAP/issues) よりご連絡ください。速やかに対応いたします。
 
 ## インストール
 
-[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から `PixAP-iOS.ipa` をダウンロードします。IPA は iPhone と iPad に対応する未署名版です。お使いの署名ツールで署名してから、新規インストールまたは上書きインストールしてください。このソースからビルドした PixAP には iOS または iPadOS 27 以降が必要です。
+- **iPhone / iPad**：[GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から `PixAP-iOS.ipa`（iPhone／iPad 共通の未署名パッケージ）をダウンロードし、お手元の署名ツールで署名してインストールしてください。**iOS / iPadOS 27** 以降が必要です。
+- **Mac**：Releases から macOS パッケージを入手するか、Xcode で `PixAPMac`（Mac Catalyst）を直接ビルドしてください。
 
 ## ソースからビルド
 
-iOS 27 以降の SDK を含む Xcode、[mise.toml](mise.toml) に指定されたバージョンの Flutter、Rust ツールチェーンを使います。未署名の実機向けアプリをビルドする手順は、[iOS ビルドワークフローの例](docs/build-workflows/build_ios.yml) にあります。
+PixAP 2.x は 100% Pure Swift プロジェクトです。クロスプラットフォーム環境は不要で、iOS 27 / macOS 27 SDK を含む Xcode のみでビルドできます。
 
 ```sh
-flutter pub get
-(cd plugins/rhttp/rhttp && flutter pub get && dart run build_runner build)
-dart run build_runner build
-flutter build ios --release --no-codesign
+# 1. コアパッケージのユニットテストを実行
+swift test --package-path Packages/PixAPCore
+
+# 2. iPhone / iPad 版をビルド（Xcode ワークスペース）
+xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAP \
+  -destination 'generic/platform=iOS' -configuration Release \
+  CODE_SIGNING_ALLOWED=NO build
+
+# 3. Mac 版をビルド（Mac Catalyst）
+xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
+  -destination 'platform=macOS,variant=Mac Catalyst' -configuration Release \
+  CODE_SIGNING_ALLOWED=NO build
 ```
 
-Xcode プロジェクトは [Flutter ビルドスクリプト](ios/Flutter/build_with_xcode.sh) を使います。IPA に対応するソースはリリースタグにあります。macOS 12 以降では、Mac の署名を設定してから `flutter build macos --release` を実行します。
+未署名 IPA のパッケージ手順は [iOS ビルドワークフロー例](docs/build-workflows/build_ios.yml) を参照してください。
 
-## ソース、謝辞、ライセンス
+## ソース・謝辞・ライセンス
 
-[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) は [Perol_Notsfsssf](https://github.com/Notsfsssf) が開発を始めました。PixAP はそのフォークで、[Duke486](https://github.com/Duke486) が独立して開発・メンテナンスしています。派生元のコミットは [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6) です。
+[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) は [Perol_Notsfsssf](https://github.com/Notsfsssf) 氏によって開発されました。PixAP はその機能ベースラインをもとに [Duke486](https://github.com/Duke486) が Pure Swift で全面的に書き直し、独立してメンテナンスしています（参照コミット：[`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）。
 
-PixAP は Apple、pixiv、派生元プロジェクトの公式アプリではありません。ソースコードは [GNU GPL v3](LICENSE) で公開しています。元の著作権表示とライセンス表示はソースおよびサードパーティーコンポーネントのディレクトリに記載されています。
+本プロジェクトは Apple、pixiv、および上流プロジェクトとは一切関係のない非公式プロジェクトです。ソースコードは [GNU GPL v3](LICENSE) ライセンスのもとで公開されています。
 
-### 謝辞と参考プロジェクト
+### 謝辞とインスピレーション
 
-- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**（[Perol_Notsfsssf](https://github.com/Notsfsssf)）：PixAP の派生元プロジェクトおよび基盤。
-- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**（[Eslzzyl](https://github.com/Eslzzyl)）：多軸のコンテンツフィルター、統一された閲覧体験、Apple ネイティブな操作感の設計において大きな着想を得ました。
-- **[Hanairo](https://github.com/youshen2/Hanairo)**（[youshen2](https://github.com/youshen2)）：Liquid Glass の表現、Keychain 認証、滑らかな Apple クライアントのインタラクション設計を参考にしました。
-- **[LINUX DO コミュニティ](https://linux.do/)**：コミュニティの皆さまの支援とフィードバックに感謝します。
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)**（[Perol_Notsfsssf](https://github.com/Notsfsssf)）：PixAP の上流機能ベースラインであり、原点となったプロジェクト。
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)**（[Eslzzyl](https://github.com/Eslzzyl)）：多軸コンテンツフィルター、統一感のある閲覧体験、Apple ネイティブの操作作法において大きな着想をいただきました。
+- **[Hanairo](https://github.com/youshen2/Hanairo)**（[youshen2](https://github.com/youshen2)）：Liquid Glass の表現質感、キーチェーンによる認証情報管理、ネイティブ設計において貴重な示唆をいただきました。
+- **[LINUX DO コミュニティ](https://linux.do/)**：テストやフィードバック、温かいご支援に感謝いたします。
 
-> 注記：Pixiv-SwiftUI および Hanairo への謝辞は製品アイデアや体験設計の着想に限られ、PixAP はそれらのソースコードを一切コピー・流用・派生しておらず、すべての機能を独自アーキテクチャ上で独立実装しています。
+> 注記：Pixiv-SwiftUI および Hanairo への謝辞は、プロダクトの着想や体験設計上のインスピレーションに限られます。PixAP は両プロジェクトのソースコードを一切コピー・引用・派生しておらず、すべての機能を独自アーキテクチャで実装しています。
 
-### 派生元の作者とコントリビューター
+### 上流プロジェクトの作者と貢献者
 
-PixEz Flutter の作者と、プロジェクトに貢献した皆さまに感謝します。
+PixEz Flutter の原作者および貢献者の皆さまに感謝いたします。
 
 <table>
   <tr>
@@ -119,5 +208,3 @@ PixEz Flutter の作者と、プロジェクトに貢献した皆さまに感謝
     <td align="center"><a href="https://github.com/ReikiAigawara"><img src="https://avatars1.githubusercontent.com/u/66962815?v=4" width="100px;" alt=""/><br /><sub><b>Reiki Aigawara</b></sub></a><br />🌍</td>
   </tr>
 </table>
-
-[派生元のよくある質問](https://github.com/Notsfsssf/pixez-flutter/blob/master/.github/FAQ.md)
