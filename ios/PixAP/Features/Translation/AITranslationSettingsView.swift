@@ -1,3 +1,4 @@
+import PixAPCore
 import SwiftUI
 import Translation
 
@@ -38,20 +39,61 @@ struct AITranslationSettingsView: View {
         usage.totalTokens > 0 || settings.hasAPIKey
     }
 
+    private func l10n(_ key: String, fallback: String) -> String {
+        PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+    }
+
+    private func localizedLanguageName(code: String, fallback: String) -> String {
+        switch code {
+        case "ja": return l10n("translation_lang_ja", fallback: "日语")
+        case "en": return l10n("translation_lang_en", fallback: "英语")
+        case "ko": return l10n("translation_lang_ko", fallback: "韩语")
+        case "zh-Hans": return l10n("translation_lang_zh_hans", fallback: "中文")
+        case "zh-Hant": return l10n("translation_lang_zh_hant", fallback: "繁体中文")
+        default: return fallback
+        }
+    }
+
+    private func localizedPairTitle(_ pair: AppleTranslationPair) -> String {
+        let source = localizedLanguageName(code: pair.sourceCode, fallback: pair.sourceDisplayName)
+        let targetCode: String
+        switch settings.currentLanguage {
+        case .enUS: targetCode = "en"
+        case .zhCN: targetCode = "zh-Hans"
+        case .zhTW: targetCode = "zh-Hant"
+        case .ja: targetCode = "ja"
+        case .ko: targetCode = "ko"
+        }
+        let target = localizedLanguageName(code: targetCode, fallback: pair.targetDisplayName)
+        return "\(source) → \(target)"
+    }
+
+    private func localizedStatusBadgeTitle(for status: AppleLanguagePackStatus) -> String {
+        switch status {
+        case .installed: return l10n("translation_pack_installed", fallback: "已安装")
+        case .supported: return l10n("translation_pack_available", fallback: "可下载")
+        case .unsupported: return l10n("translation_pack_unsupported", fallback: "不支持")
+        case .unknown: return l10n("translation_pack_checking", fallback: "检测中")
+        }
+    }
+
     private var activeEngineSummary: String {
         if settings.hasAPIKey {
             if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
-                return "当前：自定义 AI（不可用时切换系统离线翻译）"
+                return l10n(
+                    "translation_engine_summary_custom_with_offline",
+                    fallback: "当前：自定义 AI（不可用时切换系统离线翻译）"
+                )
             }
-            return "当前：自定义 AI"
+            return l10n("translation_engine_summary_custom", fallback: "当前：自定义 AI")
         }
         if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
-            return "当前：Apple 系统离线翻译"
+            return l10n("translation_engine_summary_apple_offline", fallback: "当前：Apple 系统离线翻译")
         }
         if settings.isDemoMode {
-            return "当前：演示模式"
+            return l10n("translation_engine_summary_demo", fallback: "当前：演示模式")
         }
-        return "请下载系统离线语言包或填写 AI 密钥"
+        return l10n("translation_engine_summary_unconfigured", fallback: "请下载系统离线语言包或填写 AI 密钥")
     }
 
     var body: some View {
@@ -59,7 +101,7 @@ struct AITranslationSettingsView: View {
             // MARK: - Section 1: Master Switch
             Section {
                 Toggle(isOn: $settings.isEnabled) {
-                    Label("启用翻译", systemImage: "translate")
+                    Label(l10n("translation_enable", fallback: "启用翻译"), systemImage: "translate")
                 }
                 .listRowBackground(Color.pixapCardBackground)
                 .accessibilityIdentifier("ai-translation-master-toggle")
@@ -68,7 +110,7 @@ struct AITranslationSettingsView: View {
                     Text(broken)
                         .foregroundStyle(.orange)
                 } else if !settings.isEnabled {
-                    Text("自动翻译外语标题、简介、评论与小说")
+                    Text(l10n("translation_enable_footer", fallback: "自动翻译外语标题、简介、评论与小说"))
                 } else {
                     Text(activeEngineSummary)
                 }
@@ -79,7 +121,10 @@ struct AITranslationSettingsView: View {
                 // 用户决策：接入 Apple 原生离线翻译作为默认离线引擎，并在自定义 AI 不可用时自动切换。
                 Section {
                     Toggle(isOn: $settings.appleNativeFallbackEnabled) {
-                        Label("Apple 离线翻译", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                        Label(
+                            l10n("translation_apple_offline", fallback: "Apple 离线翻译"),
+                            systemImage: "iphone.gen3.radiowaves.left.and.right"
+                        )
                     }
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("ai-translation-apple-native-toggle")
@@ -88,13 +133,13 @@ struct AITranslationSettingsView: View {
                         ForEach(applePairs) { pair in
                             let status = settings.applePairStatuses[pair.id] ?? .unknown
                             HStack(spacing: 10) {
-                                Text(pair.title)
+                                Text(localizedPairTitle(pair))
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
                                 Spacer()
                                 appleStatusBadge(for: status)
                                 if status == .supported {
-                                    Button("下载") {
+                                    Button(l10n("translation_download_button", fallback: "下载")) {
                                         requestAppleLanguagePackDownload(pair: pair)
                                     }
                                     .buttonStyle(.bordered)
@@ -114,7 +159,9 @@ struct AITranslationSettingsView: View {
                         } label: {
                             HStack {
                                 Label(
-                                    firstDownloadablePair != nil ? "下载离线语言包" : "重新检测语言包",
+                                    firstDownloadablePair != nil
+                                        ? l10n("translation_download_offline_pack", fallback: "下载离线语言包")
+                                        : l10n("translation_recheck_language_packs", fallback: "重新检测语言包"),
                                     systemImage: firstDownloadablePair != nil ? "arrow.down.circle" : "arrow.clockwise.circle"
                                 )
                                 Spacer()
@@ -129,9 +176,14 @@ struct AITranslationSettingsView: View {
                         .accessibilityIdentifier("ai-translation-apple-download-button")
                     }
                 } header: {
-                    Text("系统离线翻译")
+                    Text(l10n("translation_system_offline_section", fallback: "系统离线翻译"))
                 } footer: {
-                    Text("下载语言包后即可离线翻译；自定义 AI 不可用时也会自动切换。")
+                    Text(
+                        l10n(
+                            "translation_system_offline_footer",
+                            fallback: "下载语言包后即可离线翻译；自定义 AI 不可用时也会自动切换。"
+                        )
+                    )
                 }
 
                 // MARK: - Section 3: Custom AI
@@ -139,12 +191,18 @@ struct AITranslationSettingsView: View {
                     HStack(spacing: 8) {
                         Group {
                             if showAPIKey {
-                                TextField("输入 API 密钥（可选）", text: $apiKeyInput)
+                                TextField(
+                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥（可选）"),
+                                    text: $apiKeyInput
+                                )
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
                             } else {
-                                SecureField("输入 API 密钥（可选）", text: $apiKeyInput)
+                                SecureField(
+                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥（可选）"),
+                                    text: $apiKeyInput
+                                )
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
@@ -162,7 +220,11 @@ struct AITranslationSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel(showAPIKey ? "隐藏密钥" : "显示密钥")
+                        .accessibilityLabel(
+                            showAPIKey
+                                ? l10n("translation_hide_api_key", fallback: "隐藏密钥")
+                                : l10n("translation_show_api_key", fallback: "显示密钥")
+                        )
                     }
                     .listRowBackground(Color.pixapCardBackground)
 
@@ -170,7 +232,10 @@ struct AITranslationSettingsView: View {
                         runConnectionTest()
                     } label: {
                         HStack {
-                            Label("测试连接", systemImage: "bolt.horizontal.circle")
+                            Label(
+                                l10n("translation_test_connection", fallback: "测试连接"),
+                                systemImage: "bolt.horizontal.circle"
+                            )
                             Spacer()
                             if isTesting {
                                 ProgressView()
@@ -192,9 +257,12 @@ struct AITranslationSettingsView: View {
                         .listRowBackground(Color.pixapCardBackground)
                     }
 
-                    DisclosureGroup("接口与模型", isExpanded: $showAdvanced) {
+                    DisclosureGroup(
+                        l10n("translation_endpoint_and_model", fallback: "接口与模型"),
+                        isExpanded: $showAdvanced
+                    ) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("接口地址")
+                            Text(l10n("translation_endpoint_url", fallback: "接口地址"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             TextField(TranslationConfigSnapshot.defaultBaseURL, text: $settings.baseURL)
@@ -206,7 +274,7 @@ struct AITranslationSettingsView: View {
                         .padding(.vertical, 2)
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("模型名称")
+                            Text(l10n("translation_model_name", fallback: "模型名称"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             TextField(TranslationConfigSnapshot.defaultModel, text: $settings.model)
@@ -218,7 +286,7 @@ struct AITranslationSettingsView: View {
 
                         Stepper(value: $settings.maxConcurrency, in: 2...TranslationConfigSnapshot.maxAllowedConcurrency) {
                             HStack {
-                                Text("最大并发数")
+                                Text(l10n("translation_max_concurrency", fallback: "最大并发数"))
                                 Spacer()
                                 Text("\(settings.maxConcurrency)")
                                     .foregroundStyle(.secondary)
@@ -226,22 +294,25 @@ struct AITranslationSettingsView: View {
                             }
                         }
 
-                        Button("恢复默认") {
+                        Button(l10n("translation_reset_defaults", fallback: "恢复默认")) {
                             settings.resetAdvancedDefaults()
                         }
                         .foregroundStyle(.secondary)
                     }
                     .listRowBackground(Color.pixapCardBackground)
                 } header: {
-                    Text("自定义 AI")
+                    Text(l10n("translation_custom_ai_section", fallback: "自定义 AI"))
                 } footer: {
-                    Text("填写后优先使用，密钥仅保存在本机钥匙串。")
+                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅保存在本机钥匙串。"))
                 }
 
                 // MARK: - Section 4: Translation Scope
-                Section(header: Text("翻译范围")) {
+                Section(header: Text(l10n("translation_scope_section", fallback: "翻译范围"))) {
                     Toggle(isOn: $settings.translateComments) {
-                        Label("翻译评论区", systemImage: "bubble.left.and.bubble.right")
+                        Label(
+                            l10n("translation_translate_comments", fallback: "翻译评论区"),
+                            systemImage: "bubble.left.and.bubble.right"
+                        )
                     }
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("ai-translation-comments-toggle")
@@ -250,8 +321,8 @@ struct AITranslationSettingsView: View {
                         Toggle(isOn: $settings.novelAdvancedTranslationEnabled) {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("小说上下文增强")
-                                    Text("统一长文人名与专有名词")
+                                    Text(l10n("translation_novel_context_title", fallback: "小说上下文增强"))
+                                    Text(l10n("translation_novel_context_subtitle", fallback: "统一长文人名与专有名词"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -263,14 +334,18 @@ struct AITranslationSettingsView: View {
                         .accessibilityIdentifier("ai-translation-novel-advanced-toggle")
 
                         if settings.novelAdvancedTranslationEnabled {
+                            let daysFormat = l10n("translation_retention_days_format", fallback: "%d 天")
                             Picker(selection: $settings.novelMemoryRetentionDays) {
-                                Text("7 天").tag(7)
-                                Text("14 天").tag(14)
-                                Text("30 天").tag(30)
-                                Text("90 天").tag(90)
-                                Text("永久").tag(0)
+                                Text(String(format: daysFormat, 7)).tag(7)
+                                Text(String(format: daysFormat, 14)).tag(14)
+                                Text(String(format: daysFormat, 30)).tag(30)
+                                Text(String(format: daysFormat, 90)).tag(90)
+                                Text(l10n("translation_retention_forever", fallback: "永久")).tag(0)
                             } label: {
-                                Label("记忆保留时长", systemImage: "clock.arrow.circlepath")
+                                Label(
+                                    l10n("translation_memory_retention", fallback: "记忆保留时长"),
+                                    systemImage: "clock.arrow.circlepath"
+                                )
                             }
                             .listRowBackground(Color.pixapCardBackground)
                             .accessibilityIdentifier("ai-translation-novel-retention-picker")
@@ -285,7 +360,7 @@ struct AITranslationSettingsView: View {
 
                 // MARK: - Section 5: Cache & Usage
                 if showUsageCards {
-                    Section(header: Text("用量统计")) {
+                    Section(header: Text(l10n("translation_usage_section", fallback: "用量统计"))) {
                         usageStatsCardGrid
                             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                             .listRowBackground(Color.clear)
@@ -293,11 +368,17 @@ struct AITranslationSettingsView: View {
                     }
                 }
 
-                Section(header: Text(showUsageCards ? "缓存管理" : "缓存与统计")) {
+                Section(
+                    header: Text(
+                        showUsageCards
+                            ? l10n("translation_cache_management_section", fallback: "缓存管理")
+                            : l10n("translation_cache_and_stats_section", fallback: "缓存与统计")
+                    )
+                ) {
                     HStack {
-                        Label("本地译文缓存", systemImage: "internaldrive")
+                        Label(l10n("translation_local_cache", fallback: "本地译文缓存"), systemImage: "internaldrive")
                         Spacer()
-                        Text("\(cacheEntryCount) 条")
+                        Text(String(format: l10n("translation_cache_count_format", fallback: "%d 条"), cacheEntryCount))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
@@ -306,7 +387,7 @@ struct AITranslationSettingsView: View {
                     Button(role: .destructive) {
                         showClearCacheConfirm = true
                     } label: {
-                        Label("清空翻译缓存", systemImage: "trash")
+                        Label(l10n("translation_clear_cache", fallback: "清空翻译缓存"), systemImage: "trash")
                     }
                     .listRowBackground(Color.pixapCardBackground)
 
@@ -314,18 +395,21 @@ struct AITranslationSettingsView: View {
                         Button {
                             usage.reset()
                         } label: {
-                            Label("重置用量统计", systemImage: "arrow.counterclockwise")
+                            Label(
+                                l10n("translation_reset_usage", fallback: "重置用量统计"),
+                                systemImage: "arrow.counterclockwise"
+                            )
                         }
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.pixapCardBackground)
                     }
                 }
             } else if cacheEntryCount > 0 {
-                Section(header: Text("缓存")) {
+                Section(header: Text(l10n("translation_cache_section", fallback: "缓存"))) {
                     HStack {
-                        Label("本地译文缓存", systemImage: "internaldrive")
+                        Label(l10n("translation_local_cache", fallback: "本地译文缓存"), systemImage: "internaldrive")
                         Spacer()
-                        Text("\(cacheEntryCount) 条")
+                        Text(String(format: l10n("translation_cache_count_format", fallback: "%d 条"), cacheEntryCount))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
@@ -334,7 +418,7 @@ struct AITranslationSettingsView: View {
                     Button(role: .destructive) {
                         showClearCacheConfirm = true
                     } label: {
-                        Label("清空翻译缓存", systemImage: "trash")
+                        Label(l10n("translation_clear_cache", fallback: "清空翻译缓存"), systemImage: "trash")
                     }
                     .listRowBackground(Color.pixapCardBackground)
                 }
@@ -343,7 +427,7 @@ struct AITranslationSettingsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .navigationTitle("翻译")
+        .navigationTitle(l10n("translation_title", fallback: "翻译"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings-page-translation")
         .task {
@@ -362,14 +446,18 @@ struct AITranslationSettingsView: View {
                 appleDownloadConfig = nil
             }
         }
-        .confirmationDialog("清空所有本地翻译缓存？", isPresented: $showClearCacheConfirm, titleVisibility: .visible) {
-            Button("清空缓存", role: .destructive) {
+        .confirmationDialog(
+            l10n("translation_clear_cache_confirm_title", fallback: "清空所有本地翻译缓存？"),
+            isPresented: $showClearCacheConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(l10n("translation_clear_cache_confirm_action", fallback: "清空缓存"), role: .destructive) {
                 Task {
                     await TranslationService.shared.clearCache()
                     cacheEntryCount = await TranslationService.shared.cacheEntryCount()
                 }
             }
-            Button("取消", role: .cancel) {}
+            Button(l10n("cancel", fallback: "取消"), role: .cancel) {}
         }
     }
 
@@ -393,7 +481,7 @@ struct AITranslationSettingsView: View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
                 .font(.caption2.weight(.semibold))
-            Text(status.badgeTitle)
+            Text(localizedStatusBadgeTitle(for: status))
                 .font(.caption2.weight(.semibold))
         }
         .foregroundStyle(tint)
@@ -430,26 +518,30 @@ struct AITranslationSettingsView: View {
             do {
                 let res = try await TranslationService.shared.testConnection()
                 testSucceeded = true
-                testStatusMessage = "连接成功 · \(res.latencyMs) ms · \(res.model)（「\(res.sampleOutput)」）"
+                let fmt = l10n("translation_test_success_format", fallback: "连接成功 · %d ms · %@（「%@」）")
+                testStatusMessage = String(format: fmt, res.latencyMs, res.model, res.sampleOutput)
             } catch let err as TranslationClientError {
                 testSucceeded = false
                 switch err {
                 case .unauthorized(_, let msg):
-                    testStatusMessage = "密钥无效：\(msg)"
+                    testStatusMessage = String(format: l10n("translation_error_invalid_key_format", fallback: "密钥无效：%@"), msg)
                 case .rateLimited:
-                    testStatusMessage = "请求过于频繁，请稍后再试"
+                    testStatusMessage = l10n("translation_error_rate_limited", fallback: "请求过于频繁，请稍后再试")
                 case .invalidConfiguration(let msg):
                     testStatusMessage = msg
                 case .contentFiltered(let msg):
-                    testStatusMessage = "内容被服务拦截：\(msg)"
+                    testStatusMessage = String(format: l10n("translation_error_content_filtered_format", fallback: "内容被服务拦截：%@"), msg)
                 case .transientNetwork(let msg):
-                    testStatusMessage = "网络错误：\(msg)"
+                    testStatusMessage = String(format: l10n("translation_error_network_format", fallback: "网络错误：%@"), msg)
                 case .invalidResponse(let msg):
-                    testStatusMessage = "返回格式异常：\(msg)"
+                    testStatusMessage = String(format: l10n("translation_error_invalid_response_format", fallback: "返回格式异常：%@"), msg)
                 }
             } catch {
                 testSucceeded = false
-                testStatusMessage = "连接失败：\(error.localizedDescription)"
+                testStatusMessage = String(
+                    format: l10n("translation_test_failed_format", fallback: "连接失败：%@"),
+                    error.localizedDescription
+                )
             }
             isTesting = false
         }
@@ -462,30 +554,39 @@ struct AITranslationSettingsView: View {
         ]
         return LazyVGrid(columns: columns, spacing: 10) {
             UsageStatCard(
-                title: "累计用量",
+                title: l10n("translation_stat_total_usage", fallback: "累计用量"),
                 value: formatNumber(usage.totalTokens),
-                subtitle: "请求 \(formatNumber(usage.apiRequests)) 次",
+                subtitle: String(
+                    format: l10n("translation_stat_requests_format", fallback: "请求 %@ 次"),
+                    formatNumber(usage.apiRequests)
+                ),
                 symbol: "sparkles",
                 tint: .blue
             )
             UsageStatCard(
-                title: "输入 / 输出",
+                title: l10n("translation_stat_input_output", fallback: "输入 / 输出"),
                 value: formatNumber(usage.promptTokens),
-                subtitle: "输出 \(formatNumber(usage.completionTokens))",
+                subtitle: String(
+                    format: l10n("translation_stat_output_format", fallback: "输出 %@"),
+                    formatNumber(usage.completionTokens)
+                ),
                 symbol: "arrow.left.arrow.right.circle.fill",
                 tint: .indigo
             )
             UsageStatCard(
-                title: "缓存命中率",
+                title: l10n("translation_stat_cache_hit_rate", fallback: "缓存命中率"),
                 value: "\(usage.prefixCacheHitRatePercent)%",
-                subtitle: "命中 \(formatNumber(usage.promptCacheHitTokens))",
+                subtitle: String(
+                    format: l10n("translation_stat_hits_format", fallback: "命中 %@"),
+                    formatNumber(usage.promptCacheHitTokens)
+                ),
                 symbol: "bolt.circle.fill",
                 tint: .teal
             )
             UsageStatCard(
-                title: "本地缓存",
+                title: l10n("translation_stat_local_cache", fallback: "本地缓存"),
                 value: formatNumber(usage.localCacheHits),
-                subtitle: "免重复请求",
+                subtitle: l10n("translation_stat_saved_requests", fallback: "免重复请求"),
                 symbol: "checkmark.seal.fill",
                 tint: .green
             )

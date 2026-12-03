@@ -4,6 +4,10 @@ import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 
+private func reverseSearchL10n(_ key: String, fallback: String) -> String {
+    PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+}
+
 /// Native iOS 27 Multi-Engine Reverse Image Search (`以图搜图` / SauceNAO · Ascii2D · Trace.moe) screen.
 ///
 /// - Responsive iPhone & iPad split layout with unified smooth vertical scrolling:
@@ -86,7 +90,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "以图搜图"
+        title = reverseSearchL10n("reverse_image_search", fallback: "以图搜图")
         view.backgroundColor = .pixapGroupedBackground
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -95,7 +99,7 @@ final class ReverseImageSearchViewController: UIViewController,
         )
 
         let changeItem = UIBarButtonItem(
-            title: "换图",
+            title: reverseSearchL10n("reverse_search_change_image_short", fallback: "换图"),
             image: UIImage(systemName: "photo.badge.plus"),
             primaryAction: nil,
             menu: makeSourcePickerMenu()
@@ -147,22 +151,43 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private func makeSourcePickerMenu() -> UIMenu {
         var actions: [UIAction] = [
-            UIAction(title: "从相册选择", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
+            UIAction(
+                title: reverseSearchL10n("reverse_search_from_photos", fallback: "从相册选择"),
+                image: UIImage(systemName: "photo.on.rectangle")
+            ) { [weak self] _ in
                 self?.presentPhotosPicker()
             }
         ]
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            actions.append(UIAction(title: "拍照识图", image: UIImage(systemName: "camera")) { [weak self] _ in
-                self?.presentCameraPicker()
-            })
+            actions.append(
+                UIAction(
+                    title: reverseSearchL10n("reverse_search_camera", fallback: "拍照识图"),
+                    image: UIImage(systemName: "camera")
+                ) { [weak self] _ in
+                    self?.presentCameraPicker()
+                }
+            )
         }
-        actions.append(UIAction(title: "从文件选择", image: UIImage(systemName: "folder")) { [weak self] _ in
-            self?.presentFilesPicker()
-        })
-        actions.append(UIAction(title: "从剪贴板粘贴", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
-            self?.importFromPasteboard()
-        })
-        return UIMenu(title: "选择图片来源", children: actions)
+        actions.append(
+            UIAction(
+                title: reverseSearchL10n("reverse_search_from_files", fallback: "从文件选择"),
+                image: UIImage(systemName: "folder")
+            ) { [weak self] _ in
+                self?.presentFilesPicker()
+            }
+        )
+        actions.append(
+            UIAction(
+                title: reverseSearchL10n("reverse_search_from_clipboard", fallback: "从剪贴板粘贴"),
+                image: UIImage(systemName: "doc.on.clipboard")
+            ) { [weak self] _ in
+                self?.importFromPasteboard()
+            }
+        )
+        return UIMenu(
+            title: reverseSearchL10n("reverse_search_choose_source", fallback: "选择图片来源"),
+            children: actions
+        )
     }
 
     // MARK: - SauceNAO API Key Configuration
@@ -177,11 +202,14 @@ final class ReverseImageSearchViewController: UIViewController,
         let currentKey = PixAPRuntime.shared.settings.sauceNaoApiKey
         let alert = UIAlertController(
             title: "SauceNAO API Key",
-            message: "填写个人 SauceNAO API Key 可突破每日匿名搜图配额限制；留空则使用匿名模式。",
+            message: reverseSearchL10n(
+                "reverse_search_api_key_message",
+                fallback: "填写个人 SauceNAO API Key 可突破每日匿名搜图配额限制；留空则使用匿名模式。"
+            ),
             preferredStyle: .alert
         )
         alert.addTextField { tf in
-            tf.placeholder = "粘贴个人 API Key"
+            tf.placeholder = reverseSearchL10n("reverse_search_api_key_placeholder", fallback: "粘贴个人 API Key")
             tf.text = currentKey
             tf.clearButtonMode = .whileEditing
             tf.autocapitalizationType = .none
@@ -189,31 +217,52 @@ final class ReverseImageSearchViewController: UIViewController,
             tf.spellCheckingType = .no
             tf.returnKeyType = .done
         }
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
-            guard let self else { return }
-            let raw = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let previous = PixAPRuntime.shared.settings.sauceNaoApiKey
-            PixAPRuntime.shared.settings.sauceNaoApiKey = raw
-            self.updateApiKeyButtonAppearance()
-            NativeHUD.showSuccess(raw.isEmpty ? "已切换为 SauceNAO 匿名模式" : "已保存 SauceNAO API Key")
-            if raw != previous, self.selectedEngine == .sauceNao, let path = self.queryImagePath {
-                self.cachedResultsByEngine.removeValue(forKey: .sauceNao)
-                self.startSearch(withFileAt: path)
-            }
-        })
-        if !currentKey.isEmpty {
-            alert.addAction(UIAlertAction(title: "清除 Key", style: .destructive) { [weak self] _ in
+        alert.addAction(
+            UIAlertAction(
+                title: reverseSearchL10n("reverse_search_api_key_save", fallback: "保存"),
+                style: .default
+            ) { [weak self] _ in
                 guard let self else { return }
-                PixAPRuntime.shared.settings.sauceNaoApiKey = ""
+                let raw = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let previous = PixAPRuntime.shared.settings.sauceNaoApiKey
+                PixAPRuntime.shared.settings.sauceNaoApiKey = raw
                 self.updateApiKeyButtonAppearance()
-                NativeHUD.showInfo("已清除 SauceNAO API Key")
-            })
+                NativeHUD.showSuccess(
+                    raw.isEmpty
+                        ? reverseSearchL10n("reverse_search_api_key_anonymous_mode", fallback: "已切换为 SauceNAO 匿名模式")
+                        : reverseSearchL10n("reverse_search_api_key_saved", fallback: "已保存 SauceNAO API Key")
+                )
+                if raw != previous, self.selectedEngine == .sauceNao, let path = self.queryImagePath {
+                    self.cachedResultsByEngine.removeValue(forKey: .sauceNao)
+                    self.startSearch(withFileAt: path)
+                }
+            }
+        )
+        if !currentKey.isEmpty {
+            alert.addAction(
+                UIAlertAction(
+                    title: reverseSearchL10n("reverse_search_api_key_clear", fallback: "清除 Key"),
+                    style: .destructive
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    PixAPRuntime.shared.settings.sauceNaoApiKey = ""
+                    self.updateApiKeyButtonAppearance()
+                    NativeHUD.showInfo(reverseSearchL10n("reverse_search_api_key_cleared", fallback: "已清除 SauceNAO API Key"))
+                }
+            )
         }
-        alert.addAction(UIAlertAction(title: "获取 Key", style: .default) { [weak self] _ in
-            guard let url = URL(string: "https://saucenao.com/user.php?page=search-api") else { return }
-            self?.present(SFSafariViewController(url: url), animated: true)
-        })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(
+            UIAlertAction(
+                title: reverseSearchL10n("reverse_search_api_key_get", fallback: "获取 Key"),
+                style: .default
+            ) { [weak self] _ in
+                guard let url = URL(string: "https://saucenao.com/user.php?page=search-api") else { return }
+                self?.present(SFSafariViewController(url: url), animated: true)
+            }
+        )
+        alert.addAction(
+            UIAlertAction(title: reverseSearchL10n("cancel", fallback: "取消"), style: .cancel)
+        )
         present(alert, animated: true)
     }
 
@@ -271,7 +320,7 @@ final class ReverseImageSearchViewController: UIViewController,
         padPreviewImageView.backgroundColor = .clear
         padPreviewImageView.translatesAutoresizingMaskIntoConstraints = false
 
-        padEmptyHintLabel.text = "尚未选择图片"
+        padEmptyHintLabel.text = reverseSearchL10n("reverse_search_no_image", fallback: "尚未选择图片")
         padEmptyHintLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
         padEmptyHintLabel.textColor = .tertiaryLabel
         padEmptyHintLabel.textAlignment = .center
@@ -295,7 +344,7 @@ final class ReverseImageSearchViewController: UIViewController,
         switchCfg.baseForegroundColor = .white
         switchCfg.image = UIImage(systemName: "photo.badge.plus")
         switchCfg.imagePadding = 6
-        switchCfg.title = "选择图片"
+        switchCfg.title = reverseSearchL10n("reverse_search_choose_image", fallback: "选择图片")
         switchCfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
         padSwitchSourceButton.configuration = switchCfg
         padSwitchSourceButton.showsMenuAsPrimaryAction = true
@@ -306,7 +355,7 @@ final class ReverseImageSearchViewController: UIViewController,
         retryCfg.cornerStyle = .capsule
         retryCfg.image = UIImage(systemName: "arrow.clockwise")
         retryCfg.imagePadding = 6
-        retryCfg.title = "重新搜索"
+        retryCfg.title = reverseSearchL10n("reverse_search_retry", fallback: "重新搜索")
         retryCfg.baseForegroundColor = .label
         retryCfg.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 18, bottom: 9, trailing: 18)
         padRetryButton.configuration = retryCfg
@@ -526,19 +575,27 @@ final class ReverseImageSearchViewController: UIViewController,
         switch phase {
         case .idle:
             switch selectedEngine {
-            case .sauceNao: return "选择图片以查找 Pixiv 原作"
-            case .ascii2d: return "使用 Ascii2D 检索插画来源"
-            case .traceMoe: return "使用 Trace.moe 识别番剧出处"
+            case .sauceNao:
+                return reverseSearchL10n("reverse_search_idle_saucenao", fallback: "选择图片以查找 Pixiv 原作")
+            case .ascii2d:
+                return reverseSearchL10n("reverse_search_idle_ascii2d", fallback: "使用 Ascii2D 检索插画来源")
+            case .traceMoe:
+                return reverseSearchL10n("reverse_search_idle_tracemoe", fallback: "使用 Trace.moe 识别番剧出处")
             }
         case .searching:
-            return "正在检索 \(selectedEngine.displayName)…"
+            let fmt = reverseSearchL10n("reverse_search_searching_format", fallback: "正在检索 %@…")
+            return String(format: fmt, selectedEngine.displayName)
         case .error:
-            return "\(selectedEngine.displayName) 搜图未能完成"
+            let fmt = reverseSearchL10n("reverse_search_failed_format", fallback: "%@ 搜图未能完成")
+            return String(format: fmt, selectedEngine.displayName)
         case .results:
             if matches.isEmpty {
-                return selectedEngine == .traceMoe ? "未找到匹配的番剧镜头" : "未找到高相似度匹配结果"
+                return selectedEngine == .traceMoe
+                    ? reverseSearchL10n("reverse_search_empty_tracemoe", fallback: "未找到匹配的番剧镜头")
+                    : reverseSearchL10n("reverse_search_empty_default", fallback: "未找到高相似度匹配结果")
             }
-            return "匹配到 \(matches.count) 条相关结果"
+            let fmt = reverseSearchL10n("reverse_search_results_count_format", fallback: "匹配到 %d 条相关结果")
+            return String(format: fmt, matches.count)
         }
     }
 
@@ -547,25 +604,28 @@ final class ReverseImageSearchViewController: UIViewController,
         case .idle:
             let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
             return hasCamera
-                ? "支持相册图片、拍照识图、本地文件或剪贴板截图"
-                : "支持相册图片、本地文件或剪贴板截图"
+                ? reverseSearchL10n("reverse_search_idle_detail_with_camera", fallback: "支持相册图片、拍照识图、本地文件或剪贴板截图")
+                : reverseSearchL10n("reverse_search_idle_detail_no_camera", fallback: "支持相册图片、本地文件或剪贴板截图")
         case .searching:
             switch selectedEngine {
-            case .sauceNao: return "正在比对相似度并同步 Pixiv 作品详情"
-            case .ascii2d: return "正在执行色合/特征检索并解析出处链接"
-            case .traceMoe: return "正在匹配番剧帧并读取集数与时间轴"
+            case .sauceNao:
+                return reverseSearchL10n("reverse_search_searching_saucenao", fallback: "正在比对相似度并同步 Pixiv 作品详情")
+            case .ascii2d:
+                return reverseSearchL10n("reverse_search_searching_ascii2d", fallback: "正在执行色合/特征检索并解析出处链接")
+            case .traceMoe:
+                return reverseSearchL10n("reverse_search_searching_tracemoe", fallback: "正在匹配番剧帧并读取集数与时间轴")
             }
         case .error(let msg):
             return msg
         case .results:
             if matches.isEmpty {
                 return selectedEngine == .sauceNao
-                    ? "可尝试切换 Ascii2D / Trace.moe，或使用更清晰未裁剪的原图"
-                    : "可尝试切换上方搜图引擎或更换更清晰的原图再次检索"
+                    ? reverseSearchL10n("reverse_search_empty_hint_saucenao", fallback: "可尝试切换 Ascii2D / Trace.moe，或使用更清晰未裁剪的原图")
+                    : reverseSearchL10n("reverse_search_empty_hint_other", fallback: "可尝试切换上方搜图引擎或更换更清晰的原图再次检索")
             }
             return selectedEngine == .traceMoe
-                ? "点击卡片可在内置浏览器查看 AniList 番剧详情"
-                : "点击 Pixiv 卡片进入详情，点击站外卡片在浏览器打开"
+                ? reverseSearchL10n("reverse_search_results_hint_tracemoe", fallback: "点击卡片可在内置浏览器查看 AniList 番剧详情")
+                : reverseSearchL10n("reverse_search_results_hint_default", fallback: "点击 Pixiv 卡片进入详情，点击站外卡片在浏览器打开")
         }
     }
 
@@ -579,7 +639,9 @@ final class ReverseImageSearchViewController: UIViewController,
             padProgressBar.stopAnimating(animated: true)
         }
         var switchCfg = padSwitchSourceButton.configuration
-        switchCfg?.title = queryImage == nil ? "选择图片" : "更换图片"
+        switchCfg?.title = queryImage == nil
+            ? reverseSearchL10n("reverse_search_choose_image", fallback: "选择图片")
+            : reverseSearchL10n("reverse_search_change_image", fallback: "更换图片")
         padSwitchSourceButton.configuration = switchCfg
         if case .error = phase, queryImagePath != nil {
             padRetryButton.isHidden = false
@@ -611,7 +673,12 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private func presentCameraPicker() {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            phase = .error("当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。")
+            phase = .error(
+                reverseSearchL10n(
+                    "reverse_search_camera_unavailable",
+                    fallback: "当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。"
+                )
+            )
             renderState()
             return
         }
@@ -631,7 +698,12 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private func importFromPasteboard() {
         guard let img = UIPasteboard.general.image else {
-            phase = .error("剪贴板中当前没有可用的图片，请先复制图片或从相册选择。")
+            phase = .error(
+                reverseSearchL10n(
+                    "reverse_search_clipboard_empty",
+                    fallback: "剪贴板中当前没有可用的图片，请先复制图片或从相册选择。"
+                )
+            )
             renderState()
             return
         }
@@ -645,7 +717,7 @@ final class ReverseImageSearchViewController: UIViewController,
     ) {
         picker.dismiss(animated: true)
         guard let image = (info[.editedImage] as? UIImage) ?? (info[.originalImage] as? UIImage) else {
-            phase = .error("未能读取拍摄的照片，请重试")
+            phase = .error(reverseSearchL10n("reverse_search_camera_read_failed", fallback: "未能读取拍摄的照片，请重试"))
             renderState()
             return
         }
@@ -668,7 +740,10 @@ final class ReverseImageSearchViewController: UIViewController,
                     if let image = obj as? UIImage {
                         self.saveTemporaryImageAndSearch(image)
                     } else {
-                        self.phase = .error(err?.localizedDescription ?? "无法读取所选相册图片")
+                        self.phase = .error(
+                            err?.localizedDescription
+                                ?? reverseSearchL10n("reverse_search_photo_read_failed", fallback: "无法读取所选相册图片")
+                        )
                         self.renderState()
                     }
                 }
@@ -677,7 +752,10 @@ final class ReverseImageSearchViewController: UIViewController,
             provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] url, err in
                 guard let url else {
                     DispatchQueue.main.async {
-                        self?.phase = .error(err?.localizedDescription ?? "无法读取图片文件")
+                        self?.phase = .error(
+                            err?.localizedDescription
+                                ?? reverseSearchL10n("reverse_search_file_read_failed", fallback: "无法读取图片文件")
+                        )
                         self?.renderState()
                     }
                     return
@@ -688,7 +766,9 @@ final class ReverseImageSearchViewController: UIViewController,
                     if let decoded {
                         self.saveTemporaryImageAndSearch(decoded)
                     } else {
-                        self.phase = .error("无法解码所选图片文件")
+                        self.phase = .error(
+                            reverseSearchL10n("reverse_search_file_decode_failed", fallback: "无法解码所选图片文件")
+                        )
                         self.renderState()
                     }
                 }
@@ -717,7 +797,8 @@ final class ReverseImageSearchViewController: UIViewController,
                 startSearch(withFileAt: tmp.path)
             }
         } catch {
-            phase = .error("无法读取所选文件：\(error.localizedDescription)")
+            let fmt = reverseSearchL10n("reverse_search_file_open_failed_format", fallback: "无法读取所选文件：%@")
+            phase = .error(String(format: fmt, error.localizedDescription))
             renderState()
         }
     }
@@ -756,7 +837,9 @@ final class ReverseImageSearchViewController: UIViewController,
             guard let data = normalized.jpegData(compressionQuality: 0.88),
                   (try? data.write(to: tmp)) != nil else {
                 DispatchQueue.main.async {
-                    self?.phase = .error("图片编码失败，请尝试其他图片")
+                    self?.phase = .error(
+                        reverseSearchL10n("reverse_search_encode_failed", fallback: "图片编码失败，请尝试其他图片")
+                    )
                     self?.renderState()
                 }
                 return
@@ -846,15 +929,21 @@ final class ReverseImageSearchViewController: UIViewController,
         ) as! SauceStatusCell
         switch phase {
         case .idle:
+            let padIdleFmt = reverseSearchL10n(
+                "reverse_search_pad_idle_detail_format",
+                fallback: "在左侧或右上角选择相册、拍照、文件或剪贴板图片后，%@ 匹配结果将在此展示"
+            )
             cell.configure(
                 symbol: "camera.viewfinder",
                 tint: .systemBlue,
-                title: isTwoColumnMode ? "等待选择图片" : statusHeadline,
+                title: isTwoColumnMode
+                    ? reverseSearchL10n("reverse_search_waiting_image", fallback: "等待选择图片")
+                    : statusHeadline,
                 subtitle: isTwoColumnMode
-                    ? "在左侧或右上角选择相册、拍照、文件或剪贴板图片后，\(selectedEngine.displayName) 匹配结果将在此展示"
+                    ? String(format: padIdleFmt, selectedEngine.displayName)
                     : statusDetail,
                 isSearching: false,
-                actionTitle: isTwoColumnMode ? nil : "选择图片",
+                actionTitle: isTwoColumnMode ? nil : reverseSearchL10n("reverse_search_choose_image", fallback: "选择图片"),
                 actionMenu: isTwoColumnMode ? nil : makeSourcePickerMenu(),
                 onAction: nil
             )
@@ -876,7 +965,9 @@ final class ReverseImageSearchViewController: UIViewController,
                 title: statusHeadline,
                 subtitle: msg,
                 isSearching: false,
-                actionTitle: queryImagePath != nil ? "重新搜索" : "选择图片",
+                actionTitle: queryImagePath != nil
+                    ? reverseSearchL10n("reverse_search_retry", fallback: "重新搜索")
+                    : reverseSearchL10n("reverse_search_choose_image", fallback: "选择图片"),
                 actionMenu: queryImagePath != nil ? nil : makeSourcePickerMenu(),
                 onAction: queryImagePath != nil ? { [weak self] in self?.handleRetry() } : nil
             )
@@ -887,7 +978,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 title: statusHeadline,
                 subtitle: statusDetail,
                 isSearching: false,
-                actionTitle: "更换图片",
+                actionTitle: reverseSearchL10n("reverse_search_change_image", fallback: "更换图片"),
                 actionMenu: makeSourcePickerMenu(),
                 onAction: nil
             )
@@ -1000,7 +1091,7 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
         changeButton.configuration = cfg
         changeButton.applyLiquidGlassButtonStyle()
         changeButton.showsMenuAsPrimaryAction = true
-        changeButton.accessibilityLabel = "更换图片"
+        changeButton.accessibilityLabel = reverseSearchL10n("reverse_search_change_image", fallback: "更换图片")
         changeButton.translatesAutoresizingMaskIntoConstraints = false
 
         let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, progressBar])
@@ -1293,7 +1384,8 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         authorLabel.text = entry.subtitle
 
         if let sim = entry.similarity, !sim.isEmpty {
-            similarityLabel.text = "相似度 \(sim)"
+            let fmt = reverseSearchL10n("reverse_search_similarity_format", fallback: "相似度 %@")
+            similarityLabel.text = String(format: fmt, sim)
             similarityPill.isHidden = false
         } else {
             similarityPill.isHidden = true
@@ -1303,10 +1395,10 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             sourceLabel.text = "Pixiv"
             sourcePill.isHidden = false
         } else if entry.engine == .traceMoe {
-            sourceLabel.text = "番剧"
+            sourceLabel.text = reverseSearchL10n("reverse_search_source_anime", fallback: "番剧")
             sourcePill.isHidden = false
         } else if entry.externalUrl != nil {
-            sourceLabel.text = "站外"
+            sourceLabel.text = reverseSearchL10n("reverse_search_source_external", fallback: "站外")
             sourcePill.isHidden = false
         } else {
             sourcePill.isHidden = true

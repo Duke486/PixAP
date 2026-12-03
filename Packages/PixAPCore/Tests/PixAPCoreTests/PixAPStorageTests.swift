@@ -387,6 +387,63 @@ final class PixAPStorageTests: XCTestCase {
             "ugoira_gif_saved_photos",
             "ranking_mode_week_r18",
             "ranking_mode_week_r18g",
+            // v2.0 Settings, Translation, Reverse Search, Search & Novel keys
+            "general",
+            "other",
+            "manga_entry_subtitle",
+            "novel_entry_subtitle",
+            "translation_title",
+            "content_filter_and_shield",
+            "data_and_about",
+            "manga_zoom_rtl",
+            "manga_zoom_rtl_description",
+            "manga_zoom_rtl_tip",
+            "artwork_right_edge_back_description",
+            "app_lock_title",
+            "app_lock_timeout_title",
+            "app_lock_timeout_immediate",
+            "app_lock_timeout_1m",
+            "app_lock_timeout_5m",
+            "privacy_and_security",
+            "full_settings_backup",
+            "full_settings_backup_detail",
+            "full_settings_backup_imported",
+            "settings_and_data_backup",
+            "browsing_history_backup",
+            "backup_legacy_compatible_hint",
+            "import",
+            "export",
+            "update_available_title",
+            "update_available_title_format",
+            "update_available_message_format",
+            "skip_this_version",
+            "go_to_download",
+            "later",
+            "already_latest_version_format",
+            "check_update_failed_format",
+            "skipped_version_format",
+            "sync_official_mute",
+            "sync_official_mute_list",
+            "regex_hint",
+            "translation_enable",
+            "translation_apple_offline",
+            "translation_custom_ai_section",
+            "translation_novel_context_title",
+            "translation_clear_cache",
+            "reverse_image_search",
+            "reverse_search_camera",
+            "reverse_search_from_photos",
+            "reverse_search_from_files",
+            "reverse_search_from_clipboard",
+            "reverse_search_similarity_format",
+            "all",
+            "search_paste_opening_artwork",
+            "novel_retranslate_block",
+            "novel_copy_translation",
+            "novel_copy_original",
+            "novel_copy_bilingual",
+            "load_failed",
+            "play_pause",
         ]
 
         for language in AppLanguage.allCases {
@@ -420,6 +477,37 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18", language: .zhCN), "🆁18 周榜")
         XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18g", language: .ja), "🆁18 グロテスク")
         XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18g", language: .ko), "🆁18 그로테스크")
+
+        // Verify distinct v2.0 5-language translations resolve cleanly without jargon
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .enUS), "Japanese manga reading order")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .zhCN), "日漫阅读习惯")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .zhTW), "日漫閱讀習慣")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ja), "日本の漫画の読み方向")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ko), "일본 만화 읽기 방향")
+
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .enUS), "Active when swipe to switch is off")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .zhCN), "关闭滑动切换作品时生效")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .zhTW), "關閉滑動切換作品時生效")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .ja), "スワイプ切替オフ時に有効")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .ko), "스와이프 전환 꺼짐 시 적용")
+
+        XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .enUS), "Content Filters & Mute")
+        XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .zhCN), "内容过滤与屏蔽")
+        XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .zhTW), "內容過濾與封鎖")
+        XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .ja), "コンテンツフィルターとミュート")
+        XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .ko), "콘텐츠 필터 및 차단")
+
+        XCTAssertEqual(PixAPL10n.text("reverse_search_camera", language: .enUS), "Take Photo")
+        XCTAssertEqual(PixAPL10n.text("reverse_search_camera", language: .zhCN), "拍照识图")
+        XCTAssertEqual(PixAPL10n.text("reverse_search_camera", language: .zhTW), "拍照識圖")
+        XCTAssertEqual(PixAPL10n.text("reverse_search_camera", language: .ja), "写真を撮る")
+        XCTAssertEqual(PixAPL10n.text("reverse_search_camera", language: .ko), "사진 촬영")
+
+        XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .enUS), "Retranslate Paragraph")
+        XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .zhCN), "重新翻译此段")
+        XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .zhTW), "重新翻譯此段")
+        XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .ja), "この段落を再翻訳")
+        XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .ko), "이 문단 다시 번역")
 
         // Verify format helpers and missing-key fallback behavior
         XCTAssertEqual(PixAPL10n.format("download_added_count_format", language: .enUS, "3"), "Added 3 download tasks")
