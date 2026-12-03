@@ -274,6 +274,7 @@ final class SearchViewController: UIViewController,
         // Always hide UINavigationBar so neither iPhone nor iPad wastes 44pt
         // on an empty bar above the search capsule (Requirement #18).
         navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
         if pendingCoreRefetch {
             pendingCoreRefetch = false
             pendingTranslationReload = false
@@ -471,6 +472,7 @@ final class SearchViewController: UIViewController,
         }
         let vc = ReverseImageSearchViewController(initialSource: initialSource)
         let nav = UINavigationController(rootViewController: vc)
+        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
         if isPad {
             nav.modalPresentationStyle = .formSheet
             nav.preferredContentSize = CGSize(width: 860, height: 680)

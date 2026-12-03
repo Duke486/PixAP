@@ -138,6 +138,7 @@ final class NativeMangaFeedViewController: UIViewController,
 
         applyLayoutMetrics()
         syncNsfwModeFromDefaults()
+        navigationController?.enableSystemEdgeSwipeBack()
         fetch(reset: true)
     }
 
@@ -146,6 +147,7 @@ final class NativeMangaFeedViewController: UIViewController,
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
         syncNsfwModeFromDefaults()
         if pendingCoreRefetch {
             pendingCoreRefetch = false

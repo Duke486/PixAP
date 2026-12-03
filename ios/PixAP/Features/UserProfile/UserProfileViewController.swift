@@ -15,7 +15,6 @@ import UIKit
 final class UserProfileViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
-    UIGestureRecognizerDelegate,
     WaterfallLayoutDelegate,
     ArtworkZoomSourceProviding {
 
@@ -96,18 +95,6 @@ final class UserProfileViewController: UIViewController,
     private var bioTranslationHandle: TranslationHandle?
     private var lastTranslatedBioSource = ""
 
-    // Left-edge swipe-back gesture for modal root presentation (Issue #1)
-    private lazy var leftEdgePan: UIScreenEdgePanGestureRecognizer = {
-        let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleLeftEdgePan(_:)))
-        gesture.edges = .left
-        gesture.cancelsTouchesInView = true
-        gesture.delaysTouchesBegan = false
-        gesture.delegate = self
-        return gesture
-    }()
-    private var isDismissingViaEdgePan = false
-    private var edgeDismissDimmingView: UIView?
-
     private var activeArtworks: [ArtworkCardItem] {
         primaryTab == 0 ? worksItems : (primaryTab == 1 ? bookmarkItems : [])
     }
@@ -177,7 +164,7 @@ final class UserProfileViewController: UIViewController,
         buildCollectionView()
         buildStatusViews()
         buildFloatingTopBar()
-        installLeftEdgeBackGesture()
+        configureEdgeSwipeBack()
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
@@ -190,13 +177,14 @@ final class UserProfileViewController: UIViewController,
 
     private var pendingCoreRefetch = false
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        configureEdgeSwipeBack()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if let nav = navigationController, nav.viewControllers.count > 1,
-           let pop = nav.interactivePopGestureRecognizer {
-            pop.isEnabled = true
-            pop.delegate = self
-        }
+        configureEdgeSwipeBack()
         if pendingCoreRefetch {
             pendingCoreRefetch = false
             let lang = PixAPRuntime.shared.settings.language
@@ -210,9 +198,6 @@ final class UserProfileViewController: UIViewController,
         super.viewWillDisappear(animated)
         bioTranslationHandle?.cancel()
         bioTranslationHandle = nil
-        if navigationController?.interactivePopGestureRecognizer?.delegate === self {
-            navigationController?.interactivePopGestureRecognizer?.delegate = nil
-        }
     }
 
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
@@ -244,9 +229,13 @@ final class UserProfileViewController: UIViewController,
         collectionView.reloadData()
     }
 
-    private func installLeftEdgeBackGesture() {
-        view.addGestureRecognizer(leftEdgePan)
-        collectionView.panGestureRecognizer.require(toFail: leftEdgePan)
+    private func configureEdgeSwipeBack() {
+        if let nav = navigationController {
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
     }
 
     private func buildCollectionView() {
@@ -718,133 +707,6 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    // MARK: - Left-Edge Interactive Dismiss (Issue #1)
-
-    @objc private func handleLeftEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard (navigationController?.viewControllers.count ?? 1) <= 1 else { return }
-        let targetView: UIView = navigationController?.view ?? view
-        let containerView = targetView.superview ?? targetView
-        let translation = gesture.translation(in: containerView)
-        let velocity = gesture.velocity(in: containerView)
-        let dx = max(0, translation.x)
-        let width = max(1, targetView.bounds.width)
-        let progress = min(1, dx / width)
-
-        switch gesture.state {
-        case .began:
-            isDismissingViaEdgePan = false
-            if let selected = collectionView.indexPathsForSelectedItems {
-                for indexPath in selected {
-                    collectionView.deselectItem(at: indexPath, animated: false)
-                }
-            }
-            prepareEdgeDismissAppearance(on: targetView)
-
-        case .changed:
-            targetView.transform = CGAffineTransform(translationX: dx, y: 0)
-            edgeDismissDimmingView?.alpha = max(0, 1 - progress)
-            targetView.layer.shadowOpacity = Float(0.22 * (1 - progress * 0.6))
-
-        case .ended, .cancelled, .failed:
-            let shouldDismiss = gesture.state == .ended && (dx > width * 0.28 || velocity.x > 650)
-            if shouldDismiss {
-                isDismissingViaEdgePan = true
-                UIView.animate(
-                    withDuration: 0.24,
-                    delay: 0,
-                    options: [.curveEaseOut]
-                ) {
-                    targetView.transform = CGAffineTransform(translationX: width, y: 0)
-                    self.edgeDismissDimmingView?.alpha = 0
-                    targetView.layer.shadowOpacity = 0
-                } completion: { [weak self, weak targetView] _ in
-                    guard let self else {
-                        targetView?.transform = .identity
-                        return
-                    }
-                    let cleanup = {
-                        self.resetEdgeDismissAppearance(on: targetView)
-                        self.isDismissingViaEdgePan = false
-                    }
-                    if self.presentingViewController != nil || self.navigationController?.presentingViewController != nil {
-                        self.dismiss(animated: false, completion: cleanup)
-                    } else {
-                        cleanup()
-                    }
-                }
-            } else {
-                UIView.animate(
-                    withDuration: 0.34,
-                    delay: 0,
-                    usingSpringWithDamping: 0.88,
-                    initialSpringVelocity: 0.4,
-                    options: [.curveEaseOut, .allowUserInteraction]
-                ) {
-                    targetView.transform = .identity
-                    self.edgeDismissDimmingView?.alpha = 0
-                    targetView.layer.shadowOpacity = 0
-                } completion: { [weak self, weak targetView] _ in
-                    self?.resetEdgeDismissAppearance(on: targetView)
-                    self?.isDismissingViaEdgePan = false
-                }
-            }
-
-        default:
-            break
-        }
-    }
-
-    private func prepareEdgeDismissAppearance(on targetView: UIView) {
-        if edgeDismissDimmingView == nil, let superview = targetView.superview {
-            let dim = UIView(frame: superview.bounds)
-            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            dim.backgroundColor = UIColor.black.withAlphaComponent(0.28)
-            dim.isUserInteractionEnabled = false
-            superview.insertSubview(dim, belowSubview: targetView)
-            edgeDismissDimmingView = dim
-        }
-        edgeDismissDimmingView?.alpha = 1
-
-        view.layer.cornerRadius = 20
-        view.layer.cornerCurve = .continuous
-        view.clipsToBounds = true
-
-        targetView.backgroundColor = .clear
-        targetView.layer.masksToBounds = false
-        targetView.layer.shadowColor = UIColor.black.cgColor
-        targetView.layer.shadowOpacity = 0.22
-        targetView.layer.shadowRadius = 18
-        targetView.layer.shadowOffset = CGSize(width: -4, height: 0)
-        targetView.layer.shadowPath = UIBezierPath(roundedRect: targetView.bounds, cornerRadius: 20).cgPath
-    }
-
-    private func resetEdgeDismissAppearance(on targetView: UIView?) {
-        edgeDismissDimmingView?.removeFromSuperview()
-        edgeDismissDimmingView = nil
-
-        view.layer.cornerRadius = 0
-        view.clipsToBounds = false
-
-        targetView?.transform = .identity
-        targetView?.layer.shadowOpacity = 0
-        targetView?.layer.shadowRadius = 0
-        targetView?.layer.shadowPath = nil
-    }
-
-    // MARK: - UIGestureRecognizerDelegate
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === leftEdgePan {
-            return (navigationController?.viewControllers.count ?? 1) <= 1
-                && presentedViewController == nil
-                && !isDismissingViaEdgePan
-        }
-        if gestureRecognizer === navigationController?.interactivePopGestureRecognizer {
-            return (navigationController?.viewControllers.count ?? 1) > 1
-        }
-        return true
-    }
-
     @objc private func handleShare() {
         let url = URL(string: "https://www.pixiv.net/users/\(userId)")!
         let vc = UIActivityViewController(activityItems: [profile.name, url], applicationActivities: nil)
@@ -957,6 +819,7 @@ final class UserProfileViewController: UIViewController,
             nav.setNavigationBarHidden(true, animated: false)
             nav.modalPresentationStyle = .overFullScreen
             nav.modalPresentationCapturesStatusBarAppearance = true
+            nav.enableSystemEdgeSwipeBack()
             present(nav, animated: true)
         }
     }
@@ -969,6 +832,7 @@ final class UserProfileViewController: UIViewController,
             let nav = UINavigationController(rootViewController: reader)
             nav.setNavigationBarHidden(true, animated: false)
             nav.modalPresentationStyle = .fullScreen
+            nav.enableSystemEdgeSwipeBack()
             present(nav, animated: true)
         }
     }
@@ -1118,7 +982,7 @@ final class UserProfileViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        if isDismissingViaEdgePan || leftEdgePan.state == .began || leftEdgePan.state == .changed {
+        if navigationController?.isPerformingEdgeSwipeBack == true || isPerformingEdgeSwipeBack {
             return false
         }
         return true
@@ -1126,9 +990,8 @@ final class UserProfileViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard !isDismissingViaEdgePan,
-              leftEdgePan.state != .began,
-              leftEdgePan.state != .changed else { return }
+        guard navigationController?.isPerformingEdgeSwipeBack != true,
+              !isPerformingEdgeSwipeBack else { return }
         guard Section(rawValue: indexPath.section) == .content else { return }
 
         if primaryTab == 2 {
@@ -2246,7 +2109,6 @@ final class UserFollowingListViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     UICollectionViewDelegateFlowLayout,
-    UIGestureRecognizerDelegate,
     ArtworkZoomSourceProviding
 {
     private let userId: Int
@@ -2299,33 +2161,20 @@ final class UserFollowingListViewController: UIViewController,
         buildCollectionView()
         buildStatusViews()
         buildTopBar()
+        navigationController?.enableSystemEdgeSwipeBack()
         applyLayoutMetrics()
         fetch(reset: true)
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if let nav = navigationController, nav.viewControllers.count > 1,
-           let pop = nav.interactivePopGestureRecognizer {
-            pop.isEnabled = true
-            pop.delegate = self
-        }
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if navigationController?.interactivePopGestureRecognizer?.delegate === self {
-            navigationController?.interactivePopGestureRecognizer?.delegate = nil
-        }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: false)
+        navigationController?.enableSystemEdgeSwipeBack()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyLayoutMetrics()
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        (navigationController?.viewControllers.count ?? 1) > 1
     }
 
     private func buildCollectionView() {
@@ -2633,6 +2482,7 @@ final class UserFollowingListViewController: UIViewController,
             nav.setNavigationBarHidden(true, animated: false)
             nav.modalPresentationStyle = .overFullScreen
             nav.modalPresentationCapturesStatusBarAppearance = true
+            nav.enableSystemEdgeSwipeBack()
             present(nav, animated: true)
         }
     }

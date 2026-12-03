@@ -69,7 +69,7 @@ struct QualitySettingsView: View {
         let s = model.settings
 
         List {
-            Section(header: Text(model.l10n("more"))) {
+            Section(header: Text(model.l10n("general", fallback: "通用"))) {
                 NavigationLink(value: SettingsDestination.network.rawValue) {
                     SettingsRowLabel(title: model.l10n("network"), symbol: "network")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,18 +248,7 @@ struct QualitySettingsView: View {
                         }
                     )
                 )
-
-                NavigationLink(value: SettingsDestination.shield.rawValue) {
-                    SettingsRowLabel(
-                        title: model.l10n("content_filter_section", fallback: "内容分级与过滤"),
-                        detail: model.l10n("content_filter_shortcut_detail", fallback: "R-18 / R-18G / 剧透 / AI 独立规则"),
-                        symbol: "eye.slash"
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .settingsRowBackground()
-                .accessibilityIdentifier("settings-quality-content_filter")
+                // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
             }
 
             Section(header: Text(model.l10n("privacy_and_security", fallback: "隐私与安全"))) {
@@ -323,9 +312,17 @@ struct QualitySettingsView: View {
                 settingsToggle(
                     id: "artwork_right_edge_back",
                     title: model.l10n("artwork_right_edge_back"),
-                    detail: model.l10n("artwork_right_edge_back_description"),
+                    detail: model.l10n("artwork_right_edge_back_description", fallback: "关闭滑动切换作品时生效"),
                     get: { s.artworkRightEdgeBack },
                     set: { model.triggerHaptic(); s.artworkRightEdgeBack = $0; model.bumpRevision() }
+                )
+                // 用户决策：默认关闭「大图查看漫画时向右翻页」开关，供漫画用户按需开启。
+                settingsToggle(
+                    id: "manga_zoom_rtl",
+                    title: model.l10n("manga_zoom_rtl", fallback: "大图查看漫画时向右翻页"),
+                    detail: model.l10n("manga_zoom_rtl_description", fallback: "日漫阅读习惯"),
+                    get: { s.mangaZoomRTL },
+                    set: { model.triggerHaptic(); s.mangaZoomRTL = $0; model.bumpRevision() }
                 )
                 settingsToggle(
                     id: "haptic_feedback",
@@ -384,11 +381,11 @@ struct QualitySettingsView: View {
                 )
             }
 
-            Section(header: Text(model.l10n("more"))) {
+            Section(header: Text(model.l10n("other", fallback: "其他"))) {
                 settingsToggle(
                     id: "demo_mode",
                     title: model.l10n("demo_mode_title"),
-                    detail: model.l10n("demo_mode_hint"),
+                    detail: model.l10n("demo_mode_hint", fallback: "仅展示本地示例内容"),
                     get: { s.isDemoMode },
                     set: { model.toggleDemoMode($0) }
                 )
@@ -652,7 +649,7 @@ struct ShieldSettingsView: View {
                 )
                 contentFilterPicker(
                     id: "spoiler",
-                    title: model.l10n("filter_dimension_spoiler", fallback: "剧透（Spoiler）"),
+                    title: model.l10n("filter_dimension_spoiler", fallback: "剧透"),
                     symbol: "eye.slash",
                     selection: Binding(
                         get: { s.spoilerFilterRule },
@@ -670,7 +667,7 @@ struct ShieldSettingsView: View {
                 )
             }
 
-            Section(header: Text(model.l10n("pixiv_account_shield_section", fallback: "Pixiv 账号级设置"))) {
+            Section(header: Text(model.l10n("pixiv_account_shield_section", fallback: "Pixiv 账号设置"))) {
                 Button {
                     model.presentAIShowSettingsSheet()
                 } label: {
@@ -864,9 +861,9 @@ struct ShieldSettingsView: View {
             }
             Button(model.l10n("cancel"), role: .cancel) {}
         } message: {
-            Text("regex example: r'pattern'")
+            Text("支持正则，如 r'关键词'")
         }
-        .settingsSubpageStyle(title: model.l10n("shielding_settings"), pageKey: "shield")
+        .settingsSubpageStyle(title: model.l10n("content_filter_and_shield", fallback: "内容过滤与屏蔽"), pageKey: "shield")
     }
 
     private func contentFilterPicker(
@@ -897,7 +894,46 @@ struct AppDataSettingsView: View {
         let _ = model.settingsRevision
 
         List {
+            // 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
             Section {
+                HStack(spacing: 8) {
+                    SettingsRowLabel(
+                        title: "完整设置与数据备份",
+                        detail: "偏好、标签、屏蔽与搜索历史",
+                        symbol: "externaldrive.badge.timemachine"
+                    )
+                    Spacer(minLength: 8)
+                    Button {
+                        model.importSettingsBackup()
+                    } label: {
+                        Text(model.l10n("import_title"))
+                            .font(.footnote)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        model.exportSettingsBackup()
+                    } label: {
+                        Text(model.l10n("export"))
+                            .font(.footnote)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-data-full-backup")
+            } header: {
+                Text("设置与数据备份")
+            } footer: {
+                Text("兼容旧版备份文件")
+            }
+
+            Section(header: Text("浏览历史备份")) {
                 ForEach(DataBackupKind.allCases) { kind in
                     HStack(spacing: 8) {
                         SettingsRowLabel(title: model.l10n(kind.l10nKey), symbol: kind.symbol)
@@ -1259,6 +1295,7 @@ struct AboutSettingsView: View {
                     model.openRepo()
                 }
 
+                // 用户决策：设置内检查更新必须实时拉取最新 Release 对比当前版本并明确提示结果，不再直接跳转网页；更新弹窗支持「跳过此版本」。
                 Button {
                     model.checkForUpdates()
                 } label: {
@@ -1268,7 +1305,10 @@ struct AboutSettingsView: View {
                             symbol: "arrow.down.circle"
                         )
                         Spacer()
-                        if model.hasNewVersion {
+                        if model.isCheckingUpdates {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if model.hasNewVersion {
                             Text(model.l10n("new_version_update_information"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -1284,6 +1324,7 @@ struct AboutSettingsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(model.isCheckingUpdates)
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-about-updates")
 
@@ -1331,7 +1372,7 @@ struct AboutSettingsView: View {
                 aboutActionRow(
                     id: "hanairo",
                     title: "Hanairo",
-                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 液态玻璃与交互架构参考"),
+                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 界面与交互参考"),
                     symbol: "drop.halffull"
                 ) {
                     model.openURL("https://github.com/youshen2/Hanairo")
@@ -1359,6 +1400,33 @@ struct AboutSettingsView: View {
                 }
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-about-upstream-credits")
+            }
+        }
+        .alert(
+            model.availableUpdateInfo.map { "发现新版本 \($0.tagName)" } ?? "发现新版本",
+            isPresented: Binding(
+                get: { model.availableUpdateInfo != nil },
+                set: { if !$0 { model.availableUpdateInfo = nil } }
+            ),
+            presenting: model.availableUpdateInfo
+        ) { info in
+            Button("前往下载") {
+                model.openUpdateDownload(info)
+            }
+            Button("跳过此版本") {
+                model.skipUpdateVersion(info)
+            }
+            Button("稍后", role: .cancel) {
+                model.availableUpdateInfo = nil
+            }
+        } message: { info in
+            let notes = info.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if notes.isEmpty {
+                Text("PixAP \(info.tagName) 已发布，可前往 GitHub 下载最新安装包。")
+            } else if notes.count > 260 {
+                Text(String(notes.prefix(260)) + "…")
+            } else {
+                Text(notes)
             }
         }
         .settingsSubpageStyle(title: model.l10n("about"), pageKey: "about")

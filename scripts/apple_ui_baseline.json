@@ -1,7 +1,8 @@
 {
   "flutter_imports": 0,
-  "method_channel_rpc": 82,
+  "method_channel_rpc": 0,
   "raw_segmented_control": 0,
-  "raw_flutter_defaults_in_ui": 5,
-  "json_bridge_roundtrip": 21
+  "raw_flutter_defaults_in_ui": 0,
+  "json_bridge_roundtrip": 0,
+  "legacy_runner_refs": 0
 }

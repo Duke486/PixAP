@@ -417,6 +417,11 @@ final class PadRailShellController: PhoneTabShellController {
         refreshNavigation(animated: false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        // 用户决策：iPad / Mac 壳层复用基类 `PhoneTabShellController.viewDidAppear` 的启动静默更新检测与「跳过此版本」弹窗。
+        super.viewDidAppear(animated)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let compact = !usesFloatingRail

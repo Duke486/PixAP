@@ -647,6 +647,7 @@ final class HomeFeedViewController: UIViewController,
                 guard let self else { return }
                 let listVC = SpotlightListViewController(initialArticles: self.spotlights)
                 let nav = UINavigationController(rootViewController: listVC)
+                nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
                 if self.isPad {
                     // Requirement #6: Slightly narrower iPad Spotlight "更多" modal sheet, always 2 columns.
                     nav.modalPresentationStyle = .formSheet
@@ -695,6 +696,7 @@ final class HomeFeedViewController: UIViewController,
             nav.setNavigationBarHidden(true, animated: false)
             nav.modalPresentationStyle = .overFullScreen
             nav.modalPresentationCapturesStatusBarAppearance = true
+            nav.enableSystemEdgeSwipeBack()
             self.present(nav, animated: true)
         }
         return cell
