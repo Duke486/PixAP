@@ -212,6 +212,289 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertFalse(UpdateClient.compareSemver("2.0.0", isNewerThan: "2.0.0"))
     }
 
+    func testSauceNaoJSONHTMLFilteringSortingAndRateLimitErrors() throws {
+        // 1) Endpoint URL must include db=999, hide=0, numres=16, output_type=2, and optional api_key
+        let anonURL = SauceNaoClient.sauceNaoEndpointURL(outputType: 2, apiKey: nil)
+        let anonItems = URLComponents(url: anonURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(anonItems.first(where: { $0.name == "db" })?.value, "999")
+        XCTAssertEqual(anonItems.first(where: { $0.name == "output_type" })?.value, "2")
+        XCTAssertEqual(anonItems.first(where: { $0.name == "numres" })?.value, "16")
+        XCTAssertEqual(anonItems.first(where: { $0.name == "hide" })?.value, "0")
+        XCTAssertNil(anonItems.first(where: { $0.name == "api_key" }))
+
+        let keyURL = SauceNaoClient.sauceNaoEndpointURL(outputType: 2, apiKey: "  my_secret_key  ")
+        let keyItems = URLComponents(url: keyURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(keyItems.first(where: { $0.name == "api_key" })?.value, "my_secret_key")
+
+        // 2) JSON results: sorted by numeric similarity descending, deduplicated keeping best score,
+        //    low-similarity (< 50%) junk dropped when >= 50% matches exist
+        let jsonPayload = """
+        {
+          "header": {"status": 0, "short_remaining": 3, "long_remaining": 95},
+          "results": [
+            {
+              "header": {"similarity": "42.50", "thumbnail": "https://img1.saucenao.com/low.jpg", "index_name": "Index #5: Pixiv Images - 1001_p0.jpg"},
+              "data": {"pixiv_id": 1001, "title": "Low Match", "member_name": "LowArtist", "member_id": 10}
+            },
+            {
+              "header": {"similarity": "72.40", "thumbnail": "https://img1.saucenao.com/mid.jpg", "index_name": "Index #5: Pixiv Images - 2002_p0.jpg"},
+              "data": {"pixiv_id": 2002, "title": "Mid Match", "member_name": "MidArtist", "member_id": 20}
+            },
+            {
+              "header": {"similarity": "96.86", "thumbnail": "https://img1.saucenao.com/top.jpg", "index_name": "Index #5: Pixiv Images - 3003_p0.jpg"},
+              "data": {"pixiv_id": 3003, "title": "Exact Original", "member_name": "TopArtist", "member_id": 30}
+            },
+            {
+              "header": {"similarity": "61.00", "thumbnail": "https://img1.saucenao.com/dup.jpg", "index_name": "Index #5: Pixiv Images - 3003_p0.jpg"},
+              "data": {"pixiv_id": 3003, "title": "Duplicate Lower Score", "member_name": "TopArtist", "member_id": 30}
+            },
+            {
+              "header": {"similarity": "88.20", "thumbnail": "https://img1.saucenao.com/tw.jpg", "index_name": "Index #41: Twitter"},
+              "data": {"ext_urls": ["https://twitter.com/artist/status/123456789"], "twitter_user_handle": "artist", "source": "Twitter Post"}
+            }
+          ]
+        }
+        """
+        let rawMatches = SauceNaoClient.parseRawMatches(from: Data(jsonPayload.utf8))
+        XCTAssertEqual(rawMatches.map(\.illustId), [3003, 2002], "Must sort descending by similarity, dedupe, and drop < 50% junk")
+        XCTAssertEqual(rawMatches[0].similarity, "96.9%")
+        XCTAssertEqual(rawMatches[1].similarity, "72.4%")
+
+        // Unified parser must also keep high-similarity non-Pixiv matches in sorted order
+        let unified = SauceNaoClient.parseSauceNaoUnifiedItems(from: Data(jsonPayload.utf8))
+        XCTAssertEqual(unified.count, 3)
+        XCTAssertEqual(unified[0].pixivIllustId, 3003)
+        XCTAssertNil(unified[1].pixivIllustId)
+        XCTAssertEqual(unified[1].externalURL, "https://twitter.com/artist/status/123456789")
+        XCTAssertEqual(unified[1].similarity, "88.2%")
+        XCTAssertEqual(unified[2].pixivIllustId, 2002)
+
+        // 3) Fallback threshold: when zero matches >= 50%, keep ONLY the single best match >= 35%; drop < 35%
+        let borderlineJSON = """
+        {
+          "header": {"status": 0},
+          "results": [
+            {"header": {"similarity": "38.6"}, "data": {"pixiv_id": 4004, "title": "Borderline A"}},
+            {"header": {"similarity": "44.2"}, "data": {"pixiv_id": 5005, "title": "Borderline Best"}},
+            {"header": {"similarity": "22.1"}, "data": {"pixiv_id": 6006, "title": "Noise"}}
+          ]
+        }
+        """
+        let borderlineMatches = SauceNaoClient.parseRawMatches(from: Data(borderlineJSON.utf8))
+        XCTAssertEqual(borderlineMatches.map(\.illustId), [5005])
+
+        let allNoiseJSON = """
+        {
+          "header": {"status": 0},
+          "results": [
+            {"header": {"similarity": "28.9"}, "data": {"pixiv_id": 7007, "title": "Total Noise"}}
+          ]
+        }
+        """
+        XCTAssertTrue(SauceNaoClient.parseRawMatches(from: Data(allNoiseJSON.utf8)).isEmpty)
+
+        // 4) HTML parsing MUST strip `<div id="result-hidden">` junk, skip `class="result hidden"`,
+        //    and NEVER scrape unrelated sidebar/footer Pixiv links!
+        let htmlWithHiddenJunk = """
+        <html><body>
+          <div class="sidebar"><a href="https://www.pixiv.net/artworks/999999">Unrelated Sidebar Link</a></div>
+          <div class="result">
+            <div class="resultimage"><img src="https://img1.saucenao.com/visible_mid.jpg" /></div>
+            <div class="resultsimilarityinfo">68.5%</div>
+            <div class="resulttitle"><strong>Visible Mid</strong></div>
+            <a href="https://www.pixiv.net/artworks/111111">pixiv</a>
+          </div>
+          <div class="result">
+            <div class="resultimage"><img src="https://img1.saucenao.com/visible_top.jpg" /></div>
+            <div class="resultsimilarityinfo">93.1%</div>
+            <div class="resulttitle"><strong>Visible Top</strong></div>
+            <a href="https://www.pixiv.net/artworks/222222">pixiv</a>
+          </div>
+          <div class="result hidden">
+            <div class="resultsimilarityinfo">85.0%</div>
+            <a href="https://www.pixiv.net/artworks/333333">Hidden Class Junk</a>
+          </div>
+          <div id="result-hidden-notification">Low similarity results hidden</div>
+          <div id="result-hidden">
+            <div class="result">
+              <div class="resultsimilarityinfo">31.4%</div>
+              <a href="https://www.pixiv.net/artworks/444444">Hidden Junk 1</a>
+            </div>
+            <div class="result">
+              <div class="resultsimilarityinfo">77.0%</div>
+              <a href="https://www.pixiv.net/artworks/555555">Hidden Junk 2</a>
+            </div>
+          </div>
+        </body></html>
+        """
+        let htmlMatches = SauceNaoClient.parseRawMatches(from: Data(htmlWithHiddenJunk.utf8))
+        XCTAssertEqual(htmlMatches.map(\.illustId), [222222, 111111], "Must exclude hidden section, hidden class, and unrelated sidebar links")
+        XCTAssertEqual(htmlMatches[0].similarity, "93.1%")
+
+        let onlyHiddenHTML = """
+        <html><body>
+          <div class="sidebar"><a href="https://www.pixiv.net/artworks/888888">Sidebar</a></div>
+          <div id="result-hidden">
+            <div class="result"><div class="resultsimilarityinfo">24.0%</div><a href="https://www.pixiv.net/artworks/777777">Junk</a></div>
+          </div>
+        </body></html>
+        """
+        XCTAssertTrue(SauceNaoClient.parseRawMatches(from: Data(onlyHiddenHTML.utf8)).isEmpty)
+
+        // 5) Rate-limit and invalid-key error extraction
+        let rateLimit429 = SauceNaoClient.extractSauceNaoError(from: Data(), statusCode: 429, hasApiKey: false)
+        if case .rateLimited(let msg) = rateLimit429 {
+            XCTAssertTrue(msg.contains("API Key") && msg.contains("Ascii2D"))
+        } else {
+            XCTFail("Expected .rateLimited for HTTP 429, got \(String(describing: rateLimit429))")
+        }
+
+        let jsonQuota = Data(#"{"header":{"status":-2,"message":"Daily Search Limit Exceeded"}}"#.utf8)
+        let quotaErr = SauceNaoClient.extractSauceNaoError(from: jsonQuota, statusCode: 200, hasApiKey: false)
+        if case .rateLimited(let msg) = quotaErr {
+            XCTAssertTrue(msg.contains("配额") || msg.contains("Ascii2D"))
+        } else {
+            XCTFail("Expected .rateLimited for status -2, got \(String(describing: quotaErr))")
+        }
+
+        let jsonBadKey = Data(#"{"header":{"status":-1,"message":"Invalid API Key"}}"#.utf8)
+        let keyErr = SauceNaoClient.extractSauceNaoError(from: jsonBadKey, statusCode: 200, hasApiKey: true)
+        if case .invalidApiKey(let msg) = keyErr {
+            XCTAssertTrue(msg.contains("API Key"))
+        } else {
+            XCTFail("Expected .invalidApiKey for invalid key, got \(String(describing: keyErr))")
+        }
+
+        let htmlRateLimit = Data("<html><body>Search Rate Too High. Daily Search Limit Exceeded.</body></html>".utf8)
+        if case .rateLimited = SauceNaoClient.extractSauceNaoError(from: htmlRateLimit, statusCode: 200, hasApiKey: false) {
+            // expected
+        } else {
+            XCTFail("Expected .rateLimited for HTML rate-limit notice")
+        }
+    }
+
+    func testAscii2DAndTraceMoeParsersAndDemoFixtures() async throws {
+        // 1) Ascii2D HTML parser: skips query info box, parses Pixiv & Twitter cards, resolves relative thumbnails
+        let ascii2dHTML = """
+        <div class="row item-box">
+          <div class="image-box"><img src="/thumbnail/query.jpg" /></div>
+          <div class="info-box"><small>1200x1600 JPEG</small></div>
+        </div>
+        <div class="row item-box">
+          <div class="image-box"><img loading="lazy" src="/thumbnail/2026/12/01/abc.jpg" /></div>
+          <div class="detail-box">
+            <h6>
+              <small class="text-muted">pixiv</small>
+              <a href="https://www.pixiv.net/artworks/12345678">Starlight Harbor</a>
+              <a href="https://www.pixiv.net/users/87654">HarborPainter</a>
+            </h6>
+          </div>
+        </div>
+        <div class="row item-box">
+          <div class="image-box"><img src="https://ascii2d.net/thumbnail/tw.jpg" /></div>
+          <div class="detail-box">
+            <h6>
+              <small class="text-muted">twitter</small>
+              <a href="https://x.com/illustrator/status/99887766">Evening Sketch</a>
+              <a href="https://x.com/illustrator">@illustrator</a>
+            </h6>
+          </div>
+        </div>
+        """
+        let asciiItems = SauceNaoClient.parseAscii2DHTML(ascii2dHTML)
+        XCTAssertEqual(asciiItems.count, 2)
+        XCTAssertEqual(asciiItems[0].engine, .ascii2d)
+        XCTAssertEqual(asciiItems[0].pixivIllustId, 12345678)
+        XCTAssertEqual(asciiItems[0].title, "Starlight Harbor")
+        XCTAssertEqual(asciiItems[0].thumbnailURL, "https://ascii2d.net/thumbnail/2026/12/01/abc.jpg")
+        XCTAssertTrue(asciiItems[0].subtitle?.contains("HarborPainter") == true)
+
+        XCTAssertNil(asciiItems[1].pixivIllustId)
+        XCTAssertEqual(asciiItems[1].externalURL, "https://x.com/illustrator/status/99887766")
+        XCTAssertEqual(asciiItems[1].title, "Evening Sketch")
+
+        // 2) Trace.moe JSON parser: parses AniList title, episode, formatted timestamps, similarity %,
+        //    sorts descending, deduplicates close timestamps, and throws on API error
+        let traceJSON = """
+        {
+          "frameCount": 12345,
+          "error": "",
+          "result": [
+            {
+              "anilist": {
+                "id": 21519,
+                "title": {"native": "君の名は。", "romaji": "Kimi no Na wa.", "english": "Your Name."}
+              },
+              "filename": "movie.mp4",
+              "episode": 1,
+              "from": 3725.2,
+              "to": 3728.8,
+              "similarity": 0.8742,
+              "image": "https://media.trace.moe/image/21519/frame1.jpg"
+            },
+            {
+              "anilist": {
+                "id": 154587,
+                "title": {"native": "葬送のフリーレン", "romaji": "Sousou no Frieren", "english": "Frieren"}
+              },
+              "filename": "frieren_12.mp4",
+              "episode": 12,
+              "from": 252.4,
+              "to": 255.1,
+              "similarity": 0.9635,
+              "image": "https://media.trace.moe/image/154587/frame2.jpg"
+            },
+            {
+              "anilist": {"id": 99999, "title": {"romaji": "Low Noise"}},
+              "episode": 3,
+              "from": 10.0,
+              "to": 12.0,
+              "similarity": 0.41,
+              "image": "https://media.trace.moe/image/99999/low.jpg"
+            }
+          ]
+        }
+        """
+        let traceItems = try SauceNaoClient.parseTraceMoeJSON(Data(traceJSON.utf8))
+        XCTAssertEqual(traceItems.count, 2, "Must sort descending and drop < 50% noise when strong matches exist")
+        XCTAssertEqual(traceItems[0].engine, .traceMoe)
+        XCTAssertEqual(traceItems[0].title, "葬送のフリーレン")
+        XCTAssertEqual(traceItems[0].similarity, "96.4%")
+        XCTAssertEqual(traceItems[0].subtitle, "第 12 集 · 04:12 - 04:15")
+        XCTAssertEqual(traceItems[0].externalURL, "https://anilist.co/anime/154587")
+
+        XCTAssertEqual(traceItems[1].title, "君の名は。")
+        XCTAssertEqual(traceItems[1].subtitle, "第 1 集 · 1:02:05 - 1:02:09")
+
+        let traceErrJSON = Data(#"{"error":"Concurrency limit exceeded","result":[]}"#.utf8)
+        XCTAssertThrowsError(try SauceNaoClient.parseTraceMoeJSON(traceErrJSON))
+
+        // 3) DemoMode must return offline mock results for all 3 engines
+        let demoDefaults = UserDefaults(suiteName: "test.demo.reverse.\(UUID().uuidString)")!
+        let settings = AppSettingsStore(defaults: demoDefaults, appGroupDefaults: demoDefaults, isDemoMode: true)
+        let hoster = HosterStore(settings: settings)
+        let network = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let locs = StorageLocations(
+            documentsDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("demo_rev_\(UUID().uuidString)"),
+            demoMode: true,
+            appGroupDirectory: FileManager.default.temporaryDirectory,
+            cachesDirectory: FileManager.default.temporaryDirectory
+        )
+        let auth = AuthSessionManager(accountStore: AccountStore(locations: locs), settings: settings, network: network)
+        let api = PixivAPIClient(network: network, auth: auth, settings: settings, demo: DemoCatalog())
+
+        for engine in ReverseSearchEngine.allCases {
+            let demoItems = try await SauceNaoClient.searchReverseImage(
+                jpegData: Data([0xFF, 0xD8, 0xFF]),
+                engine: engine,
+                apiClient: api,
+                isDemoMode: true
+            )
+            XCTAssertFalse(demoItems.isEmpty, "DemoMode must return fixtures for \(engine.displayName)")
+            XCTAssertTrue(demoItems.allSatisfy { $0.engine == engine })
+        }
+    }
+
     func testNovelWebExtractorMarkupParserAndDemoCatalog() async throws {
         // 1) Balanced JSON extraction from Pixiv /webview/v2/novel HTML
         let sampleHTML = """

@@ -80,13 +80,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "youshen2 · 液态玻璃与交互架构参考"
+            "value": "youshen2 · 界面与交互参考"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "youshen2 · 液態玻璃與互動架構參考"
+            "value": "youshen2 · 介面與互動參考"
           }
         },
         "ja": {
@@ -448,19 +448,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The distribution channel provides the signing certificate. See the installed package for its code signature."
+            "value": "Provided by the installed package signature."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "签名证书由发布渠道提供，以实际安装包的代码签名为准。"
+            "value": "以安装包实际签名为准"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "簽署憑證由發行管道提供，以實際安裝套件的程式碼簽署為準。"
+            "value": "以安裝包實際簽章為準"
           }
         },
         "ja": {
@@ -1468,19 +1468,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow swiping back from the right edge of the screen in artwork details and full-screen view."
+            "value": "Active when swipe to switch is off"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在浏览作品详情和全屏查看时，允许从屏幕右边缘滑动返回。"
+            "value": "关闭滑动切换作品时生效"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "瀏覽作品詳情及全螢幕檢視時，允許從螢幕右邊緣滑動返回。"
+            "value": "關閉滑動切換作品時生效"
           }
         },
         "ja": {
@@ -3406,19 +3406,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restart with sample data. Switch off to restore your account data."
+            "value": "Show local sample content only"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重启后使用演示数据，关闭后恢复原有账户数据。"
+            "value": "仅展示本地示例内容"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新啟動後使用展示資料，關閉後恢復原有帳戶資料。"
+            "value": "僅顯示本機範例內容"
           }
         },
         "ja": {
@@ -4160,13 +4160,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "剧透（Spoiler）"
+            "value": "剧透"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "劇透（Spoiler）"
+            "value": "劇透"
           }
         },
         "ja": {
@@ -8070,13 +8070,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pixiv 账号级设置"
+            "value": "Pixiv 账号设置"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pixiv 帳號級設定"
+            "value": "Pixiv 帳號設定"
           }
         },
         "ja": {

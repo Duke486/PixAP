@@ -125,11 +125,18 @@ public struct MuteExportPayload: Codable, Equatable, Sendable {
     public var banillustid: [BanIllustRecord]
     public var banuserid: [BanUserRecord]
     public var bantag: [BanTagRecord]
+    public var bancomment: [BanCommentRecord]?
 
-    public init(banillustid: [BanIllustRecord], banuserid: [BanUserRecord], bantag: [BanTagRecord]) {
+    public init(
+        banillustid: [BanIllustRecord],
+        banuserid: [BanUserRecord],
+        bantag: [BanTagRecord],
+        bancomment: [BanCommentRecord]? = nil
+    ) {
         self.banillustid = banillustid
         self.banuserid = banuserid
         self.bantag = bantag
+        self.bancomment = bancomment
     }
 }
 
@@ -397,7 +404,12 @@ public final class MuteStore: Sendable {
     public func exportJSON() throws -> Data {
         let payload = state.withLock { s -> MuteExportPayload in
             ensureLoadedLocked(&s)
-            return MuteExportPayload(banillustid: s.cachedIllusts, banuserid: s.cachedUsers, bantag: s.cachedTags)
+            return MuteExportPayload(
+                banillustid: s.cachedIllusts,
+                banuserid: s.cachedUsers,
+                bantag: s.cachedTags,
+                bancomment: s.cachedComments
+            )
         }
         return try JSONEncoder().encode(payload)
     }
@@ -421,6 +433,11 @@ public final class MuteStore: Sendable {
             guard let raw = root["bantag"] as? [Any],
                   let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
             return try? decoder.decode([BanTagRecord].self, from: bytes)
+        }()
+        let commentItems: [BanCommentRecord]? = {
+            guard let raw = root["bancomment"] as? [Any],
+                  let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+            return try? decoder.decode([BanCommentRecord].self, from: bytes)
         }()
 
         try state.withLock { s in
@@ -473,6 +490,24 @@ public final class MuteStore: Sendable {
                             try conn.execute(
                                 "INSERT OR REPLACE INTO bantag (translate_name, name) VALUES (?, ?);",
                                 params: [.text(item.translateName), .text(item.name)]
+                            )
+                        }
+                    }
+                }
+            }
+            if let items = commentItems {
+                let conn = try openCommentDBLocked(&s)
+                try conn.transaction {
+                    for item in items {
+                        if let id = item.id {
+                            try conn.execute(
+                                "INSERT OR REPLACE INTO banComment (id, comment_id, name) VALUES (?, ?, ?);",
+                                params: [.int(id), .text(item.commentId), .text(item.name)]
+                            )
+                        } else {
+                            try conn.execute(
+                                "INSERT OR REPLACE INTO banComment (comment_id, name) VALUES (?, ?);",
+                                params: [.text(item.commentId), .text(item.name)]
                             )
                         }
                     }

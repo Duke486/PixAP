@@ -1,32 +1,33 @@
 import PhotosUI
 import PixAPCore
+import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 
-/// Native iOS 27 Reverse Image Search (`以图搜图` / SauceNAO) screen.
+/// Native iOS 27 Multi-Engine Reverse Image Search (`以图搜图` / SauceNAO · Ascii2D · Trace.moe) screen.
 ///
-/// - Completely redesigned for both iPhone and iPad with unambiguous constraints
-///   and unified smooth vertical scrolling:
-///   - iPhone: Single full-height `UICollectionView` (compositional layout) where the
-///     compact Liquid Glass query header scrolls seamlessly above the 2-column match
-///     grid — results NEVER clip outside the bottom edge and ALWAYS scroll smoothly.
-///   - iPad: Spacious two-column split layout with a clean left query sidebar (framed
-///     preview, status, and single source-switcher menu button) and a full-height
-///     multi-column scrolling grid on the right.
-///   - Navigation bar houses a single top-right source menu (`相册 / 文件 / 剪贴板`)
-///     so there is zero redundant button clutter.
+/// - Responsive iPhone & iPad split layout with unified smooth vertical scrolling:
+///   - Floating single-layer `LiquidGlassSegmentedControl` switches between SauceNAO, Ascii2D, and Trace.moe.
+///   - iPhone: Single full-height `UICollectionView` where the compact Liquid Glass query header
+///     scrolls seamlessly above the 2-column match grid underneath the floating engine capsule.
+///   - iPad: Spacious two-column split layout with left query sidebar and full-height scrolling results grid.
+///   - Navigation bar houses a source menu (`相册 / 拍照 / 文件 / 剪贴板`) and SauceNAO personal API Key button.
 final class ReverseImageSearchViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     PHPickerViewControllerDelegate,
     UIDocumentPickerDelegate,
+    UIImagePickerControllerDelegate,
+    UINavigationControllerDelegate,
     ArtworkZoomSourceProviding {
 
     enum InitialSource {
         case none
         case photos
+        case camera
         case files
         case pasteboard
+        case image(UIImage)
     }
 
     private enum Phase: Equatable {
@@ -39,11 +40,19 @@ final class ReverseImageSearchViewController: UIViewController,
     private let initialSource: InitialSource
     private var didTriggerInitialPicker = false
 
+    private var selectedEngine: ReverseSearchEngine = .sauceNao
     private var phase: Phase = .idle
     private var queryImage: UIImage?
     private var queryImagePath: String?
-    private var matches: [SauceNaoEntry] = []
+    private var matches: [ReverseSearchEntry] = []
+    private var cachedResultsByEngine: [ReverseSearchEngine: [ReverseSearchEntry]] = [:]
     private var requestGeneration = 0
+
+    // 用户决策：以图搜图引擎切换器必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回裸 UISegmentedControl 或双层玻璃包裹。
+    private let engineSegmentedControl = LiquidGlassSegmentedControl(
+        items: ReverseSearchEngine.allCases.map(\.displayName)
+    )
+    private var apiKeyBarButtonItem: UIBarButtonItem!
 
     // iPad sidebar (hidden on iPhone compact mode where Section 0 renders the compact query header)
     private let padSidebar = UIView()
@@ -66,6 +75,10 @@ final class ReverseImageSearchViewController: UIViewController,
         super.init(nibName: nil, bundle: nil)
     }
 
+    convenience init(image: UIImage) {
+        self.init(initialSource: .image(image))
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -80,16 +93,28 @@ final class ReverseImageSearchViewController: UIViewController,
             image: UIImage(systemName: "xmark"),
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }
         )
+
         let changeItem = UIBarButtonItem(
             title: "换图",
             image: UIImage(systemName: "photo.badge.plus"),
             primaryAction: nil,
             menu: makeSourcePickerMenu()
         )
-        navigationItem.rightBarButtonItem = changeItem
+        apiKeyBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: "key.fill"),
+            primaryAction: UIAction { [weak self] _ in self?.presentApiKeyEditor() }
+        )
+        apiKeyBarButtonItem.accessibilityLabel = "SauceNAO API Key"
+        updateApiKeyButtonAppearance()
+        navigationItem.rightBarButtonItems = [changeItem, apiKeyBarButtonItem]
+
+        if case .image(let img) = initialSource {
+            queryImage = img
+        }
 
         buildPadSidebar()
         buildCollectionView()
+        buildEngineSegmentedControl()
         applyResponsiveLayout(force: true)
         renderState()
     }
@@ -104,10 +129,14 @@ final class ReverseImageSearchViewController: UIViewController,
             break
         case .photos:
             presentPhotosPicker()
+        case .camera:
+            presentCameraPicker()
         case .files:
             presentFilesPicker()
         case .pasteboard:
             importFromPasteboard()
+        case .image(let img):
+            saveTemporaryImageAndSearch(img)
         }
     }
 
@@ -117,19 +146,110 @@ final class ReverseImageSearchViewController: UIViewController,
     }
 
     private func makeSourcePickerMenu() -> UIMenu {
-        let photos = UIAction(title: "从相册选择", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
-            self?.presentPhotosPicker()
+        var actions: [UIAction] = [
+            UIAction(title: "从相册选择", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
+                self?.presentPhotosPicker()
+            }
+        ]
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            actions.append(UIAction(title: "拍照识图", image: UIImage(systemName: "camera")) { [weak self] _ in
+                self?.presentCameraPicker()
+            })
         }
-        let files = UIAction(title: "从文件选择", image: UIImage(systemName: "folder")) { [weak self] _ in
+        actions.append(UIAction(title: "从文件选择", image: UIImage(systemName: "folder")) { [weak self] _ in
             self?.presentFilesPicker()
-        }
-        let paste = UIAction(title: "从剪贴板粘贴", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+        })
+        actions.append(UIAction(title: "从剪贴板粘贴", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
             self?.importFromPasteboard()
+        })
+        return UIMenu(title: "选择图片来源", children: actions)
+    }
+
+    // MARK: - SauceNAO API Key Configuration
+
+    private func updateApiKeyButtonAppearance() {
+        let hasKey = !PixAPRuntime.shared.settings.sauceNaoApiKey.isEmpty
+        apiKeyBarButtonItem.image = UIImage(systemName: hasKey ? "key.fill" : "key")
+        apiKeyBarButtonItem.tintColor = hasKey ? .systemGreen : nil
+    }
+
+    private func presentApiKeyEditor() {
+        let currentKey = PixAPRuntime.shared.settings.sauceNaoApiKey
+        let alert = UIAlertController(
+            title: "SauceNAO API Key",
+            message: "填写个人 SauceNAO API Key 可突破每日匿名搜图配额限制；留空则使用匿名模式。",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.placeholder = "粘贴个人 API Key"
+            tf.text = currentKey
+            tf.clearButtonMode = .whileEditing
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+            tf.spellCheckingType = .no
+            tf.returnKeyType = .done
         }
-        return UIMenu(title: "选择图片来源", children: [photos, files, paste])
+        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let raw = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let previous = PixAPRuntime.shared.settings.sauceNaoApiKey
+            PixAPRuntime.shared.settings.sauceNaoApiKey = raw
+            self.updateApiKeyButtonAppearance()
+            NativeHUD.showSuccess(raw.isEmpty ? "已切换为 SauceNAO 匿名模式" : "已保存 SauceNAO API Key")
+            if raw != previous, self.selectedEngine == .sauceNao, let path = self.queryImagePath {
+                self.cachedResultsByEngine.removeValue(forKey: .sauceNao)
+                self.startSearch(withFileAt: path)
+            }
+        })
+        if !currentKey.isEmpty {
+            alert.addAction(UIAlertAction(title: "清除 Key", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                PixAPRuntime.shared.settings.sauceNaoApiKey = ""
+                self.updateApiKeyButtonAppearance()
+                NativeHUD.showInfo("已清除 SauceNAO API Key")
+            })
+        }
+        alert.addAction(UIAlertAction(title: "获取 Key", style: .default) { [weak self] _ in
+            guard let url = URL(string: "https://saucenao.com/user.php?page=search-api") else { return }
+            self?.present(SFSafariViewController(url: url), animated: true)
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
     }
 
     // MARK: - UI Construction
+
+    private func buildEngineSegmentedControl() {
+        engineSegmentedControl.apportionsSegmentWidthsByContent = true
+        engineSegmentedControl.horizontalItemPadding = 14
+        engineSegmentedControl.preferredControlHeight = 38
+        engineSegmentedControl.selectedSegmentIndex = ReverseSearchEngine.allCases.firstIndex(of: selectedEngine) ?? 0
+        engineSegmentedControl.addTarget(self, action: #selector(handleEngineChanged), for: .valueChanged)
+        engineSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(engineSegmentedControl)
+    }
+
+    @objc private func handleEngineChanged() {
+        let idx = engineSegmentedControl.selectedSegmentIndex
+        guard ReverseSearchEngine.allCases.indices.contains(idx) else { return }
+        let nextEngine = ReverseSearchEngine.allCases[idx]
+        guard nextEngine != selectedEngine else { return }
+        selectedEngine = nextEngine
+        PixAPHaptics.selection()
+
+        if let path = queryImagePath {
+            if let cached = cachedResultsByEngine[nextEngine] {
+                requestGeneration += 1
+                matches = cached
+                phase = .results
+                renderState()
+            } else {
+                startSearch(withFileAt: path)
+            }
+        } else {
+            renderState()
+        }
+    }
 
     private func buildPadSidebar() {
         padSidebar.backgroundColor = .clear
@@ -275,7 +395,8 @@ final class ReverseImageSearchViewController: UIViewController,
                 let hInset: CGFloat = 16
                 let availW = max(160, width - hInset * 2 - CGFloat(cols - 1) * spacing)
                 let cardW = floor(availW / CGFloat(cols))
-                let cardH = round(cardW * 1.05) + 56
+                let imageRatio: CGFloat = (self.selectedEngine == .traceMoe) ? 0.68 : 1.05
+                let cardH = round(cardW * imageRatio) + 58
 
                 let item = NSCollectionLayoutItem(
                     layoutSize: NSCollectionLayoutSize(
@@ -296,7 +417,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 let section = NSCollectionLayoutSection(group: group)
                 section.interGroupSpacing = spacing
                 section.contentInsets = NSDirectionalEdgeInsets(
-                    top: self.isTwoColumnMode ? 16 : 4,
+                    top: self.isTwoColumnMode ? 12 : 4,
                     leading: hInset,
                     bottom: 28,
                     trailing: hInset
@@ -323,6 +444,8 @@ final class ReverseImageSearchViewController: UIViewController,
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.contentInsetAdjustmentBehavior = .automatic
+        collectionView.contentInset.top = 54
+        collectionView.verticalScrollIndicatorInsets.top = 54
         collectionView.topEdgeEffect.style = .soft
         collectionView.bottomEdgeEffect.style = .soft
         collectionView.dataSource = self
@@ -369,6 +492,12 @@ final class ReverseImageSearchViewController: UIViewController,
                 collectionView.leadingAnchor.constraint(equalTo: padDivider.trailingAnchor),
                 collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+                engineSegmentedControl.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+                engineSegmentedControl.centerXAnchor.constraint(equalTo: collectionView.centerXAnchor),
+                engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: collectionView.leadingAnchor, constant: 16),
+                engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: collectionView.trailingAnchor, constant: -16),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
             ]
         } else {
             padSidebar.isHidden = true
@@ -378,6 +507,12 @@ final class ReverseImageSearchViewController: UIViewController,
                 collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+                engineSegmentedControl.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+                engineSegmentedControl.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                engineSegmentedControl.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+                engineSegmentedControl.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+                engineSegmentedControl.heightAnchor.constraint(equalToConstant: 38),
             ]
         }
         NSLayoutConstraint.activate(activeConstraints)
@@ -390,26 +525,47 @@ final class ReverseImageSearchViewController: UIViewController,
     private var statusHeadline: String {
         switch phase {
         case .idle:
-            return "选择图片以查找 Pixiv 原作"
+            switch selectedEngine {
+            case .sauceNao: return "选择图片以查找 Pixiv 原作"
+            case .ascii2d: return "使用 Ascii2D 检索插画来源"
+            case .traceMoe: return "使用 Trace.moe 识别番剧出处"
+            }
         case .searching:
-            return "正在检索 SauceNAO…"
+            return "正在检索 \(selectedEngine.displayName)…"
         case .error:
-            return "搜图未能完成"
+            return "\(selectedEngine.displayName) 搜图未能完成"
         case .results:
-            return matches.isEmpty ? "未找到匹配的 Pixiv 作品" : "匹配到 \(matches.count) 件相关作品"
+            if matches.isEmpty {
+                return selectedEngine == .traceMoe ? "未找到匹配的番剧镜头" : "未找到高相似度匹配结果"
+            }
+            return "匹配到 \(matches.count) 条相关结果"
         }
     }
 
     private var statusDetail: String {
         switch phase {
         case .idle:
-            return "支持相册图片、本地文件或剪贴板截图"
+            let hasCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
+            return hasCamera
+                ? "支持相册图片、拍照识图、本地文件或剪贴板截图"
+                : "支持相册图片、本地文件或剪贴板截图"
         case .searching:
-            return "正在比对相似度并同步作品详情"
+            switch selectedEngine {
+            case .sauceNao: return "正在比对相似度并同步 Pixiv 作品详情"
+            case .ascii2d: return "正在执行色合/特征检索并解析出处链接"
+            case .traceMoe: return "正在匹配番剧帧并读取集数与时间轴"
+            }
         case .error(let msg):
             return msg
         case .results:
-            return matches.isEmpty ? "可尝试更换更清晰、未裁剪的原图再次检索" : "点击任意卡片即可进入全屏详情"
+            if matches.isEmpty {
+                return selectedEngine == .sauceNao
+                    ? "可尝试切换 Ascii2D / Trace.moe，或使用更清晰未裁剪的原图"
+                    : "可尝试切换上方搜图引擎或更换更清晰的原图再次检索"
+            }
+            return selectedEngine == .traceMoe
+                ? "点击卡片可在内置浏览器查看 AniList 番剧详情"
+                : "点击 Pixiv 卡片进入详情，点击站外卡片在浏览器打开"
         }
     }
 
@@ -439,6 +595,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     @objc private func handleRetry() {
         guard let path = queryImagePath else { return }
+        cachedResultsByEngine.removeValue(forKey: selectedEngine)
         startSearch(withFileAt: path)
     }
 
@@ -448,6 +605,19 @@ final class ReverseImageSearchViewController: UIViewController,
         config.selectionLimit = 1
         config.preferredAssetRepresentationMode = .compatible
         let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func presentCameraPicker() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            phase = .error("当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。")
+            renderState()
+            return
+        }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.allowsEditing = false
         picker.delegate = self
         present(picker, animated: true)
     }
@@ -467,6 +637,24 @@ final class ReverseImageSearchViewController: UIViewController,
         }
         PixAPHaptics.impact(.light)
         saveTemporaryImageAndSearch(img)
+    }
+
+    func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        picker.dismiss(animated: true)
+        guard let image = (info[.editedImage] as? UIImage) ?? (info[.originalImage] as? UIImage) else {
+            phase = .error("未能读取拍摄的照片，请重试")
+            renderState()
+            return
+        }
+        PixAPHaptics.impact(.light)
+        saveTemporaryImageAndSearch(image)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
@@ -494,14 +682,15 @@ final class ReverseImageSearchViewController: UIViewController,
                     }
                     return
                 }
-                let tmp = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("saucenao_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
-                try? FileManager.default.copyItem(at: url, to: tmp)
-                let decoded = UIImage(contentsOfFile: tmp.path)
+                let decoded = UIImage(contentsOfFile: url.path)
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.queryImage = decoded
-                    self.startSearch(withFileAt: tmp.path)
+                    if let decoded {
+                        self.saveTemporaryImageAndSearch(decoded)
+                    } else {
+                        self.phase = .error("无法解码所选图片文件")
+                        self.renderState()
+                    }
                 }
             }
         }
@@ -513,40 +702,58 @@ final class ReverseImageSearchViewController: UIViewController,
         defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
 
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("saucenao_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
+            .appendingPathComponent("reverse_raw_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
         do {
             if FileManager.default.fileExists(atPath: tmp.path) {
                 try FileManager.default.removeItem(at: tmp)
             }
             try FileManager.default.copyItem(at: url, to: tmp)
-            queryImage = UIImage(contentsOfFile: tmp.path)
-            startSearch(withFileAt: tmp.path)
+            if let decoded = UIImage(contentsOfFile: tmp.path) {
+                try? FileManager.default.removeItem(at: tmp)
+                saveTemporaryImageAndSearch(decoded)
+            } else {
+                queryImage = nil
+                cachedResultsByEngine.removeAll()
+                startSearch(withFileAt: tmp.path)
+            }
         } catch {
             phase = .error("无法读取所选文件：\(error.localizedDescription)")
             renderState()
         }
     }
 
+    /// Normalizes EXIF orientation upright, scales down only when larger than 1280px,
+    /// renders onto an opaque white background, and encodes crisp 0.88 JPEG for reverse search.
     private func saveTemporaryImageAndSearch(_ image: UIImage) {
         queryImage = image
+        cachedResultsByEngine.removeAll()
         phase = .searching
         renderState()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let maxSide: CGFloat = 1280
-            let size = image.size
-            let scale = max(size.width, size.height) > maxSide
-                ? maxSide / max(size.width, size.height)
-                : 1.0
-            let targetSize = CGSize(width: max(1, round(size.width * scale)), height: max(1, round(size.height * scale)))
+            // `UIImage.size` is already orientation-adjusted in points; multiply by `scale` for true pixels.
+            let pixelW = max(1, image.size.width * image.scale)
+            let pixelH = max(1, image.size.height * image.scale)
+            let longest = max(pixelW, pixelH)
+            let ratio = longest > maxSide ? (maxSide / longest) : 1.0
+            let targetSize = CGSize(
+                width: max(1, round(pixelW * ratio)),
+                height: max(1, round(pixelH * ratio))
+            )
+
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
-            let resized = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            format.opaque = true
+            let normalized = UIGraphicsImageRenderer(size: targetSize, format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: targetSize))
                 image.draw(in: CGRect(origin: .zero, size: targetSize))
             }
+
             let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("saucenao_\(UUID().uuidString).jpg")
-            guard let data = resized.jpegData(compressionQuality: 0.82),
+                .appendingPathComponent("reverse_\(UUID().uuidString).jpg")
+            guard let data = normalized.jpegData(compressionQuality: 0.88),
                   (try? data.write(to: tmp)) != nil else {
                 DispatchQueue.main.async {
                     self?.phase = .error("图片编码失败，请尝试其他图片")
@@ -555,32 +762,38 @@ final class ReverseImageSearchViewController: UIViewController,
                 return
             }
             DispatchQueue.main.async {
+                self?.queryImage = normalized
                 self?.startSearch(withFileAt: tmp.path)
             }
         }
     }
 
     private func startSearch(withFileAt path: String) {
+        if queryImagePath != path {
+            cachedResultsByEngine.removeAll()
+        }
         queryImagePath = path
         if queryImage == nil {
             queryImage = UIImage(contentsOfFile: path)
         }
         requestGeneration += 1
         let gen = requestGeneration
+        let engine = selectedEngine
         matches.removeAll()
         phase = .searching
         renderState()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let snapshot = await NativeCoreService.shared.searchSauceNao(imagePath: path)
-            guard self.requestGeneration == gen else { return }
+            let snapshot = await NativeCoreService.shared.searchReverseImage(imagePath: path, engine: engine)
+            guard self.requestGeneration == gen, self.selectedEngine == engine else { return }
             if let err = snapshot.error, !err.isEmpty {
                 self.phase = .error(err)
                 self.renderState()
                 return
             }
             self.matches = snapshot.results
+            self.cachedResultsByEngine[engine] = snapshot.results
             self.phase = .results
             PixAPHaptics.notification(self.matches.isEmpty ? .warning : .success)
             self.renderState()
@@ -623,7 +836,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 for: indexPath
             ) as! SauceMatchCardCell
             let entry = matches[indexPath.item]
-            cell.configure(card: entry.card, similarity: entry.similarity)
+            cell.configure(entry: entry, index: indexPath.item)
             return cell
         }
 
@@ -637,7 +850,9 @@ final class ReverseImageSearchViewController: UIViewController,
                 symbol: "camera.viewfinder",
                 tint: .systemBlue,
                 title: isTwoColumnMode ? "等待选择图片" : statusHeadline,
-                subtitle: isTwoColumnMode ? "在左侧或右上角选择相册、文件或剪贴板图片后，匹配的 Pixiv 作品将在此展示" : statusDetail,
+                subtitle: isTwoColumnMode
+                    ? "在左侧或右上角选择相册、拍照、文件或剪贴板图片后，\(selectedEngine.displayName) 匹配结果将在此展示"
+                    : statusDetail,
                 isSearching: false,
                 actionTitle: isTwoColumnMode ? nil : "选择图片",
                 actionMenu: isTwoColumnMode ? nil : makeSourcePickerMenu(),
@@ -658,7 +873,7 @@ final class ReverseImageSearchViewController: UIViewController,
             cell.configure(
                 symbol: "exclamationmark.triangle",
                 tint: .systemOrange,
-                title: "搜图未能完成",
+                title: statusHeadline,
                 subtitle: msg,
                 isSearching: false,
                 actionTitle: queryImagePath != nil ? "重新搜索" : "选择图片",
@@ -682,26 +897,38 @@ final class ReverseImageSearchViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.section == 1, phase == .results, matches.indices.contains(indexPath.item) else { return }
-        let cards = matches.map(\.card)
-        let pager = ArtworkPagerViewController(
-            items: cards,
-            initialIndex: indexPath.item,
-            nsfwMode: "show",
-            zoomSource: self
-        )
-        pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
-        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
-            guard let self, let pager else { return nil }
-            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+        let entry = matches[indexPath.item]
+
+        if let card = entry.card {
+            let pixivCards = matches.compactMap(\.card)
+            let initialIdx = pixivCards.firstIndex(where: { $0.id == card.id }) ?? 0
+            let pager = ArtworkPagerViewController(
+                items: pixivCards,
+                initialIndex: initialIdx,
+                nsfwMode: "show",
+                zoomSource: self
+            )
+            pager.modalPresentationStyle = .fullScreen
+            let options = UIViewController.Transition.ZoomOptions()
+            pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
+                guard let self, let pager else { return nil }
+                return self.sourceImageView(forArtworkID: pager.currentArtworkID)
+            }
+            present(pager, animated: true)
+            return
         }
-        present(pager, animated: true)
+
+        if let urlStr = entry.externalUrl, let url = URL(string: urlStr),
+           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            let safari = SFSafariViewController(url: url)
+            present(safari, animated: true)
+        }
     }
 
     // MARK: - ArtworkZoomSourceProviding
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {
-        guard let idx = matches.firstIndex(where: { $0.card.id == id }) else { return nil }
+        guard let idx = matches.firstIndex(where: { $0.card?.id == id }) else { return nil }
         let ip = IndexPath(item: idx, section: 1)
         if let cell = collectionView.cellForItem(at: ip) as? SauceMatchCardCell {
             return cell.transitionImageView
@@ -950,7 +1177,7 @@ private final class SauceStatusCell: UICollectionViewCell {
     }
 }
 
-// MARK: - SauceNAO Match Card Cell
+// MARK: - Unified Reverse Search Match Card Cell
 
 private final class SauceMatchCardCell: UICollectionViewCell {
     static let reuseIdentifier = "SauceMatchCardCell"
@@ -958,10 +1185,12 @@ private final class SauceMatchCardCell: UICollectionViewCell {
     private let imageView = UIImageView()
     private let similarityPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
     private let similarityLabel = UILabel()
+    private let sourcePill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let sourceLabel = UILabel()
     private let titleLabel = UILabel()
     private let authorLabel = UILabel()
     private var token: UUID?
-    private var representedId: Int?
+    private var representedKey: String?
 
     var transitionImageView: UIImageView { imageView }
 
@@ -989,6 +1218,15 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         similarityPill.contentView.addSubview(similarityLabel)
         contentView.addSubview(similarityPill)
 
+        sourcePill.clipsToBounds = true
+        sourcePill.layer.cornerRadius = 10
+        sourcePill.translatesAutoresizingMaskIntoConstraints = false
+        sourceLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        sourceLabel.textColor = .white
+        sourceLabel.translatesAutoresizingMaskIntoConstraints = false
+        sourcePill.contentView.addSubview(sourceLabel)
+        contentView.addSubview(sourcePill)
+
         titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 1
@@ -1007,7 +1245,7 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             imageView.topAnchor.constraint(equalTo: contentView.topAnchor),
             imageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -56),
+            imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -58),
 
             similarityPill.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             similarityPill.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
@@ -1016,11 +1254,19 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             similarityLabel.topAnchor.constraint(equalTo: similarityPill.contentView.topAnchor, constant: 3),
             similarityLabel.bottomAnchor.constraint(equalTo: similarityPill.contentView.bottomAnchor, constant: -3),
 
+            sourcePill.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            sourcePill.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            sourcePill.leadingAnchor.constraint(greaterThanOrEqualTo: similarityPill.trailingAnchor, constant: 6),
+            sourceLabel.leadingAnchor.constraint(equalTo: sourcePill.contentView.leadingAnchor, constant: 7),
+            sourceLabel.trailingAnchor.constraint(equalTo: sourcePill.contentView.trailingAnchor, constant: -7),
+            sourceLabel.topAnchor.constraint(equalTo: sourcePill.contentView.topAnchor, constant: 3),
+            sourceLabel.bottomAnchor.constraint(equalTo: sourcePill.contentView.bottomAnchor, constant: -3),
+
             titleLabel.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 9),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
             titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -10),
 
-            authorLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            authorLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
             authorLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             authorLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
         ])
@@ -1035,34 +1281,59 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         super.prepareForReuse()
         NativeArtworkImageLoader.shared.cancel(token)
         token = nil
-        representedId = nil
+        representedKey = nil
         imageView.image = nil
         imageView.alpha = 1
     }
 
-    func configure(card: ArtworkCardItem, similarity: String?) {
-        representedId = card.id
-        titleLabel.text = card.title.isEmpty ? "Pixiv #\(card.id)" : card.title
-        authorLabel.text = card.authorName.isEmpty ? "#\(card.id)" : "\(card.authorName) · #\(card.id)"
+    func configure(entry: ReverseSearchEntry, index: Int) {
+        let key = "\(entry.engine.rawValue)|\(entry.card?.id ?? -1)|\(entry.externalUrl ?? entry.title)|\(index)"
+        representedKey = key
+        titleLabel.text = entry.title
+        authorLabel.text = entry.subtitle
 
-        if let sim = similarity, !sim.isEmpty {
+        if let sim = entry.similarity, !sim.isEmpty {
             similarityLabel.text = "相似度 \(sim)"
             similarityPill.isHidden = false
         } else {
             similarityPill.isHidden = true
         }
 
+        if entry.card != nil {
+            sourceLabel.text = "Pixiv"
+            sourcePill.isHidden = false
+        } else if entry.engine == .traceMoe {
+            sourceLabel.text = "番剧"
+            sourcePill.isHidden = false
+        } else if entry.externalUrl != nil {
+            sourceLabel.text = "站外"
+            sourcePill.isHidden = false
+        } else {
+            sourcePill.isHidden = true
+        }
+
         NativeArtworkImageLoader.shared.cancel(token)
         token = nil
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: card.imagePath, url: card.imageUrl) {
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: entry.thumbnailPath, url: entry.thumbnailUrl) {
             imageView.setArtworkImage(cached, animated: false)
-        } else {
+        } else if entry.thumbnailPath != nil || (entry.thumbnailUrl?.isEmpty == false) {
             imageView.image = nil
             imageView.alpha = 0
-            token = NativeArtworkImageLoader.shared.loadImage(path: card.imagePath, url: card.imageUrl, priority: true) { [weak self] img in
-                guard let self, self.representedId == card.id, let img else { return }
+            token = NativeArtworkImageLoader.shared.loadImage(
+                path: entry.thumbnailPath,
+                url: entry.thumbnailUrl,
+                priority: true
+            ) { [weak self] img in
+                guard let self, self.representedKey == key, let img else { return }
                 self.imageView.setArtworkImage(img, animated: true)
             }
+        } else {
+            imageView.image = UIImage(systemName: "photo")
+            imageView.tintColor = .tertiaryLabel
+            imageView.contentMode = .center
+            imageView.alpha = 1
+            return
         }
+        imageView.contentMode = .scaleAspectFill
     }
 }

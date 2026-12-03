@@ -819,6 +819,37 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: k("use_sauce_nao_webview")); notifyChange() }
     }
 
+    /// Optional personal SauceNAO API key to bypass anonymous daily rate limits.
+    public var sauceNaoApiKey: String {
+        get { defaults.string(forKey: k("saucenao_api_key"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed != sauceNaoApiKey else { return }
+            defaults.set(trimmed, forKey: k("saucenao_api_key"))
+            notifyChange(.other)
+        }
+    }
+
+    /// 用户决策：提供默认关闭的「大图查看漫画时向右翻页」开关，开启后漫画大图采用日漫从右向左（右滑进入下一页）翻页方向。
+    public var mangaZoomRTL: Bool {
+        get { defaults.bool(forKey: k("manga_zoom_rtl")) }
+        set {
+            guard newValue != mangaZoomRTL else { return }
+            defaults.set(newValue, forKey: k("manga_zoom_rtl"))
+            notifyChange(.other)
+        }
+    }
+
+    /// 小说阅读器双语对照模式（译文与原文逐段对照显示）。
+    public var novelBilingualMode: Bool {
+        get { defaults.bool(forKey: k("novel_bilingual_mode")) }
+        set {
+            guard newValue != novelBilingualMode else { return }
+            defaults.set(newValue, forKey: k("novel_bilingual_mode"))
+            notifyChange(.novelReader)
+        }
+    }
+
     public var ignoreUpdateVersion: String? {
         get { defaults.string(forKey: k("ignore_update_version")) }
         set { defaults.set(newValue, forKey: k("ignore_update_version")); notifyChange() }
@@ -987,5 +1018,189 @@ public final class AppSettingsStore: @unchecked Sendable {
                 defaults.set(newValue.searchAIType, forKey: k("illust_search_result__search_ai_type"))
             }
         }
+    }
+
+    // MARK: - Complete Settings Backup Export / Import (Replaces Legacy Tag-Only Export)
+    // 用户决策：完整设置备份导出/导入覆盖所有偏好与收藏标签，因此移除旧版单独标签导出入口。
+
+    public struct FullSettingsBackupPayload: Codable, Equatable, Sendable {
+        public var schemaVersion: Int = 2
+        public var exportedAt: Date = Date()
+        public var languageNum: Int
+        public var welcomePageType: String
+        public var zoomQuality: Int
+        public var feedPreviewQuality: Int
+        public var pictureQuality: Int
+        public var mangaQuality: Int
+        public var crossCount: Int
+        public var hCrossCount: Int
+        public var crossAdapt: Bool
+        public var crossAdaptWidth: Int
+        public var hCrossAdapt: Bool
+        public var hCrossAdaptWidth: Int
+        public var themeMode: Int
+        public var seedColorARGB: Int
+        public var padMode: Int
+        public var networkMode: String
+        public var oauthNetworkMode: String
+        public var rawPictureSource: String
+        public var nsfwAppSwitcherMask: Bool
+        public var r18FilterRule: String
+        public var r18gFilterRule: String
+        public var spoilerFilterRule: String
+        public var aiFilterRule: String
+        public var appLockEnabled: Bool
+        public var appLockTimeoutSeconds: Int
+        public var saveAfterStar: Bool
+        public var starAfterSave: Bool
+        public var followAfterStar: Bool
+        public var defaultPrivateLike: Bool
+        public var autoTagWhenStar: Bool
+        public var longPressSaveConfirm: Bool
+        public var illustDetailSaveSkipLongPress: Bool
+        public var swipeChangeArtwork: Bool
+        public var artworkRightEdgeBack: Bool
+        public var mangaZoomRTL: Bool
+        public var feedAIBadge: Bool
+        public var hapticFeedback: Bool
+        public var rankingModeList: [String]
+        public var widgetIllustType: String
+        public var bookTagList: [String]
+        public var novelFontSize: Double
+        public var novelLineSpacing: Double
+        public var novelReaderFontFamily: String
+        public var novelReadingMode: String
+        public var novelBilingualMode: Bool
+        public var muteDataBase64: String?
+        public var tagHistoryJSONBase64: String?
+    }
+
+    public func exportFullBackupJSON(
+        muteStore: MuteStore? = nil,
+        tagHistoryStore: TagHistoryStore? = nil
+    ) throws -> Data {
+        let muteBase64 = try muteStore.map { try $0.exportJSON().base64EncodedString() }
+        let tagHistBase64 = try tagHistoryStore.map { try $0.exportJSON().base64EncodedString() }
+        let payload = FullSettingsBackupPayload(
+            languageNum: languageNum,
+            welcomePageType: welcomePageType,
+            zoomQuality: zoomQuality,
+            feedPreviewQuality: feedPreviewQuality,
+            pictureQuality: pictureQuality,
+            mangaQuality: mangaQuality,
+            crossCount: crossCount,
+            hCrossCount: hCrossCount,
+            crossAdapt: crossAdapt,
+            crossAdaptWidth: crossAdaptWidth,
+            hCrossAdapt: hCrossAdapt,
+            hCrossAdaptWidth: hCrossAdaptWidth,
+            themeMode: themeMode,
+            seedColorARGB: seedColorARGB,
+            padMode: padMode,
+            networkMode: networkMode.rawValue,
+            oauthNetworkMode: oauthNetworkMode.rawValue,
+            rawPictureSource: rawPictureSource,
+            nsfwAppSwitcherMask: nsfwAppSwitcherMask,
+            r18FilterRule: r18FilterRule.rawValue,
+            r18gFilterRule: r18gFilterRule.rawValue,
+            spoilerFilterRule: spoilerFilterRule.rawValue,
+            aiFilterRule: aiFilterRule.rawValue,
+            appLockEnabled: appLockEnabled,
+            appLockTimeoutSeconds: appLockTimeoutSeconds,
+            saveAfterStar: saveAfterStar,
+            starAfterSave: starAfterSave,
+            followAfterStar: followAfterStar,
+            defaultPrivateLike: defaultPrivateLike,
+            autoTagWhenStar: autoTagWhenStar,
+            longPressSaveConfirm: longPressSaveConfirm,
+            illustDetailSaveSkipLongPress: illustDetailSaveSkipLongPress,
+            swipeChangeArtwork: swipeChangeArtwork,
+            artworkRightEdgeBack: artworkRightEdgeBack,
+            mangaZoomRTL: mangaZoomRTL,
+            feedAIBadge: feedAIBadge,
+            hapticFeedback: hapticFeedback,
+            rankingModeList: rankingModeList,
+            widgetIllustType: widgetIllustType,
+            bookTagList: bookTagList,
+            novelFontSize: novelFontSize,
+            novelLineSpacing: novelLineSpacing,
+            novelReaderFontFamily: novelReaderFontFamily,
+            novelReadingMode: novelReadingMode,
+            novelBilingualMode: novelBilingualMode,
+            muteDataBase64: muteBase64,
+            tagHistoryJSONBase64: tagHistBase64
+        )
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        return try enc.encode(payload)
+    }
+
+    /// Imports either the new `FullSettingsBackupPayload` OR legacy `ExportTagHistoryPayload` seamlessly.
+    public func importFullBackupJSON(
+        _ data: Data,
+        muteStore: MuteStore? = nil,
+        tagHistoryStore: TagHistoryStore? = nil
+    ) throws {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        if let full = try? dec.decode(FullSettingsBackupPayload.self, from: data) {
+            languageNum = full.languageNum
+            welcomePageType = full.welcomePageType
+            zoomQuality = full.zoomQuality
+            feedPreviewQuality = full.feedPreviewQuality
+            pictureQuality = full.pictureQuality
+            mangaQuality = full.mangaQuality
+            crossCount = full.crossCount
+            hCrossCount = full.hCrossCount
+            crossAdapt = full.crossAdapt
+            crossAdaptWidth = full.crossAdaptWidth
+            hCrossAdapt = full.hCrossAdapt
+            hCrossAdaptWidth = full.hCrossAdaptWidth
+            themeMode = full.themeMode
+            seedColorARGB = full.seedColorARGB
+            padMode = full.padMode
+            if let nm = NetworkMode(rawValue: full.networkMode) { networkMode = nm }
+            if let om = NetworkMode(rawValue: full.oauthNetworkMode) { oauthNetworkMode = om }
+            rawPictureSource = full.rawPictureSource
+            nsfwAppSwitcherMask = full.nsfwAppSwitcherMask
+            if let r = ContentFilterRule(rawValue: full.r18FilterRule) { r18FilterRule = r }
+            if let r = ContentFilterRule(rawValue: full.r18gFilterRule) { r18gFilterRule = r }
+            if let r = ContentFilterRule(rawValue: full.spoilerFilterRule) { spoilerFilterRule = r }
+            if let r = ContentFilterRule(rawValue: full.aiFilterRule) { aiFilterRule = r }
+            appLockEnabled = full.appLockEnabled
+            appLockTimeoutSeconds = full.appLockTimeoutSeconds
+            saveAfterStar = full.saveAfterStar
+            starAfterSave = full.starAfterSave
+            followAfterStar = full.followAfterStar
+            defaultPrivateLike = full.defaultPrivateLike
+            autoTagWhenStar = full.autoTagWhenStar
+            longPressSaveConfirm = full.longPressSaveConfirm
+            illustDetailSaveSkipLongPress = full.illustDetailSaveSkipLongPress
+            swipeChangeArtwork = full.swipeChangeArtwork
+            artworkRightEdgeBack = full.artworkRightEdgeBack
+            mangaZoomRTL = full.mangaZoomRTL
+            feedAIBadge = full.feedAIBadge
+            hapticFeedback = full.hapticFeedback
+            if !full.rankingModeList.isEmpty { rankingModeList = full.rankingModeList }
+            widgetIllustType = full.widgetIllustType
+            bookTagList = full.bookTagList
+            novelFontSize = full.novelFontSize
+            novelLineSpacing = full.novelLineSpacing
+            novelReaderFontFamily = full.novelReaderFontFamily
+            novelReadingMode = full.novelReadingMode
+            novelBilingualMode = full.novelBilingualMode
+            if let muteB64 = full.muteDataBase64, let muteData = Data(base64Encoded: muteB64) {
+                try muteStore?.importJSON(muteData)
+                NotificationCenter.default.post(name: .pixapMuteDidChange, object: self)
+            }
+            if let tagB64 = full.tagHistoryJSONBase64, let tagData = Data(base64Encoded: tagB64) {
+                _ = try tagHistoryStore?.importJSON(tagData)
+            }
+            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes])
+            return
+        }
+        // Fallback: legacy tag-only JSON backup remains importable so old backups never break.
+        try importBookTagsJSON(data)
     }
 }
