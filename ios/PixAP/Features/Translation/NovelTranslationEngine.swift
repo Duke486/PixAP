@@ -470,10 +470,12 @@ final class NovelTranslationEngine: Sendable {
 
     /// Translates an ordered sequence of novel prose blocks `(blockID, plainText)`.
     /// Streams progressive block updates onto `@MainActor` via `onBlockUpdate(blockID, text, isFinal)`.
+    /// When `forceRefresh == true`, bypasses local cache lookup and overwrites cached output on completion.
     func translateBlocks(
         _ blocks: [(id: Int, text: String)],
         metadata: NovelTranslationMetadata,
         config: TranslationConfigSnapshot,
+        forceRefresh: Bool = false,
         onUsage: @escaping @Sendable (TranslationUsageMetrics) -> Void,
         onLocalCacheHit: @escaping @Sendable () -> Void,
         onCircuitBroken: @escaping @Sendable (String) -> Void,
@@ -509,6 +511,7 @@ final class NovelTranslationEngine: Sendable {
                     metadata: metadata,
                     scopeKey: scopeKey,
                     config: config,
+                    forceRefresh: forceRefresh,
                     handle: handle,
                     onUsage: onUsage,
                     onLocalCacheHit: onLocalCacheHit,
@@ -521,6 +524,7 @@ final class NovelTranslationEngine: Sendable {
                     metadata: metadata,
                     scopeKey: scopeKey,
                     config: config,
+                    forceRefresh: forceRefresh,
                     handle: handle,
                     onUsage: onUsage,
                     onLocalCacheHit: onLocalCacheHit,
@@ -543,6 +547,7 @@ final class NovelTranslationEngine: Sendable {
         metadata: NovelTranslationMetadata,
         scopeKey: String,
         config: TranslationConfigSnapshot,
+        forceRefresh: Bool = false,
         handle: TranslationHandle?,
         onUsage: @escaping @Sendable (TranslationUsageMetrics) -> Void,
         onLocalCacheHit: @escaping @Sendable () -> Void,
@@ -577,25 +582,27 @@ final class NovelTranslationEngine: Sendable {
                     contextFingerprint: "novel_adv|\(scopeKey)"
                 )
 
-                // Fast local cache check
-                switch await cache.lookup(key: cacheKey) {
-                case .positive(let cached):
-                    onLocalCacheHit()
-                    translatedByIndex[chunk.index] = cached
-                    prevTail = Self.extractSlidingTail(from: cached)
-                    let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
-                    let isBlockFinal = chunk.index == chunks.count - 1
-                    await MainActor.run {
-                        if !(handle?.isCancelled ?? true) {
-                            onBlockUpdate(blockID, assembled, isBlockFinal)
+                // Fast local cache check (bypassed on explicit single-paragraph re-translation)
+                if !forceRefresh {
+                    switch await cache.lookup(key: cacheKey) {
+                    case .positive(let cached):
+                        onLocalCacheHit()
+                        translatedByIndex[chunk.index] = cached
+                        prevTail = Self.extractSlidingTail(from: cached)
+                        let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                        let isBlockFinal = chunk.index == chunks.count - 1
+                        await MainActor.run {
+                            if !(handle?.isCancelled ?? true) {
+                                onBlockUpdate(blockID, assembled, isBlockFinal)
+                            }
                         }
+                        continue
+                    case .negative:
+                        translatedByIndex[chunk.index] = chunk.text
+                        continue
+                    case .miss:
+                        break
                     }
-                    continue
-                case .negative:
-                    translatedByIndex[chunk.index] = chunk.text
-                    continue
-                case .miss:
-                    break
                 }
 
                 let protected = LocalTextFilter.protectLinks(in: chunk.text)
@@ -659,7 +666,7 @@ final class NovelTranslationEngine: Sendable {
                             systemPrompt: Self.advancedNovelSystemPrompt,
                             userPrompt: userPrompt,
                             config: config,
-                            temperature: 0.25
+                            temperature: forceRefresh ? 0.45 : 0.25
                         ) { delta in
                             let accumulated = streamBuffer.append(delta)
                             let visible = Self.visibleProsePrefix(from: accumulated)
@@ -820,6 +827,7 @@ final class NovelTranslationEngine: Sendable {
         metadata: NovelTranslationMetadata,
         scopeKey: String,
         config: TranslationConfigSnapshot,
+        forceRefresh: Bool = false,
         handle: TranslationHandle?,
         onUsage: @escaping @Sendable (TranslationUsageMetrics) -> Void,
         onLocalCacheHit: @escaping @Sendable () -> Void,
@@ -846,6 +854,7 @@ final class NovelTranslationEngine: Sendable {
                         metadata: metadata,
                         scopeKey: scopeKey,
                         config: config,
+                        forceRefresh: forceRefresh,
                         handle: handle,
                         onUsage: onUsage,
                         onLocalCacheHit: onLocalCacheHit,
@@ -864,6 +873,7 @@ final class NovelTranslationEngine: Sendable {
         metadata: NovelTranslationMetadata,
         scopeKey: String,
         config: TranslationConfigSnapshot,
+        forceRefresh: Bool = false,
         handle: TranslationHandle?,
         onUsage: @escaping @Sendable (TranslationUsageMetrics) -> Void,
         onLocalCacheHit: @escaping @Sendable () -> Void,
@@ -886,23 +896,25 @@ final class NovelTranslationEngine: Sendable {
                 targetLanguage: config.targetLanguage
             )
 
-            switch await cache.lookup(key: cacheKey) {
-            case .positive(let cached):
-                onLocalCacheHit()
-                translatedByIndex[chunk.index] = cached
-                let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
-                let isBlockFinal = chunk.index == chunks.count - 1
-                await MainActor.run {
-                    if !(handle?.isCancelled ?? true) {
-                        onBlockUpdate(blockID, assembled, isBlockFinal)
+            if !forceRefresh {
+                switch await cache.lookup(key: cacheKey) {
+                case .positive(let cached):
+                    onLocalCacheHit()
+                    translatedByIndex[chunk.index] = cached
+                    let assembled = TranslationChunker.reassemble(chunks: chunks, translatedByIndex: translatedByIndex)
+                    let isBlockFinal = chunk.index == chunks.count - 1
+                    await MainActor.run {
+                        if !(handle?.isCancelled ?? true) {
+                            onBlockUpdate(blockID, assembled, isBlockFinal)
+                        }
                     }
+                    continue
+                case .negative:
+                    translatedByIndex[chunk.index] = chunk.text
+                    continue
+                case .miss:
+                    break
                 }
-                continue
-            case .negative:
-                translatedByIndex[chunk.index] = chunk.text
-                continue
-            case .miss:
-                break
             }
 
             let protected = LocalTextFilter.protectLinks(in: chunk.text)
@@ -961,7 +973,7 @@ final class NovelTranslationEngine: Sendable {
                         systemPrompt: Self.standardNovelSystemPrompt,
                         userPrompt: userPrompt,
                         config: config,
-                        temperature: 0.25
+                        temperature: forceRefresh ? 0.45 : 0.25
                     ) { delta in
                         let accumulated = streamBuffer.append(delta)
                         if throttle.shouldEmit() {

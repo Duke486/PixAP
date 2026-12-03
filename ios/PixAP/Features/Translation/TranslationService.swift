@@ -277,6 +277,7 @@ final class TranslationService {
     func translateNovelBlocks(
         _ blocks: [(id: Int, text: String)],
         metadata: NovelTranslationMetadata,
+        forceRefresh: Bool = false,
         onBlockUpdate: @escaping @MainActor (_ blockID: Int, _ text: String, _ isFinal: Bool) -> Void,
         onAllFinished: @escaping @MainActor () -> Void
     ) -> TranslationHandle {
@@ -290,6 +291,7 @@ final class TranslationService {
             blocks,
             metadata: metadata,
             config: config,
+            forceRefresh: forceRefresh,
             onUsage: { [usage] metrics in
                 Task { @MainActor in
                     usage.recordAPIUsage(
