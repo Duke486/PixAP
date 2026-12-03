@@ -473,7 +473,6 @@ abstract class _UserSetting with Store {
     padMode = prefs.getInt(PAD_MODE_KEY) ?? 0;
     await Hoster.initMap();
     themeInitState = 1;
-    if (!DemoMode.active) fetcher.start(pictureSource!);
   }
 
   Future<void> _applyNetworkClients() async {
@@ -681,7 +680,6 @@ abstract class _UserSetting with Store {
       splashStore.setHost(pictureSource!);
     }
     await _applyNetworkClients();
-    fetcher.reloadNetwork();
   }
 
   @action

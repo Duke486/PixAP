@@ -67,7 +67,7 @@ final class RankingViewController: UIViewController,
     }
 
     private func applyRailLayoutInsets() {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let pad = UIDevice.current.isPadOrMac
         let side: CGFloat = pad ? 16 : 12
         waterfallLayout.columnSpacing = pad ? 14 : 10
         waterfallLayout.rowSpacing = pad ? 14 : 10
@@ -694,7 +694,7 @@ private final class RankModeSelectionController: UIViewController {
         super.init(nibName: nil, bundle: nil)
         let rowCount = max(1, (modeKeys.count + 2) / 3)
         let targetH = CGFloat(92 + rowCount * 52)
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if UIDevice.current.isPadOrMac {
             modalPresentationStyle = .formSheet
             preferredContentSize = CGSize(width: 460, height: targetH)
         } else {

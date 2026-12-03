@@ -9,8 +9,8 @@ final class NativeOOBEViewController: UIHostingController<NativeOOBEView> {
     init(onComplete: @escaping () -> Void) {
         let model = NativeOOBEModel(onComplete: onComplete)
         super.init(rootView: NativeOOBEView(model: model))
-        modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        modalPresentationStyle = UIDevice.current.isPadOrMac ? .formSheet : .fullScreen
+        if UIDevice.current.isPadOrMac {
             preferredContentSize = CGSize(width: 540, height: 640)
         }
         isModalInPresentation = true
@@ -267,8 +267,8 @@ final class NativeLoginViewController: UIHostingController<NativeLoginView> {
         let model = NativeLoginModel(onLoginSuccess: onLoginSuccess)
         super.init(rootView: NativeLoginView(model: model))
         model.presenterProvider = { [weak self] in self }
-        modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .pad ? .formSheet : .pageSheet
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        modalPresentationStyle = UIDevice.current.isPadOrMac ? .formSheet : .pageSheet
+        if UIDevice.current.isPadOrMac {
             preferredContentSize = CGSize(width: 480, height: 580)
         }
     }

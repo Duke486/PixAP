@@ -101,6 +101,7 @@ final class NativeMangaFeedViewController: UIViewController,
         backCfg.baseForegroundColor = .label
         backCfg.contentInsets = .zero
         backButton.configuration = backCfg
+        backButton.applyLiquidGlassButtonStyle()
         backButton.accessibilityLabel = "返回"
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
@@ -159,7 +160,7 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad && view.bounds.width >= 600
+        let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
         let side: CGFloat = pad ? 16 : 12
         waterfall.columnSpacing = pad ? 14 : 10
         waterfall.rowSpacing = pad ? 14 : 10

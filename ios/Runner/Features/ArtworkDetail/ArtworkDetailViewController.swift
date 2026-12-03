@@ -432,7 +432,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             .first?.screen.bounds.width, sceneWinW > 10 {
             return sceneWinW
         }
-        return UIDevice.current.userInterfaceIdiom == .pad ? 1024 : 390
+        return UIDevice.current.isPadOrMac ? 1024 : 390
     }
 
     private func updateResponsiveLayout(force: Bool) {
@@ -702,6 +702,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         config.baseForegroundColor = .label
         config.contentInsets = .zero
         button.configuration = config
+        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
     }
@@ -892,6 +893,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         config.baseForegroundColor = .label
         config.contentInsets = .zero
         button.configuration = config
+        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
         button.addTarget(self, action: action, for: .touchUpInside)
@@ -1050,6 +1052,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 cfg.image = UIImage(systemName: ugoiraPlaying ? "pause.fill" : "play.fill")
                 cfg.baseForegroundColor = .white
                 playBtn.configuration = cfg
+                playBtn.applyLiquidGlassButtonStyle()
                 playBtn.translatesAutoresizingMaskIntoConstraints = false
                 playBtn.addTarget(self, action: #selector(toggleUgoiraPlayback), for: .touchUpInside)
                 container.addSubview(playBtn)
@@ -2094,6 +2097,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         toggleBookmark(isPrivate: false)
     }
 
+    func triggerToggleBookmarkFromKeyboard() {
+        toggleBookmark(isPrivate: false)
+    }
+
+    func triggerSaveFromKeyboard() {
+        handleSaveTap()
+    }
+
     @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -2145,7 +2156,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         )
         let nav = UINavigationController(rootViewController: commentsVC)
         nav.view.backgroundColor = .clear
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if UIDevice.current.isPadOrMac {
             let transition = PadBottomGlassSheetTransition(preferredWidth: 520)
             padCommentsSheetTransition = transition
             nav.modalPresentationStyle = .custom

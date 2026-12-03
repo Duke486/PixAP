@@ -533,7 +533,7 @@ final class SearchResultViewController: UIViewController,
     private let emptyLabel = UILabel()
 
     private var isPad: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && view.bounds.width >= 600
+        UIDevice.current.isPadOrMac && view.bounds.width >= 600
     }
 
     init(word: String) {
@@ -674,6 +674,7 @@ final class SearchResultViewController: UIViewController,
         backCfg.baseForegroundColor = .label
         backCfg.contentInsets = .zero
         backButton.configuration = backCfg
+        backButton.applyLiquidGlassButtonStyle()
         backButton.accessibilityLabel = "返回"
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
@@ -892,6 +893,7 @@ final class SearchResultViewController: UIViewController,
             symbol: "slider.horizontal.3",
             active: count > 0
         )
+        filterSheetButton.applyLiquidGlassButtonStyle()
 
         let sortActive = filterState.sort != "date_desc" || filterState.popularPreview
         sortMenuButton.configuration = makePillConfig(
@@ -899,6 +901,7 @@ final class SearchResultViewController: UIViewController,
             symbol: "arrow.up.arrow.down",
             active: sortActive
         )
+        sortMenuButton.applyLiquidGlassButtonStyle()
         sortMenuButton.menu = buildSortMenu()
 
         let starActive = filterState.starValue > 0
@@ -907,6 +910,7 @@ final class SearchResultViewController: UIViewController,
             symbol: "heart",
             active: starActive
         )
+        starMenuButton.applyLiquidGlassButtonStyle()
         starMenuButton.menu = buildStarMenu()
 
         let dateActive = filterState.datePreset != "none"
@@ -915,6 +919,7 @@ final class SearchResultViewController: UIViewController,
             symbol: "calendar",
             active: dateActive
         )
+        dateMenuButton.applyLiquidGlassButtonStyle()
         dateMenuButton.menu = buildDateMenu()
 
         var resetCfg = UIButton.Configuration.glass()
@@ -930,6 +935,7 @@ final class SearchResultViewController: UIViewController,
             return out
         }
         resetButton.configuration = resetCfg
+        resetButton.applyLiquidGlassButtonStyle()
         resetButton.isHidden = count == 0
     }
 
@@ -1528,7 +1534,7 @@ final class SearchResultViewController: UIViewController,
         present(nav, animated: true)
     }
 
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     func selectDemoTab(_ index: Int) {
         loadViewIfNeeded()
         tabControl.selectedSegmentIndex = index

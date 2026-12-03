@@ -195,7 +195,7 @@ final class SpotlightArticleViewController: UIViewController,
     private var nsfwMode: String = "mask"
     private var isLoading = true
     private var loadFailed = false
-    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var isPad: Bool { UIDevice.current.isPadOrMac }
 
     // AI Translation state for Spotlight issue header & interview body
     private var translatedHeadline: String?
@@ -393,6 +393,7 @@ final class SpotlightArticleViewController: UIViewController,
         cfg.baseForegroundColor = .label
         cfg.contentInsets = .zero
         button.configuration = cfg
+        button.applyLiquidGlassButtonStyle()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = label
     }
@@ -3850,7 +3851,7 @@ final class SpotlightListViewController: UIViewController,
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }
         )
 
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let isPad = UIDevice.current.isPadOrMac
         flowLayout.minimumLineSpacing = isPad ? 14 : 12
         flowLayout.minimumInteritemSpacing = isPad ? 14 : 10
 
@@ -3937,7 +3938,7 @@ final class SpotlightListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         insetForSectionAt section: Int
     ) -> UIEdgeInsets {
-        let hPad: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 16 : 12
+        let hPad: CGFloat = UIDevice.current.isPadOrMac ? 16 : 12
         return UIEdgeInsets(top: 12, left: hPad, bottom: 28, right: hPad)
     }
 
@@ -3946,7 +3947,7 @@ final class SpotlightListViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let isPad = UIDevice.current.isPadOrMac
         let hPad: CGFloat = isPad ? 16 : 12
         let gap: CGFloat = isPad ? 14 : 10
         // Requirement #6: This popup ALWAYS displays 2 columns!

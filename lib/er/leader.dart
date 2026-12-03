@@ -25,20 +25,13 @@ import 'package:pixez/er/lprinter.dart';
 import 'package:pixez/main.dart';
 import 'package:pixez/models/account.dart';
 import 'package:pixez/network/oauth_client.dart';
-import 'package:pixez/page/hello/hello_page.dart';
-import 'package:pixez/page/hello/setting/save_eval_page.dart';
 import 'package:pixez/page/novel/series/novel_series_page.dart';
 import 'package:pixez/page/novel/viewer/novel_viewer.dart';
 import 'package:pixez/bridge/native_apple_platform.dart';
 
 class Leader {
   static Future<void> pushUntilHome(BuildContext context, {bool startup = false}) async {
-    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-      startup && Platform.isIOS
-          ? CupertinoPageRoute<void>(builder: (_) => HelloPage())
-          : MaterialPageRoute<void>(builder: (_) => HelloPage()),
-      (route) => false,
-    );
+    await const MethodChannel('pixez/novelHost').invokeMethod('dismiss');
   }
 
   static popUtilHome(BuildContext context) {
@@ -61,22 +54,6 @@ class Leader {
         NativeFeedback.showText(text: 'Series #$id');
         return true;
       }
-    }
-    if (link.host == "script" && link.scheme == "pixez") {
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) {
-            return SaveEvalPage(
-              eval: link.queryParameters["code"] != null
-                  ? String.fromCharCodes(
-                      base64Decode(link.queryParameters["code"]!),
-                    )
-                  : null,
-            );
-          },
-        ),
-      );
-      return true;
     }
     if (link.host == "i.pximg.net") {
       final id = int.tryParse(

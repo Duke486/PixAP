@@ -20,6 +20,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
+
+        #if targetEnvironment(macCatalyst)
+        windowScene.title = "PixAP"
+        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 820, height: 620)
+        if let titlebar = windowScene.titlebar {
+            titlebar.titleVisibility = .hidden
+            titlebar.toolbar = nil
+        }
+        #endif
+
         let win = UIWindow(windowScene: windowScene)
         self.window = win
         installRootShell(in: win, animated: false)
@@ -30,11 +40,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            guard let self, let win = self.window else { return }
             let enabled = (note.object as? Bool) ?? AppSettingsStore.isDemoModeEnabled()
-            LazyFlutterNovelPresenter.shared.dismissIfPresented()
-            PixAPRuntime.resetShared(demoMode: enabled)
-            self.installRootShell(in: win, animated: true)
+            MainActor.assumeIsolated {
+                guard let self, let win = self.window else { return }
+                LazyFlutterNovelPresenter.shared.dismissIfPresented()
+                PixAPRuntime.resetShared(demoMode: enabled)
+                MacFinderSaveManager.shared.syncDownloadManagerHook()
+                self.installRootShell(in: win, animated: true)
+            }
         }
 
         // Route any launch URLs / Universal Links after the root shell finishes mounting.
@@ -53,7 +66,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func installRootShell(in window: UIWindow, animated: Bool) {
-        let shell: UIViewController = UIDevice.current.userInterfaceIdiom == .pad
+        let shell: UIViewController = UIDevice.current.isPadOrMac
             ? PadRailShellController()
             : PhoneTabShellController()
         let style: UIUserInterfaceStyle
@@ -105,8 +118,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         privacyCovers.removeAll()
     }
 
+    #if !targetEnvironment(macCatalyst)
     @available(iOS 26.0, *)
     func preferredWindowingControlStyle(for windowScene: UIWindowScene) -> UIWindowScene.WindowingControlStyle {
         .minimal
     }
+    #endif
 }

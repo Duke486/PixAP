@@ -60,7 +60,7 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
-    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var isPad: Bool { UIDevice.current.isPadOrMac }
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
 
@@ -665,7 +665,7 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let pad = UIDevice.current.isPadOrMac
         carouselLayout.minimumLineSpacing = pad ? 14 : 10
         let headerHeight = Self.topInset + Self.titleHeight + Self.gap + Self.bottomInset
         let cardHeight = max(1, contentView.bounds.height - headerHeight)
@@ -929,7 +929,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
     private func buildView() {
         contentView.backgroundColor = .secondarySystemGroupedBackground
         contentView.clipsToBounds = true
-        contentView.layer.cornerRadius = UIDevice.current.userInterfaceIdiom == .pad ? 18 : 16
+        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 16
         contentView.layer.cornerCurve = .continuous
 
         isAccessibilityElement = true

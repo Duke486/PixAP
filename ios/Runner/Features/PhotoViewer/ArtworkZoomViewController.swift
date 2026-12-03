@@ -97,6 +97,55 @@ final class ArtworkZoomViewController: UIViewController,
         updateBookmarkAppearance()
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands: [UIKeyCommand] = [
+            UIKeyCommand(
+                title: "关闭",
+                action: #selector(handleClose),
+                input: UIKeyCommand.inputEscape,
+                modifierFlags: []
+            ),
+            UIKeyCommand(
+                title: "保存当前页",
+                action: #selector(handleSave),
+                input: "s",
+                modifierFlags: .command
+            ),
+            UIKeyCommand(
+                title: "收藏作品",
+                action: #selector(handleBookmark),
+                input: "l",
+                modifierFlags: .command
+            ),
+        ]
+        if pages.count > 1 {
+            commands.append(
+                UIKeyCommand(
+                    title: "上一页",
+                    action: #selector(handlePreviousPageKey),
+                    input: UIKeyCommand.inputLeftArrow,
+                    modifierFlags: []
+                )
+            )
+            commands.append(
+                UIKeyCommand(
+                    title: "下一页",
+                    action: #selector(handleNextPageKey),
+                    input: UIKeyCommand.inputRightArrow,
+                    modifierFlags: []
+                )
+            )
+        }
+        return commands
+    }
+
     // MARK: - Chrome UI
 
     private func buildTopBar() {
@@ -113,6 +162,7 @@ final class ArtworkZoomViewController: UIViewController,
         closeConfig.baseForegroundColor = .white
         closeConfig.contentInsets = .zero
         closeButton.configuration = closeConfig
+        closeButton.applyLiquidGlassButtonStyle()
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
         closeButton.accessibilityLabel = "关闭"
@@ -137,6 +187,7 @@ final class ArtworkZoomViewController: UIViewController,
             return out
         }
         hdButton.configuration = hdConfig
+        hdButton.applyLiquidGlassButtonStyle()
         hdButton.translatesAutoresizingMaskIntoConstraints = false
         hdButton.addTarget(self, action: #selector(handleToggleHD), for: .touchUpInside)
         hdButton.accessibilityLabel = "切换原图"
@@ -282,6 +333,22 @@ final class ArtworkZoomViewController: UIViewController,
 
     @objc private func handleShare() {
         callbacks.onSharePage(currentIndex, shareButton)
+    }
+
+    @objc private func handlePreviousPageKey() {
+        let targetIndex = currentIndex - 1
+        guard let targetVC = makePageController(at: targetIndex) else { return }
+        currentIndex = targetIndex
+        pageVC.setViewControllers([targetVC], direction: .reverse, animated: true)
+        updatePageIndicator()
+    }
+
+    @objc private func handleNextPageKey() {
+        let targetIndex = currentIndex + 1
+        guard let targetVC = makePageController(at: targetIndex) else { return }
+        currentIndex = targetIndex
+        pageVC.setViewControllers([targetVC], direction: .forward, animated: true)
+        updatePageIndicator()
     }
 
     // MARK: - UIPageViewControllerDataSource & Delegate
