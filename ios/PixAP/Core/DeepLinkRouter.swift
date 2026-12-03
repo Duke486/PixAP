@@ -4,7 +4,7 @@ import UIKit
 
 /// Pure-Swift Universal Link & Custom URL Scheme router (`pixez://`, `pixiv://`,
 /// `https://www.pixiv.net/...`, `https://www.pixivision.net/...`, `https://pixiv.me/...`),
-/// routing artworks, profiles, search tags, spotlights, and novels directly to native screens.
+/// routing artworks, profiles, search tags, spotlights, series, and novels directly to native screens.
 enum DeepLinkRouter {
     @MainActor
     static func handle(url: URL) {
@@ -47,14 +47,65 @@ enum DeepLinkRouter {
             return
         }
 
-        // 3) Novel deep links -> pure-Swift native Novel presenter
-        if url.path.lowercased().contains("/novel") {
-            PixAPNavigationBus.navigate(.novel(url: raw))
+        // 3) Unified Pixiv & Pixivision link parsing
+        if let target = PixivLinkParser.parse(url: url) {
+            route(target)
             return
         }
 
-        // 4) Pixivision article URL
-        if host.contains("pixivision.net"), let articleId = firstIntMatch(in: raw, pattern: #"/a/(\d+)"#) {
+        // 4) Generic `/novel` hub fallback (when URL has no specific novel or series ID)
+        if url.path.lowercased().contains("/novel") {
+            PixAPNavigationBus.navigate(.novel(url: raw))
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    static func handle(urlString: String) -> Bool {
+        if let target = PixivLinkParser.parse(urlString) {
+            route(target)
+            return true
+        }
+        if let candidate = PixivLinkParser.extractCandidateURLString(from: urlString),
+           let url = URL(string: candidate) {
+            handle(url: url)
+            return true
+        }
+        return false
+    }
+
+    @MainActor
+    static func route(_ target: PixivLinkTarget) {
+        switch target {
+        case .artwork(let id):
+            guard id > 0 else { return }
+            PixAPNavigationBus.navigate(.artwork(id: id))
+
+        case .user(let id):
+            guard id > 0 else { return }
+            PixAPNavigationBus.navigate(.userProfile(id: id))
+
+        case .novel(let id, let rawURL):
+            guard id > 0 else { return }
+            let lower = rawURL.lowercased()
+            let routedURL = (lower.contains("/novel/show.php") || lower.contains("/novels/"))
+                ? rawURL
+                : "https://www.pixiv.net/novel/show.php?id=\(id)"
+            PixAPNavigationBus.navigate(.novel(url: routedURL))
+
+        case .novelSeries(let id, let rawURL):
+            guard id > 0 else { return }
+            let routedURL = rawURL.lowercased().contains("/novel/series/")
+                ? rawURL
+                : "https://www.pixiv.net/novel/series/\(id)"
+            PixAPNavigationBus.navigate(.novel(url: routedURL))
+
+        case .illustSeries(_, let seriesId):
+            guard seriesId > 0 else { return }
+            presentIllustSeries(seriesId: seriesId)
+
+        case .spotlight(let articleId, let rawURL):
+            guard articleId > 0 else { return }
             let item = SpotlightItem(
                 id: articleId,
                 title: "Pixivision #\(articleId)",
@@ -64,39 +115,63 @@ enum DeepLinkRouter {
                 subcategoryLabel: nil,
                 thumbnailPath: nil,
                 thumbnailUrl: nil,
-                articleUrl: raw
+                articleUrl: rawURL
             )
             PixAPNavigationBus.navigate(.spotlight(item))
-            return
-        }
 
-        // 5) Pixiv Artwork URL (`/artworks/12345` or `illust_id=12345`)
-        if let illustId = firstIntMatch(in: raw, pattern: #"(?:artworks/|illust_id=)(\d+)"#), illustId > 0 {
-            PixAPNavigationBus.navigate(.artwork(id: illustId))
-            return
-        }
-
-        // 6) Pixiv User Profile URL (`/users/12345` or `member.php?id=12345`)
-        if let userId = firstIntMatch(in: raw, pattern: #"(?:users/|member\.php\?id=)(\d+)"#), userId > 0 {
-            PixAPNavigationBus.navigate(.userProfile(id: userId))
-            return
-        }
-
-        // 7) Pixiv Tag URL (`/tags/<tag>`)
-        if let tagRange = url.path.range(of: "/tags/") {
-            let tail = String(url.path[tagRange.upperBound...])
-            let tag = (tail.split(separator: "/").first.map(String.init) ?? tail).removingPercentEncoding ?? tail
-            if !tag.isEmpty {
-                PixAPNavigationBus.navigate(.searchResult(word: tag))
-            }
+        case .tag(let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            PixAPNavigationBus.navigate(.searchResult(word: trimmed))
         }
     }
 
-    private static func firstIntMatch(in text: String, pattern: String) -> Int? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let ns = text as NSString
-        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
-              m.numberOfRanges > 1 else { return nil }
-        return Int(ns.substring(with: m.range(at: 1)))
+    static func openingHUDMessage(for target: PixivLinkTarget) -> String {
+        switch target {
+        case .artwork(let id):
+            return "正在打开作品 #\(id)"
+        case .user(let id):
+            return "正在打开画师 #\(id)"
+        case .novel(let id, _):
+            return "正在打开小说 #\(id)"
+        case .novelSeries(let id, _):
+            return "正在打开小说系列 #\(id)"
+        case .illustSeries(_, let seriesId):
+            return "正在打开系列 #\(seriesId)"
+        case .spotlight(let articleId, _):
+            return "正在打开特辑 #\(articleId)"
+        case .tag(let name):
+            return "正在搜索「\(name)」"
+        }
+    }
+
+    @MainActor
+    private static func presentIllustSeries(seriesId: Int) {
+        guard let presenter = topMostViewController() else { return }
+        let seriesVC = NativeSeriesDetailViewController(
+            seriesId: seriesId,
+            initialTitle: "系列 #\(seriesId)"
+        )
+        let nav = UINavigationController(rootViewController: seriesVC)
+        nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack()
+        presenter.present(nav, animated: true)
+    }
+
+    @MainActor
+    private static func topMostViewController() -> UIViewController? {
+        let keyWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first
+        var top = keyWindow?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 }

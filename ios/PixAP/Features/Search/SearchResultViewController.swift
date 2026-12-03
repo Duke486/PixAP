@@ -692,6 +692,15 @@ struct NativeSearchFilterState: Equatable {
     }
 }
 
+// MARK: - Passthrough Header Container
+
+private final class SearchResultHeaderPassthroughView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
 // MARK: - SearchResultViewController
 
 /// Pure Swift native Search Results screen replacing Flutter `ResultPage` +
@@ -754,7 +763,7 @@ final class SearchResultViewController: UIViewController,
     private var activeArtistZoomID: Int?
 
     // Header UI
-    private let headerContainer = UIView()
+    private let headerContainer = SearchResultHeaderPassthroughView()
     private let topRow = UIView()
     private let backButton = UIButton(type: .system)
     private let queryGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -768,8 +777,16 @@ final class SearchResultViewController: UIViewController,
         PixAPL10n.text("novel", language: PixAPRuntime.shared.settings.language, fallback: "小说"),
         PixAPL10n.text("painter", language: PixAPRuntime.shared.settings.language, fallback: "画师"),
     ])
+    // 用户决策：搜索结果页提供单层液态玻璃快捷收藏数门槛胶囊（全部 / 1000+ / 5000+ / 10000+ users入り）。
+    private static let quickStarThresholds = [0, 1000, 5000, 10000]
+    private let quickStarControl = LiquidGlassSegmentedControl(items: ["全部", "1000+", "5000+", "10000+"])
     private var responsiveHeaderConstraints: [NSLayoutConstraint] = []
+    private var filterStackLeadingConstraint: NSLayoutConstraint?
     private var appliedWideHeaderLayout: Bool?
+    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+    private var lastAutoNavigatedURL: String?
+    private var lastAutoNavigatedAt: CFTimeInterval = 0
+    private weak var standaloneEditAlert: UIAlertController?
 
     private let filterScrollView = UIScrollView()
     private let filterStack = UIStackView()
@@ -1009,6 +1026,18 @@ final class SearchResultViewController: UIViewController,
         tabControl.addTarget(self, action: #selector(handleTabChanged), for: .valueChanged)
         headerContainer.addSubview(tabControl)
 
+        // 用户决策：搜索结果页提供单层液态玻璃快捷收藏数门槛胶囊（全部 / 1000+ / 5000+ / 10000+ users入り）。
+        quickStarControl.preferredControlHeight = 34
+        quickStarControl.selectedSegmentIndex = 0
+        quickStarControl.apportionsSegmentWidthsByContent = true
+        quickStarControl.horizontalItemPadding = 10
+        quickStarControl.titleFont = .systemFont(ofSize: 13, weight: .medium)
+        quickStarControl.selectedTitleFont = .systemFont(ofSize: 13, weight: .semibold)
+        quickStarControl.accessibilityIdentifier = "search-quick-star-capsule"
+        quickStarControl.translatesAutoresizingMaskIntoConstraints = false
+        quickStarControl.addTarget(self, action: #selector(handleQuickStarChanged), for: .valueChanged)
+        headerContainer.addSubview(quickStarControl)
+
         filterScrollView.showsHorizontalScrollIndicator = false
         filterScrollView.alwaysBounceHorizontal = true
         filterScrollView.clipsToBounds = false
@@ -1035,6 +1064,9 @@ final class SearchResultViewController: UIViewController,
         }
 
         let safe = view.safeAreaLayoutGuide
+        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12)
+        filterStackLeadingConstraint = stackLeading
+
         NSLayoutConstraint.activate([
             headerContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
             headerContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
@@ -1068,14 +1100,12 @@ final class SearchResultViewController: UIViewController,
             queryButton.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor),
             queryButton.bottomAnchor.constraint(equalTo: queryGlass.contentView.bottomAnchor),
 
-            filterScrollView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             filterScrollView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             filterScrollView.heightAnchor.constraint(equalToConstant: 36),
-            filterScrollView.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
 
             filterStack.topAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.topAnchor),
             filterStack.bottomAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.bottomAnchor),
-            filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
+            stackLeading,
             filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
             filterStack.heightAnchor.constraint(equalTo: filterScrollView.frameLayoutGuide.heightAnchor),
         ])
@@ -1092,6 +1122,10 @@ final class SearchResultViewController: UIViewController,
 
         if wide {
             tabControl.preferredControlHeight = 40
+            quickStarControl.preferredControlHeight = 36
+            filterStackLeadingConstraint?.constant = 2
+            filterScrollView.clipsToBounds = true
+            headerContainer.bringSubviewToFront(quickStarControl)
             responsiveHeaderConstraints = [
                 tabControl.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
                 tabControl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
@@ -1099,10 +1133,21 @@ final class SearchResultViewController: UIViewController,
                 tabControl.widthAnchor.constraint(equalToConstant: 268),
 
                 queryGlass.trailingAnchor.constraint(equalTo: tabControl.leadingAnchor, constant: -10),
-                filterScrollView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
+
+                quickStarControl.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
+                quickStarControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
+                quickStarControl.widthAnchor.constraint(equalToConstant: 258),
+                quickStarControl.heightAnchor.constraint(equalToConstant: 36),
+                quickStarControl.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+
+                filterScrollView.leadingAnchor.constraint(equalTo: quickStarControl.trailingAnchor, constant: 8),
+                filterScrollView.centerYAnchor.constraint(equalTo: quickStarControl.centerYAnchor),
             ]
         } else {
             tabControl.preferredControlHeight = 38
+            quickStarControl.preferredControlHeight = 34
+            filterStackLeadingConstraint?.constant = 12
+            filterScrollView.clipsToBounds = false
             responsiveHeaderConstraints = [
                 queryGlass.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
 
@@ -1111,7 +1156,14 @@ final class SearchResultViewController: UIViewController,
                 tabControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
                 tabControl.heightAnchor.constraint(equalToConstant: 38),
 
-                filterScrollView.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 8),
+                quickStarControl.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 8),
+                quickStarControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
+                quickStarControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
+                quickStarControl.heightAnchor.constraint(equalToConstant: 34),
+
+                filterScrollView.topAnchor.constraint(equalTo: quickStarControl.bottomAnchor, constant: 8),
+                filterScrollView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+                filterScrollView.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             ]
         }
         NSLayoutConstraint.activate(responsiveHeaderConstraints)
@@ -1156,7 +1208,7 @@ final class SearchResultViewController: UIViewController,
         waterfallLayout.rowSpacing = pad ? 14 : 10
         waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
 
-        let topChromeWithFilters: CGFloat = pad ? 94 : 142
+        let topChromeWithFilters: CGFloat = pad ? 94 : 184
         let topChromeNoFilters: CGFloat = pad ? 54 : 100
         if abs(illustCollectionView.contentInset.top - topChromeWithFilters) > 0.5 {
             illustCollectionView.contentInset.top = topChromeWithFilters
@@ -1232,7 +1284,8 @@ final class SearchResultViewController: UIViewController,
         let count = filterState.activeFilterCount
 
         filterSheetButton.isHidden = isNovelTab
-        starMenuButton.isHidden = isNovelTab
+        starMenuButton.isHidden = false
+        syncQuickStarControl(animated: view.window != nil)
 
         let filterBaseTitle = PixAPL10n.text("filter", language: lang, fallback: "筛选")
         filterSheetButton.configuration = makePillConfig(
@@ -1398,6 +1451,25 @@ final class SearchResultViewController: UIViewController,
         return UIMenu(title: "投稿时间", children: actions)
     }
 
+    private func syncQuickStarControl(animated: Bool) {
+        if let idx = Self.quickStarThresholds.firstIndex(of: filterState.starValue) {
+            quickStarControl.setSelectedIndex(idx, animated: animated)
+        } else {
+            quickStarControl.setSelectedIndex(UISegmentedControl.noSegment, animated: animated)
+        }
+    }
+
+    @objc private func handleQuickStarChanged() {
+        let idx = quickStarControl.selectedSegmentIndex
+        guard Self.quickStarThresholds.indices.contains(idx) else { return }
+        let targetStar = Self.quickStarThresholds[idx]
+        guard filterState.starValue != targetStar else { return }
+        applyQuickFilter {
+            $0.starValue = targetStar
+            $0.popularPreview = false
+        }
+    }
+
     private func applyQuickFilter(_ mutate: (inout NativeSearchFilterState) -> Void) {
         PixAPHaptics.selection()
         mutate(&filterState)
@@ -1447,22 +1519,69 @@ final class SearchResultViewController: UIViewController,
         }
         // Standalone modal presentation (opened from ArtworkDetail / Spotlight / deep link)
         let alert = UIAlertController(title: "调整搜索词", message: nil, preferredStyle: .alert)
+        standaloneEditAlert = alert
         alert.addTextField { [weak self] tf in
             tf.text = self?.queryWord
             tf.clearButtonMode = .whileEditing
             tf.returnKeyType = .search
+            if let self {
+                tf.addTarget(self, action: #selector(self.handleStandaloneSearchFieldChanged(_:)), for: .editingChanged)
+            }
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "搜索", style: .default) { [weak self] _ in
             guard let self,
                   let next = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !next.isEmpty,
-                  next != self.queryWord else { return }
+                  !next.isEmpty else { return }
+            if self.tryHandleStandalonePixivLink(next, dismissAlert: nil, ignoreCooldown: true) {
+                return
+            }
+            if DeepLinkRouter.handle(urlString: next) {
+                return
+            }
+            guard next != self.queryWord else { return }
             self.queryWord = next
             self.queryLabel.text = next
             self.resetAllTabsForNewQuery()
         })
         present(alert, animated: true)
+    }
+
+    @objc private func handleStandaloneSearchFieldChanged(_ textField: UITextField) {
+        let text = textField.text ?? ""
+        _ = tryHandleStandalonePixivLink(text, dismissAlert: standaloneEditAlert, ignoreCooldown: false)
+    }
+
+    private func tryHandleStandalonePixivLink(
+        _ text: String,
+        dismissAlert alert: UIAlertController?,
+        ignoreCooldown: Bool
+    ) -> Bool {
+        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+        guard let target = PixivLinkParser.parse(text) else { return false }
+        let normalizedKey = PixivLinkParser.extractCandidateURLString(from: text)
+            ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = CACurrentMediaTime()
+        if !ignoreCooldown,
+           lastAutoNavigatedURL == normalizedKey,
+           now - lastAutoNavigatedAt < 1.2 {
+            return true
+        }
+        lastAutoNavigatedURL = normalizedKey
+        lastAutoNavigatedAt = now
+
+        let dispatch: () -> Void = {
+            PixAPHaptics.impact(.light)
+            NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+            DeepLinkRouter.route(target)
+        }
+        if let alert, alert.presentingViewController != nil {
+            alert.textFields?.first?.text = ""
+            alert.dismiss(animated: true, completion: dispatch)
+        } else {
+            dispatch()
+        }
+        return true
     }
 
     private func resetAllTabsForNewQuery() {
@@ -1534,6 +1653,7 @@ final class SearchResultViewController: UIViewController,
         illustCollectionView.isHidden = !isArtworkTab
         novelCollectionView.isHidden = !isNovelTab
         artistCollectionView.isHidden = !isArtistTab
+        quickStarControl.isHidden = isArtistTab
         filterScrollView.isHidden = isArtistTab
         updateStatusViews()
     }
@@ -1800,7 +1920,7 @@ final class SearchResultViewController: UIViewController,
             errorStateView.hide()
         }
 
-        let word = queryWord
+        let word = filterState.starValue > 0 ? "\(queryWord) \(filterState.starValue)users入り" : queryWord
         let cursor = reset ? nil : novelsNextUrl
         let range = filterState.resolvedDateRange()
         let novelSort: String = {

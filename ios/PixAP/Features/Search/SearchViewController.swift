@@ -108,6 +108,9 @@ final class SearchViewController: UIViewController,
     private var sections: [SearchSection] = []
     private var currentQuery = ""
     private var lastNotifiedQuery: String?
+    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+    private var lastAutoNavigatedURL: String?
+    private var lastAutoNavigatedAt: CFTimeInterval = 0
     private var refreshStartedAt: CFTimeInterval = 0
     private var refreshTimeout: DispatchWorkItem?
     private var endRefreshWorkItem: DispatchWorkItem?
@@ -906,7 +909,7 @@ final class SearchViewController: UIViewController,
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.searchField.text = prefill
-            self.handleQueryChange(prefill)
+            self.handleQueryChange(prefill, allowAutoLinkJump: false)
             self.searchField.becomeFirstResponder()
             self.searchField.selectAll(nil)
         }
@@ -1005,7 +1008,38 @@ final class SearchViewController: UIViewController,
         return Int(trimmed)
     }
 
-    private func handleQueryChange(_ text: String) {
+    private func tryAutoJumpForPastedPixivLink(_ text: String, ignoreCooldown: Bool = false) -> Bool {
+        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+        guard let target = PixivLinkParser.parse(text) else { return false }
+        let normalizedKey = PixivLinkParser.extractCandidateURLString(from: text)
+            ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = CACurrentMediaTime()
+        if !ignoreCooldown,
+           lastAutoNavigatedURL == normalizedKey,
+           now - lastAutoNavigatedAt < 1.2 {
+            return true
+        }
+        lastAutoNavigatedURL = normalizedKey
+        lastAutoNavigatedAt = now
+
+        autocompleteTask?.cancel()
+        autocompleteTask = nil
+        currentQuery = ""
+        lastNotifiedQuery = nil
+        searchField.text = ""
+        searchField.resignFirstResponder()
+        setSearching(false)
+
+        PixAPHaptics.impact(.light)
+        NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+        DeepLinkRouter.route(target)
+        return true
+    }
+
+    private func handleQueryChange(_ text: String, allowAutoLinkJump: Bool = true) {
+        if allowAutoLinkJump, tryAutoJumpForPastedPixivLink(text) {
+            return
+        }
         currentQuery = text
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1163,17 +1197,23 @@ final class SearchViewController: UIViewController,
     private func submitQuery(_ text: String, translatedName: String = "") {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if tryAutoJumpForPastedPixivLink(trimmed, ignoreCooldown: true) {
+            return
+        }
+        // Fallback for short links (`pixiv.me/...`) or OAuth callbacks pasted and submitted explicitly
+        if DeepLinkRouter.handle(urlString: trimmed) {
+            searchField.text = ""
+            searchField.resignFirstResponder()
+            setSearching(false)
+            currentQuery = ""
+            lastNotifiedQuery = nil
+            return
+        }
         if searchField.text != trimmed { searchField.text = trimmed }
         searchField.resignFirstResponder()
         setSearching(false)
         currentQuery = trimmed
         lastNotifiedQuery = trimmed
-        // If the user pasted a Pixiv/Pixivision URL, route it directly via DeepLinkRouter!
-        if (trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") || trimmed.hasPrefix("pixiv://") || trimmed.hasPrefix("pixez://")),
-           let url = URL(string: trimmed) {
-            DeepLinkRouter.handle(url: url)
-            return
-        }
         _ = try? PixAPRuntime.shared.tagHistoryStore.insert(name: trimmed, translatedName: translatedName, type: 0)
         reloadHistoryFromStore()
         PixAPNavigationBus.navigate(.searchResult(word: trimmed))
