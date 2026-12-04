@@ -1370,7 +1370,8 @@ final class SearchResultViewController: UIViewController,
         )
         cfg.imagePlacement = .trailing
         cfg.imagePadding = 4
-        cfg.baseForegroundColor = .label
+        // 用户决策：搜索框最右侧的搜索类型切换按钮使用主题色文字与图标，与搜索词条形成清晰层级区分。
+        cfg.baseForegroundColor = .tintColor
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
@@ -1956,6 +1957,8 @@ final class SearchResultViewController: UIViewController,
             }
         )
         let host = UIHostingController(rootView: sheet)
+        // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
+        host.view.backgroundColor = .pixapGroupedBackground
         host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
@@ -1978,6 +1981,8 @@ final class SearchResultViewController: UIViewController,
             self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: false)
         }
         let host = UIHostingController(rootView: sheet)
+        // 用户决策：iPad 搜索结果筛选弹窗使用实色分组底色，避免 Liquid Glass formSheet 过于透明影响可读性。
+        host.view.backgroundColor = .pixapGroupedBackground
         host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
         if let spc = host.sheetPresentationController {
             spc.detents = [.medium(), .large()]
@@ -2983,6 +2988,7 @@ private struct SearchResultFilterSheetView: View {
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
+                .listRowBackground(Color.pixapCardBackground)
 
                 if showsUgoiraFilter {
                     Section("动图筛选") {
@@ -2993,18 +2999,23 @@ private struct SearchResultFilterSheetView: View {
                         }
                         .pickerStyle(.segmented)
                     }
+                    .listRowBackground(Color.pixapCardBackground)
                 }
 
                 Section("偏好设置") {
                     Toggle("记住当前筛选条件", isOn: $draft.rememberSelection)
                 }
+                .listRowBackground(Color.pixapCardBackground)
 
                 Section {
                     Button("恢复默认筛选", role: .destructive) {
                         draft.reset()
                     }
                 }
+                .listRowBackground(Color.pixapCardBackground)
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(PixAPL10n.text("filter", language: lang, fallback: "筛选"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3033,8 +3044,12 @@ private struct SearchCustomDateSheetView: View {
         NavigationStack {
             Form {
                 DatePicker("开始日期", selection: $start, in: ...Date(), displayedComponents: .date)
+                    .listRowBackground(Color.pixapCardBackground)
                 DatePicker("结束日期", selection: $end, in: ...Date(), displayedComponents: .date)
+                    .listRowBackground(Color.pixapCardBackground)
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle("自定义日期范围")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

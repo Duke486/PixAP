@@ -4077,7 +4077,6 @@ private struct NovelReaderRootView: View {
     @State private var pageTurnFeedbackTask: Task<Void, Never>?
     @State private var pageTurnProgress: CGFloat = 0 // -1 (to next) ... 0 (rest) ... +1 (to prev)
     @State private var isDraggingPage = false
-    @GestureState private var isPageDragGestureActive = false
     @State private var inFlightTurnDirection: Int = 0
     @State private var pageTurnAnimationToken: UInt64 = 0
     @State private var curlTurnRequest = NovelCurlTurnRequest()
@@ -5114,6 +5113,78 @@ private struct NovelReaderRootView: View {
             pendingExternalURL = url
         }
 
+        let pagesSnapshot = vm.renderedPages
+        let totalPagesSnapshot = vm.totalPages
+        let currentIdxSnapshot = vm.currentPageIndex
+        let novelSnapshot = vm.novel
+        let seriesNavSnapshot = vm.webData?.seriesNavigation
+        let showTranslationSnapshot = vm.showTranslation
+        let isBilingualSnapshot = vm.isBilingualMode
+        let translatedTitleSnapshot = vm.translatedTitle
+        let translatedChaptersSnapshot = vm.translatedChapters
+        let translatedBlocksSnapshot = vm.translatedBlocks
+        let retranslatingSnapshot = vm.retranslatingBlockIDs
+        let showStatusBarSnapshot = vm.showImmersiveStatusBar
+        let fontSizeSnapshot = vm.fontSize
+        let lineSpacingSnapshot = vm.lineSpacing
+        let paraSpacingSnapshot = vm.paragraphSpacing
+        let fontFamilySnapshot = vm.fontFamily
+        let isBoldSnapshot = vm.isBoldText
+        let isJustifiedSnapshot = vm.isJustifiedText
+        let firstLineIndentSnapshot = vm.firstLineIndent
+        let novelIdSnapshot = vm.novelId
+        let paginationRevSnapshot = vm.paginationRevision
+
+        let makeSlotSnapshotView: (Int, Bool) -> NovelReaderCurlPageSnapshotView = { slotIndex, isLive in
+            NovelReaderCurlPageSnapshotView(
+                slotIndex: slotIndex,
+                isTwoColumn: isTwoColumn,
+                pages: pagesSnapshot,
+                totalPages: totalPagesSnapshot,
+                novel: novelSnapshot,
+                seriesNavigation: seriesNavSnapshot,
+                chapterTitle: vm.currentChapterTitle(forPageIndex: slotIndex),
+                metrics: metrics,
+                theme: theme,
+                isDarkSurface: isDark,
+                chromeHidden: chromeHiddenSnapshot,
+                showImmersiveStatusBar: showStatusBarSnapshot,
+                isLivePage: isLive,
+                novelId: novelIdSnapshot,
+                paginationRevision: paginationRevSnapshot,
+                showTranslation: showTranslationSnapshot,
+                isBilingualMode: isBilingualSnapshot,
+                translatedTitle: translatedTitleSnapshot,
+                translatedChapters: translatedChaptersSnapshot,
+                translatedBlocks: translatedBlocksSnapshot,
+                retranslatingBlockIDs: retranslatingSnapshot,
+                fontSize: fontSizeSnapshot,
+                lineSpacing: lineSpacingSnapshot,
+                paragraphSpacing: paraSpacingSnapshot,
+                fontFamily: fontFamilySnapshot,
+                isBoldText: isBoldSnapshot,
+                isJustifiedText: isJustifiedSnapshot,
+                firstLineIndent: firstLineIndentSnapshot,
+                fontRevision: fontRevisionSnapshot,
+                onOpenArtwork: openArtworkAction,
+                onOpenNovel: openNovelAction,
+                onOpenComments: openCommentsAction,
+                onSaveUploadedImage: { url in vm.saveUploadedImage(urlString: url) },
+                onTapLink: { url in
+                    if url.scheme == "pixap-novel", url.host == "jump",
+                       let pageNum = Int(url.lastPathComponent) {
+                        vm.captureJumpOriginIfNeeded()
+                        vm.jumpToPixivPageNumber(pageNum)
+                    } else {
+                        openExternalURLAction(url)
+                    }
+                },
+                onRetranslate: { blockID, plainText in
+                    vm.retranslateProseBlock(id: blockID, plainText: plainText)
+                }
+            )
+        }
+
         if viewModel.pageTurnStyle == .curl {
             let curlVersion: Int = {
                 var hasher = Hasher()
@@ -5134,27 +5205,6 @@ private struct NovelReaderRootView: View {
                 hasher.combine(fontRevisionSnapshot)
                 return hasher.finalize()
             }()
-            let pagesSnapshot = vm.renderedPages
-            let totalPagesSnapshot = vm.totalPages
-            let currentIdxSnapshot = vm.currentPageIndex
-            let novelSnapshot = vm.novel
-            let seriesNavSnapshot = vm.webData?.seriesNavigation
-            let showTranslationSnapshot = vm.showTranslation
-            let isBilingualSnapshot = vm.isBilingualMode
-            let translatedTitleSnapshot = vm.translatedTitle
-            let translatedChaptersSnapshot = vm.translatedChapters
-            let translatedBlocksSnapshot = vm.translatedBlocks
-            let retranslatingSnapshot = vm.retranslatingBlockIDs
-            let showStatusBarSnapshot = vm.showImmersiveStatusBar
-            let fontSizeSnapshot = vm.fontSize
-            let lineSpacingSnapshot = vm.lineSpacing
-            let paraSpacingSnapshot = vm.paragraphSpacing
-            let fontFamilySnapshot = vm.fontFamily
-            let isBoldSnapshot = vm.isBoldText
-            let isJustifiedSnapshot = vm.isJustifiedText
-            let firstLineIndentSnapshot = vm.firstLineIndent
-            let novelIdSnapshot = vm.novelId
-            let paginationRevSnapshot = vm.paginationRevision
 
             NovelPageCurlView(
                 currentPageIndex: currentIdxSnapshot,
@@ -5179,713 +5229,57 @@ private struct NovelReaderRootView: View {
                     Task { await viewModel.switchEpisodeSeamlessly(direction: dir) }
                 },
                 pageBuilder: { slotIndex in
-                    NovelReaderCurlPageSnapshotView(
-                        slotIndex: slotIndex,
-                        isTwoColumn: isTwoColumn,
-                        pages: pagesSnapshot,
-                        totalPages: totalPagesSnapshot,
-                        novel: novelSnapshot,
-                        seriesNavigation: seriesNavSnapshot,
-                        chapterTitle: vm.currentChapterTitle(forPageIndex: slotIndex),
-                        metrics: metrics,
-                        theme: theme,
-                        isDarkSurface: isDark,
-                        chromeHidden: chromeHiddenSnapshot,
-                        showImmersiveStatusBar: showStatusBarSnapshot,
-                        isLivePage: slotIndex == currentIdxSnapshot || (isTwoColumn && slotIndex == currentIdxSnapshot + 1),
-                        novelId: novelIdSnapshot,
-                        paginationRevision: paginationRevSnapshot,
-                        showTranslation: showTranslationSnapshot,
-                        isBilingualMode: isBilingualSnapshot,
-                        translatedTitle: translatedTitleSnapshot,
-                        translatedChapters: translatedChaptersSnapshot,
-                        translatedBlocks: translatedBlocksSnapshot,
-                        retranslatingBlockIDs: retranslatingSnapshot,
-                        fontSize: fontSizeSnapshot,
-                        lineSpacing: lineSpacingSnapshot,
-                        paragraphSpacing: paraSpacingSnapshot,
-                        fontFamily: fontFamilySnapshot,
-                        isBoldText: isBoldSnapshot,
-                        isJustifiedText: isJustifiedSnapshot,
-                        firstLineIndent: firstLineIndentSnapshot,
-                        fontRevision: fontRevisionSnapshot,
-                        onOpenArtwork: openArtworkAction,
-                        onOpenNovel: openNovelAction,
-                        onOpenComments: openCommentsAction,
-                        onSaveUploadedImage: { url in vm.saveUploadedImage(urlString: url) },
-                        onTapLink: { url in
-                            if url.scheme == "pixap-novel", url.host == "jump",
-                               let pageNum = Int(url.lastPathComponent) {
-                                vm.captureJumpOriginIfNeeded()
-                                vm.jumpToPixivPageNumber(pageNum)
-                            } else {
-                                openExternalURLAction(url)
-                            }
-                        },
-                        onRetranslate: { blockID, plainText in
-                            vm.retranslateProseBlock(id: blockID, plainText: plainText)
-                        }
-                    )
+                    let isLive = slotIndex == currentIdxSnapshot || (isTwoColumn && slotIndex == currentIdxSnapshot + 1)
+                    return makeSlotSnapshotView(slotIndex, isLive)
                 }
             )
             .id(isTwoColumn)
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
         } else {
-            let p = pageTurnProgress
-            ZStack {
-                switch viewModel.pageTurnStyle {
-                case .cover:
-                    if canNext {
-                        let f = p < 0 ? min(1, -p) : 0
-                        bookSpreadLayer(
-                            spreadStartIndex: nextIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .overlay(
-                            Color.black.opacity(p < 0 ? (1.0 - Double(f)) * (isDark ? 0.22 : 0.09) : 0)
-                                .allowsHitTesting(false)
-                        )
-                        .allowsHitTesting(false)
-                        .zIndex(0)
-                    }
-
-                    bookSpreadLayer(
-                        spreadStartIndex: viewModel.currentPageIndex,
-                        metrics: metrics,
-                        theme: theme,
-                        trackVisibility: true
-                    )
-                    .frame(width: size.width, height: size.height)
-                    .background(theme.backgroundColor)
-                    .overlay(
-                        Color.black.opacity(p > 0 && canPrev ? Double(min(1, p)) * (isDark ? 0.22 : 0.09) : 0)
-                            .allowsHitTesting(false)
-                    )
-                    .overlay(alignment: .trailing) {
-                        if p < 0 && canNext {
-                            NovelPageEdgeShadow(
-                                progress: min(1, -p),
-                                width: 24,
-                                isDarkTheme: isDark,
-                                isCoverStyle: true
-                            )
-                            .offset(x: 24)
-                        }
-                    }
-                    .offset(x: (p < 0 || !canPrev) ? p * pageWidth : 0)
-                    .zIndex(1)
-
-                    if canPrev {
-                        let b = p > 0 ? min(1, p) : 0
-                        bookSpreadLayer(
-                            spreadStartIndex: prevIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .overlay(alignment: .trailing) {
-                            if p > 0 {
-                                NovelPageEdgeShadow(
-                                    progress: b,
-                                    width: 24,
-                                    isDarkTheme: isDark,
-                                    isCoverStyle: true
-                                )
-                                .offset(x: 24)
-                            }
-                        }
-                        .offset(x: p > 0 ? (-1.0 + b) * pageWidth : -pageWidth)
-                        .allowsHitTesting(false)
-                        .zIndex(2)
-                    }
-
-                case .slide:
-                    if canPrev {
-                        bookSpreadLayer(
-                            spreadStartIndex: prevIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .overlay(alignment: .trailing) {
-                            if p > 0 {
-                                NovelPageEdgeShadow(
-                                    progress: min(1, p),
-                                    width: 14,
-                                    isDarkTheme: isDark,
-                                    isCoverStyle: false
-                                )
-                                .offset(x: 14)
-                            }
-                        }
-                        .offset(x: (-1.0 + p) * pageWidth)
-                        .allowsHitTesting(false)
-                    }
-
-                    bookSpreadLayer(
-                        spreadStartIndex: viewModel.currentPageIndex,
-                        metrics: metrics,
-                        theme: theme,
-                        trackVisibility: true
-                    )
-                    .frame(width: size.width, height: size.height)
-                    .background(theme.backgroundColor)
-                    .overlay(alignment: .trailing) {
-                        if p < 0 && canNext {
-                            NovelPageEdgeShadow(
-                                progress: min(1, -p),
-                                width: 14,
-                                isDarkTheme: isDark,
-                                isCoverStyle: false
-                            )
-                            .offset(x: 14)
-                        }
-                    }
-                    .offset(x: p * pageWidth)
-                    .zIndex(1)
-
-                    if canNext {
-                        bookSpreadLayer(
-                            spreadStartIndex: nextIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .offset(x: (1.0 + p) * pageWidth)
-                        .allowsHitTesting(false)
-                    }
-
-                case .fade:
-                    let validFade = (p < 0 && canNext) || (p > 0 && canPrev)
-                    if canPrev {
-                        bookSpreadLayer(
-                            spreadStartIndex: prevIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .modifier(NovelFadePhaseModifier(progress: p > 0 ? min(1, p) : 0, isIncoming: true))
-                        .allowsHitTesting(false)
-                    }
-                    if canNext {
-                        bookSpreadLayer(
-                            spreadStartIndex: nextIndex,
-                            metrics: metrics,
-                            theme: theme,
-                            trackVisibility: false
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
-                        .modifier(NovelFadePhaseModifier(progress: p < 0 ? min(1, -p) : 0, isIncoming: true))
-                        .allowsHitTesting(false)
-                    }
-                    bookSpreadLayer(
-                        spreadStartIndex: viewModel.currentPageIndex,
-                        metrics: metrics,
-                        theme: theme,
-                        trackVisibility: true
-                    )
-                    .frame(width: size.width, height: size.height)
-                    .background(theme.backgroundColor)
-                    .modifier(NovelFadePhaseModifier(progress: validFade ? min(1, abs(p)) : 0, isIncoming: false))
-                    .offset(x: validFade ? 0 : p * 20)
-
-                case .none, .curl:
-                    bookSpreadLayer(
-                        spreadStartIndex: viewModel.currentPageIndex,
-                        metrics: metrics,
-                        theme: theme,
-                        trackVisibility: true
-                    )
-                    .frame(width: size.width, height: size.height)
-                    .background(theme.backgroundColor)
-                }
-            }
-            .frame(width: size.width, height: size.height)
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture { location in
-                let ratio = location.x / pageWidth
-                if ratio < 0.24 {
-                    animateToPreviousPage(pageWidth: pageWidth)
-                } else if ratio > 0.76 {
-                    animateToNextPage(pageWidth: pageWidth)
-                } else {
+            // Isolated lightweight SwiftUI stage for Cover / Slide / Fade / None — prevents giant
+            // inlined @ViewBuilder type trees from overflowing iOS's 1 MB main-thread stack on real devices
+            // while reusing the exact same full-bleed CoreText snapshot page view proven in Curl mode.
+            NovelReaderNonCurlStageView(
+                size: size,
+                pageWidth: pageWidth,
+                isTwoColumn: isTwoColumn,
+                pageTurnStyle: viewModel.pageTurnStyle,
+                theme: theme,
+                isDark: isDark,
+                currentPageIndex: currentIdxSnapshot,
+                prevIndex: prevIndex,
+                nextIndex: nextIndex,
+                canPrev: canPrev,
+                canNext: canNext,
+                hasPrevEpisode: viewModel.prevViewableEpisode != nil,
+                hasNextEpisode: viewModel.nextViewableEpisode != nil,
+                pageTurnProgress: $pageTurnProgress,
+                isDraggingPage: $isDraggingPage,
+                inFlightTurnDirection: $inFlightTurnDirection,
+                makeSlotView: makeSlotSnapshotView,
+                onTapPrevious: { animateToPreviousPage(pageWidth: pageWidth) },
+                onTapNext: { animateToNextPage(pageWidth: pageWidth) },
+                onToggleChrome: {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         chromeHidden.toggle()
                     }
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12, coordinateSpace: .local)
-                    .updating($isPageDragGestureActive) { _, state, _ in
-                        state = true
-                    }
-                    .onChanged { value in
-                        // Yield left-edge horizontal drags to system edge swipe-back instead of turning pages.
-                        guard value.startLocation.x >= 28 else { return }
-                        if inFlightTurnDirection != 0 {
-                            flushInFlightPageTurnIfNeeded()
-                        }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if !isDraggingPage {
-                            guard abs(dx) > abs(dy) * 1.15, abs(dx) > 8 else { return }
-                            isDraggingPage = true
-                        }
-                        if (dx > 0 && !canPrev) || (dx < 0 && !canNext) {
-                            pageTurnProgress = NovelPageTurnTiming.rubberBandProgress(dx: dx, pageWidth: pageWidth)
-                        } else if viewModel.pageTurnStyle == .none {
-                            pageTurnProgress = 0
-                        } else if viewModel.pageTurnStyle == .fade {
-                            pageTurnProgress = max(-1, min(1, dx / (pageWidth * 0.50)))
-                        } else {
-                            pageTurnProgress = max(-1, min(1, dx / pageWidth))
-                        }
-                    }
-                    .onEnded { value in
-                        guard isDraggingPage else { return }
-                        isDraggingPage = false
-                        let dx = value.translation.width
-                        let vx = value.velocity.width
-                        let decision = NovelPageTurnTiming.evaluateDragCommit(
-                            dx: dx,
-                            velocityX: vx,
-                            pageWidth: pageWidth,
-                            canGoNext: canNext,
-                            canGoPrev: canPrev
-                        )
-                        if decision != 0 {
-                            performAnimatedPageTurn(
-                                direction: decision,
-                                pageWidth: pageWidth,
-                                velocityX: vx,
-                                fromDrag: true
-                            )
-                        } else {
-                            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                                pageTurnProgress = 0
-                            }
-                            if !canNext && viewModel.nextViewableEpisode != nil && (dx < -54 || vx < -380) {
-                                Task { await viewModel.switchEpisodeSeamlessly(direction: 1) }
-                            } else if !canPrev && viewModel.prevViewableEpisode != nil && (dx > 54 || vx > 380) {
-                                Task { await viewModel.switchEpisodeSeamlessly(direction: -1) }
-                            }
-                        }
-                    }
-            )
-            .onChange(of: isPageDragGestureActive) { _, active in
-                if !active && isDraggingPage {
-                    isDraggingPage = false
-                    if inFlightTurnDirection == 0 && abs(pageTurnProgress) > 0.001 {
-                        withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                            pageTurnProgress = 0
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func bookSpreadLayer(
-        spreadStartIndex: Int,
-        metrics: NovelReaderViewModel.PagedLayoutMetrics,
-        theme: NovelReaderTheme,
-        trackVisibility: Bool
-    ) -> some View {
-        let isTwoColumn = metrics.isTwoColumn
-        let hPad = metrics.horizontalPadding
-        let spread = viewModel.spreadPages(at: spreadStartIndex, isTwoColumn: isTwoColumn)
-        let leftPage = spread.left
-        let rightPage = spread.right
-        let isFinalSpread: Bool = {
-            if let right = rightPage {
-                return right.id + 1 >= viewModel.totalPages
-            }
-            return (leftPage?.id ?? 0) + 1 >= viewModel.totalPages
-        }()
-        let spreadProgressPercent: Int = {
-            guard viewModel.totalPages > 1 else { return 100 }
-            let lastVisible = min(viewModel.totalPages - 1, (rightPage?.id ?? leftPage?.id ?? 0))
-            return Int(((Double(lastVisible) / Double(viewModel.totalPages - 1)) * 100.0).rounded())
-        }()
-
-        return VStack(spacing: 0) {
-            // Full-bleed top band containing safe-area inset + subtle running chapter header
-            VStack(spacing: 0) {
-                Color.clear.frame(height: metrics.safeTopInset)
-                Group {
-                    if chromeHidden && viewModel.showImmersiveStatusBar && (leftPage?.id ?? 0) > 0 {
-                        HStack {
-                            if let headerTitle = viewModel.currentChapterTitle(forPageIndex: leftPage?.id ?? 0) {
-                                Text(headerTitle)
-                                    .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
-                                    .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            if isTwoColumn {
-                                Text("双栏阅读")
-                                    .font(NovelTypography.swiftUIFont(size: 11, family: viewModel.fontFamily, bold: false))
-                                    .foregroundStyle(theme.secondaryTextColor.opacity(0.6))
-                            }
-                        }
-                        .padding(.leading, metrics.safeLeadingInset + hPad)
-                        .padding(.trailing, metrics.safeTrailingInset + hPad)
-                        .frame(maxWidth: isTwoColumn ? 1280 : 740, maxHeight: .infinity, alignment: .center)
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(height: metrics.headerBandHeight)
-            }
-            .frame(height: metrics.topInset)
-
-            // Book Page(s) Area — exact pixel-matched height to `metrics.usableHeight + columnVerticalPadding * 2`
-            if isTwoColumn {
-                HStack(alignment: .top, spacing: 0) {
-                    if let leftPage {
-                        bookPageColumn(
-                            page: leftPage,
-                            showTitleHeader: leftPage.id == 0,
-                            showEndingCards: false,
-                            metrics: metrics,
-                            theme: theme
-                        )
-                        .padding(.leading, hPad)
-                        .padding(.trailing, 24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-
-                    // Center book spine hairline
-                    Rectangle()
-                        .fill(theme.secondaryTextColor.opacity(0.18))
-                        .frame(width: 0.75)
-                        .padding(.vertical, 12)
-
-                    if let rightPage {
-                        bookPageColumn(
-                            page: rightPage,
-                            showTitleHeader: false,
-                            showEndingCards: isFinalSpread,
-                            metrics: metrics,
-                            theme: theme
-                        )
-                        .padding(.leading, 24)
-                        .padding(.trailing, hPad)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else {
-                        // End of book right-hand blank page with series navigation / comments
-                        VStack(alignment: .leading, spacing: 14) {
-                            Spacer(minLength: 24)
-                            Text("全篇完")
-                                .font(NovelTypography.swiftUIFont(size: 13, family: viewModel.fontFamily, bold: false))
-                                .foregroundStyle(theme.secondaryTextColor)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                            if let nav = viewModel.webData?.seriesNavigation,
-                               (nav.prevNovel != nil || nav.nextNovel != nil) {
-                                seriesNavigationCard(nav)
-                            }
-                            commentsFooterButton
-                            Spacer()
-                        }
-                        .padding(.leading, 24)
-                        .padding(.trailing, hPad)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .padding(.leading, metrics.safeLeadingInset)
-                .padding(.trailing, metrics.safeTrailingInset)
-                .frame(maxWidth: 1280, maxHeight: .infinity)
-            } else if let leftPage {
-                bookPageColumn(
-                    page: leftPage,
-                    showTitleHeader: leftPage.id == 0,
-                    showEndingCards: isFinalSpread,
-                    metrics: metrics,
-                    theme: theme
-                )
-                .frame(width: metrics.usableWidth, alignment: .topLeading)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                Spacer(minLength: 0)
-            }
-
-            // Full-bleed bottom footer band containing page number / status info + bottom safe-area inset
-            VStack(spacing: 0) {
-                HStack {
-                    if isTwoColumn {
-                        Text("第 \((leftPage?.id ?? 0) + 1) 页")
-                            .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
-                            .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
-                        Spacer()
-                        let rightLabel = rightPage.map { "第 \($0.id + 1) 页" } ?? "共 \(viewModel.totalPages) 页"
-                        if chromeHidden && viewModel.showImmersiveStatusBar {
-                            NovelImmersiveStatusInfoView(
-                                fontFamily: viewModel.fontFamily,
-                                textColor: theme.secondaryTextColor.opacity(0.72),
-                                trailingText: rightLabel,
-                                isLive: trackVisibility
-                            )
-                        } else {
-                            Text(rightLabel)
-                                .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
-                                .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
-                        }
-                    } else {
-                        Text("第 \((leftPage?.id ?? 0) + 1) / \(viewModel.totalPages) 页")
-                            .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
-                            .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
-                        Spacer()
-                        if chromeHidden && viewModel.showImmersiveStatusBar {
-                            NovelImmersiveStatusInfoView(
-                                fontFamily: viewModel.fontFamily,
-                                textColor: theme.secondaryTextColor.opacity(0.72),
-                                trailingText: "\(spreadProgressPercent)%",
-                                isLive: trackVisibility
-                            )
-                        } else {
-                            Text("\(spreadProgressPercent)%")
-                                .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
-                                .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
-                        }
-                    }
-                }
-                .padding(.leading, metrics.safeLeadingInset + hPad)
-                .padding(.trailing, metrics.safeTrailingInset + hPad)
-                .frame(maxWidth: isTwoColumn ? 1280 : 740)
-                .frame(height: metrics.bottomFooterHeight, alignment: .center)
-
-                Color.clear.frame(height: metrics.safeBottomInset)
-            }
-            .frame(height: metrics.bottomInset)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func bookPageColumn(
-        page: NovelRenderedPage,
-        showTitleHeader: Bool,
-        showEndingCards: Bool,
-        metrics: NovelReaderViewModel.PagedLayoutMetrics,
-        theme: NovelReaderTheme
-    ) -> some View {
-        // Normal prose pages NEVER scroll internally; only the final page falls back to scroll
-        // when ending cards (series navigation + comments) or an illustration exceed remaining height.
-        let needsEndingFallbackScroll = showEndingCards
-            && (page.hasImage || (page.estimatedUsedHeight + 165) > metrics.usableHeight)
-
-        let columnStack = VStack(alignment: .leading, spacing: metrics.sliceSpacing) {
-            if showTitleHeader, let novel = viewModel.novel {
-                readerBookTitleHeader(novel: novel, theme: theme)
-            }
-
-            ForEach(page.slices) { slice in
-                renderPagedSlice(slice, metrics: metrics, theme: theme)
-            }
-
-            if showEndingCards {
-                if let nav = viewModel.webData?.seriesNavigation,
-                   (nav.prevNovel != nil || nav.nextNovel != nil) {
-                    seriesNavigationCard(nav)
-                        .padding(.top, 8)
-                }
-                commentsFooterButton
-                    .padding(.top, 4)
-            }
-        }
-        .padding(.vertical, metrics.columnVerticalPadding)
-        .frame(width: metrics.usableWidth, alignment: .topLeading)
-
-        if needsEndingFallbackScroll {
-            ScrollView(.vertical, showsIndicators: false) {
-                columnStack
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            columnStack
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .clipped()
-        }
-    }
-
-    @ViewBuilder
-    private func renderPagedSlice(
-        _ slice: NovelPageSlice,
-        metrics: NovelReaderViewModel.PagedLayoutMetrics,
-        theme: NovelReaderTheme
-    ) -> some View {
-        switch slice {
-        case let .chapter(_, sourceBlockID, title, translatedTitle, _):
-            let liveTranslated = viewModel.showTranslation
-                ? (viewModel.translatedChapters[sourceBlockID] ?? translatedTitle)
-                : nil
-            let displayTitle = liveTranslated ?? title
-            VStack(alignment: .leading, spacing: 6) {
-                Text(displayTitle)
-                    .font(NovelTypography.swiftUIFont(size: min(26, viewModel.fontSize + 4), family: viewModel.fontFamily, bold: true))
-                    .foregroundStyle(theme.primaryTextColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if viewModel.showTranslation && viewModel.isBilingualMode,
-                   let tr = liveTranslated,
-                   tr.trimmingCharacters(in: .whitespacesAndNewlines) != title.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Text(title)
-                        .font(NovelTypography.swiftUIFont(size: max(12, viewModel.fontSize - 2), family: viewModel.fontFamily, bold: false))
-                        .foregroundStyle(theme.secondaryTextColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.35))
-                    .frame(width: 44, height: 2.5)
-                    .clipShape(Capsule())
-            }
-            .padding(.top, 10)
-
-        case let .proseSlice(sliceID, sourceBlockID, text, originalText, translatedText, _, _, _, _, attributedSlice, measuredHeight):
-            let liveTranslation = viewModel.showTranslation
-                ? (viewModel.translatedBlocks[sourceBlockID] ?? translatedText)
-                : nil
-            NovelPagedProseSliceRow(
-                novelId: viewModel.novelId,
-                paginationRevision: viewModel.paginationRevision,
-                sliceID: sliceID,
-                sourceBlockID: sourceBlockID,
-                displayText: text,
-                attributedSlice: attributedSlice,
-                measuredHeight: measuredHeight,
-                usableWidth: metrics.usableWidth,
-                bilingualPairs: nil,
-                originalBlockText: originalText,
-                liveTranslatedBlockText: liveTranslation,
-                isRetranslating: viewModel.retranslatingBlockIDs.contains(sourceBlockID),
-                canRetranslate: TranslationService.shared.canTranslate,
-                fontSize: viewModel.fontSize,
-                lineSpacing: viewModel.lineSpacing,
-                paragraphSpacing: viewModel.paragraphSpacing,
-                fontFamily: viewModel.fontFamily,
-                isBoldText: viewModel.isBoldText,
-                isJustifiedText: viewModel.isJustifiedText,
-                firstLineIndent: viewModel.firstLineIndent,
-                fontRevision: fontManager.fontRevision,
-                theme: theme,
-                onTapLink: { url in
-                    if url.scheme == "pixap-novel", url.host == "jump",
-                       let pageNum = Int(url.lastPathComponent) {
-                        viewModel.captureJumpOriginIfNeeded()
-                        viewModel.jumpToPixivPageNumber(pageNum)
-                    } else {
-                        pendingExternalURL = url
-                    }
                 },
-                onRetranslate: {
-                    viewModel.retranslateProseBlock(id: sourceBlockID, plainText: originalText)
+                onFlushInFlightTurn: { flushInFlightPageTurnIfNeeded() },
+                onPerformAnimatedTurn: { direction, velocityX in
+                    performAnimatedPageTurn(
+                        direction: direction,
+                        pageWidth: pageWidth,
+                        velocityX: velocityX,
+                        fromDrag: true
+                    )
+                },
+                onSwitchEpisode: { dir in
+                    Task { await viewModel.switchEpisodeSeamlessly(direction: dir) }
                 }
             )
-
-        case let .bilingualProseSlice(sliceID, sourceBlockID, pairs, originalText, translatedText, _):
-            let liveTranslation = viewModel.showTranslation
-                ? (viewModel.translatedBlocks[sourceBlockID] ?? translatedText)
-                : translatedText
-            NovelPagedProseSliceRow(
-                novelId: viewModel.novelId,
-                paginationRevision: viewModel.paginationRevision,
-                sliceID: sliceID,
-                sourceBlockID: sourceBlockID,
-                displayText: "",
-                attributedSlice: nil,
-                measuredHeight: 0,
-                usableWidth: metrics.usableWidth,
-                bilingualPairs: pairs,
-                originalBlockText: originalText,
-                liveTranslatedBlockText: liveTranslation,
-                isRetranslating: viewModel.retranslatingBlockIDs.contains(sourceBlockID),
-                canRetranslate: TranslationService.shared.canTranslate,
-                fontSize: viewModel.fontSize,
-                lineSpacing: viewModel.lineSpacing,
-                paragraphSpacing: viewModel.paragraphSpacing,
-                fontFamily: viewModel.fontFamily,
-                isBoldText: viewModel.isBoldText,
-                isJustifiedText: viewModel.isJustifiedText,
-                firstLineIndent: viewModel.firstLineIndent,
-                fontRevision: fontManager.fontRevision,
-                theme: theme,
-                onTapLink: { _ in },
-                onRetranslate: {
-                    viewModel.retranslateProseBlock(id: sourceBlockID, plainText: originalText)
-                }
-            )
-
-        case let .pixivImage(_, _, illustId, _, previewURL):
-            let imgMaxH = min(metrics.isTwoColumn ? 250 : 290, max(140, metrics.usableHeight * 0.50))
-            Button {
-                onOpenArtwork(illustId)
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    NovelAsyncImageView(source: previewURL, contentMode: .fit)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 140, maxHeight: imgMaxH)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    HStack {
-                        Label("插画 #\(illustId)", systemImage: "photo")
-                        Spacer()
-                        Text("轻点查看作品")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-                }
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(cardSurfaceColor)
-                )
-            }
-            .buttonStyle(.plain)
-
-        case let .uploadedImage(_, _, _, url):
-            let imgMaxH = min(metrics.isTwoColumn ? 250 : 290, max(140, metrics.usableHeight * 0.50))
-            VStack(alignment: .trailing, spacing: 6) {
-                NovelAsyncImageView(source: url, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 140, maxHeight: imgMaxH)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contextMenu {
-                        Button {
-                            viewModel.saveUploadedImage(urlString: url)
-                        } label: {
-                            Label("保存插图", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                Button {
-                    viewModel.saveUploadedImage(urlString: url)
-                } label: {
-                    Label("保存插图", systemImage: "arrow.down.circle")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(cardSurfaceColor)
-            )
+            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
         }
     }
 
@@ -7031,6 +6425,278 @@ private struct NovelProseBlockRow: View, Equatable {
                 .disabled(isRetranslating)
             }
         }
+    }
+}
+
+/// Lightweight standalone full-bleed spread wrapper (1 or 2 `NovelReaderCurlPageSnapshotView` pages)
+/// creating a clean SwiftUI graph boundary so Cover / Slide / Fade / None modes stay tiny on the stack.
+private struct NovelReaderBookSpreadView: View {
+    let spreadStartIndex: Int
+    let isTwoColumn: Bool
+    let size: CGSize
+    let isLive: Bool
+    let makeSlotView: (Int, Bool) -> NovelReaderCurlPageSnapshotView
+
+    var body: some View {
+        if isTwoColumn {
+            HStack(spacing: 0) {
+                makeSlotView(spreadStartIndex, isLive)
+                    .frame(width: max(1, size.width * 0.5), height: max(1, size.height))
+                makeSlotView(spreadStartIndex + 1, isLive)
+                    .frame(width: max(1, size.width * 0.5), height: max(1, size.height))
+            }
+            .frame(width: max(1, size.width), height: max(1, size.height))
+        } else {
+            makeSlotView(spreadStartIndex, isLive)
+                .frame(width: max(1, size.width), height: max(1, size.height))
+        }
+    }
+}
+
+/// Isolated SwiftUI stage for Cover, Slide, Fade, and None page-turn animations.
+/// Uses a single 3-slot spread stack (`prev`, `current`, `next`) so the SwiftUI return type stays tiny
+/// (< 2 KB on iOS's 1 MB main-thread stack) instead of multiplying huge `@ViewBuilder` branches across styles.
+private struct NovelReaderNonCurlStageView: View {
+    let size: CGSize
+    let pageWidth: CGFloat
+    let isTwoColumn: Bool
+    let pageTurnStyle: NovelPageTurnStyle
+    let theme: NovelReaderTheme
+    let isDark: Bool
+    let currentPageIndex: Int
+    let prevIndex: Int
+    let nextIndex: Int
+    let canPrev: Bool
+    let canNext: Bool
+    let hasPrevEpisode: Bool
+    let hasNextEpisode: Bool
+
+    @Binding var pageTurnProgress: CGFloat
+    @Binding var isDraggingPage: Bool
+    @Binding var inFlightTurnDirection: Int
+
+    let makeSlotView: (Int, Bool) -> NovelReaderCurlPageSnapshotView
+    let onTapPrevious: () -> Void
+    let onTapNext: () -> Void
+    let onToggleChrome: () -> Void
+    let onFlushInFlightTurn: () -> Void
+    let onPerformAnimatedTurn: (_ direction: Int, _ velocityX: CGFloat) -> Void
+    let onSwitchEpisode: (_ direction: Int) -> Void
+
+    @GestureState private var isPageDragGestureActive = false
+
+    private func spreadView(startIndex: Int, isLive: Bool) -> NovelReaderBookSpreadView {
+        NovelReaderBookSpreadView(
+            spreadStartIndex: startIndex,
+            isTwoColumn: isTwoColumn,
+            size: size,
+            isLive: isLive,
+            makeSlotView: makeSlotView
+        )
+    }
+
+    private var stageContent: some View {
+        let p = pageTurnProgress
+        return ZStack {
+            switch pageTurnStyle {
+            case .cover:
+                if canNext {
+                    let f = p < 0 ? min(1, -p) : 0
+                    spreadView(startIndex: nextIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .overlay(
+                            Color.black.opacity(p < 0 ? (1.0 - Double(f)) * (isDark ? 0.22 : 0.09) : 0)
+                                .allowsHitTesting(false)
+                        )
+                        .allowsHitTesting(false)
+                        .zIndex(0)
+                }
+
+                spreadView(startIndex: currentPageIndex, isLive: true)
+                    .background(theme.backgroundColor)
+                    .overlay(
+                        Color.black.opacity(p > 0 && canPrev ? Double(min(1, p)) * (isDark ? 0.22 : 0.09) : 0)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(alignment: .trailing) {
+                        if p < 0 && canNext {
+                            NovelPageEdgeShadow(
+                                progress: min(1, -p),
+                                width: 24,
+                                isDarkTheme: isDark,
+                                isCoverStyle: true
+                            )
+                            .offset(x: 24)
+                        }
+                    }
+                    .offset(x: (p < 0 || !canPrev) ? p * pageWidth : 0)
+                    .zIndex(1)
+
+                if canPrev {
+                    let b = p > 0 ? min(1, p) : 0
+                    spreadView(startIndex: prevIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .overlay(alignment: .trailing) {
+                            if p > 0 {
+                                NovelPageEdgeShadow(
+                                    progress: b,
+                                    width: 24,
+                                    isDarkTheme: isDark,
+                                    isCoverStyle: true
+                                )
+                                .offset(x: 24)
+                            }
+                        }
+                        .offset(x: p > 0 ? (-1.0 + b) * pageWidth : -pageWidth)
+                        .allowsHitTesting(false)
+                        .zIndex(2)
+                }
+
+            case .slide:
+                if canPrev {
+                    spreadView(startIndex: prevIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .overlay(alignment: .trailing) {
+                            if p > 0 {
+                                NovelPageEdgeShadow(
+                                    progress: min(1, p),
+                                    width: 14,
+                                    isDarkTheme: isDark,
+                                    isCoverStyle: false
+                                )
+                                .offset(x: 14)
+                            }
+                        }
+                        .offset(x: (-1.0 + p) * pageWidth)
+                        .allowsHitTesting(false)
+                }
+
+                spreadView(startIndex: currentPageIndex, isLive: true)
+                    .background(theme.backgroundColor)
+                    .overlay(alignment: .trailing) {
+                        if p < 0 && canNext {
+                            NovelPageEdgeShadow(
+                                progress: min(1, -p),
+                                width: 14,
+                                isDarkTheme: isDark,
+                                isCoverStyle: false
+                            )
+                            .offset(x: 14)
+                        }
+                    }
+                    .offset(x: p * pageWidth)
+                    .zIndex(1)
+
+                if canNext {
+                    spreadView(startIndex: nextIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .offset(x: (1.0 + p) * pageWidth)
+                        .allowsHitTesting(false)
+                }
+
+            case .fade:
+                let validFade = (p < 0 && canNext) || (p > 0 && canPrev)
+                if canPrev {
+                    spreadView(startIndex: prevIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .modifier(NovelFadePhaseModifier(progress: p > 0 ? min(1, p) : 0, isIncoming: true))
+                        .allowsHitTesting(false)
+                }
+                if canNext {
+                    spreadView(startIndex: nextIndex, isLive: false)
+                        .background(theme.backgroundColor)
+                        .modifier(NovelFadePhaseModifier(progress: p < 0 ? min(1, -p) : 0, isIncoming: true))
+                        .allowsHitTesting(false)
+                }
+                spreadView(startIndex: currentPageIndex, isLive: true)
+                    .background(theme.backgroundColor)
+                    .modifier(NovelFadePhaseModifier(progress: validFade ? min(1, abs(p)) : 0, isIncoming: false))
+                    .offset(x: validFade ? 0 : p * 20)
+
+            case .none, .curl:
+                spreadView(startIndex: currentPageIndex, isLive: true)
+                    .background(theme.backgroundColor)
+            }
+        }
+    }
+
+    var body: some View {
+        stageContent
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture { location in
+                let ratio = location.x / pageWidth
+                if ratio < 0.24 {
+                    onTapPrevious()
+                } else if ratio > 0.76 {
+                    onTapNext()
+                } else {
+                    onToggleChrome()
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .local)
+                    .updating($isPageDragGestureActive) { _, state, _ in
+                        state = true
+                    }
+                    .onChanged { value in
+                        guard value.startLocation.x >= 28 else { return }
+                        if inFlightTurnDirection != 0 {
+                            onFlushInFlightTurn()
+                        }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if !isDraggingPage {
+                            guard abs(dx) > abs(dy) * 1.15, abs(dx) > 8 else { return }
+                            isDraggingPage = true
+                        }
+                        if (dx > 0 && !canPrev) || (dx < 0 && !canNext) {
+                            pageTurnProgress = NovelPageTurnTiming.rubberBandProgress(dx: dx, pageWidth: pageWidth)
+                        } else if pageTurnStyle == .none {
+                            pageTurnProgress = 0
+                        } else if pageTurnStyle == .fade {
+                            pageTurnProgress = max(-1, min(1, dx / (pageWidth * 0.50)))
+                        } else {
+                            pageTurnProgress = max(-1, min(1, dx / pageWidth))
+                        }
+                    }
+                    .onEnded { value in
+                        guard isDraggingPage else { return }
+                        isDraggingPage = false
+                        let dx = value.translation.width
+                        let vx = value.velocity.width
+                        let decision = NovelPageTurnTiming.evaluateDragCommit(
+                            dx: dx,
+                            velocityX: vx,
+                            pageWidth: pageWidth,
+                            canGoNext: canNext,
+                            canGoPrev: canPrev
+                        )
+                        if decision != 0 {
+                            onPerformAnimatedTurn(decision, vx)
+                        } else {
+                            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
+                                pageTurnProgress = 0
+                            }
+                            if !canNext && hasNextEpisode && (dx < -54 || vx < -380) {
+                                onSwitchEpisode(1)
+                            } else if !canPrev && hasPrevEpisode && (dx > 54 || vx > 380) {
+                                onSwitchEpisode(-1)
+                            }
+                        }
+                    }
+            )
+            .onChange(of: isPageDragGestureActive) { _, active in
+                if !active && isDraggingPage {
+                    isDraggingPage = false
+                    if inFlightTurnDirection == 0 && abs(pageTurnProgress) > 0.001 {
+                        withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
+                            pageTurnProgress = 0
+                        }
+                    }
+                }
+            }
     }
 }
 
