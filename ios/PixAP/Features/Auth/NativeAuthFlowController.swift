@@ -104,6 +104,26 @@ final class NativeOOBEModel: ObservableObject {
     }
 }
 
+// 用户决策：App 图标、README、OOBE 与登录界面全面统一采用 V4 精修版自适应亮暗色品牌图标。
+private struct PixAPBrandIconBadge: View {
+    let size: CGFloat
+
+    var body: some View {
+        let radius = size * 0.225
+        Image("PixAPBrandIcon")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.16), radius: size * 0.16, y: size * 0.07)
+    }
+}
+
 struct NativeOOBEView: View {
     @ObservedObject var model: NativeOOBEModel
 
@@ -156,10 +176,9 @@ struct NativeOOBEView: View {
     private var languageStep: some View {
         List {
             Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 38, weight: .regular))
-                        .foregroundStyle(Color.accentColor)
+                VStack(spacing: 12) {
+                    PixAPBrandIconBadge(size: 76)
+                        .padding(.bottom, 2)
                     Text("选择语言")
                         .font(.title2.weight(.bold))
                     Text("选择后将立即应用于界面与翻译策略")
@@ -208,10 +227,9 @@ struct NativeOOBEView: View {
     private var networkStep: some View {
         List {
             Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "network.badge.shield.half.filled")
-                        .font(.system(size: 38, weight: .regular))
-                        .foregroundStyle(Color.accentColor)
+                VStack(spacing: 12) {
+                    PixAPBrandIconBadge(size: 72)
+                        .padding(.bottom, 2)
                     Text("网络连接方式")
                         .font(.title2.weight(.bold))
                     Text("随时可以在「更多 → 网络设置」中调整")
@@ -432,15 +450,7 @@ struct NativeLoginView: View {
                 Spacer()
 
                 VStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(Color.accentColor.gradient)
-                            .frame(width: 84, height: 84)
-                            .shadow(color: Color.accentColor.opacity(0.28), radius: 16, y: 8)
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 36, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
+                    PixAPBrandIconBadge(size: 88)
 
                     Text("PixAP")
                         .font(.largeTitle.weight(.bold))
