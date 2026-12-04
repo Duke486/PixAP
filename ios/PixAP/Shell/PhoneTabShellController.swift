@@ -35,6 +35,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     init() {
         super.init(nibName: nil, bundle: nil)
+        homeFeed.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
+        }
+        rankingFeed.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
+        }
         quickViewFeed.onRequestLogin = { [weak self] in
             self?.presentNativeLogin()
         }
@@ -374,13 +380,48 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func presentNativeLogin() {
-        let presenter = topMostPresenter()
-        let vc = NativeLoginViewController { [weak self, weak presenter] in
-            presenter?.dismiss(animated: true)
-            self?.quickViewFeed.refreshForAccountChange()
-            self?.updateAccountChrome()
+        presentWhenReady { [weak self] presenter in
+            guard let self else { return }
+            if presenter is NativeLoginViewController { return }
+            let vc = NativeLoginViewController { [weak self, weak presenter] in
+                presenter?.dismiss(animated: true)
+                self?.homeFeed.refreshForAccountChange()
+                self?.rankingFeed.refreshForAccountChange()
+                self?.quickViewFeed.refreshForAccountChange()
+                self?.updateAccountChrome()
+            }
+            presenter.present(vc, animated: true)
         }
-        presenter.present(vc, animated: true)
+    }
+
+    private func presentWhenReady(
+        attempt: Int = 0,
+        _ action: @escaping (UIViewController) -> Void
+    ) {
+        let presenter = topMostPresenter()
+        if let dismissing = presenter.presentedViewController, dismissing.isBeingDismissed {
+            guard attempt < 20 else { return }
+            if let coordinator = dismissing.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.presentWhenReady(attempt: attempt + 1, action)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.presentWhenReady(attempt: attempt + 1, action)
+                }
+            }
+            return
+        }
+        if presenter.isBeingDismissed || presenter.isBeingPresented {
+            guard attempt < 20 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.presentWhenReady(attempt: attempt + 1, action)
+            }
+            return
+        }
+        action(presenter)
     }
 
     func presentNativeOOBE() {
@@ -403,6 +444,8 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             onAuthCallback: isAuth ? { [weak self] callbackUrl in
                 Task { @MainActor [weak self] in
                     _ = await NativeCoreService.shared.completeOAuth(callbackURL: callbackUrl)
+                    self?.homeFeed.refreshForAccountChange()
+                    self?.rankingFeed.refreshForAccountChange()
                     self?.quickViewFeed.refreshForAccountChange()
                     self?.updateAccountChrome()
                 }

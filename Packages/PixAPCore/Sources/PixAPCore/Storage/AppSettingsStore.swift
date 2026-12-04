@@ -1,5 +1,24 @@
 import Foundation
 
+public extension NotificationCenter {
+    /// Ensures notifications observed by `@MainActor` UIKit/SwiftUI selectors are always
+    /// delivered on the main thread, preventing Swift concurrency main-actor assertion
+    /// crashes when posted from background actors (e.g. `AuthSessionManager`).
+    func postOnMain(
+        name: Notification.Name,
+        object: Any? = nil,
+        userInfo: [AnyHashable: Any]? = nil
+    ) {
+        if Thread.isMainThread {
+            post(name: name, object: object, userInfo: userInfo)
+        } else {
+            DispatchQueue.main.async {
+                self.post(name: name, object: object, userInfo: userInfo)
+            }
+        }
+    }
+}
+
 public extension Notification.Name {
     static let pixapSettingsDidChange = Notification.Name("com.duke486.pixap.settingsDidChange")
     static let pixapAccountDidChange = Notification.Name("com.duke486.pixap.accountDidChange")
@@ -199,7 +218,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     private func k(_ raw: String) -> String { prefix + raw }
 
     private func notifyChange(_ category: AppSettingsChangeCategory = .other) {
-        NotificationCenter.default.post(
+        NotificationCenter.default.postOnMain(
             name: .pixapSettingsDidChange,
             object: self,
             userInfo: [Self.changeCategoryUserInfoKey: category.rawValue]
@@ -223,7 +242,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             }
         }
         defaults.set(enabled, forKey: demoEnabledKey)
-        NotificationCenter.default.post(name: .pixapDemoModeRestartRequested, object: enabled)
+        NotificationCenter.default.postOnMain(name: .pixapDemoModeRestartRequested, object: enabled)
     }
 
     // MARK: - Migrations (1:1 parity with `UserSetting`)
@@ -1192,7 +1211,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             novelBilingualMode = full.novelBilingualMode
             if let muteB64 = full.muteDataBase64, let muteData = Data(base64Encoded: muteB64) {
                 try muteStore?.importJSON(muteData)
-                NotificationCenter.default.post(name: .pixapMuteDidChange, object: self)
+                NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
             }
             if let tagB64 = full.tagHistoryJSONBase64, let tagData = Data(base64Encoded: tagB64) {
                 _ = try tagHistoryStore?.importJSON(tagData)

@@ -148,7 +148,7 @@ public actor AuthSessionManager {
     public func selectAccount(at index: Int) {
         guard cachedAccounts.indices.contains(index) else { return }
         settings.accountSelectIndex = index
-        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
     public func deleteAccount(id: Int) throws {
@@ -161,7 +161,7 @@ public actor AuthSessionManager {
         if settings.accountSelectIndex >= cachedAccounts.count {
             settings.accountSelectIndex = max(0, cachedAccounts.count - 1)
         }
-        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
     public func logoutAll() throws {
@@ -172,7 +172,7 @@ public actor AuthSessionManager {
             cachedAccounts = []
         }
         settings.accountSelectIndex = 0
-        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
     // MARK: - PKCE Login & Token Exchange
@@ -271,7 +271,7 @@ public actor AuthSessionManager {
             lastRefreshDate = Date()
             try accountStore.update(refreshed)
             cachedAccounts = try accountStore.allAccounts()
-            NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+            NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             return refreshed
         } catch {
             inFlightRefresh = nil
@@ -288,7 +288,7 @@ public actor AuthSessionManager {
             cachedAccounts.removeAll { $0.userId == record.userId }
             cachedAccounts.append(next)
             settings.accountSelectIndex = cachedAccounts.count - 1
-            NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+            NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             return next
         }
         let saved = try accountStore.upsertByUserId(record)
@@ -296,7 +296,7 @@ public actor AuthSessionManager {
         if let idx = cachedAccounts.firstIndex(where: { $0.userId == saved.userId }) {
             settings.accountSelectIndex = idx
         }
-        NotificationCenter.default.post(name: .pixapAccountDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
         return saved
     }
 

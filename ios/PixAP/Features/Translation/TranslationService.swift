@@ -325,7 +325,7 @@ final class TranslationService {
     func clearCache() async {
         await cache.clearAll()
         await NovelMemoryStore.shared.clearAll()
-        NotificationCenter.default.post(name: .pixapTranslationCacheDidClear, object: self)
+        NotificationCenter.default.postOnMain(name: .pixapTranslationCacheDidClear, object: self)
     }
 
     func cacheEntryCount() async -> Int {

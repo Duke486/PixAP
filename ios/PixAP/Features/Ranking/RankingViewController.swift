@@ -38,7 +38,12 @@ final class RankingViewController: UIViewController,
     )
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let errorStateView = NativeErrorStateView()
+    private let guestContainer = UIStackView()
+    private let guestTitleLabel = UILabel()
+    private let guestSubtitleLabel = UILabel()
+    private let guestLoginButton = UIButton(type: .system)
 
+    private var loggedIn = true
     private var items: [ArtworkCardItem] = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var allModeKeys: [String] = []
@@ -53,6 +58,7 @@ final class RankingViewController: UIViewController,
     private var loadMoreArmed = true
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
+    var onRequestLogin: (() -> Void)?
 
     /// Extra leading space reserved by the floating iPad navigation rail.
     ///
@@ -192,8 +198,21 @@ final class RankingViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
+        if notification.name == .pixapAccountDidChange {
+            syncModeCatalogFromSettings()
+            refreshHeaderChrome()
+            updateGuestCopy()
+            if view.window != nil {
+                pendingCoreRefetch = false
+                fetchRanking(reset: true)
+            } else {
+                pendingCoreRefetch = true
+            }
+            return
+        }
         syncModeCatalogFromSettings()
         refreshHeaderChrome()
+        updateGuestCopy()
         if isPixAPActivelyVisible {
             pendingCoreRefetch = false
             fetchRanking(reset: true)
@@ -263,17 +282,100 @@ final class RankingViewController: UIViewController,
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
+        // 用户决策：排行榜界面未登录状态下提示登录而非显示加载错误，样式与速览界面保持一致。
+        let guestIcon = UIImageView(image: UIImage(systemName: "person.crop.circle.badge.exclamationmark"))
+        guestIcon.tintColor = .secondaryLabel
+        guestIcon.contentMode = .scaleAspectFit
+        guestIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .light)
+
+        guestTitleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        guestTitleLabel.textColor = .label
+        guestTitleLabel.textAlignment = .center
+
+        guestSubtitleLabel.font = .systemFont(ofSize: 14)
+        guestSubtitleLabel.textColor = .secondaryLabel
+        guestSubtitleLabel.textAlignment = .center
+        guestSubtitleLabel.numberOfLines = 0
+
+        guestLoginButton.addTarget(self, action: #selector(handleLoginTap), for: .touchUpInside)
+        guestLoginButton.accessibilityIdentifier = "ranking-guest-login-button"
+
+        guestContainer.axis = .vertical
+        guestContainer.alignment = .center
+        guestContainer.spacing = 12
+        guestContainer.isHidden = true
+        guestContainer.translatesAutoresizingMaskIntoConstraints = false
+        guestContainer.accessibilityIdentifier = "ranking-guest-prompt"
+        guestContainer.addArrangedSubview(guestIcon)
+        guestContainer.addArrangedSubview(guestTitleLabel)
+        guestContainer.addArrangedSubview(guestSubtitleLabel)
+        guestContainer.setCustomSpacing(20, after: guestSubtitleLabel)
+        guestContainer.addArrangedSubview(guestLoginButton)
+        view.addSubview(guestContainer)
+
+        updateGuestCopy()
+
         view.addSubview(errorStateView)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
 
+            guestContainer.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            guestContainer.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            guestContainer.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            guestContainer.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+
             errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: RankingHeaderBar.preferredHeight),
             errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
+    }
+
+    private func updateGuestCopy() {
+        let lang = PixAPRuntime.shared.settings.language
+        guestTitleLabel.text = PixAPL10n.text("ranking_guest_title", language: lang, fallback: "登录后查看排行榜")
+        guestSubtitleLabel.text = PixAPL10n.text(
+            "ranking_guest_subtitle",
+            language: lang,
+            fallback: "登录 Pixiv 账号即可浏览每日、每周与各类热门榜单"
+        )
+        var loginCfg = UIButton.Configuration.prominentGlass()
+        loginCfg.cornerStyle = .capsule
+        loginCfg.title = PixAPL10n.text("quick_view_login_button", language: lang, fallback: "登录 Pixiv")
+        loginCfg.image = UIImage(systemName: "person.fill")
+        loginCfg.imagePadding = 8
+        loginCfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 26, bottom: 12, trailing: 26)
+        guestLoginButton.configuration = loginCfg
+    }
+
+    private func updateLoginVisibility() {
+        headerBar.isHidden = !loggedIn
+        collectionView.isHidden = !loggedIn
+        guestContainer.isHidden = loggedIn
+        if !loggedIn {
+            errorStateView.hide()
+            loadingIndicator.stopAnimating()
+            refreshControl.endRefreshing()
+        }
+    }
+
+    @objc private func handleLoginTap() {
+        if let onRequestLogin {
+            onRequestLogin()
+        } else {
+            PixAPNavigationBus.navigate(.login)
+        }
+    }
+
+    func refreshForAccountChange() {
+        guard isViewLoaded else { return }
+        pendingCoreRefetch = false
+        syncModeCatalogFromSettings()
+        refreshHeaderChrome()
+        updateGuestCopy()
+        fetchRanking(reset: true)
     }
 
     private func buildHeaderBar() {
@@ -374,6 +476,26 @@ final class RankingViewController: UIViewController,
 
         Task { [weak self] in
             guard let self else { return }
+            let isLoggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+            if !isLoggedIn {
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    self.isFetching = false
+                    self.nextUrl = nil
+                    self.items = []
+                    self.loggedIn = false
+                    self.collectionView.reloadData()
+                    self.updateLoginVisibility()
+                }
+                return
+            }
+            await MainActor.run {
+                guard self.fetchGeneration == gen else { return }
+                if !self.loggedIn {
+                    self.loggedIn = true
+                    self.updateLoginVisibility()
+                }
+            }
             do {
                 let snap = try await NativeCoreService.shared.fetchRankingFeed(
                     mode: modeKey,
