@@ -41,6 +41,7 @@ final class UpdateManager: ObservableObject {
     private var lastObservedFrequency: UpdateCheckFrequency
     private let simulatedPublishedAt = Date()
     private var settingsObserver: NSObjectProtocol?
+    private var pendingDownloadURL: String?
 
     private var runtime: PixAPRuntime { PixAPRuntime.shared }
     private var settings: AppSettingsStore { runtime.settings }
@@ -305,9 +306,16 @@ final class UpdateManager: ObservableObject {
         }
     }
 
+    enum DownloadDispatchAction: Equatable {
+        case deferredUntilSheetDismiss
+        case alreadyQueued
+        case openImmediately
+    }
+
     func ignoreVersion(_ info: ReleaseUpdateInfo) {
         PixAPHaptics.impact(.light)
         let lang = settings.language
+        pendingDownloadURL = nil
         withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
             if debugSimulateUpdate && info.version == simulatedReleaseInfo.version {
                 debugIgnoredSimulated = true
@@ -326,6 +334,7 @@ final class UpdateManager: ObservableObject {
         if isLaunchCheckSleeping {
             cancelLaunchCheckTask()
         }
+        pendingDownloadURL = nil
         withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
             lastObservedFrequency = .never
             settings.updateCheckFrequency = .never
@@ -339,13 +348,38 @@ final class UpdateManager: ObservableObject {
 
     func openDetails(for info: ReleaseUpdateInfo) {
         PixAPHaptics.impact(.light)
+        pendingDownloadURL = nil
         detailSheetInfo = info
     }
 
-    func openDownload(for info: ReleaseUpdateInfo, using presenter: SettingsSystemPresenter) {
-        PixAPHaptics.impact(.light)
+    func dismissDetails() {
+        pendingDownloadURL = nil
         detailSheetInfo = nil
-        presenter.openExternalURL(info.htmlURL)
+    }
+
+    // 用户决策：点击更新详情页「前往下载」时先关闭详情弹窗，待弹窗完全收起且宿主控制器就绪后再打开下载网页，避免网页随弹窗收起一并被关闭。
+    func beginDownload(for info: ReleaseUpdateInfo) -> DownloadDispatchAction {
+        if pendingDownloadURL != nil {
+            return .alreadyQueued
+        }
+        PixAPHaptics.impact(.light)
+        if detailSheetInfo != nil {
+            pendingDownloadURL = info.htmlURL
+            detailSheetInfo = nil
+            return .deferredUntilSheetDismiss
+        }
+        return .openImmediately
+    }
+
+    func consumePendingDownloadURL() -> String? {
+        defer { pendingDownloadURL = nil }
+        return pendingDownloadURL
+    }
+
+    func openDownload(for info: ReleaseUpdateInfo, using presenter: SettingsSystemPresenter) {
+        if beginDownload(for: info) == .openImmediately {
+            presenter.openExternalURL(info.htmlURL)
+        }
     }
 
     func setDebugSimulateUpdate(_ enabled: Bool) {
@@ -355,6 +389,7 @@ final class UpdateManager: ObservableObject {
             debugIgnoredSimulated = false
             debugOverrideNeverFrequency = enabled
             if !enabled, let activeDetail = detailSheetInfo, activeDetail.version == simulatedReleaseInfo.version {
+                pendingDownloadURL = nil
                 detailSheetInfo = nil
             }
         }
@@ -367,6 +402,7 @@ final class UpdateManager: ObservableObject {
         cancelLaunchCheckTask()
         latestRelease = nil
         aboutStatus = .idle
+        pendingDownloadURL = nil
         detailSheetInfo = nil
         isBannerDismissedForSession = false
         debugSimulateUpdate = false
@@ -947,12 +983,33 @@ struct SimpleMarkdownView: View {
 // MARK: - About Hidden Debug Menu (10-Tap on Brand Icon)
 
 // 用户决策：在关于界面点击品牌图标 10 次触发调试菜单，支持「假装有新版本」、无副作用立即启动 OOBE、以及加载《爱丽丝梦游仙境》日文开头示例文本启动小说阅读器；菜单项保持极简无小字副标题。
+// 用户决策：十连击打开调试菜单后 1 秒内禁止点击空白处误关菜单。
 struct AboutDebugMenuSheetView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject var updateManager: UpdateManager
+    let dismissGuardDuration: TimeInterval
     let onClose: () -> Void
     let onLaunchOOBEPreview: () -> Void
     let onLaunchAliceNovelSample: () -> Void
+
+    @State private var isDismissGuardActive: Bool
+
+    init(
+        model: MoreSettingsModel,
+        updateManager: UpdateManager,
+        dismissGuardDuration: TimeInterval = 1.0,
+        onClose: @escaping () -> Void,
+        onLaunchOOBEPreview: @escaping () -> Void,
+        onLaunchAliceNovelSample: @escaping () -> Void
+    ) {
+        self._model = ObservedObject(wrappedValue: model)
+        self._updateManager = ObservedObject(wrappedValue: updateManager)
+        self.dismissGuardDuration = dismissGuardDuration
+        self.onClose = onClose
+        self.onLaunchOOBEPreview = onLaunchOOBEPreview
+        self.onLaunchAliceNovelSample = onLaunchAliceNovelSample
+        self._isDismissGuardActive = State(initialValue: dismissGuardDuration > 0)
+    }
 
     var body: some View {
         NavigationStack {
@@ -1055,6 +1112,13 @@ struct AboutDebugMenuSheetView: View {
             }
         }
         .accessibilityIdentifier("settings-debug-menu-sheet")
+        .interactiveDismissDisabled(isDismissGuardActive)
+        .task {
+            guard isDismissGuardActive, dismissGuardDuration > 0 else { return }
+            try? await Task.sleep(for: .seconds(dismissGuardDuration))
+            guard !Task.isCancelled else { return }
+            isDismissGuardActive = false
+        }
     }
 }
 

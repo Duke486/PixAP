@@ -55,11 +55,21 @@ final class ArtworkPagerViewController: UIViewController,
         pageVC.viewControllers?.first as? ArtworkDetailViewController
     }
 
-    // 用户决策：多图详情页「下翻直达简介」聚光引导显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导。
+    // 用户决策：多图详情页「下翻直达简介」聚光引导显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导；
+    // 同时必须遵守 UIKit 默认的 `context.willBegin`，并确保纵向手势仅在详情页滚动视图位于顶部时才允许下滑关闭。
     func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
         let options = UIViewController.Transition.ZoomOptions()
-        options.interactiveDismissShouldBegin = { [weak self] _ in
-            self?.activeDetailController?.isShowingMultiPageJumpGuide != true
+        options.interactiveDismissShouldBegin = { [weak self] context in
+            guard context.willBegin else { return false }
+            guard let self, let detail = self.activeDetailController else { return true }
+            if detail.isShowingMultiPageJumpGuide {
+                return false
+            }
+            if context.velocity.dy > 0 && abs(context.velocity.dy) > abs(context.velocity.dx) {
+                let pointInDetail = detail.view.convert(context.location, from: self.view)
+                return detail.isScrolledToTop(at: pointInDetail)
+            }
+            return true
         }
         return options
     }

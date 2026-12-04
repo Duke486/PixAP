@@ -140,7 +140,9 @@ public struct PixivNovel: Codable, Equatable, Sendable, Identifiable {
         self.novelAIType = try c.decodeIfPresent(Int.self, forKey: .novelAIType) ?? 0
     }
 
-    public var isAI: Bool { novelAIType == 2 }
+    public var isAI: Bool {
+        PixivAIDetector.isAI(officialAIType: novelAIType, tags: tags)
+    }
     public var isR18: Bool { xRestrict > 0 || isXRestricted }
 }
 

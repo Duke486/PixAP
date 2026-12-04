@@ -1550,10 +1550,7 @@ final class UserProfileViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
-        options.interactiveDismissShouldBegin = { [weak pager] _ in
-            pager?.activeDetailController?.isShowingMultiPageJumpGuide != true
-        }
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)
@@ -3316,10 +3313,7 @@ final class UserFollowingListViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
-        options.interactiveDismissShouldBegin = { [weak pager] _ in
-            pager?.activeDetailController?.isShowingMultiPageJumpGuide != true
-        }
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)

@@ -1,3 +1,4 @@
+import CoreText
 import PixAPCore
 import SwiftUI
 import UIKit
@@ -732,6 +733,67 @@ private enum AlicePreviewContent {
     ]
 }
 
+// MARK: - Narrow-Viewport Pixel-Exact CoreText Preview Pagination Models
+// 用户决策：小说阅读设置顶部展示区采用与正式阅读器同源的 CoreText 精确分页，窄高度下原文/译文/双语均无省略号截断与上下半行裁剪，且仿真/覆盖翻页铺满整个展示卡片。
+
+private struct NovelPreviewBilingualPair: Identifiable, Equatable {
+    let id: Int
+    let translatedAttributed: NSAttributedString?
+    let originalAttributed: NSAttributedString?
+    let translatedHeight: CGFloat
+    let originalHeight: CGFloat
+}
+
+private enum NovelPreviewSlice: Identifiable, Equatable {
+    case chapter(id: String, primaryTitle: String, secondaryTitle: String?)
+    case prose(id: String, attributed: NSAttributedString, height: CGFloat)
+    case bilingual(id: String, pairs: [NovelPreviewBilingualPair])
+
+    var id: String {
+        switch self {
+        case let .chapter(id, _, _),
+             let .prose(id, _, _),
+             let .bilingual(id, _):
+            return id
+        }
+    }
+}
+
+private struct NovelPreviewPage: Identifiable, Equatable {
+    let id: Int
+    let slices: [NovelPreviewSlice]
+}
+
+private struct NovelPreviewLayoutMetrics: Equatable {
+    let cardSize: CGSize
+    let isTwoColumn: Bool
+    let horizontalPadding: CGFloat
+    let headerHeight: CGFloat
+    let footerHeight: CGFloat
+    let verticalPadding: CGFloat
+    let sliceSpacing: CGFloat
+    let usableWidth: CGFloat
+    let usableHeight: CGFloat
+}
+
+private struct NovelPreviewPaginationSignature: Equatable {
+    let widthPx: Int
+    let heightPx: Int
+    let isTwoColumn: Bool
+    let previewMode: Int
+    let fontSizeTenth: Int
+    let lineSpacingHundredth: Int
+    let paragraphSpacingTenth: Int
+    let fontFamily: String
+    let marginPreset: String
+    let isBoldText: Bool
+    let isJustifiedText: Bool
+    let firstLineIndent: Bool
+    let themeRaw: String
+    let isDark: Bool
+    let fontRevision: Int
+}
+
 // MARK: - Preferences -> 小说阅读设置 Page
 
 struct NovelReaderSettingsView: View {
@@ -748,9 +810,12 @@ struct NovelReaderSettingsView: View {
     @State private var inFlightPreviewDirection: Int = 0
     @State private var previewTurnToken: UInt64 = 0
     @State private var curlTurnRequest = NovelCurlTurnRequest()
-    @State private var previewViewportWidth: CGFloat = 0
-
-    private var previewTotalPages: Int { AlicePreviewContent.paragraphs.count }
+    @State private var previewCardSize: CGSize = CGSize(
+        width: UIDevice.current.isPadOrMac ? 600 : 358,
+        height: UIDevice.current.isPadOrMac ? 286 : 244
+    )
+    @State private var cachedPreviewPages: [NovelPreviewPage] = []
+    @State private var lastPreviewPaginationSignature: NovelPreviewPaginationSignature?
 
     private var effectivePreviewDark: Bool {
         switch store.readerTheme {
@@ -768,12 +833,465 @@ struct NovelReaderSettingsView: View {
         previewTwoColumn(for: width) ? 2 : 1
     }
 
-    private func canGoPreviewPrev() -> Bool {
-        store.isPagedMode && previewPageIndex > 0
+    private func previewHorizontalPadding(isTwoColumn: Bool) -> CGFloat {
+        let base = store.marginPreset.horizontalPadding(isPadOrMac: false)
+        return isTwoColumn ? max(12, base * 0.72) : max(12, base * 0.85)
     }
 
-    private func canGoPreviewNext(for width: CGFloat) -> Bool {
-        store.isPagedMode && (previewPageIndex + previewStep(for: width)) < previewTotalPages
+    private func previewLayoutMetrics(for size: CGSize) -> NovelPreviewLayoutMetrics {
+        let safeW = (size.width.isFinite && size.width > 120) ? size.width : max(240, previewCardSize.width)
+        let safeH = (size.height.isFinite && size.height > 120) ? size.height : (UIDevice.current.isPadOrMac ? 286 : 244)
+        let twoCol = previewTwoColumn(for: safeW)
+        let hPad = previewHorizontalPadding(isTwoColumn: twoCol)
+        let headerH: CGFloat = 42
+        let footerH: CGFloat = 28
+        let vPad: CGFloat = 4
+        let sliceSpacing = max(4, CGFloat(store.paragraphSpacing))
+        let usableWidth: CGFloat
+        if twoCol {
+            usableWidth = max(80, floor((safeW - hPad * 2 - 29) / 2.0))
+        } else {
+            usableWidth = max(100, floor(safeW - hPad * 2))
+        }
+        let usableHeight = max(60, floor(safeH - headerH - footerH - vPad * 2))
+        return NovelPreviewLayoutMetrics(
+            cardSize: CGSize(width: safeW, height: safeH),
+            isTwoColumn: twoCol,
+            horizontalPadding: hPad,
+            headerHeight: headerH,
+            footerHeight: footerH,
+            verticalPadding: vPad,
+            sliceSpacing: sliceSpacing,
+            usableWidth: usableWidth,
+            usableHeight: usableHeight
+        )
+    }
+
+    private func makePreviewSignature(for size: CGSize, theme: NovelReaderTheme) -> NovelPreviewPaginationSignature {
+        let safeW = (size.width.isFinite && size.width > 120) ? size.width : previewCardSize.width
+        let safeH = (size.height.isFinite && size.height > 120) ? size.height : previewCardSize.height
+        return NovelPreviewPaginationSignature(
+            widthPx: Int(safeW.rounded()),
+            heightPx: Int(safeH.rounded()),
+            isTwoColumn: previewTwoColumn(for: safeW),
+            previewMode: previewMode.rawValue,
+            fontSizeTenth: Int((store.fontSize * 10).rounded()),
+            lineSpacingHundredth: Int((store.lineSpacing * 100).rounded()),
+            paragraphSpacingTenth: Int((store.paragraphSpacing * 10).rounded()),
+            fontFamily: store.fontFamily,
+            marginPreset: store.marginPreset.rawValue,
+            isBoldText: store.isBoldText,
+            isJustifiedText: store.isJustifiedText,
+            firstLineIndent: store.firstLineIndent,
+            themeRaw: theme.rawValue,
+            isDark: effectivePreviewDark,
+            fontRevision: fontManager.fontRevision
+        )
+    }
+
+    private func computePreviewPages(metrics: NovelPreviewLayoutMetrics, theme: NovelReaderTheme) -> [NovelPreviewPage] {
+        let usableWidth = metrics.usableWidth
+        let usableHeight = metrics.usableHeight
+        let sliceSpacing = metrics.sliceSpacing
+        let paraSpacing = CGFloat(min(max(store.paragraphSpacing, 0), 28))
+
+        let bodyFont = NovelTypography.font(
+            size: store.fontSize,
+            family: store.fontFamily,
+            weight: store.isBoldText ? .semibold : .regular
+        )
+        let bodyExtraLineSpacing = CGFloat(store.fontSize) * CGFloat(max(0.15, store.lineSpacing - 1.15))
+        let origFontSize = max(12.0, store.fontSize - 2.0)
+        let origFont = NovelTypography.font(size: origFontSize, family: store.fontFamily, weight: .regular)
+        let origExtraLineSpacing = CGFloat(origFontSize) * CGFloat(max(0.12, store.lineSpacing - 1.2))
+        let origMeasureWidth = max(60, usableWidth - 10)
+
+        var pages: [NovelPreviewPage] = []
+        var currentSlices: [NovelPreviewSlice] = []
+        var usedHeight: CGFloat = 0
+        var serial = 0
+
+        func commitPage() {
+            guard !currentSlices.isEmpty else { return }
+            pages.append(NovelPreviewPage(id: pages.count, slices: currentSlices))
+            currentSlices.removeAll(keepingCapacity: true)
+            usedHeight = 0
+        }
+
+        func appendSlice(_ slice: NovelPreviewSlice, height: CGFloat) {
+            let gap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
+            currentSlices.append(slice)
+            usedHeight += gap + height
+        }
+
+        func skipLeadingNewlines(in nsText: NSString, from start: Int) -> Int {
+            var idx = start
+            while idx < nsText.length && nsText.character(at: idx) == 0x0A {
+                idx += 1
+            }
+            return idx
+        }
+
+        // 1) Chapter heading (measured with exact CoreText height, never truncated with `...`)
+        let headingSize = min(22.0, store.fontSize + 2.5)
+        let chPrimaryTitle = previewMode == .original
+            ? AlicePreviewContent.originalChapter
+            : AlicePreviewContent.translatedChapter
+        let chSecondaryTitle: String? = previewMode == .bilingual ? AlicePreviewContent.originalChapter : nil
+        let chPrimaryFont = NovelTypography.font(size: headingSize, family: store.fontFamily, weight: .semibold)
+        var chHeight = NovelCoreTextEngine.measurePlainTextHeight(chPrimaryTitle, font: chPrimaryFont, width: usableWidth)
+        if let sec = chSecondaryTitle {
+            let chSubFont = NovelTypography.font(size: max(11.0, store.fontSize - 3.0), family: store.fontFamily, weight: .regular)
+            chHeight += 3 + NovelCoreTextEngine.measurePlainTextHeight(sec, font: chSubFont, width: usableWidth)
+        }
+        // Accent bar (2pt + 3pt spacing) + 2pt safety
+        chHeight += 7
+        serial += 1
+        appendSlice(.chapter(id: "pch-\(serial)", primaryTitle: chPrimaryTitle, secondaryTitle: chSecondaryTitle), height: chHeight)
+
+        // 2) Paginate all Alice paragraphs cleanly into narrow viewport bounds
+        func paginateAttributed(_ fullAttr: NSAttributedString, clearContinuationIndent: Bool) {
+            let nsText = fullAttr.string as NSString
+            let totalLen = nsText.length
+            guard totalLen > 0 else { return }
+            let framesetter = CTFramesetterCreateWithAttributedString(fullAttr)
+            var offset = 0
+            while offset < totalLen {
+                if currentSlices.isEmpty {
+                    offset = skipLeadingNewlines(in: nsText, from: offset)
+                    guard offset < totalLen else { break }
+                }
+                let topGap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
+                let remaining = usableHeight - usedHeight - topGap
+                guard let fitted = NovelCoreTextEngine.nextFittedSlice(
+                    framesetter: framesetter,
+                    nsText: nsText,
+                    offset: offset,
+                    width: usableWidth,
+                    maxHeight: remaining,
+                    fallbackFont: bodyFont,
+                    forceAtLeastOneLine: currentSlices.isEmpty
+                ) else {
+                    if !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    }
+                    break
+                }
+                let start = offset
+                let rawEnd = min(totalLen, start + fitted.length)
+                let isContinuation = start > 0 && nsText.character(at: start - 1) != 0x0A
+                var displayEnd = rawEnd
+                while displayEnd > start && nsText.character(at: displayEnd - 1) == 0x0A {
+                    displayEnd -= 1
+                }
+                if displayEnd > start {
+                    let sub = NSMutableAttributedString(attributedString: fullAttr.attributedSubstring(from: NSRange(location: start, length: displayEnd - start)))
+                    if clearContinuationIndent && isContinuation && store.firstLineIndent {
+                        let subNS = sub.string as NSString
+                        let firstPara = subNS.paragraphRange(for: NSRange(location: 0, length: 0))
+                        if let existingPara = sub.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+                           let copied = existingPara.mutableCopy() as? NSMutableParagraphStyle {
+                            copied.firstLineHeadIndent = 0
+                            sub.addAttribute(.paragraphStyle, value: copied, range: firstPara)
+                        }
+                    }
+                    if !sub.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let exactH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                        serial += 1
+                        appendSlice(.prose(id: "pp-\(serial)", attributed: sub, height: exactH), height: exactH)
+                    }
+                }
+                offset = max(rawEnd, start + 1)
+                if offset < totalLen {
+                    if nsText.character(at: offset) == 0x0A { offset += 1 }
+                    offset = skipLeadingNewlines(in: nsText, from: offset)
+                    if offset < totalLen {
+                        commitPage()
+                    }
+                }
+            }
+        }
+
+        func paginateBilingualParagraph(_ para: AlicePreviewParagraph) {
+            let tFormatted = NovelTypography.formatProse(para.translated, firstLineIndent: store.firstLineIndent)
+            let oFormatted = NovelTypography.formatProse(para.originalPlain, firstLineIndent: false)
+            let tFullAttr = NovelTypography.buildPlainAttributedProse(
+                text: tFormatted,
+                fontSize: store.fontSize,
+                lineSpacing: store.lineSpacing,
+                extraLineSpacingOverride: bodyExtraLineSpacing,
+                paragraphSpacing: paraSpacing,
+                fontFamily: store.fontFamily,
+                bold: store.isBoldText,
+                justified: store.isJustifiedText,
+                textColor: theme.primaryUITextColor
+            )
+            let oFullAttr = NovelTypography.buildPlainAttributedProse(
+                text: oFormatted,
+                fontSize: origFontSize,
+                lineSpacing: store.lineSpacing,
+                extraLineSpacingOverride: origExtraLineSpacing,
+                paragraphSpacing: paraSpacing,
+                fontFamily: store.fontFamily,
+                bold: false,
+                justified: store.isJustifiedText,
+                textColor: theme.secondaryUITextColor
+            )
+            let tNS = tFullAttr.string as NSString
+            let oNS = oFullAttr.string as NSString
+            let tFS = CTFramesetterCreateWithAttributedString(tFullAttr)
+            let oFS = CTFramesetterCreateWithAttributedString(oFullAttr)
+
+            var tOffset = 0
+            var oOffset = 0
+            while tOffset < tNS.length || oOffset < oNS.length {
+                tOffset = skipLeadingNewlines(in: tNS, from: tOffset)
+                oOffset = skipLeadingNewlines(in: oNS, from: oOffset)
+                guard tOffset < tNS.length || oOffset < oNS.length else { break }
+
+                let topGap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
+                let avail = usableHeight - usedHeight - topGap
+                let hasT = tOffset < tNS.length
+                let hasO = oOffset < oNS.length
+                let minT = hasT ? NovelCoreTextEngine.firstLineMinHeight(framesetter: tFS, totalLength: tNS.length, offset: tOffset, width: usableWidth, fallbackFont: bodyFont) : 0
+                let minO = hasO ? NovelCoreTextEngine.firstLineMinHeight(framesetter: oFS, totalLength: oNS.length, offset: oOffset, width: origMeasureWidth, fallbackFont: origFont) : 0
+
+                var tAttrSlice: NSAttributedString? = nil
+                var tUsedH: CGFloat = 0
+                var oAttrSlice: NSAttributedString? = nil
+                var oUsedH: CGFloat = 0
+
+                if hasT && hasO {
+                    if (minT + 5 + minO) <= avail {
+                        let maxTBudget = max(minT, avail - 5 - minO)
+                        let tBudget = min(maxTBudget, max(minT, floor((avail - 5) * 0.56)))
+                        if let tFit = NovelCoreTextEngine.nextFittedSlice(
+                            framesetter: tFS,
+                            nsText: tNS,
+                            offset: tOffset,
+                            width: usableWidth,
+                            maxHeight: tBudget,
+                            fallbackFont: bodyFont,
+                            forceAtLeastOneLine: true
+                        ) {
+                            let end = min(tNS.length, tOffset + tFit.length)
+                            var trimEnd = end
+                            while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
+                            if trimEnd > tOffset {
+                                let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                tAttrSlice = sub
+                                tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                            }
+                            tOffset = max(end, tOffset + 1)
+                        }
+
+                        let oBudget = max(minO, avail - tUsedH - (tUsedH > 0 ? 5 : 0))
+                        if let oFit = NovelCoreTextEngine.nextFittedSlice(
+                            framesetter: oFS,
+                            nsText: oNS,
+                            offset: oOffset,
+                            width: origMeasureWidth,
+                            maxHeight: oBudget,
+                            fallbackFont: origFont,
+                            forceAtLeastOneLine: true
+                        ) {
+                            let end = min(oNS.length, oOffset + oFit.length)
+                            var trimEnd = end
+                            while trimEnd > oOffset && oNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
+                            if trimEnd > oOffset {
+                                let sub = oFullAttr.attributedSubstring(from: NSRange(location: oOffset, length: trimEnd - oOffset))
+                                oAttrSlice = sub
+                                oUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
+                            }
+                            oOffset = max(end, oOffset + 1)
+                        }
+                    } else if !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    } else {
+                        if let tFit = NovelCoreTextEngine.nextFittedSlice(
+                            framesetter: tFS,
+                            nsText: tNS,
+                            offset: tOffset,
+                            width: usableWidth,
+                            maxHeight: avail,
+                            fallbackFont: bodyFont,
+                            forceAtLeastOneLine: true
+                        ) {
+                            let end = min(tNS.length, tOffset + tFit.length)
+                            var trimEnd = end
+                            while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
+                            if trimEnd > tOffset {
+                                let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                tAttrSlice = sub
+                                tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                            }
+                            tOffset = max(end, tOffset + 1)
+                        }
+                    }
+                } else if hasT {
+                    if minT > avail && !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    }
+                    if let tFit = NovelCoreTextEngine.nextFittedSlice(
+                        framesetter: tFS,
+                        nsText: tNS,
+                        offset: tOffset,
+                        width: usableWidth,
+                        maxHeight: avail,
+                        fallbackFont: bodyFont,
+                        forceAtLeastOneLine: currentSlices.isEmpty
+                    ) {
+                        let end = min(tNS.length, tOffset + tFit.length)
+                        var trimEnd = end
+                        while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
+                        if trimEnd > tOffset {
+                            let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                            tAttrSlice = sub
+                            tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                        }
+                        tOffset = max(end, tOffset + 1)
+                    } else if !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    }
+                } else if hasO {
+                    if minO > avail && !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    }
+                    if let oFit = NovelCoreTextEngine.nextFittedSlice(
+                        framesetter: oFS,
+                        nsText: oNS,
+                        offset: oOffset,
+                        width: origMeasureWidth,
+                        maxHeight: avail,
+                        fallbackFont: origFont,
+                        forceAtLeastOneLine: currentSlices.isEmpty
+                    ) {
+                        let end = min(oNS.length, oOffset + oFit.length)
+                        var trimEnd = end
+                        while trimEnd > oOffset && oNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
+                        if trimEnd > oOffset {
+                            let sub = oFullAttr.attributedSubstring(from: NSRange(location: oOffset, length: trimEnd - oOffset))
+                            oAttrSlice = sub
+                            oUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
+                        }
+                        oOffset = max(end, oOffset + 1)
+                    } else if !currentSlices.isEmpty {
+                        commitPage()
+                        continue
+                    }
+                }
+
+                if tAttrSlice != nil || oAttrSlice != nil {
+                    serial += 1
+                    let pair = NovelPreviewBilingualPair(
+                        id: serial,
+                        translatedAttributed: tAttrSlice,
+                        originalAttributed: oAttrSlice,
+                        translatedHeight: tUsedH,
+                        originalHeight: oUsedH
+                    )
+                    let addedH = tUsedH + (tAttrSlice != nil && oAttrSlice != nil ? 5 : 0) + oUsedH
+                    appendSlice(.bilingual(id: "pb-\(serial)", pairs: [pair]), height: addedH)
+                }
+
+                if tOffset < tNS.length || oOffset < oNS.length {
+                    commitPage()
+                }
+            }
+        }
+
+        for para in AlicePreviewContent.paragraphs {
+            switch previewMode {
+            case .original:
+                let hasRuby = para.parsedSegments.contains {
+                    if case .ruby = $0 { return true }
+                    return false
+                }
+                if hasRuby {
+                    let attr = NovelTypography.buildAttributedProse(
+                        segments: para.parsedSegments,
+                        fontSize: store.fontSize,
+                        lineSpacing: store.lineSpacing,
+                        paragraphSpacing: paraSpacing,
+                        fontFamily: store.fontFamily,
+                        bold: store.isBoldText,
+                        firstLineIndent: store.firstLineIndent,
+                        justified: store.isJustifiedText,
+                        textColor: theme.primaryUITextColor,
+                        secondaryColor: theme.secondaryUITextColor
+                    )
+                    paginateAttributed(attr, clearContinuationIndent: true)
+                } else {
+                    let formatted = NovelTypography.formatProse(para.originalPlain, firstLineIndent: store.firstLineIndent)
+                    let attr = NovelTypography.buildPlainAttributedProse(
+                        text: formatted,
+                        fontSize: store.fontSize,
+                        lineSpacing: store.lineSpacing,
+                        extraLineSpacingOverride: bodyExtraLineSpacing,
+                        paragraphSpacing: paraSpacing,
+                        fontFamily: store.fontFamily,
+                        bold: store.isBoldText,
+                        justified: store.isJustifiedText,
+                        textColor: theme.primaryUITextColor
+                    )
+                    paginateAttributed(attr, clearContinuationIndent: false)
+                }
+
+            case .translated:
+                let formatted = NovelTypography.formatProse(para.translated, firstLineIndent: store.firstLineIndent)
+                let attr = NovelTypography.buildPlainAttributedProse(
+                    text: formatted,
+                    fontSize: store.fontSize,
+                    lineSpacing: store.lineSpacing,
+                    extraLineSpacingOverride: bodyExtraLineSpacing,
+                    paragraphSpacing: paraSpacing,
+                    fontFamily: store.fontFamily,
+                    bold: store.isBoldText,
+                    justified: store.isJustifiedText,
+                    textColor: theme.primaryUITextColor
+                )
+                paginateAttributed(attr, clearContinuationIndent: false)
+
+            case .bilingual:
+                paginateBilingualParagraph(para)
+            }
+        }
+        commitPage()
+
+        if pages.isEmpty {
+            pages = [NovelPreviewPage(id: 0, slices: [])]
+        }
+        return pages
+    }
+
+    private func rebuildPreviewPagesIfNeeded(size: CGSize) {
+        let theme = store.readerTheme
+        let sig = makePreviewSignature(for: size, theme: theme)
+        guard lastPreviewPaginationSignature != sig || cachedPreviewPages.isEmpty else { return }
+        let metrics = previewLayoutMetrics(for: size)
+        let built = computePreviewPages(metrics: metrics, theme: theme)
+        lastPreviewPaginationSignature = sig
+        cachedPreviewPages = built
+        let step = metrics.isTwoColumn ? 2 : 1
+        let maxStart = max(0, built.count - step)
+        if previewPageIndex > maxStart {
+            let clamped = min(max(0, previewPageIndex), max(0, built.count - 1))
+            previewPageIndex = metrics.isTwoColumn ? (clamped - (clamped % 2)) : clamped
+        }
+    }
+
+    private func activePreviewPages(for size: CGSize, theme: NovelReaderTheme) -> [NovelPreviewPage] {
+        let sig = makePreviewSignature(for: size, theme: theme)
+        if lastPreviewPaginationSignature == sig, !cachedPreviewPages.isEmpty {
+            return cachedPreviewPages
+        }
+        let metrics = previewLayoutMetrics(for: size)
+        return computePreviewPages(metrics: metrics, theme: theme)
     }
 
     private func resetPreviewTurnState() {
@@ -783,7 +1301,7 @@ struct NovelReaderSettingsView: View {
         previewTurnProgress = 0
     }
 
-    private func flushPreviewInFlight(width: CGFloat) {
+    private func flushPreviewInFlight(width: CGFloat, totalPages: Int) {
         guard inFlightPreviewDirection != 0 else { return }
         let dir = inFlightPreviewDirection
         let step = previewStep(for: width)
@@ -792,7 +1310,7 @@ struct NovelReaderSettingsView: View {
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            if dir > 0, previewPageIndex + step < previewTotalPages {
+            if dir > 0, previewPageIndex + step < totalPages {
                 previewPageIndex += step
             } else if dir < 0, previewPageIndex > 0 {
                 previewPageIndex = max(0, previewPageIndex - step)
@@ -801,14 +1319,20 @@ struct NovelReaderSettingsView: View {
         }
     }
 
-    private func triggerPreviewTurn(direction: Int, width: CGFloat, velocityX: CGFloat = 0, fromDrag: Bool = false) {
+    private func triggerPreviewTurn(
+        direction: Int,
+        width: CGFloat,
+        totalPages: Int,
+        velocityX: CGFloat = 0,
+        fromDrag: Bool = false
+    ) {
         let step = previewStep(for: width)
         if store.pageTurnStyle == .curl {
             curlTurnRequest = NovelCurlTurnRequest(token: curlTurnRequest.token &+ 1, direction: direction)
             return
         }
-        flushPreviewInFlight(width: width)
-        let allowed = direction > 0 ? (previewPageIndex + step < previewTotalPages) : (previewPageIndex > 0)
+        flushPreviewInFlight(width: width, totalPages: totalPages)
+        let allowed = direction > 0 ? (previewPageIndex + step < totalPages) : (previewPageIndex > 0)
         guard allowed else {
             withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: previewTurnProgress)) {
                 previewTurnProgress = 0
@@ -820,7 +1344,7 @@ struct NovelReaderSettingsView: View {
             tx.disablesAnimations = true
             withTransaction(tx) {
                 previewPageIndex = direction > 0
-                    ? min(previewTotalPages - 1, previewPageIndex + step)
+                    ? min(max(0, totalPages - 1), previewPageIndex + step)
                     : max(0, previewPageIndex - step)
                 previewTurnProgress = 0
             }
@@ -849,7 +1373,7 @@ struct NovelReaderSettingsView: View {
             tx.disablesAnimations = true
             withTransaction(tx) {
                 previewPageIndex = direction > 0
-                    ? min(previewTotalPages - 1, previewPageIndex + step)
+                    ? min(max(0, totalPages - 1), previewPageIndex + step)
                     : max(0, previewPageIndex - step)
                 previewTurnProgress = 0
             }
@@ -859,9 +1383,10 @@ struct NovelReaderSettingsView: View {
     var body: some View {
         let _ = model.settingsRevision
         let viewportHeight: CGFloat = UIDevice.current.isPadOrMac ? 286 : 244
+        let currentSig = makePreviewSignature(for: previewCardSize, theme: store.readerTheme)
 
         VStack(spacing: 0) {
-            // Pinned live Alice in Wonderland reader preview viewport
+            // Pinned live Alice in Wonderland full-card edge-to-edge reader preview viewport
             previewCard
                 .frame(height: viewportHeight)
                 .padding(.horizontal, 16)
@@ -939,6 +1464,10 @@ struct NovelReaderSettingsView: View {
             } else {
                 previewMode = .original
             }
+            rebuildPreviewPagesIfNeeded(size: previewCardSize)
+        }
+        .onChange(of: currentSig) { _, _ in
+            rebuildPreviewPagesIfNeeded(size: previewCardSize)
         }
         .onChange(of: store.isBilingualMode) { _, bilingual in
             if bilingual {
@@ -962,109 +1491,64 @@ struct NovelReaderSettingsView: View {
             ? AlicePreviewContent.originalTitle
             : AlicePreviewContent.translatedTitle
 
-        return VStack(spacing: 0) {
-            // Subtle reader preview chrome bar
-            HStack(spacing: 8) {
-                Text(headerTitle)
-                    .font(NovelTypography.swiftUIFont(size: 11.5, family: store.fontFamily, bold: false))
-                    .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                // Single-layer Liquid Glass Original / Translated / Bilingual switcher for live preview inspection only
-                LiquidGlassSegmentedBar(
-                    titles: NovelPreviewDisplayMode.allCases.map(\.title),
-                    selectedIndex: Binding<Int>(
-                        get: { previewMode.rawValue },
-                        set: { idx in
-                            guard let mode = NovelPreviewDisplayMode(rawValue: idx) else { return }
-                            previewMode = mode
-                        }
-                    ),
-                    height: 28,
-                    apportionsByContent: false,
-                    horizontalItemPadding: 8,
-                    fontSize: 11.5
-                )
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(height: 28)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
-
-            // Live reader body surface
+        return ZStack(alignment: .topTrailing) {
+            // Full-card edge-to-edge reader canvas (Curl, Cover, Slide, Fade, None all turn the entire card!)
             GeometryReader { geo in
                 let size = geo.size
-                let isTwoCol = previewTwoColumn(for: size.width)
-                if store.isPagedMode {
-                    pagedPreviewBody(size: size, isTwoColumn: isTwoCol, theme: theme)
+                if size.width.isFinite && size.height.isFinite && size.width > 1 && size.height > 1 {
+                    let metrics = previewLayoutMetrics(for: size)
+                    if store.isPagedMode {
+                        let pages = activePreviewPages(for: size, theme: theme)
+                        pagedPreviewBody(
+                            size: size,
+                            metrics: metrics,
+                            pages: pages,
+                            headerTitle: headerTitle,
+                            theme: theme
+                        )
+                    } else {
+                        scrollPreviewCard(
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme
+                        )
+                    }
                 } else {
-                    scrollPreviewBody(theme: theme)
+                    theme.backgroundColor
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { newWidth in
-                if abs(newWidth - previewViewportWidth) > 1 {
-                    previewViewportWidth = newWidth
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { newSize in
+                guard newSize.width.isFinite, newSize.height.isFinite, newSize.width > 100, newSize.height > 100 else { return }
+                if abs(newSize.width - previewCardSize.width) > 1 || abs(newSize.height - previewCardSize.height) > 1 {
+                    previewCardSize = newSize
+                    rebuildPreviewPagesIfNeeded(size: newSize)
                 }
             }
-            .clipped()
 
-            // Minimal reader footer bar
-            let effectiveWidth = previewViewportWidth > 0
-                ? previewViewportWidth
-                : (UIDevice.current.isPadOrMac ? 600 : 350)
-            let footerTwoCol = previewTwoColumn(for: effectiveWidth)
-            let footerStart = footerTwoCol ? (previewPageIndex - (previewPageIndex % 2)) : previewPageIndex
-            let footerLabel: String = {
-                if !store.isPagedMode {
-                    return novelSettingsL10n("novel_preview_scroll_mode", fallback: "上下滚动模式")
-                }
-                if footerTwoCol && (footerStart + 1) < previewTotalPages {
-                    return String(
-                        format: novelSettingsL10n("novel_preview_page_range_format", fallback: "第 %d–%d / %d 页 · %@"),
-                        footerStart + 1,
-                        footerStart + 2,
-                        previewTotalPages,
-                        store.pageTurnStyle.title
-                    )
-                }
-                return String(
-                    format: novelSettingsL10n("novel_preview_page_single_format", fallback: "第 %d / %d 页 · %@"),
-                    footerStart + 1,
-                    previewTotalPages,
-                    store.pageTurnStyle.title
-                )
-            }()
-            HStack(spacing: 8) {
-                Text(footerLabel)
-                .font(NovelTypography.swiftUIFont(size: 11, family: store.fontFamily, bold: false))
-                .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
-                .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                if store.showImmersiveStatusBar {
-                    NovelImmersiveStatusInfoView(
-                        fontFamily: store.fontFamily,
-                        textColor: theme.secondaryTextColor.opacity(0.75)
-                    )
-                } else {
-                    Text(
-                        store.isPagedMode
-                            ? novelSettingsL10n("novel_preview_paged_hint", fallback: "轻点或左右滑动试翻")
-                            : novelSettingsL10n("novel_preview_scroll_hint", fallback: "可上下滑动预览排版")
-                    )
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(theme.secondaryTextColor.opacity(0.65))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            // Floating Original / Translated / Bilingual switcher layered cleanly above the full-card canvas
+            LiquidGlassSegmentedBar(
+                titles: NovelPreviewDisplayMode.allCases.map(\.title),
+                selectedIndex: Binding<Int>(
+                    get: { previewMode.rawValue },
+                    set: { idx in
+                        guard let mode = NovelPreviewDisplayMode(rawValue: idx) else { return }
+                        resetPreviewTurnState()
+                        previewPageIndex = 0
+                        previewMode = mode
+                    }
+                ),
+                height: 28,
+                apportionsByContent: false,
+                horizontalItemPadding: 8,
+                fontSize: 11.5
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: 28)
+            .padding(.top, 7)
+            .padding(.trailing, 10)
+            .zIndex(10)
         }
         .background(theme.backgroundColor)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1079,28 +1563,69 @@ struct NovelReaderSettingsView: View {
         .environment(\.colorScheme, effectivePreviewDark ? .dark : .light)
     }
 
-    private func previewHorizontalPadding(isTwoColumn: Bool) -> CGFloat {
-        let base = store.marginPreset.horizontalPadding(isPadOrMac: false)
-        return isTwoColumn ? max(12, base * 0.72) : max(12, base * 0.85)
-    }
-
-    private func scrollPreviewBody(theme: NovelReaderTheme) -> some View {
+    private func scrollPreviewCard(
+        metrics: NovelPreviewLayoutMetrics,
+        headerTitle: String,
+        theme: NovelReaderTheme
+    ) -> some View {
         let hPad = previewHorizontalPadding(isTwoColumn: false)
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: max(4, CGFloat(store.paragraphSpacing))) {
-                previewChapterHeading(theme: theme)
-                ForEach(AlicePreviewContent.paragraphs) { para in
-                    previewParagraphView(para, theme: theme)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(headerTitle)
+                    .font(NovelTypography.swiftUIFont(size: 11.5, family: store.fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
+                    .lineLimit(1)
+                Spacer(minLength: 136)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: metrics.headerHeight, alignment: .center)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: max(4, CGFloat(store.paragraphSpacing))) {
+                    previewChapterHeading(
+                        primaryTitle: previewMode == .original ? AlicePreviewContent.originalChapter : AlicePreviewContent.translatedChapter,
+                        secondaryTitle: previewMode == .bilingual ? AlicePreviewContent.originalChapter : nil,
+                        theme: theme
+                    )
+                    ForEach(AlicePreviewContent.paragraphs) { para in
+                        previewParagraphView(para, theme: theme)
+                    }
+                }
+                .padding(.horizontal, hPad)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .clipped()
+
+            HStack(spacing: 8) {
+                Text(novelSettingsL10n("novel_preview_scroll_mode", fallback: "上下滚动模式"))
+                    .font(NovelTypography.swiftUIFont(size: 11, family: store.fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if store.showImmersiveStatusBar {
+                    NovelImmersiveStatusInfoView(
+                        fontFamily: store.fontFamily,
+                        textColor: theme.secondaryTextColor.opacity(0.75)
+                    )
+                } else {
+                    Text(novelSettingsL10n("novel_preview_scroll_hint", fallback: "可上下滑动预览排版"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.secondaryTextColor.opacity(0.65))
+                        .lineLimit(1)
                 }
             }
-            .padding(.horizontal, hPad)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .frame(height: metrics.footerHeight, alignment: .center)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.backgroundColor)
     }
 
-    private func previewCurlContentVersion(theme: NovelReaderTheme) -> Int {
+    private func previewCurlContentVersion(size: CGSize, theme: NovelReaderTheme) -> Int {
         var hasher = Hasher()
+        hasher.combine(Int(size.width.rounded()))
+        hasher.combine(Int(size.height.rounded()))
         hasher.combine(previewMode.rawValue)
         hasher.combine(store.fontSize)
         hasher.combine(store.lineSpacing)
@@ -1110,6 +1635,8 @@ struct NovelReaderSettingsView: View {
         hasher.combine(store.isBoldText)
         hasher.combine(store.isJustifiedText)
         hasher.combine(store.firstLineIndent)
+        hasher.combine(store.showImmersiveStatusBar)
+        hasher.combine(store.pageTurnStyle.rawValue)
         hasher.combine(theme.rawValue)
         hasher.combine(effectivePreviewDark)
         hasher.combine(fontManager.fontRevision)
@@ -1117,19 +1644,36 @@ struct NovelReaderSettingsView: View {
     }
 
     @ViewBuilder
-    private func pagedPreviewBody(size: CGSize, isTwoColumn: Bool, theme: NovelReaderTheme) -> some View {
+    private func pagedPreviewBody(
+        size: CGSize,
+        metrics: NovelPreviewLayoutMetrics,
+        pages: [NovelPreviewPage],
+        headerTitle: String,
+        theme: NovelReaderTheme
+    ) -> some View {
+        let isTwoColumn = metrics.isTwoColumn
+        let totalPages = max(1, pages.count)
         let w = max(size.width, 1)
         let step = isTwoColumn ? 2 : 1
-        let prevIdx = max(0, previewPageIndex - step)
-        let nextIdx = previewPageIndex + step
-        let canPrev = previewPageIndex > 0
-        let canNext = nextIdx < previewTotalPages
+        let safeCurrent = min(max(0, previewPageIndex), max(0, totalPages - 1))
+        let alignedCurrent = isTwoColumn ? (safeCurrent - (safeCurrent % 2)) : safeCurrent
+        let prevIdx = max(0, alignedCurrent - step)
+        let nextIdx = alignedCurrent + step
+        let canPrev = alignedCurrent > 0
+        let canNext = nextIdx < totalPages
 
         if store.pageTurnStyle == .curl {
-            let version = previewCurlContentVersion(theme: theme)
+            let version = previewCurlContentVersion(size: size, theme: theme)
+            let isDarkSnapshot = effectivePreviewDark
+            let fontSizeSnapshot = store.fontSize
+            let fontFamilySnapshot = store.fontFamily
+            let showStatusSnapshot = store.showImmersiveStatusBar
+            let pageTurnTitleSnapshot = store.pageTurnStyle.title
+            let fontRevSnapshot = fontManager.fontRevision
+
             NovelPageCurlView(
-                currentPageIndex: previewPageIndex,
-                totalPages: previewTotalPages,
+                currentPageIndex: alignedCurrent,
+                totalPages: totalPages,
                 isTwoColumn: isTwoColumn,
                 theme: theme,
                 contentVersion: version,
@@ -1141,15 +1685,29 @@ struct NovelReaderSettingsView: View {
                     previewPageIndex = idx
                 },
                 onCenterTap: {
-                    // Tapping center in preview advances or cycles cleanly so users can preview curl with one tap
-                    if previewPageIndex + step < previewTotalPages {
+                    if alignedCurrent + step < totalPages {
                         curlTurnRequest = NovelCurlTurnRequest(token: curlTurnRequest.token &+ 1, direction: 1)
-                    } else if previewPageIndex > 0 {
+                    } else if alignedCurrent > 0 {
                         curlTurnRequest = NovelCurlTurnRequest(token: curlTurnRequest.token &+ 1, direction: -1)
                     }
                 },
                 pageBuilder: { slotIdx in
-                    previewSingleSlotPage(slotIndex: slotIdx, isTwoColumn: isTwoColumn, theme: theme)
+                    NovelPreviewCurlPageSnapshotView(
+                        slotIndex: slotIdx,
+                        pages: pages,
+                        totalPages: totalPages,
+                        metrics: metrics,
+                        headerTitle: headerTitle,
+                        pageTurnStyleTitle: pageTurnTitleSnapshot,
+                        fontSize: fontSizeSnapshot,
+                        fontFamily: fontFamilySnapshot,
+                        showImmersiveStatusBar: showStatusSnapshot,
+                        isLivePage: slotIdx == alignedCurrent || (isTwoColumn && slotIdx == alignedCurrent + 1),
+                        theme: theme,
+                        isDarkSurface: isDarkSnapshot,
+                        fontRevision: fontRevSnapshot,
+                        contentVersion: version
+                    )
                 }
             )
             .id(isTwoColumn)
@@ -1161,27 +1719,67 @@ struct NovelReaderSettingsView: View {
                 case .cover:
                     if canNext {
                         let f = p < 0 ? min(1, -p) : 0
-                        previewSpreadPage(startIndex: nextIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .overlay(
-                                Color.black.opacity(p < 0 ? (1.0 - Double(f)) * (effectivePreviewDark ? 0.20 : 0.09) : 0)
-                                    .allowsHitTesting(false)
-                            )
-                            .zIndex(0)
-                    }
-
-                    previewSpreadPage(startIndex: previewPageIndex, isTwoColumn: isTwoColumn, theme: theme)
+                        previewFullSpreadPage(
+                            startIndex: nextIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
                         .frame(width: size.width, height: size.height)
                         .background(theme.backgroundColor)
                         .overlay(
-                            Color.black.opacity(p > 0 && canPrev ? Double(min(1, p)) * (effectivePreviewDark ? 0.20 : 0.09) : 0)
+                            Color.black.opacity(p < 0 ? (1.0 - Double(f)) * (effectivePreviewDark ? 0.20 : 0.09) : 0)
                                 .allowsHitTesting(false)
                         )
+                        .zIndex(0)
+                    }
+
+                    previewFullSpreadPage(
+                        startIndex: alignedCurrent,
+                        pages: pages,
+                        metrics: metrics,
+                        headerTitle: headerTitle,
+                        theme: theme,
+                        isLive: true
+                    )
+                    .frame(width: size.width, height: size.height)
+                    .background(theme.backgroundColor)
+                    .overlay(
+                        Color.black.opacity(p > 0 && canPrev ? Double(min(1, p)) * (effectivePreviewDark ? 0.20 : 0.09) : 0)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(alignment: .trailing) {
+                        if p < 0 && canNext {
+                            NovelPageEdgeShadow(
+                                progress: min(1, -p),
+                                width: 22,
+                                isDarkTheme: effectivePreviewDark,
+                                isCoverStyle: true
+                            )
+                            .offset(x: 22)
+                        }
+                    }
+                    .offset(x: (p < 0 || !canPrev) ? p * w : 0)
+                    .zIndex(1)
+
+                    if canPrev {
+                        let b = p > 0 ? min(1, p) : 0
+                        previewFullSpreadPage(
+                            startIndex: prevIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .background(theme.backgroundColor)
                         .overlay(alignment: .trailing) {
-                            if p < 0 && canNext {
+                            if p > 0 {
                                 NovelPageEdgeShadow(
-                                    progress: min(1, -p),
+                                    progress: b,
                                     width: 22,
                                     isDarkTheme: effectivePreviewDark,
                                     isCoverStyle: true
@@ -1189,55 +1787,26 @@ struct NovelReaderSettingsView: View {
                                 .offset(x: 22)
                             }
                         }
-                        .offset(x: (p < 0 || !canPrev) ? p * w : 0)
-                        .zIndex(1)
-
-                    if canPrev {
-                        let b = p > 0 ? min(1, p) : 0
-                        previewSpreadPage(startIndex: prevIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .overlay(alignment: .trailing) {
-                                if p > 0 {
-                                    NovelPageEdgeShadow(
-                                        progress: b,
-                                        width: 22,
-                                        isDarkTheme: effectivePreviewDark,
-                                        isCoverStyle: true
-                                    )
-                                    .offset(x: 22)
-                                }
-                            }
-                            .offset(x: p > 0 ? (-1.0 + b) * w : -w)
-                            .zIndex(2)
+                        .offset(x: p > 0 ? (-1.0 + b) * w : -w)
+                        .zIndex(2)
                     }
 
                 case .slide:
                     if canPrev {
-                        previewSpreadPage(startIndex: prevIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .overlay(alignment: .trailing) {
-                                if p > 0 {
-                                    NovelPageEdgeShadow(
-                                        progress: min(1, p),
-                                        width: 14,
-                                        isDarkTheme: effectivePreviewDark,
-                                        isCoverStyle: false
-                                    )
-                                    .offset(x: 14)
-                                }
-                            }
-                            .offset(x: (-1.0 + p) * w)
-                    }
-
-                    previewSpreadPage(startIndex: previewPageIndex, isTwoColumn: isTwoColumn, theme: theme)
+                        previewFullSpreadPage(
+                            startIndex: prevIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
                         .frame(width: size.width, height: size.height)
                         .background(theme.backgroundColor)
                         .overlay(alignment: .trailing) {
-                            if p < 0 && canNext {
+                            if p > 0 {
                                 NovelPageEdgeShadow(
-                                    progress: min(1, -p),
+                                    progress: min(1, p),
                                     width: 14,
                                     isDarkTheme: effectivePreviewDark,
                                     isCoverStyle: false
@@ -1245,42 +1814,101 @@ struct NovelReaderSettingsView: View {
                                 .offset(x: 14)
                             }
                         }
-                        .offset(x: p * w)
-                        .zIndex(1)
+                        .offset(x: (-1.0 + p) * w)
+                    }
+
+                    previewFullSpreadPage(
+                        startIndex: alignedCurrent,
+                        pages: pages,
+                        metrics: metrics,
+                        headerTitle: headerTitle,
+                        theme: theme,
+                        isLive: true
+                    )
+                    .frame(width: size.width, height: size.height)
+                    .background(theme.backgroundColor)
+                    .overlay(alignment: .trailing) {
+                        if p < 0 && canNext {
+                            NovelPageEdgeShadow(
+                                progress: min(1, -p),
+                                width: 14,
+                                isDarkTheme: effectivePreviewDark,
+                                isCoverStyle: false
+                            )
+                            .offset(x: 14)
+                        }
+                    }
+                    .offset(x: p * w)
+                    .zIndex(1)
 
                     if canNext {
-                        previewSpreadPage(startIndex: nextIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .offset(x: (1.0 + p) * w)
+                        previewFullSpreadPage(
+                            startIndex: nextIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .background(theme.backgroundColor)
+                        .offset(x: (1.0 + p) * w)
                     }
 
                 case .fade:
                     let validFade = (p < 0 && canNext) || (p > 0 && canPrev)
                     if canPrev {
-                        previewSpreadPage(startIndex: prevIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .modifier(NovelFadePhaseModifier(progress: p > 0 ? min(1, p) : 0, isIncoming: true))
-                            .allowsHitTesting(false)
+                        previewFullSpreadPage(
+                            startIndex: prevIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .background(theme.backgroundColor)
+                        .modifier(NovelFadePhaseModifier(progress: p > 0 ? min(1, p) : 0, isIncoming: true))
+                        .allowsHitTesting(false)
                     }
                     if canNext {
-                        previewSpreadPage(startIndex: nextIdx, isTwoColumn: isTwoColumn, theme: theme)
-                            .frame(width: size.width, height: size.height)
-                            .background(theme.backgroundColor)
-                            .modifier(NovelFadePhaseModifier(progress: p < 0 ? min(1, -p) : 0, isIncoming: true))
-                            .allowsHitTesting(false)
-                    }
-                    previewSpreadPage(startIndex: previewPageIndex, isTwoColumn: isTwoColumn, theme: theme)
+                        previewFullSpreadPage(
+                            startIndex: nextIdx,
+                            pages: pages,
+                            metrics: metrics,
+                            headerTitle: headerTitle,
+                            theme: theme,
+                            isLive: false
+                        )
                         .frame(width: size.width, height: size.height)
                         .background(theme.backgroundColor)
-                        .modifier(NovelFadePhaseModifier(progress: validFade ? min(1, abs(p)) : 0, isIncoming: false))
-                        .offset(x: validFade ? 0 : p * 18)
+                        .modifier(NovelFadePhaseModifier(progress: p < 0 ? min(1, -p) : 0, isIncoming: true))
+                        .allowsHitTesting(false)
+                    }
+                    previewFullSpreadPage(
+                        startIndex: alignedCurrent,
+                        pages: pages,
+                        metrics: metrics,
+                        headerTitle: headerTitle,
+                        theme: theme,
+                        isLive: true
+                    )
+                    .frame(width: size.width, height: size.height)
+                    .background(theme.backgroundColor)
+                    .modifier(NovelFadePhaseModifier(progress: validFade ? min(1, abs(p)) : 0, isIncoming: false))
+                    .offset(x: validFade ? 0 : p * 18)
 
                 case .none, .curl:
-                    previewSpreadPage(startIndex: previewPageIndex, isTwoColumn: isTwoColumn, theme: theme)
-                        .frame(width: size.width, height: size.height)
-                        .background(theme.backgroundColor)
+                    previewFullSpreadPage(
+                        startIndex: alignedCurrent,
+                        pages: pages,
+                        metrics: metrics,
+                        headerTitle: headerTitle,
+                        theme: theme,
+                        isLive: true
+                    )
+                    .frame(width: size.width, height: size.height)
+                    .background(theme.backgroundColor)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -1289,12 +1917,12 @@ struct NovelReaderSettingsView: View {
             .onTapGesture { loc in
                 let ratio = loc.x / w
                 if ratio < 0.36 {
-                    triggerPreviewTurn(direction: -1, width: w)
+                    triggerPreviewTurn(direction: -1, width: w, totalPages: totalPages)
                 } else {
                     if canNext {
-                        triggerPreviewTurn(direction: 1, width: w)
+                        triggerPreviewTurn(direction: 1, width: w, totalPages: totalPages)
                     } else if canPrev {
-                        triggerPreviewTurn(direction: -1, width: w)
+                        triggerPreviewTurn(direction: -1, width: w, totalPages: totalPages)
                     }
                 }
             }
@@ -1305,7 +1933,7 @@ struct NovelReaderSettingsView: View {
                     }
                     .onChanged { value in
                         if inFlightPreviewDirection != 0 {
-                            flushPreviewInFlight(width: w)
+                            flushPreviewInFlight(width: w, totalPages: totalPages)
                         }
                         let dx = value.translation.width
                         let dy = value.translation.height
@@ -1336,7 +1964,7 @@ struct NovelReaderSettingsView: View {
                             canGoPrev: canPrev
                         )
                         if decision != 0 {
-                            triggerPreviewTurn(direction: decision, width: w, velocityX: vx, fromDrag: true)
+                            triggerPreviewTurn(direction: decision, width: w, totalPages: totalPages, velocityX: vx, fromDrag: true)
                         } else {
                             withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: previewTurnProgress)) {
                                 previewTurnProgress = 0
@@ -1357,65 +1985,133 @@ struct NovelReaderSettingsView: View {
         }
     }
 
-    private func previewSpreadPage(startIndex: Int, isTwoColumn: Bool, theme: NovelReaderTheme) -> some View {
-        let hPad = previewHorizontalPadding(isTwoColumn: isTwoColumn)
-        return Group {
-            if isTwoColumn {
-                HStack(alignment: .top, spacing: 0) {
-                    previewSingleColumnContent(pageIndex: startIndex, theme: theme)
+    private func previewFooterLabel(startIndex: Int, totalPages: Int, isTwoColumn: Bool) -> String {
+        if isTwoColumn && (startIndex + 1) < totalPages {
+            return String(
+                format: novelSettingsL10n("novel_preview_page_range_format", fallback: "第 %d–%d / %d 页 · %@"),
+                startIndex + 1,
+                startIndex + 2,
+                totalPages,
+                store.pageTurnStyle.title
+            )
+        }
+        return String(
+            format: novelSettingsL10n("novel_preview_page_single_format", fallback: "第 %d / %d 页 · %@"),
+            min(startIndex + 1, totalPages),
+            totalPages,
+            store.pageTurnStyle.title
+        )
+    }
+
+    private func previewFullSpreadPage(
+        startIndex: Int,
+        pages: [NovelPreviewPage],
+        metrics: NovelPreviewLayoutMetrics,
+        headerTitle: String,
+        theme: NovelReaderTheme,
+        isLive: Bool
+    ) -> some View {
+        let totalPages = max(1, pages.count)
+        let hPad = metrics.horizontalPadding
+        let version = previewCurlContentVersion(size: metrics.cardSize, theme: theme)
+        return VStack(spacing: 0) {
+            // Top header bar embedded inside each page so the full preview card turns edge-to-edge
+            HStack(spacing: 8) {
+                Text(headerTitle)
+                    .font(NovelTypography.swiftUIFont(size: 11.5, family: store.fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
+                    .lineLimit(1)
+                Spacer(minLength: 136)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: metrics.headerHeight, alignment: .center)
+
+            // Middle CoreText-paginated body
+            Group {
+                if metrics.isTwoColumn {
+                    HStack(alignment: .top, spacing: 0) {
+                        previewPaginatedColumn(
+                            page: pages.indices.contains(startIndex) ? pages[startIndex] : nil,
+                            metrics: metrics,
+                            theme: theme,
+                            version: version
+                        )
                         .padding(.leading, hPad)
                         .padding(.trailing, 14)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                    Rectangle()
-                        .fill(theme.secondaryTextColor.opacity(0.18))
-                        .frame(width: 0.75)
-                        .padding(.vertical, 6)
+                        Rectangle()
+                            .fill(theme.secondaryTextColor.opacity(0.18))
+                            .frame(width: 0.75)
+                            .padding(.vertical, 6)
 
-                    previewSingleColumnContent(pageIndex: startIndex + 1, theme: theme)
+                        previewPaginatedColumn(
+                            page: pages.indices.contains(startIndex + 1) ? pages[startIndex + 1] : nil,
+                            metrics: metrics,
+                            theme: theme,
+                            version: version
+                        )
                         .padding(.leading, 14)
                         .padding(.trailing, hPad)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                } else {
+                    previewPaginatedColumn(
+                        page: pages.indices.contains(startIndex) ? pages[startIndex] : nil,
+                        metrics: metrics,
+                        theme: theme,
+                        version: version
+                    )
+                    .frame(width: metrics.usableWidth, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-            } else {
-                previewSingleColumnContent(pageIndex: startIndex, theme: theme)
-                    .padding(.horizontal, hPad)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-        }
-        .padding(.vertical, 4)
-    }
+            .padding(.vertical, metrics.verticalPadding)
+            .frame(maxHeight: .infinity, alignment: .top)
 
-    private func previewSingleSlotPage(slotIndex: Int, isTwoColumn: Bool, theme: NovelReaderTheme) -> some View {
-        let hPad = previewHorizontalPadding(isTwoColumn: isTwoColumn)
-        let isLeftHalf = isTwoColumn && (slotIndex % 2 == 0)
-        let isRightHalf = isTwoColumn && (slotIndex % 2 == 1)
-        return previewSingleColumnContent(pageIndex: slotIndex, theme: theme)
-            .padding(.leading, isRightHalf ? 14 : hPad)
-            .padding(.trailing, isLeftHalf ? 14 : hPad)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(theme.backgroundColor)
-            .overlay(alignment: .leading) {
-                if isRightHalf {
-                    Rectangle()
-                        .fill(theme.secondaryTextColor.opacity(0.18))
-                        .frame(width: 0.75)
-                        .padding(.vertical, 6)
+            // Bottom footer bar embedded inside each page
+            HStack(spacing: 8) {
+                Text(previewFooterLabel(startIndex: startIndex, totalPages: totalPages, isTwoColumn: metrics.isTwoColumn))
+                    .font(NovelTypography.swiftUIFont(size: 11, family: store.fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if store.showImmersiveStatusBar {
+                    NovelImmersiveStatusInfoView(
+                        fontFamily: store.fontFamily,
+                        textColor: theme.secondaryTextColor.opacity(0.75),
+                        isLive: isLive
+                    )
+                } else {
+                    Text(novelSettingsL10n("novel_preview_paged_hint", fallback: "轻点或左右滑动试翻"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.secondaryTextColor.opacity(0.65))
+                        .lineLimit(1)
                 }
             }
+            .padding(.horizontal, 14)
+            .frame(height: metrics.footerHeight, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
-    private func previewSingleColumnContent(pageIndex: Int, theme: NovelReaderTheme) -> some View {
-        if AlicePreviewContent.paragraphs.indices.contains(pageIndex) {
-            VStack(alignment: .leading, spacing: max(4, CGFloat(store.paragraphSpacing))) {
-                if pageIndex == 0 {
-                    previewChapterHeading(theme: theme)
+    private func previewPaginatedColumn(
+        page: NovelPreviewPage?,
+        metrics: NovelPreviewLayoutMetrics,
+        theme: NovelReaderTheme,
+        version: Int
+    ) -> some View {
+        if let page {
+            VStack(alignment: .leading, spacing: metrics.sliceSpacing) {
+                ForEach(page.slices) { slice in
+                    renderPreviewSlice(slice, metrics: metrics, theme: theme, version: version)
                 }
-                previewParagraphView(AlicePreviewContent.paragraphs[pageIndex], theme: theme)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(width: metrics.usableWidth, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
             .clipped()
         } else {
             VStack {
@@ -1429,21 +2125,80 @@ struct NovelReaderSettingsView: View {
         }
     }
 
-    private func previewChapterHeading(theme: NovelReaderTheme) -> some View {
+    @ViewBuilder
+    private func renderPreviewSlice(
+        _ slice: NovelPreviewSlice,
+        metrics: NovelPreviewLayoutMetrics,
+        theme: NovelReaderTheme,
+        version: Int
+    ) -> some View {
+        switch slice {
+        case let .chapter(_, primaryTitle, secondaryTitle):
+            previewChapterHeading(primaryTitle: primaryTitle, secondaryTitle: secondaryTitle, theme: theme)
+
+        case let .prose(id, attributed, height):
+            let key = "prev|\(id)|\(version)|\(Int(metrics.usableWidth))|\(NovelTypography.stableTextFingerprint(attributed.string))"
+            NovelCoreTextSliceView(
+                contentKey: key,
+                attributedText: attributed,
+                preferredWidth: metrics.usableWidth,
+                premeasuredHeight: height
+            )
+            .frame(width: metrics.usableWidth, height: max(1, height), alignment: .topLeading)
+            .allowsHitTesting(false)
+
+        case let .bilingual(id, pairs):
+            let origWidth = max(60, metrics.usableWidth - 10)
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(pairs) { pair in
+                    if let tAttr = pair.translatedAttributed, tAttr.length > 0 {
+                        let key = "prev-bt|\(id)|\(pair.id)|\(version)|\(Int(metrics.usableWidth))|\(NovelTypography.stableTextFingerprint(tAttr.string))"
+                        NovelCoreTextSliceView(
+                            contentKey: key,
+                            attributedText: tAttr,
+                            preferredWidth: metrics.usableWidth,
+                            premeasuredHeight: pair.translatedHeight
+                        )
+                        .frame(width: metrics.usableWidth, height: max(1, pair.translatedHeight), alignment: .topLeading)
+                        .allowsHitTesting(false)
+                    }
+                    if let oAttr = pair.originalAttributed, oAttr.length > 0 {
+                        let key = "prev-bo|\(id)|\(pair.id)|\(version)|\(Int(origWidth))|\(NovelTypography.stableTextFingerprint(oAttr.string))"
+                        NovelCoreTextSliceView(
+                            contentKey: key,
+                            attributedText: oAttr,
+                            preferredWidth: origWidth,
+                            premeasuredHeight: pair.originalHeight
+                        )
+                        .frame(width: origWidth, height: max(1, pair.originalHeight), alignment: .topLeading)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(theme.secondaryTextColor.opacity(0.28))
+                                .frame(width: 2)
+                                .padding(.vertical, 2)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewChapterHeading(primaryTitle: String, secondaryTitle: String?, theme: NovelReaderTheme) -> some View {
         let headingSize = min(22, store.fontSize + 2.5)
-        let primaryTitle = previewMode == .original
-            ? AlicePreviewContent.originalChapter
-            : AlicePreviewContent.translatedChapter
         return VStack(alignment: .leading, spacing: 3) {
             Text(primaryTitle)
                 .font(NovelTypography.swiftUIFont(size: headingSize, family: store.fontFamily, bold: true))
                 .foregroundStyle(theme.primaryTextColor)
-                .lineLimit(1)
-            if previewMode == .bilingual {
-                Text(AlicePreviewContent.originalChapter)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let secondaryTitle, !secondaryTitle.isEmpty {
+                Text(secondaryTitle)
                     .font(NovelTypography.swiftUIFont(size: max(11, store.fontSize - 3), family: store.fontFamily, bold: false))
                     .foregroundStyle(theme.secondaryTextColor)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             Rectangle()
                 .fill(Color.accentColor.opacity(0.35))
@@ -1611,6 +2366,232 @@ struct NovelReaderSettingsView: View {
                                 .frame(width: 2)
                                 .padding(.vertical, 2)
                         }
+                }
+            }
+        }
+    }
+}
+
+/// Standalone value-snapshot preview page rendered inside `NovelPageCurlView` for Preferences -> 小说阅读设置.
+/// Fills 100% of the preview card edge-to-edge (header, CoreText-paginated body, footer, and background)
+/// without capturing `NovelReaderSettingsView`'s `@State` / `@Environment`.
+private struct NovelPreviewCurlPageSnapshotView: View {
+    let slotIndex: Int
+    let pages: [NovelPreviewPage]
+    let totalPages: Int
+    let metrics: NovelPreviewLayoutMetrics
+    let headerTitle: String
+    let pageTurnStyleTitle: String
+    let fontSize: Double
+    let fontFamily: String
+    let showImmersiveStatusBar: Bool
+    let isLivePage: Bool
+    let theme: NovelReaderTheme
+    let isDarkSurface: Bool
+    let fontRevision: Int
+    let contentVersion: Int
+
+    private var page: NovelPreviewPage? {
+        pages.indices.contains(slotIndex) ? pages[slotIndex] : nil
+    }
+
+    private var isLeftHalf: Bool {
+        metrics.isTwoColumn && (slotIndex % 2 == 0)
+    }
+
+    private var isRightHalf: Bool {
+        metrics.isTwoColumn && (slotIndex % 2 == 1)
+    }
+
+    var body: some View {
+        let hPad = metrics.horizontalPadding
+        VStack(spacing: 0) {
+            // Top header bar embedded inside each curl sheet
+            HStack(spacing: 8) {
+                if !isRightHalf {
+                    Text(headerTitle)
+                        .font(NovelTypography.swiftUIFont(size: 11.5, family: fontFamily, bold: false))
+                        .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: metrics.isTwoColumn ? 8 : 136)
+            }
+            .padding(.leading, isRightHalf ? 14 : 14)
+            .padding(.trailing, isLeftHalf ? 14 : 14)
+            .frame(height: metrics.headerHeight, alignment: .center)
+
+            // Middle CoreText-paginated column
+            Group {
+                if let page {
+                    VStack(alignment: .leading, spacing: metrics.sliceSpacing) {
+                        ForEach(page.slices) { slice in
+                            sliceRow(slice)
+                        }
+                    }
+                    .frame(width: metrics.usableWidth, alignment: .topLeading)
+                    .padding(.leading, isRightHalf ? 14 : hPad)
+                    .padding(.trailing, isLeftHalf ? 14 : hPad)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                } else {
+                    VStack {
+                        Spacer()
+                        Text(novelSettingsL10n("novel_preview_sample_end", fallback: "—— 示例终 ——"))
+                            .font(NovelTypography.swiftUIFont(size: 12, family: fontFamily, bold: false))
+                            .foregroundStyle(theme.secondaryTextColor.opacity(0.7))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .padding(.vertical, metrics.verticalPadding)
+            .frame(maxHeight: .infinity, alignment: .top)
+
+            // Bottom footer bar embedded inside each curl sheet
+            HStack(spacing: 8) {
+                if metrics.isTwoColumn {
+                    if isLeftHalf {
+                        Text(
+                            String(
+                                format: novelSettingsL10n("novel_preview_page_single_format", fallback: "第 %d / %d 页 · %@"),
+                                min(slotIndex + 1, totalPages),
+                                totalPages,
+                                pageTurnStyleTitle
+                            )
+                        )
+                        .font(NovelTypography.swiftUIFont(size: 11, family: fontFamily, bold: false))
+                        .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                        .lineLimit(1)
+                        Spacer()
+                    } else {
+                        Spacer()
+                        if showImmersiveStatusBar {
+                            NovelImmersiveStatusInfoView(
+                                fontFamily: fontFamily,
+                                textColor: theme.secondaryTextColor.opacity(0.75),
+                                trailingText: page != nil ? "第 \(slotIndex + 1) 页" : nil,
+                                isLive: isLivePage
+                            )
+                        } else {
+                            Text(novelSettingsL10n("novel_preview_paged_hint", fallback: "轻点或左右滑动试翻"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.secondaryTextColor.opacity(0.65))
+                                .lineLimit(1)
+                        }
+                    }
+                } else {
+                    Text(
+                        String(
+                            format: novelSettingsL10n("novel_preview_page_single_format", fallback: "第 %d / %d 页 · %@"),
+                            min(slotIndex + 1, totalPages),
+                            totalPages,
+                            pageTurnStyleTitle
+                        )
+                    )
+                    .font(NovelTypography.swiftUIFont(size: 11, family: fontFamily, bold: false))
+                    .foregroundStyle(theme.secondaryTextColor.opacity(0.75))
+                    .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    if showImmersiveStatusBar {
+                        NovelImmersiveStatusInfoView(
+                            fontFamily: fontFamily,
+                            textColor: theme.secondaryTextColor.opacity(0.75),
+                            isLive: isLivePage
+                        )
+                    } else {
+                        Text(novelSettingsL10n("novel_preview_paged_hint", fallback: "轻点或左右滑动试翻"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.secondaryTextColor.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: metrics.footerHeight, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.backgroundColor)
+        .overlay(alignment: .leading) {
+            if isRightHalf {
+                Rectangle()
+                    .fill(theme.secondaryTextColor.opacity(0.18))
+                    .frame(width: 0.75)
+                    .padding(.vertical, 6)
+            }
+        }
+        .environment(\.colorScheme, isDarkSurface ? .dark : .light)
+    }
+
+    @ViewBuilder
+    private func sliceRow(_ slice: NovelPreviewSlice) -> some View {
+        switch slice {
+        case let .chapter(_, primaryTitle, secondaryTitle):
+            let headingSize = min(22, fontSize + 2.5)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(primaryTitle)
+                    .font(NovelTypography.swiftUIFont(size: headingSize, family: fontFamily, bold: true))
+                    .foregroundStyle(theme.primaryTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let secondaryTitle, !secondaryTitle.isEmpty {
+                    Text(secondaryTitle)
+                        .font(NovelTypography.swiftUIFont(size: max(11, fontSize - 3), family: fontFamily, bold: false))
+                        .foregroundStyle(theme.secondaryTextColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.35))
+                    .frame(width: 34, height: 2)
+                    .clipShape(Capsule())
+            }
+
+        case let .prose(id, attributed, height):
+            let key = "curl-prev|\(id)|\(contentVersion)|\(fontRevision)|\(Int(metrics.usableWidth))|\(NovelTypography.stableTextFingerprint(attributed.string))"
+            NovelCoreTextSliceView(
+                contentKey: key,
+                attributedText: attributed,
+                preferredWidth: metrics.usableWidth,
+                premeasuredHeight: height
+            )
+            .frame(width: metrics.usableWidth, height: max(1, height), alignment: .topLeading)
+            .allowsHitTesting(false)
+
+        case let .bilingual(id, pairs):
+            let origWidth = max(60, metrics.usableWidth - 10)
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(pairs) { pair in
+                    if let tAttr = pair.translatedAttributed, tAttr.length > 0 {
+                        let key = "curl-prev-bt|\(id)|\(pair.id)|\(contentVersion)|\(fontRevision)|\(Int(metrics.usableWidth))|\(NovelTypography.stableTextFingerprint(tAttr.string))"
+                        NovelCoreTextSliceView(
+                            contentKey: key,
+                            attributedText: tAttr,
+                            preferredWidth: metrics.usableWidth,
+                            premeasuredHeight: pair.translatedHeight
+                        )
+                        .frame(width: metrics.usableWidth, height: max(1, pair.translatedHeight), alignment: .topLeading)
+                        .allowsHitTesting(false)
+                    }
+                    if let oAttr = pair.originalAttributed, oAttr.length > 0 {
+                        let key = "curl-prev-bo|\(id)|\(pair.id)|\(contentVersion)|\(fontRevision)|\(Int(origWidth))|\(NovelTypography.stableTextFingerprint(oAttr.string))"
+                        NovelCoreTextSliceView(
+                            contentKey: key,
+                            attributedText: oAttr,
+                            preferredWidth: origWidth,
+                            premeasuredHeight: pair.originalHeight
+                        )
+                        .frame(width: origWidth, height: max(1, pair.originalHeight), alignment: .topLeading)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(theme.secondaryTextColor.opacity(0.28))
+                                .frame(width: 2)
+                                .padding(.vertical, 2)
+                        }
+                        .allowsHitTesting(false)
+                    }
                 }
             }
         }

@@ -47,22 +47,216 @@ enum PixAPNavigationBus {
     }
 }
 
-/// Single source of truth for loading the active account and resolving its local avatar path.
+/// Single source of truth for loading accounts and resolving/persisting their local avatar files.
+// 用户决策：已登录账号头像按 userId 独立持久化缓存（不随图片缓存被清理），支持个人主页反向同步最新头像及弱网/离线兜底展示。
 @MainActor
 enum AccountAvatarLoader {
-    static func loadActiveAccountAndAvatarPath() async -> (account: AccountRecord?, avatarPath: String?) {
-        let runtime = PixAPRuntime.shared
-        let account = await runtime.auth.activeAccount()
-        var avatarLocalPath: String?
-        if let img = account?.userImage, !img.isEmpty {
-            if let demoPath = DemoAssetBundle.filePath(for: img) {
-                avatarLocalPath = demoPath
-            } else if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: img) {
-                avatarLocalPath = cached.path
-            } else if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: img) {
-                avatarLocalPath = downloaded.path
+    private static func sanitizedUserId(_ userId: String) -> String {
+        let allowed = userId.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        return allowed.isEmpty ? "unknown" : allowed
+    }
+
+    private static func shortStableHash(_ raw: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in raw.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x0000_0100_0000_01b3
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    private static func avatarsDirectory() -> URL {
+        let dir = PixAPRuntime.shared.locations.accountAvatarsDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func persistentAvatarURL(userId: String, imageURL: String) -> URL {
+        let uid = sanitizedUserId(userId)
+        let digest = shortStableHash(imageURL)
+        return avatarsDirectory().appendingPathComponent("avatar_\(uid)_\(digest).img")
+    }
+
+    private static func latestExistingPersistentAvatarPath(forUserId userId: String) -> String? {
+        let uid = sanitizedUserId(userId)
+        let prefix = "avatar_\(uid)_"
+        let dir = avatarsDirectory()
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        let matching = files
+            .filter { $0.lastPathComponent.hasPrefix(prefix) }
+            .filter { url in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return size > 0
+            }
+            .sorted { lhs, rhs in
+                let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return ld > rd
+            }
+        return matching.first?.path
+    }
+
+    @discardableResult
+    private static func persistAvatarFile(from sourceURL: URL, userId: String, imageURL: String) -> String? {
+        guard !userId.isEmpty, !imageURL.isEmpty else { return nil }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceURL.path),
+              let attrs = try? fm.attributesOfItem(atPath: sourceURL.path),
+              let size = attrs[.size] as? NSNumber,
+              size.intValue > 0 else {
+            return nil
+        }
+        let dest = persistentAvatarURL(userId: userId, imageURL: imageURL)
+        if sourceURL.standardizedFileURL == dest.standardizedFileURL {
+            return dest.path
+        }
+        let dir = avatarsDirectory()
+        let temp = dir.appendingPathComponent(".tmp_\(UUID().uuidString).img")
+        do {
+            try fm.copyItem(at: sourceURL, to: temp)
+            if fm.fileExists(atPath: dest.path) {
+                try? fm.removeItem(at: dest)
+            }
+            try fm.moveItem(at: temp, to: dest)
+        } catch {
+            try? fm.removeItem(at: temp)
+            if fm.fileExists(atPath: dest.path) {
+                return dest.path
+            }
+            return nil
+        }
+
+        // Prune older avatar versions for the same userId so disk stays tidy.
+        let uid = sanitizedUserId(userId)
+        let prefix = "avatar_\(uid)_"
+        if let siblings = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for sibling in siblings where sibling.lastPathComponent.hasPrefix(prefix) && sibling.lastPathComponent != dest.lastPathComponent {
+                try? fm.removeItem(at: sibling)
             }
         }
+        return dest.path
+    }
+
+    static func removePersistentAvatar(forUserId userId: String) {
+        guard !userId.isEmpty else { return }
+        let fm = FileManager.default
+        let dir = avatarsDirectory()
+        let prefix = "avatar_\(sanitizedUserId(userId))_"
+        if let siblings = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for sibling in siblings where sibling.lastPathComponent.hasPrefix(prefix) {
+                try? fm.removeItem(at: sibling)
+            }
+        }
+    }
+
+    /// Synchronous best-effort cached path lookup (demo asset -> exact persistent avatar ->
+    /// imagePipeline disk cache promoted to persistent storage -> any prior persistent avatar for this user).
+    static func cachedAvatarPathSync(for account: AccountRecord) -> String? {
+        let img = account.userImage
+        if !img.isEmpty, let demoPath = DemoAssetBundle.filePath(for: img) {
+            return demoPath
+        }
+        let fm = FileManager.default
+        if !account.userId.isEmpty && !img.isEmpty {
+            let exact = persistentAvatarURL(userId: account.userId, imageURL: img)
+            if fm.fileExists(atPath: exact.path),
+               let size = (try? fm.attributesOfItem(atPath: exact.path)[.size] as? NSNumber)?.intValue,
+               size > 0 {
+                return exact.path
+            }
+            if let cached = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: img) {
+                return persistAvatarFile(from: cached, userId: account.userId, imageURL: img) ?? cached.path
+            }
+        }
+        if !account.userId.isEmpty, let fallback = latestExistingPersistentAvatarPath(forUserId: account.userId) {
+            return fallback
+        }
+        return nil
+    }
+
+    static func resolveAvatarPath(for account: AccountRecord, allowProfileRefresh: Bool = true) async -> String? {
+        let runtime = PixAPRuntime.shared
+        let img = account.userImage
+        if !img.isEmpty, let demoPath = DemoAssetBundle.filePath(for: img) {
+            return demoPath
+        }
+        let fm = FileManager.default
+        if !account.userId.isEmpty && !img.isEmpty {
+            let exact = persistentAvatarURL(userId: account.userId, imageURL: img)
+            if fm.fileExists(atPath: exact.path),
+               let size = (try? fm.attributesOfItem(atPath: exact.path)[.size] as? NSNumber)?.intValue,
+               size > 0 {
+                return exact.path
+            }
+            if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: img) {
+                return persistAvatarFile(from: cached, userId: account.userId, imageURL: img) ?? cached.path
+            }
+            if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: img) {
+                return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: img) ?? downloaded.path
+            }
+        }
+
+        // If the stored OAuth `userImage` URL failed (e.g. stale/404 after avatar change) or was empty,
+        // heal it from `/v1/user/detail` for the active account.
+        if allowProfileRefresh, !runtime.isDemoMode, let uid = account.userIdInt, uid > 0 {
+            if let detail = try? await runtime.api.getUserDetail(userId: uid) {
+                let freshURL = detail.user.profileImageUrls.medium
+                if !freshURL.isEmpty {
+                    await runtime.auth.updateAccountProfileMetadata(
+                        userId: account.userId,
+                        userImage: freshURL,
+                        name: detail.user.name,
+                        account: detail.user.account
+                    )
+                    if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: freshURL) {
+                        return persistAvatarFile(from: cached, userId: account.userId, imageURL: freshURL) ?? cached.path
+                    }
+                    if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: freshURL) {
+                        return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: freshURL) ?? downloaded.path
+                    }
+                }
+            }
+        }
+
+        if !account.userId.isEmpty, let fallback = latestExistingPersistentAvatarPath(forUserId: account.userId) {
+            return fallback
+        }
+        return nil
+    }
+
+    /// Persists an avatar discovered while loading a logged-in account's own profile page and notifies UI if updated.
+    static func syncAvatarFromProfile(userId: String, imageURL: String) async {
+        guard !userId.isEmpty, !imageURL.isEmpty else { return }
+        if DemoAssetBundle.filePath(for: imageURL) != nil { return }
+        let runtime = PixAPRuntime.shared
+        let exact = persistentAvatarURL(userId: userId, imageURL: imageURL)
+        let alreadyPersisted = FileManager.default.fileExists(atPath: exact.path)
+        if alreadyPersisted { return }
+
+        let sourceURL: URL?
+        if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: imageURL) {
+            sourceURL = cached
+        } else {
+            sourceURL = try? await runtime.imagePipeline.fetchImageFileURL(for: imageURL)
+        }
+        if let sourceURL,
+           persistAvatarFile(from: sourceURL, userId: userId, imageURL: imageURL) != nil {
+            PixAPNavigationBus.postAccountChanged()
+        }
+    }
+
+    static func loadActiveAccountAndAvatarPath() async -> (account: AccountRecord?, avatarPath: String?) {
+        let runtime = PixAPRuntime.shared
+        guard let account = await runtime.auth.activeAccount() else {
+            return (nil, nil)
+        }
+        let avatarLocalPath = await resolveAvatarPath(for: account, allowProfileRefresh: true)
         return (account, avatarLocalPath)
     }
 }
@@ -880,7 +1074,24 @@ final class NativeCoreService: Sendable {
         let bmResp = await bmTask
 
         let myId = await runtime.auth.activeAccount()?.userIdInt
-        let (avP, avU) = resolveLocalOrRemote(detail.user.profileImageUrls.medium)
+        let storedAccounts = await runtime.auth.allAccounts()
+        let profileUserIdStr = String(detail.user.id)
+        let freshAvatarURL = detail.user.profileImageUrls.medium
+        if storedAccounts.contains(where: { $0.userId == profileUserIdStr }), !freshAvatarURL.isEmpty {
+            await runtime.auth.updateAccountProfileMetadata(
+                userId: profileUserIdStr,
+                userImage: freshAvatarURL,
+                name: detail.user.name,
+                account: detail.user.account
+            )
+            Task { @MainActor in
+                await AccountAvatarLoader.syncAvatarFromProfile(
+                    userId: profileUserIdStr,
+                    imageURL: freshAvatarURL
+                )
+            }
+        }
+        let (avP, avU) = resolveLocalOrRemote(freshAvatarURL)
         let (bgP, bgU) = resolveLocalOrRemote(detail.profile.backgroundImageUrl)
         let visibleWorks = await filterMuted(worksResp?.illusts ?? [])
         let bookmarks: [ArtworkCardItem]?
@@ -1278,7 +1489,13 @@ final class NativeCoreService: Sendable {
                 || request.contentTypeFilter != nil
                 || request.ugoiraFilter != 0
                 || request.searchAIType != 0
-            let maxPages = needsClientFiltering ? 4 : 1
+            let maxPages: Int
+            if request.searchAIType == 2 {
+                // On general keywords AI works may be sparse; scan more pages while still respecting Pixiv rate limits.
+                maxPages = request.sort == "estimated" ? 3 : 7
+            } else {
+                maxPages = needsClientFiltering ? 4 : 1
+            }
             var attempts = 0
             var seen = Set<Int>()
 

@@ -6,31 +6,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About"
+            "value": "About PixAP"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于"
+            "value": "关于 PixAP"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "關於"
+            "value": "關於 PixAP"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PixEz について"
+            "value": "PixAP について"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 앱에 대하여"
+            "value": "PixAP에 대하여"
           }
         }
       }
@@ -409,70 +409,274 @@
         }
       }
     },
-    "about_signing_certificate": {
+    "about_licenses_pixap_role": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Signing certificate"
+            "value": "Free software for Apple platforms, maintained by Duke486"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "签名证书"
+            "value": "面向 Apple 平台的自由软件，由 Duke486 维护"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "簽署憑證"
+            "value": "面向 Apple 平台的自由軟體，由 Duke486 維護"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "署名証明書"
+            "value": "Apple プラットフォーム向けフリーソフトウェア（Duke486 保守）"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "서명 인증서"
+            "value": "Apple 플랫폼용 자유 소프트웨어 (Duke486 유지보수)"
           }
         }
       }
     },
-    "about_signing_certificate_summary": {
+    "about_licenses_pixez_role": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Provided by the installed package signature."
+            "value": "Upstream open-source baseline (Perol_Notsfsssf)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "以安装包实际签名为准"
+            "value": "上游开源项目基线（Perol_Notsfsssf）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "以安裝包實際簽章為準"
+            "value": "上游開源專案基線（Perol_Notsfsssf）"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "署名証明書は配布元が提供します。詳細はインストールパッケージのコード署名をご確認ください。"
+            "value": "アップストリーム基盤プロジェクト（Perol_Notsfsssf）"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "서명 인증서는 배포 채널에서 제공하며, 실제 설치 패키지의 코드 서명에서 확인할 수 있습니다."
+            "value": "업스트림 오픈소스 기반 프로젝트 (Perol_Notsfsssf)"
+          }
+        }
+      }
+    },
+    "about_licenses_project_section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project Licenses"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目许可"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "專案授權"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトライセンス"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로젝트 라이선스"
+          }
+        }
+      }
+    },
+    "about_licenses_sqlite_role": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local database & history storage (libsqlite3)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地数据与历史记录存储（libsqlite3）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機資料與歷史紀錄儲存（libsqlite3）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルデータベース・履歴保存（libsqlite3）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 데이터베이스 및 기록 저장 (libsqlite3)"
+          }
+        }
+      }
+    },
+    "about_licenses_system_section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Open-Source Libraries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统开源组件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統開源元件"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム標準オープンソースライブラリ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 오픈소스 라이브러리"
+          }
+        }
+      }
+    },
+    "about_licenses_view_online": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Online"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在线查看原文"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "線上檢視原文"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンラインで原文を見る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "온라인 원문 보기"
+          }
+        }
+      }
+    },
+    "about_licenses_zero_third_party_footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixAP is built natively in pure Swift with no external third-party packages, linking only the built-in system open-source libraries listed above."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixAP 采用纯 Swift 原生构建，未引入外部第三方依赖包，仅链接上述系统内置开源组件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixAP 採用純 Swift 原生建置，未引入外部第三方依賴套件，僅連結上述系統內建開源元件。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixAP は純 Swift でネイティブ構築されており、外部のサードパーティ依存パッケージは含まず、上記のシステム標準オープンソースライブラリのみをリンクしています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PixAP은 순수 Swift로 네이티브 구현되어 외부 서드파티 의존 패키지 없이 위 시스템 기본 오픈소스 라이브러리만 링크합니다."
+          }
+        }
+      }
+    },
+    "about_licenses_zlib_role": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ugoira animation decompression support (libz)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "动图数据解压支持（libz）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動圖資料解壓支援（libz）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "うごイラデータ展開サポート（libz）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "움짤 데이터 압축 해제 지원 (libz)"
           }
         }
       }
@@ -482,31 +686,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple-flavored PixEz · iPhone / iPad / Mac"
+            "value": "A Pixiv experience designed for Apple · iPhone / iPad / Mac"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "果味的 PixEz · iPhone / iPad / Mac"
+            "value": "专为Apple设计的Pixiv体验 · iPhone / iPad / Mac"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "果味的 PixEz · iPhone / iPad / Mac"
+            "value": "專為Apple設計的Pixiv體驗 · iPhone / iPad / Mac"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 向け PixEz · iPhone / iPad / Mac"
+            "value": "Appleのために設計されたPixiv体験 · iPhone / iPad / Mac"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple 감성의 PixEz · iPhone / iPad / Mac"
+            "value": "Apple을 위해 디자인된 Pixiv 경험 · iPhone / iPad / Mac"
           }
         }
       }
@@ -16530,19 +16734,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "users入り"
+            "value": "Popularity Tag"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "users入り"
+            "value": "人气标签"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "users入り"
+            "value": "人氣標籤"
           }
         },
         "ja": {
@@ -16554,7 +16758,41 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "users入り"
+            "value": "인기 태그"
+          }
+        }
+      }
+    },
+    "users_iri_tag_filter_menu_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Popularity Tag (users入り)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人气标签（users入り）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人氣標籤（users入り）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人気タグ（users入り）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인기 태그 (users入り)"
           }
         }
       }
@@ -19012,31 +19250,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Novel Reading Settings"
+            "value": "Reader"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "小说阅读设置"
+            "value": "阅读器"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "小說閱讀設定"
+            "value": "閱讀器"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "小説リーダー設定"
+            "value": "リーダー"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "소설 읽기 설정"
+            "value": "리더"
           }
         }
       }

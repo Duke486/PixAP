@@ -548,6 +548,75 @@ public actor PixivAPIClient {
         return resp.tags
     }
 
+    /// Maps PixAP's 3-state search AI filter to Pixiv App API's `search_ai_type` query parameter.
+    ///
+    /// Pixiv App API (`/v1/search/illust`, `/v1/search/novel`, `/v1/search/popular-preview/illust`):
+    /// - `search_ai_type = 1`: include/show AI-generated works (returns AI + human works)
+    /// - `search_ai_type = 0`: hide/exclude AI-generated works (server strips official `ai_type == 2`)
+    ///
+    /// PixAP 3-state filter (`searchAIType`):
+    /// - `0` = 全部（含AI） -> API `1` (include AI)
+    /// - `1` = 只看手绘     -> API `0` (hide AI server-side, plus client-side multi-signal exclusion)
+    /// - `2` = 只看AI       -> API `1` (include AI server-side, plus client-side multi-signal AI-only filter)
+    public static func apiSearchAITypeValue(for searchAIType: Int) -> Int {
+        searchAIType == 1 ? 0 : 1
+    }
+
+    public static func searchIllustQueryParameters(
+        for query: SearchIllustQuery,
+        sortOverride: String? = nil
+    ) -> [String: String] {
+        let effectiveWord = query.starValue > 0 ? "\(query.word) \(query.starValue)users入り" : query.word
+        let apiSearchAIType = apiSearchAITypeValue(for: query.searchAIType)
+        if query.popularPreview && sortOverride == nil {
+            return [
+                "filter": "for_android",
+                "include_translated_tag_results": "true",
+                "merge_plain_keyword_results": "true",
+                "word": effectiveWord,
+                "search_target": query.searchTarget,
+                "search_ai_type": String(apiSearchAIType),
+            ]
+        }
+        var q: [String: String] = [
+            "filter": "for_ios",
+            "merge_plain_keyword_results": "true",
+            "word": effectiveWord,
+            "sort": sortOverride ?? query.sort,
+            "search_target": query.searchTarget,
+            "search_ai_type": String(apiSearchAIType),
+        ]
+        if let start = query.startDate {
+            q["start_date"] = unpaddedDate(start)
+        }
+        if let end = query.endDate {
+            q["end_date"] = unpaddedDate(end)
+        }
+        return q
+    }
+
+    public static func searchNovelQueryParameters(
+        word: String,
+        sort: String = "date_desc",
+        searchTarget: String = "partial_match_for_tags",
+        searchAIType: Int = 0,
+        startDate: Date? = nil,
+        endDate: Date? = nil
+    ) -> [String: String] {
+        let apiSearchAIType = apiSearchAITypeValue(for: searchAIType)
+        var q: [String: String] = [
+            "filter": "for_android",
+            "merge_plain_keyword_results": "true",
+            "word": word,
+            "sort": sort,
+            "search_target": searchTarget,
+            "search_ai_type": String(apiSearchAIType),
+        ]
+        if let startDate { q["start_date"] = unpaddedDate(startDate) }
+        if let endDate { q["end_date"] = unpaddedDate(endDate) }
+        return q
+    }
+
     public func searchIllusts(_ query: SearchIllustQuery) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
             let resp = await demo.searchIllusts(
@@ -573,31 +642,13 @@ public actor PixivAPIClient {
         } else if query.popularPreview {
             resp = try await getJSON(
                 path: "/v1/search/popular-preview/illust",
-                query: [
-                    "filter": "for_android",
-                    "include_translated_tag_results": "true",
-                    "merge_plain_keyword_results": "true",
-                    "word": effectiveWord,
-                    "search_target": query.searchTarget,
-                ]
+                query: Self.searchIllustQueryParameters(for: query)
             )
         } else {
-            let apiSearchAIType = query.searchAIType == 1 ? 1 : 0
-            var q: [String: String] = [
-                "filter": "for_ios",
-                "merge_plain_keyword_results": "true",
-                "word": effectiveWord,
-                "sort": query.sort,
-                "search_target": query.searchTarget,
-                "search_ai_type": String(apiSearchAIType),
-            ]
-            if let start = query.startDate {
-                q["start_date"] = Self.unpaddedDate(start)
-            }
-            if let end = query.endDate {
-                q["end_date"] = Self.unpaddedDate(end)
-            }
-            resp = try await getJSON(path: "/v1/search/illust", query: q)
+            resp = try await getJSON(
+                path: "/v1/search/illust",
+                query: Self.searchIllustQueryParameters(for: query)
+            )
         }
         cacheIllusts(resp.illusts)
         return resp
@@ -626,18 +677,10 @@ public actor PixivAPIClient {
                 session.visitedCursors.insert(next)
                 page = try await getNext(next)
             } else if pagesFetched == 0 {
-                let apiSearchAIType = query.searchAIType == 1 ? 1 : 0
-                var q: [String: String] = [
-                    "filter": "for_ios",
-                    "merge_plain_keyword_results": "true",
-                    "word": effectiveWord,
-                    "sort": "date_desc",
-                    "search_target": query.searchTarget,
-                    "search_ai_type": String(apiSearchAIType),
-                ]
-                if let start = query.startDate { q["start_date"] = Self.unpaddedDate(start) }
-                if let end = query.endDate { q["end_date"] = Self.unpaddedDate(end) }
-                page = try await getJSON(path: "/v1/search/illust", query: q)
+                page = try await getJSON(
+                    path: "/v1/search/illust",
+                    query: Self.searchIllustQueryParameters(for: query, sortOverride: "date_desc")
+                )
             } else {
                 break
             }
@@ -890,17 +933,14 @@ public actor PixivAPIClient {
         if let nextURL, !nextURL.isEmpty {
             return try await getNext(nextURL)
         }
-        let apiSearchAIType = searchAIType == 1 ? 1 : 0
-        var q: [String: String] = [
-            "filter": "for_android",
-            "merge_plain_keyword_results": "true",
-            "word": word,
-            "sort": sort,
-            "search_target": searchTarget,
-            "search_ai_type": String(apiSearchAIType),
-        ]
-        if let startDate { q["start_date"] = Self.unpaddedDate(startDate) }
-        if let endDate { q["end_date"] = Self.unpaddedDate(endDate) }
+        let q = Self.searchNovelQueryParameters(
+            word: word,
+            sort: sort,
+            searchTarget: searchTarget,
+            searchAIType: searchAIType,
+            startDate: startDate,
+            endDate: endDate
+        )
         return try await getJSON(path: "/v1/search/novel", query: q)
     }
 

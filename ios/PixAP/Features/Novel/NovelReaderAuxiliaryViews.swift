@@ -364,7 +364,7 @@ struct NovelImmersiveStatusInfoView: View {
 
     private var statusFont: Font {
         let name = NovelTypography.resolvedFontName(for: fontFamily, bold: false)
-        return .custom(name, size: 11).monospacedDigit()
+        return .custom(name, fixedSize: 11).monospacedDigit()
     }
 
     private var resolvedBatteryLevel: Float {
