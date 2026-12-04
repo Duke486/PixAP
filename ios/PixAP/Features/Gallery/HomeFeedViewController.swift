@@ -47,6 +47,12 @@ final class HomeFeedViewController: UIViewController,
         case artworks
     }
 
+    private enum HighlightRow {
+        case loginPrompt
+        case spotlights
+        case feedHeader
+    }
+
     private struct UpdatePayload: Codable {
         let spotlights: [SpotlightItem]?
         let users: [RecommendedUserItem]?
@@ -71,6 +77,7 @@ final class HomeFeedViewController: UIViewController,
     private weak var activePager: ArtworkPagerViewController?
 
     private var feedMode: HomeFeedMode = .recommended
+    private var isLoggedIn = true
     private var fetchGeneration = 0
     private var spotlights: [SpotlightItem] = []
     private var users: [RecommendedUserItem] = []
@@ -97,6 +104,22 @@ final class HomeFeedViewController: UIViewController,
     private var isPad: Bool { UIDevice.current.isPadOrMac }
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
+    var onRequestLogin: (() -> Void)?
+
+    // 用户决策：首页顶部未登录状态下显示建议登录小卡片。
+    private var highlightRows: [HighlightRow] {
+        var rows: [HighlightRow] = []
+        if !isLoggedIn {
+            rows.append(.loginPrompt)
+        }
+        if !spotlights.isEmpty {
+            rows.append(.spotlights)
+        }
+        if feedMode != .recommended || !users.isEmpty || !artworks.isEmpty {
+            rows.append(.feedHeader)
+        }
+        return rows
+    }
 
     // MARK: - Lifecycle
 
@@ -152,6 +175,15 @@ final class HomeFeedViewController: UIViewController,
                 return
             }
             guard category.requiresFeedRefetch else { return }
+        }
+        if notification.name == .pixapAccountDidChange {
+            if view.window != nil {
+                pendingCoreRefetch = false
+                fetchFeed(reset: true)
+            } else {
+                pendingCoreRefetch = true
+            }
+            return
         }
         if isPixAPActivelyVisible {
             pendingCoreRefetch = false
@@ -238,6 +270,10 @@ final class HomeFeedViewController: UIViewController,
         collectionView.register(
             ArtworkGridCell.self,
             forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
+        )
+        collectionView.register(
+            HomeLoginPromptCell.self,
+            forCellWithReuseIdentifier: HomeLoginPromptCell.reuseIdentifier
         )
         collectionView.register(
             SpotlightCarouselCell.self,
@@ -361,7 +397,9 @@ final class HomeFeedViewController: UIViewController,
             waterfallLayout.sectionInsets = sectionInsets
             waterfallLayout.invalidateLayout()
             for cell in collectionView.visibleCells {
-                if let spot = cell as? SpotlightCarouselCell {
+                if let prompt = cell as? HomeLoginPromptCell {
+                    prompt.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
+                } else if let spot = cell as? SpotlightCarouselCell {
                     spot.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
                 } else if let strip = cell as? RecommendedUserStripCell {
                     strip.updateHorizontalMargins(leading: sectionInsets.left, trailing: sectionInsets.right)
@@ -371,6 +409,12 @@ final class HomeFeedViewController: UIViewController,
     }
 
     // MARK: - Data Fetching (Pure Swift `PixAPCore`)
+
+    func refreshForAccountChange() {
+        guard isViewLoaded else { return }
+        pendingCoreRefetch = false
+        fetchFeed(reset: true)
+    }
 
     func fetchFeed(reset: Bool) {
         if reset {
@@ -393,6 +437,17 @@ final class HomeFeedViewController: UIViewController,
         let cursor = reset ? nil : nextUrl
         let task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            if reset {
+                let loggedInNow = await PixAPRuntime.shared.auth.isLoggedIn()
+                await MainActor.run {
+                    guard self.fetchGeneration == gen else { return }
+                    if self.isLoggedIn != loggedInNow {
+                        self.isLoggedIn = loggedInNow
+                        self.waterfallLayout.invalidateLayout()
+                        self.collectionView.reloadData()
+                    }
+                }
+            }
             switch mode {
             case .recommended:
                 do {
@@ -604,9 +659,7 @@ final class HomeFeedViewController: UIViewController,
         guard let feedSection = FeedSection(rawValue: section) else { return 0 }
         switch feedSection {
         case .highlights:
-            let spotlightRow = spotlights.isEmpty ? 0 : 1
-            let feedHeaderRow = (feedMode != .recommended || !users.isEmpty || !artworks.isEmpty) ? 1 : 0
-            return spotlightRow + feedHeaderRow
+            return highlightRows.count
         case .artworks:
             return artworks.count
         }
@@ -638,7 +691,28 @@ final class HomeFeedViewController: UIViewController,
     private func makeHighlightCell(at indexPath: IndexPath) -> UICollectionViewCell {
         let leadPad = waterfallLayout.sectionInsets.left
         let trailPad = waterfallLayout.sectionInsets.right
-        if !spotlights.isEmpty, indexPath.item == 0 {
+        let rows = highlightRows
+        guard rows.indices.contains(indexPath.item) else {
+            return UICollectionViewCell()
+        }
+        switch rows[indexPath.item] {
+        case .loginPrompt:
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: HomeLoginPromptCell.reuseIdentifier,
+                for: indexPath
+            ) as! HomeLoginPromptCell
+            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
+            cell.configure(language: PixAPRuntime.shared.settings.language)
+            cell.onTapLogin = { [weak self] in
+                if let onRequestLogin = self?.onRequestLogin {
+                    onRequestLogin()
+                } else {
+                    PixAPNavigationBus.navigate(.login)
+                }
+            }
+            return cell
+
+        case .spotlights:
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: SpotlightCarouselCell.reuseIdentifier,
                 for: indexPath
@@ -672,36 +746,37 @@ final class HomeFeedViewController: UIViewController,
                 self.present(reader, animated: true)
             }
             return cell
-        }
 
-        let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier,
-            for: indexPath
-        ) as! RecommendedUserStripCell
-        cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
-        let lang = PixAPRuntime.shared.settings.language
-        let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
-        cell.configure(
-            users: feedMode == .recommended ? users : [],
-            title: headerTitle,
-            modeMenu: makeFeedModeMenu()
-        )
-        cell.onSelectUser = { [weak self] user in
-            guard let self else { return }
-            let profileVC = UserProfileViewController(
-                userId: user.id,
-                initialName: user.name,
-                initialAvatarPath: user.avatarPath,
-                initialAvatarUrl: user.avatarUrl
+        case .feedHeader:
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: RecommendedUserStripCell.reuseIdentifier,
+                for: indexPath
+            ) as! RecommendedUserStripCell
+            cell.updateHorizontalMargins(leading: leadPad, trailing: trailPad)
+            let lang = PixAPRuntime.shared.settings.language
+            let headerTitle = feedMode == .recommended ? recommendTitle : feedMode.title(language: lang)
+            cell.configure(
+                users: feedMode == .recommended ? users : [],
+                title: headerTitle,
+                modeMenu: makeFeedModeMenu()
             )
-            let nav = UINavigationController(rootViewController: profileVC)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .overFullScreen
-            nav.modalPresentationCapturesStatusBarAppearance = true
-            nav.enableSystemEdgeSwipeBack()
-            self.present(nav, animated: true)
+            cell.onSelectUser = { [weak self] user in
+                guard let self else { return }
+                let profileVC = UserProfileViewController(
+                    userId: user.id,
+                    initialName: user.name,
+                    initialAvatarPath: user.avatarPath,
+                    initialAvatarUrl: user.avatarUrl
+                )
+                let nav = UINavigationController(rootViewController: profileVC)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
+                self.present(nav, animated: true)
+            }
+            return cell
         }
-        return cell
     }
 
     // MARK: - UICollectionViewDelegate
@@ -827,10 +902,18 @@ final class HomeFeedViewController: UIViewController,
         }
         switch feedSection {
         case .highlights:
-            if !spotlights.isEmpty, indexPath.item == 0 {
-                return SpotlightCarouselCell.preferredHeight(isPad: isPad)
+            let rows = highlightRows
+            guard rows.indices.contains(indexPath.item) else {
+                return RecommendedUserStripCell.preferredHeight
             }
-            return RecommendedUserStripCell.preferredHeight
+            switch rows[indexPath.item] {
+            case .loginPrompt:
+                return HomeLoginPromptCell.preferredHeight
+            case .spotlights:
+                return SpotlightCarouselCell.preferredHeight(isPad: isPad)
+            case .feedHeader:
+                return RecommendedUserStripCell.preferredHeight
+            }
         case .artworks:
             guard artworks.indices.contains(indexPath.item) else {
                 return max(1, width * 1.25)
@@ -1519,5 +1602,149 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     @objc private func handleUserTap(_ sender: UIControl) {
         guard users.indices.contains(sender.tag) else { return }
         onSelectUser?(users[sender.tag])
+    }
+}
+
+// MARK: - Home Logged-Out Login Suggestion Card
+
+/// Compact native card displayed at the top of the Home feed when the user is logged out.
+private final class HomeLoginPromptCell: UICollectionViewCell {
+    static let reuseIdentifier = "HomeLoginPromptCell"
+    static let preferredHeight: CGFloat = 78
+
+    var onTapLogin: (() -> Void)?
+
+    private let cardView = UIView()
+    private let iconBadge = UIView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let loginButton = UIButton(type: .system)
+    private var cardLeadingConstraint: NSLayoutConstraint?
+    private var cardTrailingConstraint: NSLayoutConstraint?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onTapLogin = nil
+    }
+
+    func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
+        cardLeadingConstraint?.constant = leading
+        cardTrailingConstraint?.constant = -trailing
+    }
+
+    func configure(language: AppLanguage) {
+        titleLabel.text = PixAPL10n.text("home_login_card_title", language: language, fallback: "登录 Pixiv 账号")
+        subtitleLabel.text = PixAPL10n.text(
+            "home_login_card_subtitle",
+            language: language,
+            fallback: "获取个性化推荐、排行榜与收藏同步"
+        )
+        var cfg = UIButton.Configuration.filled()
+        cfg.cornerStyle = .capsule
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 14, bottom: 7, trailing: 14)
+        var attrs = AttributeContainer()
+        attrs.font = .systemFont(ofSize: 13, weight: .semibold)
+        cfg.attributedTitle = AttributedString(
+            PixAPL10n.text("login", language: language, fallback: "登录"),
+            attributes: attrs
+        )
+        loginButton.configuration = cfg
+    }
+
+    private func buildView() {
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        accessibilityIdentifier = "home-login-prompt-card"
+
+        cardView.backgroundColor = .pixapCardBackground
+        cardView.layer.cornerRadius = 18
+        cardView.layer.cornerCurve = .continuous
+        cardView.layer.borderWidth = 0.5
+        cardView.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardView)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleLoginTap))
+        cardView.addGestureRecognizer(tap)
+
+        iconBadge.backgroundColor = tintColor.withAlphaComponent(0.14)
+        iconBadge.layer.cornerRadius = 19
+        iconBadge.layer.cornerCurve = .continuous
+        iconBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        iconView.image = UIImage(systemName: "person.crop.circle.badge.plus")
+        iconView.tintColor = tintColor
+        iconView.contentMode = .scaleAspectFit
+        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconBadge.addSubview(iconView)
+
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 1
+
+        subtitleLabel.font = .systemFont(ofSize: 12.5)
+        subtitleLabel.textColor = .secondaryLabel
+        subtitleLabel.numberOfLines = 2
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        loginButton.setContentHuggingPriority(.required, for: .horizontal)
+        loginButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        loginButton.addTarget(self, action: #selector(handleLoginTap), for: .touchUpInside)
+        loginButton.accessibilityIdentifier = "home-login-prompt-button"
+
+        let rowStack = UIStackView(arrangedSubviews: [iconBadge, textStack, loginButton])
+        rowStack.axis = .horizontal
+        rowStack.alignment = .center
+        rowStack.spacing = 12
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(rowStack)
+
+        let lead = cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        let trail = cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12)
+        cardLeadingConstraint = lead
+        cardTrailingConstraint = trail
+
+        NSLayoutConstraint.activate([
+            lead,
+            trail,
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+
+            iconBadge.widthAnchor.constraint(equalToConstant: 38),
+            iconBadge.heightAnchor.constraint(equalToConstant: 38),
+            iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+
+            rowStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            rowStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            rowStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
+            rowStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -10),
+        ])
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        iconBadge.backgroundColor = tintColor.withAlphaComponent(0.14)
+        iconView.tintColor = tintColor
+    }
+
+    @objc private func handleLoginTap() {
+        onTapLogin?()
     }
 }

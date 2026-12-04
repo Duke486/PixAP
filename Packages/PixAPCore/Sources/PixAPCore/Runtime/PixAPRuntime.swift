@@ -224,25 +224,25 @@ public final class PixAPRuntime: Sendable {
             resolvedTitle = await api.cachedIllust(id: illustId)?.title ?? "#\(illustId)"
         }
         _ = try? muteStore.addBanIllust(illustId: String(illustId), name: resolvedTitle)
-        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
     }
 
     public func muteAuthor(userId: Int, name: String? = nil) async {
         let resolvedName = (name?.isEmpty == false) ? name! : "User \(userId)"
         _ = try? muteStore.addBanUser(userId: String(userId), name: resolvedName)
-        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
     }
 
     public func muteTag(name: String, translatedName: String? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         _ = try? muteStore.addBanTag(name: trimmed, translateName: translatedName ?? trimmed)
-        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
     }
 
     public func muteComment(commentId: Int, summary: String) {
         _ = try? muteStore.addBanComment(commentId: String(commentId), name: summary)
-        NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+        NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
     }
 
     public func evaluateContentFilter(for illust: PixivIllust, allowAI: Bool = false) -> ContentFilterDecision {
@@ -284,7 +284,7 @@ public final class PixAPRuntime: Sendable {
             usersAdded += 1
         }
         if tagsAdded > 0 || usersAdded > 0 {
-            NotificationCenter.default.post(name: .pixapMuteDidChange, object: nil)
+            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange)
         }
         return (tagsAdded, usersAdded)
     }

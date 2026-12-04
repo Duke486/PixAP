@@ -481,6 +481,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         return UIDevice.current.isPadOrMac ? CGSize(width: 1024, height: 1366) : CGSize(width: 390, height: 844)
     }
 
+    // 用户决策：iPad 竖屏查看作品详情时，相关推荐固定展示三列（窄分屏窗口 < 600pt 保持两列以避免卡片过窄）。
+    private func resolvedRelatedColumns(for size: CGSize, twoColumn: Bool) -> Int {
+        if twoColumn { return 3 }
+        if UIDevice.current.isPadOrMac && size.width >= 600 { return 3 }
+        return 2
+    }
+
     private func updateResponsiveLayout(force: Bool) {
         let size = resolvedContainerSize()
         let isLandscape = size.width > size.height
@@ -497,8 +504,18 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             // V:H — portrait single-column / landscape two-column
             shouldTwoColumn = isLandscape && size.width >= 680
         }
-        guard force || shouldTwoColumn != isTwoColumnActive else { return }
+        let targetCols = resolvedRelatedColumns(for: size, twoColumn: shouldTwoColumn)
         let changed = shouldTwoColumn != isTwoColumnActive
+        if !force && !changed {
+            if relatedMasonryView.columns != targetCols || relatedSkeletonView.columns != targetCols {
+                relatedMasonryView.columns = targetCols
+                relatedSkeletonView.columns = targetCols
+                if !(detail.related ?? []).isEmpty {
+                    renderRelatedArtworks()
+                }
+            }
+            return
+        }
         isTwoColumnActive = shouldTwoColumn
 
         NSLayoutConstraint.deactivate(activeMediaConstraints)
@@ -565,7 +582,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             phoneContentStack.bringSubviewToFront(detailsStack)
         }
 
-        let targetCols = shouldTwoColumn ? 3 : 2
         relatedMasonryView.columns = targetCols
         relatedSkeletonView.columns = targetCols
         if changed && !(detail.related ?? []).isEmpty {
@@ -1267,7 +1283,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     private func renderRelatedArtworks() {
-        let cols = isTwoColumnActive ? 3 : 2
+        let cols = resolvedRelatedColumns(for: resolvedContainerSize(), twoColumn: isTwoColumnActive)
         relatedSkeletonView.columns = cols
 
         if let related = detail.related, !related.isEmpty {

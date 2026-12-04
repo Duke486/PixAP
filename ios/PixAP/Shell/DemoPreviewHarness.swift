@@ -13,6 +13,12 @@ extension PhoneTabShellController {
             return
         }
 
+        if ProcessInfo.processInfo.environment["PIXAP_DEMO_LOGGED_OUT"] == "1" {
+            Task {
+                try? await PixAPRuntime.shared.auth.logoutAll()
+            }
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self else { return }
             if ["home", "ranking", "quick", "search", "more", "quality", "theme", "shield", "data", "about", "translation"].contains(preview) {

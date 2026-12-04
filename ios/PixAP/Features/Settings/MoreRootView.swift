@@ -654,6 +654,7 @@ struct MoreRootView: View {
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
     let pad: Bool
     @State private var accountDragOffset: CGFloat = 0
+    @State private var pendingAccountSheetOutcome: (sheet: AccountsSheetModel, outcome: AccountSheetOutcome?)?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -709,12 +710,15 @@ struct MoreRootView: View {
                 set: { if !pad { model.accountsSheet = $0 } }
             ),
             onDismiss: {
-                model.accountsSheet?.onFinish(nil)
+                if let pending = pendingAccountSheetOutcome {
+                    pendingAccountSheetOutcome = nil
+                    pending.sheet.onFinish(pending.outcome)
+                }
             }
         ) { sheet in
             NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+                pendingAccountSheetOutcome = (sheet, outcome)
                 model.accountsSheet = nil
-                sheet.onFinish(outcome)
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -797,8 +801,9 @@ struct MoreMenuListView: View {
     var body: some View {
         let _ = model.settingsRevision
         List {
-            if let account = model.account {
-                Section {
+            // 用户决策：未登录时的登录入口放在「更多」页面顶部用户信息区域，退出登录按钮保持在底部原位置。
+            Section {
+                if let account = model.account {
                     profileRow(account: account)
                         .listRowBackground(Color.pixapCardBackground)
                         .accessibilityIdentifier("settings-more-profile")
@@ -811,6 +816,10 @@ struct MoreMenuListView: View {
                     }
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-more-accounts")
+                } else {
+                    guestLoginRow()
+                        .listRowBackground(Color.pixapCardBackground)
+                        .accessibilityIdentifier("settings-more-login")
                 }
             }
 
@@ -901,12 +910,6 @@ struct MoreMenuListView: View {
                     }
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-more-logout")
-                } else {
-                    actionRow(title: model.l10n("login"), symbol: "person.crop.circle") {
-                        model.openLogin()
-                    }
-                    .listRowBackground(Color.pixapCardBackground)
-                    .accessibilityIdentifier("settings-more-login")
                 }
             }
         }
@@ -916,6 +919,38 @@ struct MoreMenuListView: View {
         .accessibilityIdentifier("settings-page-more")
         .navigationTitle(model.l10n("more"))
         .navigationBarTitleDisplayMode(.large)
+    }
+
+    private func guestLoginRow() -> some View {
+        Button {
+            model.openLogin()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 48, height: 48)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.l10n("login"))
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(model.l10n("more_login_subtitle", fallback: "登录 Pixiv 账号以同步收藏与关注"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func profileRow(account: AccountRecord) -> some View {
