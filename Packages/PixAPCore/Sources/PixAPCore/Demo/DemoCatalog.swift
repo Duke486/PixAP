@@ -333,7 +333,7 @@ public actor DemoCatalog {
             totalFollowUsers: following.count,
             totalIllusts: 9,
             totalManga: 9,
-            totalNovels: 9,
+            totalNovels: userId == 7 ? 0 : 9,
             totalIllustBookmarksPublic: bookmarks.count,
             backgroundImageUrl: banner,
             twitterAccount: "studio\(userId)",
@@ -482,6 +482,8 @@ public actor DemoCatalog {
         }
         if searchAIType == 1 {
             items = items.filter { !$0.isAI }
+        } else if searchAIType == 2 {
+            items = items.filter(\.isAI)
         }
         if sort == "date_asc" {
             items.reverse()
@@ -910,6 +912,9 @@ public actor DemoCatalog {
     }
 
     public func userNovels(userId: Int) -> PixivNovelListResponse {
+        if userId == 7 {
+            return PixivNovelListResponse(novels: [], nextUrl: nil)
+        }
         let items = (101...118).map { buildNovel(id: $0) }.filter { $0.user.id == userId }
         return PixivNovelListResponse(novels: items.isEmpty ? [buildNovel(id: 101), buildNovel(id: 109)] : items, nextUrl: nil)
     }
@@ -920,7 +925,7 @@ public actor DemoCatalog {
         }
     }
 
-    public func searchNovels(word: String, sort: String) -> PixivNovelListResponse {
+    public func searchNovels(word: String, sort: String, searchAIType: Int = 0) -> PixivNovelListResponse {
         let q = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var items = (101...118).map { buildNovel(id: $0) }
         if !q.isEmpty {
@@ -930,6 +935,11 @@ public actor DemoCatalog {
                     || n.tags.contains { $0.name.lowercased().contains(q) || ($0.translatedName?.lowercased().contains(q) == true) }
             }
             if !matched.isEmpty { items = matched }
+        }
+        if searchAIType == 1 {
+            items = items.filter { !$0.isAI }
+        } else if searchAIType == 2 {
+            items = items.filter(\.isAI)
         }
         if sort == "date_asc" {
             items.reverse()

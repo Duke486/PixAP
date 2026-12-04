@@ -106,6 +106,33 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(r18.evaluateContentFilter(r18Rule: .only, r18gRule: .show, spoilerRule: .show, aiRule: .show), .show)
     }
 
+    func testFourDimensionFilterSettingsAreIndependent() {
+        testDefaults.set(true, forKey: "flutter.h_is_not_allow")
+        let settings = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+
+        // Legacy migration seeds both R-18 and R-18G to `.replace` initially.
+        XCTAssertEqual(settings.r18FilterRule, .replace)
+        XCTAssertEqual(settings.r18gFilterRule, .replace)
+        XCTAssertEqual(settings.spoilerFilterRule, .show)
+        XCTAssertEqual(settings.aiFilterRule, .show)
+
+        // Changing R-18 must not implicitly change R-18G, Spoiler, or AI.
+        settings.r18FilterRule = .show
+        XCTAssertEqual(settings.r18FilterRule, .show)
+        XCTAssertEqual(settings.r18gFilterRule, .replace)
+        XCTAssertEqual(settings.spoilerFilterRule, .show)
+        XCTAssertEqual(settings.aiFilterRule, .show)
+
+        // Changing R-18G, Spoiler, or AI independently must not affect the others.
+        settings.r18gFilterRule = .hide
+        settings.spoilerFilterRule = .mask
+        settings.aiFilterRule = .only
+        XCTAssertEqual(settings.r18FilterRule, .show)
+        XCTAssertEqual(settings.r18gFilterRule, .hide)
+        XCTAssertEqual(settings.spoilerFilterRule, .mask)
+        XCTAssertEqual(settings.aiFilterRule, .only)
+    }
+
     func testMuteStoresRegexAndJsonRoundTrip() throws {
         let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
         let mute = MuteStore(locations: locations)
@@ -422,6 +449,39 @@ final class PixAPStorageTests: XCTestCase {
             "already_latest_version_format",
             "check_update_failed_format",
             "skipped_version_format",
+            "update_detected",
+            "ignore",
+            "show_details",
+            "ignore_update_title",
+            "ignore_this_version",
+            "never_check_updates",
+            "ignored_version_format",
+            "auto_update_check_disabled",
+            "update_details_title",
+            "update_release_date_format",
+            "update_release_notes",
+            "update_current_version_format",
+            "version_up_to_date",
+            "version_update_available",
+            "checking_for_updates",
+            "update_check_failed",
+            "update_check_frequency",
+            "update_frequency_every_launch",
+            "update_frequency_six_hours",
+            "update_frequency_one_day",
+            "update_frequency_one_week",
+            "update_frequency_never",
+            "debug_menu_title",
+            "debug_menu_section_update",
+            "debug_menu_section_ui",
+            "debug_simulate_update",
+            "debug_simulate_update_detail",
+            "debug_launch_oobe",
+            "debug_launch_oobe_detail",
+            "debug_launch_alice_novel",
+            "debug_launch_alice_novel_detail",
+            "debug_reset_multi_page_jump_guide",
+            "debug_reset_multi_page_jump_guide_done",
             "sync_official_mute",
             "sync_official_mute_list",
             "regex_hint",
@@ -444,6 +504,23 @@ final class PixAPStorageTests: XCTestCase {
             "novel_copy_bilingual",
             "load_failed",
             "play_pause",
+            "oobe_language_title",
+            "oobe_language_subtitle",
+            "oobe_language_name_zh_hans",
+            "oobe_language_name_zh_hant",
+            "oobe_language_name_en_us",
+            "oobe_language_name_ja",
+            "oobe_language_name_ko",
+            "oobe_network_title",
+            "oobe_network_subtitle",
+            "oobe_network_standard_title",
+            "oobe_network_standard_detail",
+            "oobe_network_compat_title",
+            "oobe_network_compat_detail",
+            "oobe_network_ech_title",
+            "oobe_network_ech_detail",
+            "oobe_next_step",
+            "oobe_previous_step",
         ]
 
         for language in AppLanguage.allCases {
@@ -508,6 +585,24 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .zhTW), "重新翻譯此段")
         XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .ja), "この段落を再翻訳")
         XCTAssertEqual(PixAPL10n.text("novel_retranslate_block", language: .ko), "이 문단 다시 번역")
+
+        XCTAssertEqual(PixAPL10n.text("oobe_language_title", language: .enUS), "Choose Language")
+        XCTAssertEqual(PixAPL10n.text("oobe_language_title", language: .zhCN), "选择语言")
+        XCTAssertEqual(PixAPL10n.text("oobe_language_title", language: .zhTW), "選擇語言")
+        XCTAssertEqual(PixAPL10n.text("oobe_language_title", language: .ja), "言語を選択")
+        XCTAssertEqual(PixAPL10n.text("oobe_language_title", language: .ko), "언어 선택")
+
+        XCTAssertEqual(PixAPL10n.text("oobe_next_step", language: .enUS), "Next")
+        XCTAssertEqual(PixAPL10n.text("oobe_next_step", language: .zhCN), "下一步")
+        XCTAssertEqual(PixAPL10n.text("oobe_next_step", language: .zhTW), "下一步")
+        XCTAssertEqual(PixAPL10n.text("oobe_next_step", language: .ja), "次へ")
+        XCTAssertEqual(PixAPL10n.text("oobe_next_step", language: .ko), "다음")
+
+        XCTAssertEqual(PixAPL10n.text("oobe_network_title", language: .enUS), "Network Connection")
+        XCTAssertEqual(PixAPL10n.text("oobe_network_title", language: .zhCN), "网络连接方式")
+        XCTAssertEqual(PixAPL10n.text("oobe_network_title", language: .zhTW), "網路連線方式")
+        XCTAssertEqual(PixAPL10n.text("oobe_network_title", language: .ja), "ネットワーク接続")
+        XCTAssertEqual(PixAPL10n.text("oobe_network_title", language: .ko), "네트워크 연결 방식")
 
         // Verify format helpers and missing-key fallback behavior
         XCTAssertEqual(PixAPL10n.format("download_added_count_format", language: .enUS, "3"), "Added 3 download tasks")
@@ -855,5 +950,398 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(dstSettings.bookTagList, ["星辰", "風景", "オリジナル", "legacy_bookmark_tag"])
         XCTAssertTrue(dstSettings.mangaZoomRTL, "Legacy tag-only import must not reset existing settings")
         XCTAssertEqual(dstSettings.r18FilterRule, .hide)
+    }
+
+    func testUpdateCheckFrequencySchedulingAndBackupRoundTrip() throws {
+        let suite = "test.pixap.update.freq.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        // Default must be 6 hours
+        XCTAssertEqual(store.updateCheckFrequency, .sixHours)
+        XCTAssertNil(store.lastUpdateCheckAt)
+
+        let base = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Never
+        XCTAssertFalse(UpdateCheckFrequency.never.shouldCheckOnLaunch(lastCheckAt: nil, now: base, isColdLaunch: true))
+        XCTAssertFalse(UpdateCheckFrequency.never.shouldCheckOnLaunch(lastCheckAt: base.addingTimeInterval(-999_999), now: base, isColdLaunch: false))
+
+        // Every launch -> cold launch only
+        XCTAssertTrue(UpdateCheckFrequency.everyLaunch.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(5), isColdLaunch: true))
+        XCTAssertFalse(UpdateCheckFrequency.everyLaunch.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(5), isColdLaunch: false))
+
+        // Six hours -> first launch checks; < 6h skips; >= 6h checks
+        XCTAssertTrue(UpdateCheckFrequency.sixHours.shouldCheckOnLaunch(lastCheckAt: nil, now: base, isColdLaunch: true))
+        XCTAssertFalse(UpdateCheckFrequency.sixHours.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(6 * 3600 - 1), isColdLaunch: true))
+        XCTAssertTrue(UpdateCheckFrequency.sixHours.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(6 * 3600), isColdLaunch: true))
+        XCTAssertTrue(UpdateCheckFrequency.sixHours.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(6 * 3600 + 10), isColdLaunch: false))
+
+        // One day & One week
+        XCTAssertFalse(UpdateCheckFrequency.oneDay.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(23 * 3600), isColdLaunch: true))
+        XCTAssertTrue(UpdateCheckFrequency.oneDay.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(24 * 3600), isColdLaunch: true))
+        XCTAssertFalse(UpdateCheckFrequency.oneWeek.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(6 * 86400), isColdLaunch: true))
+        XCTAssertTrue(UpdateCheckFrequency.oneWeek.shouldCheckOnLaunch(lastCheckAt: base, now: base.addingTimeInterval(7 * 86400), isColdLaunch: true))
+
+        // Persistence & backup round-trip
+        store.updateCheckFrequency = .oneWeek
+        store.lastUpdateCheckAt = base
+        XCTAssertEqual(store.updateCheckFrequency, .oneWeek)
+        XCTAssertEqual(store.lastUpdateCheckAt?.timeIntervalSince1970 ?? 0, base.timeIntervalSince1970, accuracy: 0.001)
+
+        let backupData = try store.exportFullBackupJSON()
+        let dstSuite = "test.pixap.update.freq.dst.\(UUID().uuidString)"
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer { dstDefaults.removePersistentDomain(forName: dstSuite) }
+        let dstStore = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: dstDefaults, isDemoMode: false)
+        try dstStore.importFullBackupJSON(backupData)
+        XCTAssertEqual(dstStore.updateCheckFrequency, .oneWeek)
+    }
+
+    func testNovelPageTurnStyleAndAppearanceSyncBackupRoundTrip() throws {
+        let srcSuite = "test.pixap.novel.style.src.\(UUID().uuidString)"
+        let dstSuite = "test.pixap.novel.style.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let src = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: srcDefaults, isDemoMode: false)
+        XCTAssertEqual(src.novelPageTurnStyle, "cover")
+        XCTAssertEqual(src.novelReaderTheme, "auto")
+        XCTAssertEqual(src.novelMarginPreset, "standard")
+        XCTAssertFalse(src.novelBoldText)
+        XCTAssertFalse(src.novelFirstLineIndent)
+        XCTAssertFalse(src.novelKeepScreenAwake)
+
+        // Invalid page turn styles normalize safely to "cover"
+        src.novelPageTurnStyle = "invalid_style"
+        XCTAssertEqual(src.novelPageTurnStyle, "cover")
+
+        for valid in ["curl", "cover", "slide", "fade", "none"] {
+            src.novelPageTurnStyle = valid
+            XCTAssertEqual(src.novelPageTurnStyle, valid)
+        }
+
+        // Setting non-night theme updates lastDayTheme; setting night preserves lastDayTheme
+        src.novelReaderTheme = "sage"
+        XCTAssertEqual(src.novelLastDayTheme, "sage")
+        src.novelReaderTheme = "night"
+        XCTAssertEqual(src.novelLastDayTheme, "sage")
+
+        src.novelPageTurnStyle = "curl"
+        src.novelMarginPreset = "wide"
+        src.novelBoldText = true
+        src.novelFirstLineIndent = true
+        src.novelKeepScreenAwake = true
+        src.novelReadingMode = "paged_two_col"
+        src.novelBilingualMode = true
+
+        // Verify legacy UserDefaults keys are used directly for seamless migration
+        XCTAssertEqual(srcDefaults.string(forKey: "pixap.novel.reader.theme"), "night")
+        XCTAssertEqual(srcDefaults.string(forKey: "pixap.novel.reader.margin"), "wide")
+        XCTAssertTrue(srcDefaults.bool(forKey: "pixap.novel.reader.bold"))
+        XCTAssertTrue(srcDefaults.bool(forKey: "pixap.novel.reader.firstLineIndent"))
+        XCTAssertTrue(srcDefaults.bool(forKey: "pixap.novel.reader.keepScreenAwake"))
+
+        let data = try src.exportFullBackupJSON()
+        let dst = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: dstDefaults, isDemoMode: false)
+        try dst.importFullBackupJSON(data)
+
+        XCTAssertEqual(dst.novelPageTurnStyle, "curl")
+        XCTAssertEqual(dst.novelReaderTheme, "night")
+        XCTAssertEqual(dst.novelMarginPreset, "wide")
+        XCTAssertTrue(dst.novelBoldText)
+        XCTAssertTrue(dst.novelFirstLineIndent)
+        XCTAssertTrue(dst.novelKeepScreenAwake)
+        XCTAssertEqual(dst.novelReadingMode, "paged_two_col")
+        XCTAssertTrue(dst.novelBilingualMode)
+    }
+
+    func testMultiPageJumpGuidePersistenceAndDemoIsolation() {
+        let suite = "test.pixap.multipage.guide.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let liveStore = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let demoStore = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+
+        XCTAssertFalse(liveStore.didShowMultiPageJumpGuide)
+        XCTAssertFalse(demoStore.didShowMultiPageJumpGuide)
+
+        // Marking seen in DemoMode MUST NOT pollute real user state
+        demoStore.didShowMultiPageJumpGuide = true
+        XCTAssertTrue(demoStore.didShowMultiPageJumpGuide)
+        XCTAssertFalse(liveStore.didShowMultiPageJumpGuide)
+
+        // Live setting persists independently
+        liveStore.didShowMultiPageJumpGuide = true
+        let reloadedLive = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertTrue(reloadedLive.didShowMultiPageJumpGuide)
+    }
+
+    func testNovelReaderTypographyStatusBarSettingsAndBackupRoundTrip() throws {
+        let srcSuite = "test.pixap.novel.reader.new.src.\(UUID().uuidString)"
+        let dstSuite = "test.pixap.novel.reader.new.dst.\(UUID().uuidString)"
+        let srcDefaults = UserDefaults(suiteName: srcSuite)!
+        let dstDefaults = UserDefaults(suiteName: dstSuite)!
+        defer {
+            srcDefaults.removePersistentDomain(forName: srcSuite)
+            dstDefaults.removePersistentDomain(forName: dstSuite)
+        }
+
+        let src = AppSettingsStore(defaults: srcDefaults, appGroupDefaults: srcDefaults, isDemoMode: false)
+
+        // Verify defaults before any keys are written
+        XCTAssertFalse(src.novelJustifiedText)
+        XCTAssertEqual(src.novelParagraphSpacing, 10.0, accuracy: 0.001)
+        XCTAssertTrue(src.novelImmersiveStatusBar)
+
+        var categories: [AppSettingsChangeCategory] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: src,
+            queue: nil
+        ) { note in
+            categories.append(AppSettingsStore.changeCategory(from: note))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // No-op writes must not fire notifications
+        src.novelJustifiedText = false
+        src.novelParagraphSpacing = 10.0
+        src.novelImmersiveStatusBar = true
+        XCTAssertTrue(categories.isEmpty)
+
+        // Clamping checks for novelParagraphSpacing (`0.0...28.0`)
+        src.novelParagraphSpacing = -8.5
+        XCTAssertEqual(src.novelParagraphSpacing, 0.0, accuracy: 0.001)
+        XCTAssertEqual(srcDefaults.double(forKey: "pixap.novel.reader.paragraphSpacing"), 0.0, accuracy: 0.001)
+
+        src.novelParagraphSpacing = 99.0
+        XCTAssertEqual(src.novelParagraphSpacing, 28.0, accuracy: 0.001)
+        XCTAssertEqual(srcDefaults.double(forKey: "pixap.novel.reader.paragraphSpacing"), 28.0, accuracy: 0.001)
+
+        // Mutate all 3 settings and verify direct `pixap.novel.reader.*` keys & `.novelReader` category
+        src.novelJustifiedText = true
+        src.novelParagraphSpacing = 18.5
+        src.novelImmersiveStatusBar = false
+
+        XCTAssertTrue(src.novelJustifiedText)
+        XCTAssertEqual(src.novelParagraphSpacing, 18.5, accuracy: 0.001)
+        XCTAssertFalse(src.novelImmersiveStatusBar)
+        XCTAssertTrue(srcDefaults.bool(forKey: "pixap.novel.reader.justified"))
+        XCTAssertEqual(srcDefaults.double(forKey: "pixap.novel.reader.paragraphSpacing"), 18.5, accuracy: 0.001)
+        XCTAssertEqual(srcDefaults.object(forKey: "pixap.novel.reader.immersiveStatusBar") as? Bool, false)
+        XCTAssertEqual(categories.count, 5)
+        XCTAssertTrue(categories.allSatisfy { $0 == .novelReader })
+
+        // Toggle novelImmersiveStatusBar back and forth, then set back to false for backup test
+        src.novelImmersiveStatusBar = true
+        XCTAssertTrue(src.novelImmersiveStatusBar)
+        src.novelImmersiveStatusBar = false
+        XCTAssertFalse(src.novelImmersiveStatusBar)
+
+        // Backup export / import round-trip
+        let backupData = try src.exportFullBackupJSON()
+        let dst = AppSettingsStore(defaults: dstDefaults, appGroupDefaults: dstDefaults, isDemoMode: false)
+        XCTAssertFalse(dst.novelJustifiedText)
+        XCTAssertEqual(dst.novelParagraphSpacing, 10.0, accuracy: 0.001)
+        XCTAssertTrue(dst.novelImmersiveStatusBar)
+
+        try dst.importFullBackupJSON(backupData)
+        XCTAssertTrue(dst.novelJustifiedText)
+        XCTAssertEqual(dst.novelParagraphSpacing, 18.5, accuracy: 0.001)
+        XCTAssertFalse(dst.novelImmersiveStatusBar)
+
+        // Verify 0.0 paragraph spacing round-trips without reverting to 10.0
+        src.novelParagraphSpacing = 0.0
+        let zeroSpacingBackup = try src.exportFullBackupJSON()
+        try dst.importFullBackupJSON(zeroSpacingBackup)
+        XCTAssertEqual(dst.novelParagraphSpacing, 0.0, accuracy: 0.001)
+    }
+
+    func testNovelLocalBookmarkStoreCRUDOrderingAndRuntimeWiring() throws {
+        let docsDir = tempRoot.appendingPathComponent("NovelBookmarksDocs", isDirectory: true)
+        let groupDir = tempRoot.appendingPathComponent("NovelBookmarksGroup", isDirectory: true)
+        let cacheDir = tempRoot.appendingPathComponent("NovelBookmarksCaches", isDirectory: true)
+        try FileManager.default.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: groupDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+
+        let runtime = PixAPRuntime(
+            demoModeOverride: false,
+            defaults: testDefaults,
+            documentsDirectory: docsDir,
+            appGroupDirectory: groupDir,
+            cachesDirectory: cacheDir
+        )
+        let store = runtime.novelBookmarkStore
+
+        // Empty state
+        XCTAssertTrue(try store.bookmarks(forNovelId: 1001).isEmpty)
+
+        // Add multiple bookmarks for novel 1001 (including same-timestamp tie-breaker) and novel 2002
+        let b1 = try store.addBookmark(
+            novelId: 1001,
+            blockId: 5,
+            relativeOffset: 0.25,
+            pageHint: 2,
+            chapterTitle: "第一章 启程",
+            excerpt: "黎明前的海面静得像一面镜子。",
+            createdAt: 1_700_000_100_000
+        )
+        let b2 = try store.addBookmark(
+            novelId: 1001,
+            blockId: 12,
+            relativeOffset: 0.5,
+            pageHint: 4,
+            chapterTitle: "第二章 归途",
+            excerpt: "远处灯塔亮起了微弱的光。",
+            createdAt: 1_700_000_200_000
+        )
+        let b3 = try store.addBookmark(
+            novelId: 1001,
+            blockId: 18,
+            relativeOffset: 0.75,
+            pageHint: 6,
+            chapterTitle: "第二章 归途",
+            excerpt: "风吹过甲板，带起一阵咸味。",
+            createdAt: 1_700_000_200_000
+        )
+        let otherNovel = try store.addBookmark(
+            novelId: 2002,
+            blockId: 3,
+            relativeOffset: 0.1,
+            pageHint: 1,
+            chapterTitle: "序章",
+            excerpt: "另一部小说的开篇。",
+            createdAt: 1_700_000_300_000
+        )
+
+        XCTAssertTrue(b1.id > 0)
+        XCTAssertTrue(b2.id > b1.id)
+        XCTAssertTrue(b3.id > b2.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: docsDir.appendingPathComponent(NovelLocalBookmarkStore.filename).path))
+
+        // Verify ordering: created_at DESC, id DESC
+        let list1001 = try store.bookmarks(forNovelId: 1001)
+        XCTAssertEqual(list1001, [b3, b2, b1])
+        XCTAssertEqual(try store.bookmarks(forNovelId: 2002), [otherNovel])
+
+        // Delete a single bookmark by ID
+        try store.deleteBookmark(id: b2.id)
+        XCTAssertEqual(try store.bookmarks(forNovelId: 1001), [b3, b1])
+        XCTAssertEqual(try store.bookmarks(forNovelId: 2002), [otherNovel])
+
+        // Verify persistence across close & reopen
+        runtime.closeAllDatabases()
+        let reopened = NovelLocalBookmarkStore(locations: runtime.locations)
+        defer { reopened.close() }
+        XCTAssertEqual(try reopened.bookmarks(forNovelId: 1001), [b3, b1])
+
+        // deleteAll(forNovelId:) only removes that novel's bookmarks
+        try reopened.deleteAll(forNovelId: 1001)
+        XCTAssertTrue(try reopened.bookmarks(forNovelId: 1001).isEmpty)
+        XCTAssertEqual(try reopened.bookmarks(forNovelId: 2002), [otherNovel])
+    }
+
+    func testAllNovelReaderSettingsDemoModeIsolation() {
+        let suite = "test.pixap.novel.reader.demo.isolation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let live = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let demo = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+
+        // Configure distinct live values across all 15 novel reader settings
+        live.novelBilingualMode = false
+        live.novelFontSize = 18.0
+        live.novelLineSpacing = 1.5
+        live.novelReaderFontFamily = "serif"
+        live.novelReadingMode = "paged"
+        live.novelPageTurnStyle = "curl"
+        live.novelReaderTheme = "sage"
+        live.novelLastDayTheme = "paper"
+        live.novelMarginPreset = "narrow"
+        live.novelBoldText = false
+        live.novelFirstLineIndent = false
+        live.novelKeepScreenAwake = false
+        live.novelJustifiedText = false
+        live.novelParagraphSpacing = 6.0
+        live.novelImmersiveStatusBar = true
+
+        // Mutate ALL 15 novel reader settings on the DemoMode store backed by the same UserDefaults suite
+        demo.novelBilingualMode = true
+        demo.novelFontSize = 26.0
+        demo.novelLineSpacing = 2.1
+        demo.novelReaderFontFamily = "kaiti"
+        demo.novelReadingMode = "paged_two_col"
+        demo.novelPageTurnStyle = "slide"
+        demo.novelReaderTheme = "night"
+        demo.novelLastDayTheme = "sage"
+        demo.novelMarginPreset = "wide"
+        demo.novelBoldText = true
+        demo.novelFirstLineIndent = true
+        demo.novelKeepScreenAwake = true
+        demo.novelJustifiedText = true
+        demo.novelParagraphSpacing = 22.0
+        demo.novelImmersiveStatusBar = false
+
+        // Verify DemoMode store reads its own mutated values under isolated keys
+        XCTAssertTrue(demo.novelBilingualMode)
+        XCTAssertEqual(demo.novelFontSize, 26.0, accuracy: 0.001)
+        XCTAssertEqual(demo.novelLineSpacing, 2.1, accuracy: 0.001)
+        XCTAssertEqual(demo.novelReaderFontFamily, "kaiti")
+        XCTAssertEqual(demo.novelReadingMode, "paged_two_col")
+        XCTAssertEqual(demo.novelPageTurnStyle, "slide")
+        XCTAssertEqual(demo.novelReaderTheme, "night")
+        XCTAssertEqual(demo.novelLastDayTheme, "sage")
+        XCTAssertEqual(demo.novelMarginPreset, "wide")
+        XCTAssertTrue(demo.novelBoldText)
+        XCTAssertTrue(demo.novelFirstLineIndent)
+        XCTAssertTrue(demo.novelKeepScreenAwake)
+        XCTAssertTrue(demo.novelJustifiedText)
+        XCTAssertEqual(demo.novelParagraphSpacing, 22.0, accuracy: 0.001)
+        XCTAssertFalse(demo.novelImmersiveStatusBar)
+
+        XCTAssertEqual(defaults.string(forKey: "pixap.demo.novel.reader.theme"), "night")
+        XCTAssertEqual(defaults.string(forKey: "pixap.demo.novel.reader.lastDayTheme"), "sage")
+        XCTAssertEqual(defaults.string(forKey: "pixap.demo.novel.reader.margin"), "wide")
+        XCTAssertTrue(defaults.bool(forKey: "pixap.demo.novel.reader.bold"))
+        XCTAssertTrue(defaults.bool(forKey: "pixap.demo.novel.reader.firstLineIndent"))
+        XCTAssertTrue(defaults.bool(forKey: "pixap.demo.novel.reader.keepScreenAwake"))
+        XCTAssertTrue(defaults.bool(forKey: "pixap.demo.novel.reader.justified"))
+        XCTAssertEqual(defaults.double(forKey: "pixap.demo.novel.reader.paragraphSpacing"), 22.0, accuracy: 0.001)
+        XCTAssertEqual(defaults.object(forKey: "pixap.demo.novel.reader.immersiveStatusBar") as? Bool, false)
+
+        // Verify ALL 15 live settings remain completely untouched
+        XCTAssertFalse(live.novelBilingualMode)
+        XCTAssertEqual(live.novelFontSize, 18.0, accuracy: 0.001)
+        XCTAssertEqual(live.novelLineSpacing, 1.5, accuracy: 0.001)
+        XCTAssertEqual(live.novelReaderFontFamily, "serif")
+        XCTAssertEqual(live.novelReadingMode, "paged")
+        XCTAssertEqual(live.novelPageTurnStyle, "curl")
+        XCTAssertEqual(live.novelReaderTheme, "sage")
+        XCTAssertEqual(live.novelLastDayTheme, "paper")
+        XCTAssertEqual(live.novelMarginPreset, "narrow")
+        XCTAssertFalse(live.novelBoldText)
+        XCTAssertFalse(live.novelFirstLineIndent)
+        XCTAssertFalse(live.novelKeepScreenAwake)
+        XCTAssertFalse(live.novelJustifiedText)
+        XCTAssertEqual(live.novelParagraphSpacing, 6.0, accuracy: 0.001)
+        XCTAssertTrue(live.novelImmersiveStatusBar)
+
+        // Also verify setting a non-night theme in DemoMode updates only `pixap.demo.novel.reader.lastDayTheme`
+        demo.novelReaderTheme = "auto"
+        XCTAssertEqual(demo.novelLastDayTheme, "auto")
+        XCTAssertEqual(live.novelReaderTheme, "sage")
+        XCTAssertEqual(live.novelLastDayTheme, "paper")
+        XCTAssertEqual(defaults.string(forKey: "pixap.novel.reader.theme"), "sage")
+        XCTAssertEqual(defaults.string(forKey: "pixap.novel.reader.lastDayTheme"), "paper")
+        XCTAssertEqual(defaults.string(forKey: "pixap.demo.novel.reader.lastDayTheme"), "auto")
     }
 }

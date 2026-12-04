@@ -418,7 +418,7 @@ final class PadRailShellController: PhoneTabShellController {
     }
 
     override func viewDidAppear(_ animated: Bool) {
-        // 用户决策：iPad / Mac 壳层复用基类 `PhoneTabShellController.viewDidAppear` 的启动静默更新检测与「跳过此版本」弹窗。
+        // 用户决策：iPad / Mac 壳层复用基类 `PhoneTabShellController.viewDidAppear` 的按频率启动更新检查逻辑。
         super.viewDidAppear(animated)
     }
 

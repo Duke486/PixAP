@@ -13,6 +13,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var isAuthenticatingAppLock = false
     private var demoObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
+    private var pendingLaunchURLs: [URL] = []
+    private var isShowingRootOOBE = false
 
     deinit {
         if let demoObserver {
@@ -42,7 +44,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let win = UIWindow(windowScene: windowScene)
         win.backgroundColor = .pixapGroupedBackground
         self.window = win
-        installRootShell(in: win, animated: false)
+        installInitialRoot(in: win, animated: false)
         win.makeKeyAndVisible()
 
         // Enforce Global App Lock on cold launch when enabled (bypassed if simulator automated preview specifies a demo page).
@@ -68,9 +70,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 guard let self, let win = self.window else { return }
                 NovelPresenter.shared.dismissIfPresented()
                 PixAPRuntime.resetShared(demoMode: enabled)
+                UpdateManager.shared.resetForRuntimeSwitch()
                 MacFinderSaveManager.shared.syncDownloadManagerHook()
                 self.dismissAppLockOverlay(animated: false)
-                self.installRootShell(in: win, animated: true)
+                self.installInitialRoot(in: win, animated: true)
             }
         }
 
@@ -78,65 +81,175 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             forName: .pixapSettingsDidChange,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let win = self.window else { return }
                 win.backgroundColor = .pixapGroupedBackground
+                let category = AppSettingsStore.changeCategory(from: note)
+                if category.contains(.appearance) {
+                    self.applyWindowAppearance(to: win)
+                }
+                if category.contains(.language) {
+                    UIMenuSystem.main.setNeedsRebuild()
+                }
                 if !PixAPRuntime.shared.settings.appLockEnabled {
                     self.dismissAppLockOverlay(animated: true)
                 }
             }
         }
 
-        // Route any launch URLs / Universal Links after the root shell finishes mounting.
+        // Route any launch URLs / Universal Links after the root shell finishes mounting
+        // (queued until completion if launching directly into first-run OOBE).
         let launchURLs = connectionOptions.urlContexts.map(\.url)
         let webURLs = connectionOptions.userActivities
             .filter { $0.activityType == NSUserActivityTypeBrowsingWeb }
             .compactMap(\.webpageURL)
-        let pending = launchURLs + webURLs
-        if !pending.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                for url in pending {
-                    DeepLinkRouter.handle(url: url)
-                }
-            }
+        pendingLaunchURLs.append(contentsOf: launchURLs + webURLs)
+        if !isShowingRootOOBE {
+            flushPendingLaunchURLsIfNeeded()
         }
     }
 
+    private func shouldLaunchDirectlyIntoOOBE() -> Bool {
+        let runtime = PixAPRuntime.shared
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        if let preview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] {
+            if runtime.isDemoMode {
+                return preview == "oobe_root"
+            }
+            return !runtime.settings.guideCompleted
+        }
+        #endif
+        return !runtime.isDemoMode && !runtime.settings.guideCompleted
+    }
+
+    private func installInitialRoot(in window: UIWindow, animated: Bool) {
+        if shouldLaunchDirectlyIntoOOBE() {
+            installRootOOBE(in: window, animated: animated)
+        } else {
+            installRootShell(in: window, animated: animated)
+        }
+    }
+
+    // 用户决策：首次启动未完成 OOBE 时直接以 OOBE 作为根视图进入，完成后再切换至主界面壳层，避免先展示首页再弹出 OOBE。
+    private func installRootOOBE(in window: UIWindow, animated: Bool) {
+        isShowingRootOOBE = true
+        let oobe = NativeOOBEViewController(dryRun: false, isRootPresentation: true) { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.isShowingRootOOBE = false
+            self.installRootShell(in: window, animated: true)
+            self.flushPendingLaunchURLsIfNeeded()
+        }
+        applyWindowAppearance(to: window)
+        setRootViewController(oobe, in: window, animated: animated)
+
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        if PixAPRuntime.shared.isDemoMode,
+           ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
+            applySimulatorOOBEDemoScript(to: oobe)
+        }
+        #endif
+    }
+
     private func installRootShell(in window: UIWindow, animated: Bool) {
+        isShowingRootOOBE = false
         let shell: UIViewController = UIDevice.current.isPadOrMac
             ? PadRailShellController()
             : PhoneTabShellController()
+        applyWindowAppearance(to: window)
+        setRootViewController(shell, in: window, animated: animated)
+    }
+
+    private func applyWindowAppearance(to window: UIWindow) {
+        let settings = PixAPRuntime.shared.settings
         let style: UIUserInterfaceStyle
-        switch PixAPRuntime.shared.settings.themeMode {
+        switch settings.themeMode {
         case 1: style = .light
         case 2: style = .dark
         default: style = .unspecified
         }
         window.overrideUserInterfaceStyle = style
+        let rgb = UInt32(truncatingIfNeeded: settings.seedColorARGB)
+        window.tintColor = UIColor(
+            red: CGFloat((rgb >> 16) & 255) / 255,
+            green: CGFloat((rgb >> 8) & 255) / 255,
+            blue: CGFloat(rgb & 255) / 255,
+            alpha: 1
+        )
+    }
+
+    private func setRootViewController(_ controller: UIViewController, in window: UIWindow, animated: Bool) {
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.transition(
                 with: window,
                 duration: 0.28,
                 options: [.transitionCrossDissolve, .allowAnimatedContent]
             ) {
-                window.rootViewController = shell
+                window.rootViewController = controller
             }
         } else {
-            window.rootViewController = shell
+            window.rootViewController = controller
         }
     }
 
+    private func flushPendingLaunchURLsIfNeeded() {
+        guard !pendingLaunchURLs.isEmpty else { return }
+        let pending = pendingLaunchURLs
+        pendingLaunchURLs.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            for url in pending {
+                DeepLinkRouter.handle(url: url)
+            }
+        }
+    }
+
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    private func applySimulatorOOBEDemoScript(to controller: NativeOOBEViewController) {
+        let env = ProcessInfo.processInfo.environment
+        let selectLang = env["PIXAP_DEMO_OOBE_SELECT_LANG"].flatMap(Int.init)
+        let targetStep = env["PIXAP_DEMO_OOBE_STEP"].flatMap(Int.init)
+        let autoComplete = env["PIXAP_DEMO_OOBE_COMPLETE"] == "1"
+
+        if let selectLang {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak controller] in
+                controller?.model.selectLanguage(selectLang)
+            }
+        }
+        if targetStep == 1 || autoComplete {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak controller] in
+                if controller?.model.step == 0 {
+                    controller?.model.advance()
+                }
+            }
+        }
+        if autoComplete {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak controller] in
+                if controller?.model.step == 1 {
+                    controller?.model.advance()
+                }
+            }
+        }
+    }
+    #endif
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         for context in URLContexts {
-            DeepLinkRouter.handle(url: context.url)
+            if isShowingRootOOBE {
+                pendingLaunchURLs.append(context.url)
+            } else {
+                DeepLinkRouter.handle(url: context.url)
+            }
         }
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
               let url = userActivity.webpageURL else { return }
-        DeepLinkRouter.handle(url: url)
+        if isShowingRootOOBE {
+            pendingLaunchURLs.append(url)
+        } else {
+            DeepLinkRouter.handle(url: url)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
@@ -160,6 +273,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        UpdateManager.shared.checkOnAppLaunchIfNeeded(isColdLaunch: false)
         let s = PixAPRuntime.shared.settings
         guard s.appLockEnabled, let win = window else { return }
         if let bg = lastBackgroundedAt {

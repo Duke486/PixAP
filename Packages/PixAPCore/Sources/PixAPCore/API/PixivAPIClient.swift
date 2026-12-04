@@ -582,13 +582,14 @@ public actor PixivAPIClient {
                 ]
             )
         } else {
+            let apiSearchAIType = query.searchAIType == 1 ? 1 : 0
             var q: [String: String] = [
                 "filter": "for_ios",
                 "merge_plain_keyword_results": "true",
                 "word": effectiveWord,
                 "sort": query.sort,
                 "search_target": query.searchTarget,
-                "search_ai_type": String(query.searchAIType),
+                "search_ai_type": String(apiSearchAIType),
             ]
             if let start = query.startDate {
                 q["start_date"] = Self.unpaddedDate(start)
@@ -625,13 +626,14 @@ public actor PixivAPIClient {
                 session.visitedCursors.insert(next)
                 page = try await getNext(next)
             } else if pagesFetched == 0 {
+                let apiSearchAIType = query.searchAIType == 1 ? 1 : 0
                 var q: [String: String] = [
                     "filter": "for_ios",
                     "merge_plain_keyword_results": "true",
                     "word": effectiveWord,
                     "sort": "date_desc",
                     "search_target": query.searchTarget,
-                    "search_ai_type": String(query.searchAIType),
+                    "search_ai_type": String(apiSearchAIType),
                 ]
                 if let start = query.startDate { q["start_date"] = Self.unpaddedDate(start) }
                 if let end = query.endDate { q["end_date"] = Self.unpaddedDate(end) }
@@ -877,22 +879,25 @@ public actor PixivAPIClient {
         word: String,
         sort: String = "date_desc",
         searchTarget: String = "partial_match_for_tags",
+        searchAIType: Int = 0,
         startDate: Date? = nil,
         endDate: Date? = nil,
         nextURL: String? = nil
     ) async throws -> PixivNovelListResponse {
         if settings.isDemoMode {
-            return await demo.searchNovels(word: word, sort: sort)
+            return await demo.searchNovels(word: word, sort: sort, searchAIType: searchAIType)
         }
         if let nextURL, !nextURL.isEmpty {
             return try await getNext(nextURL)
         }
+        let apiSearchAIType = searchAIType == 1 ? 1 : 0
         var q: [String: String] = [
             "filter": "for_android",
             "merge_plain_keyword_results": "true",
             "word": word,
             "sort": sort,
             "search_target": searchTarget,
+            "search_ai_type": String(apiSearchAIType),
         ]
         if let startDate { q["start_date"] = Self.unpaddedDate(startDate) }
         if let endDate { q["end_date"] = Self.unpaddedDate(endDate) }

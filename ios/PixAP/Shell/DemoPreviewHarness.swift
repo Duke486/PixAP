@@ -100,19 +100,23 @@ extension PhoneTabShellController {
                 let reader = SpotlightArticleViewController(spotlight: item)
                 reader.modalPresentationStyle = .fullScreen
                 self.topMostPresenter().present(reader, animated: false)
-            } else if preview == "detail" || preview == "detail_tall" || preview == "detail_series" {
+            } else if preview == "detail" || preview == "detail_tall" || preview == "detail_series" || preview == "detail_multipage" {
                 let isTall = preview == "detail_tall"
                 let isSeries = preview == "detail_series"
+                let isMultiPage = preview == "detail_multipage"
+                if isMultiPage, ProcessInfo.processInfo.environment["PIXAP_DEMO_RESET_MULTIPAGE_GUIDE"] == "1" {
+                    PixAPRuntime.shared.settings.didShowMultiPageJumpGuide = false
+                }
                 let card = ArtworkCardItem(
-                    id: isSeries ? 9 : (isTall ? 3 : 2),
-                    title: isSeries ? "四季手记 · 9" : (isTall ? "山间散步 · 1" : "海岸日记 · 1"),
+                    id: isMultiPage ? 10 : (isSeries ? 9 : (isTall ? 3 : 2)),
+                    title: isMultiPage ? "山海画集 · 10" : (isSeries ? "四季手记 · 9" : (isTall ? "山间散步 · 1" : "海岸日记 · 1")),
                     authorName: isTall ? "山野手记" : "小舟",
                     authorId: isTall ? 3 : 2,
-                    imagePath: isSeries ? "assets/demo/landscape-9.png" : (isTall ? "assets/demo/landscape-3.png" : "assets/demo/landscape-2.png"),
+                    imagePath: isMultiPage ? "assets/demo/landscape-10.png" : (isSeries ? "assets/demo/landscape-9.png" : (isTall ? "assets/demo/landscape-3.png" : "assets/demo/landscape-2.png")),
                     imageUrl: nil,
-                    width: isTall ? 800 : 900,
-                    height: isTall ? 2600 : 900,
-                    pageCount: isTall ? 3 : 1,
+                    width: isMultiPage ? 900 : (isTall ? 800 : 900),
+                    height: isMultiPage ? 1200 : (isTall ? 2600 : 900),
+                    pageCount: isMultiPage ? 4 : (isTall ? 3 : 1),
                     isBookmarked: false,
                     isAI: false,
                     isUgoira: false,
@@ -198,6 +202,12 @@ extension PhoneTabShellController {
                         vc.selectDemoTab(2)
                     }
                 }
+                if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                   let scrollY = Double(scrollYStr) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                        vc.scrollDemo(by: CGFloat(scrollY))
+                    }
+                }
             } else if preview == "quick_following" || preview == "quick_watchlist" {
                 self.select(2)
                 let subIndex = preview == "quick_watchlist" ? 2 : 3
@@ -229,11 +239,30 @@ extension PhoneTabShellController {
                     self.topMostPresenter().present(nav, animated: false)
                 }
             } else if preview == "profile" {
-                let vc = UserProfileViewController(userId: 2)
+                let uid = Int(ProcessInfo.processInfo.environment["PIXAP_DEMO_PROFILE_USER_ID"] ?? "") ?? 2
+                let vc = UserProfileViewController(userId: uid)
                 let nav = UINavigationController(rootViewController: vc)
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .overFullScreen
                 self.topMostPresenter().present(nav, animated: false)
+                if let tabStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_PROFILE_TAB"],
+                   let tabIdx = Int(tabStr) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        vc.selectDemoTab(tabIdx)
+                    }
+                }
+                if ProcessInfo.processInfo.environment["PIXAP_DEMO_PROFILE_DETAIL"] == "1" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                        vc.openDemoDetailSheet()
+                    }
+                }
+                if let scrollStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                   let scrollY = Double(scrollStr) {
+                    let revStep = Double(ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL_REVERSE"] ?? "")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
+                        vc.scrollDemo(to: CGFloat(scrollY), reverseStep: revStep.map { CGFloat($0) })
+                    }
+                }
             } else if preview == "login" {
                 self.presentNativeLogin()
             } else if preview == "oobe" {
@@ -242,11 +271,16 @@ extension PhoneTabShellController {
                 NovelPresenter.shared.present(from: self.topMostPresenter())
             } else if preview == "novel_reader" {
                 NovelPresenter.shared.presentReader(novelId: 101, preloadedNovel: nil, from: self.topMostPresenter())
-            } else if preview == "novel_reader_spread" || preview == "novel_reader_settings" {
+            } else if preview == "novel_reader_spread" || preview == "novel_reader_settings" || preview == "novel_reader_curl" {
                 if preview == "novel_reader_spread" {
                     PixAPRuntime.shared.settings.novelReadingMode = "paged_two_col"
                 } else {
                     PixAPRuntime.shared.settings.novelReadingMode = "paged"
+                }
+                if let styleEnv = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE_TURN_STYLE"], !styleEnv.isEmpty {
+                    PixAPRuntime.shared.settings.novelPageTurnStyle = styleEnv
+                } else if preview == "novel_reader_curl" {
+                    PixAPRuntime.shared.settings.novelPageTurnStyle = "curl"
                 }
                 let vc = NovelReaderViewController(
                     novelId: 101,
@@ -258,8 +292,53 @@ extension PhoneTabShellController {
                 nav.setNavigationBarHidden(true, animated: false)
                 nav.modalPresentationStyle = .fullScreen
                 self.topMostPresenter().present(nav, animated: false)
+            } else if preview == "novel_reading_settings" {
+                PixAPRuntime.shared.settings.novelReadingMode = "paged"
+                if let styleEnv = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE_TURN_STYLE"], !styleEnv.isEmpty {
+                    PixAPRuntime.shared.settings.novelPageTurnStyle = styleEnv
+                }
+                if let themeEnv = ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_THEME"], !themeEnv.isEmpty {
+                    PixAPRuntime.shared.settings.novelReaderTheme = themeEnv
+                }
+                self.moreModel.selected = SettingsDestination.novelReader.rawValue
+                self.moreModel.path = [SettingsDestination.quality.rawValue, SettingsDestination.novelReader.rawValue]
+                self.select(4)
+            } else if preview == "quality_settings" {
+                self.moreModel.selected = SettingsDestination.quality.rawValue
+                self.moreModel.path = [SettingsDestination.quality.rawValue]
+                self.select(4)
             } else if preview == "novel_series" {
                 NovelPresenter.shared.presentSeries(seriesId: 201, from: self.topMostPresenter())
+            } else if preview == "more_update" || preview == "more_update_detail" {
+                UpdateManager.shared.setDebugSimulateUpdate(true)
+                self.select(4)
+                if preview == "more_update_detail" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        if let info = UpdateManager.shared.bannerUpdateInfo {
+                            UpdateManager.shared.openDetails(for: info)
+                        }
+                    }
+                }
+            } else if preview == "about_update" || preview == "about_latest" || preview == "about_debug" {
+                if preview == "about_update" {
+                    UpdateManager.shared.setDebugSimulateUpdate(true)
+                } else {
+                    UpdateManager.shared.setDebugSimulateUpdate(false)
+                }
+                self.moreModel.selected = "about"
+                self.moreModel.path = ["about"]
+                self.select(4)
+            } else if preview == "debug_oobe" {
+                self.moreModel.presentOOBEPreviewWithoutMutatingData()
+                if let selectLang = ProcessInfo.processInfo.environment["PIXAP_DEMO_OOBE_SELECT_LANG"].flatMap(Int.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        if let oobe = AppRootCoordinator.visibleViewController() as? NativeOOBEViewController {
+                            oobe.model.selectLanguage(selectLang)
+                        }
+                    }
+                }
+            } else if preview == "debug_alice_novel" {
+                self.moreModel.presentAliceNovelSample()
             }
 
             if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",

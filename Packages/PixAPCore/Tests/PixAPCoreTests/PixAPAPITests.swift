@@ -93,7 +93,7 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertEqual(spotlights.spotlightArticles.count, 19)
     }
 
-    func testPixivisionSauceNaoAndUpdaterParsers() {
+    func testPixivisionSauceNaoAndUpdaterParsers() throws {
         XCTAssertEqual(
             PixivisionClient.localizeArticleURL("https://www.pixivision.net/en/a/12176", language: .zhTW),
             "https://www.pixivision.net/zh-tw/a/12176"
@@ -209,7 +209,32 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertEqual(snMatches[0].similarity, "94.2%")
 
         XCTAssertTrue(UpdateClient.compareSemver("v2.1.0", isNewerThan: "2.0.5"))
+        XCTAssertTrue(UpdateClient.compareSemver("V2.3.0-rc1", isNewerThan: "2.2.1"))
         XCTAssertFalse(UpdateClient.compareSemver("2.0.0", isNewerThan: "2.0.0"))
+        XCTAssertFalse(UpdateClient.compareSemver("2.2.0", isNewerThan: "2.2.1"))
+
+        let releaseJSON = """
+        {
+          "tag_name": "v2.3.0",
+          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.3.0",
+          "published_at": "2026-12-04T10:30:00Z",
+          "body": "## What's New\\n- **Update Card** in More\\n- Simple `Markdown` support"
+        }
+        """
+        let parsedRelease = try UpdateClient.parseReleasePayload(Data(releaseJSON.utf8), currentVersion: "2.2.1")
+        XCTAssertEqual(parsedRelease.tagName, "v2.3.0")
+        XCTAssertEqual(parsedRelease.version, "2.3.0")
+        XCTAssertEqual(parsedRelease.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.3.0")
+        XCTAssertTrue(parsedRelease.hasUpdate)
+        XCTAssertNotNil(parsedRelease.publishedAt)
+        XCTAssertTrue(parsedRelease.releaseNotes.contains("**Update Card**"))
+
+        let simulated = UpdateClient.simulatedRelease(currentVersion: "2.2.1", language: .zhCN)
+        XCTAssertEqual(simulated.version, "2.3.0")
+        XCTAssertEqual(simulated.tagName, "v2.3.0")
+        XCTAssertTrue(simulated.hasUpdate)
+        XCTAssertNotNil(simulated.publishedAt)
+        XCTAssertFalse(simulated.releaseNotes.isEmpty)
     }
 
     func testSauceNaoJSONHTMLFilteringSortingAndRateLimitErrors() throws {
@@ -695,5 +720,35 @@ final class PixAPAPITests: XCTestCase {
                 XCTAssertFalse(detail.works.isEmpty, "Expected works for \(item.label)")
             }
         }
+    }
+
+    func testDemoCatalogThreeStateAISearchFilter() async {
+        let demo = DemoCatalog()
+
+        // Illusts: 0 = all (AI + human), 1 = human only, 2 = AI only
+        let allIllusts = await demo.searchIllusts(word: "", sort: "date_desc", ugoiraFilter: 0, searchAIType: 0).illusts
+        let humanIllusts = await demo.searchIllusts(word: "", sort: "date_desc", ugoiraFilter: 0, searchAIType: 1).illusts
+        let aiIllusts = await demo.searchIllusts(word: "", sort: "date_desc", ugoiraFilter: 0, searchAIType: 2).illusts
+
+        XCTAssertFalse(allIllusts.isEmpty)
+        XCTAssertFalse(humanIllusts.isEmpty)
+        XCTAssertFalse(aiIllusts.isEmpty)
+        XCTAssertTrue(allIllusts.contains(where: \.isAI))
+        XCTAssertTrue(allIllusts.contains(where: { !$0.isAI }))
+        XCTAssertTrue(humanIllusts.allSatisfy { !$0.isAI })
+        XCTAssertTrue(aiIllusts.allSatisfy(\.isAI))
+        XCTAssertEqual(humanIllusts.count + aiIllusts.count, allIllusts.count)
+
+        // Novels: 0 = all, 1 = human only, 2 = AI only
+        let allNovels = await demo.searchNovels(word: "", sort: "date_desc", searchAIType: 0).novels
+        let humanNovels = await demo.searchNovels(word: "", sort: "date_desc", searchAIType: 1).novels
+        let aiNovels = await demo.searchNovels(word: "", sort: "date_desc", searchAIType: 2).novels
+
+        XCTAssertFalse(allNovels.isEmpty)
+        XCTAssertFalse(humanNovels.isEmpty)
+        XCTAssertFalse(aiNovels.isEmpty)
+        XCTAssertTrue(humanNovels.allSatisfy { !$0.isAI })
+        XCTAssertTrue(aiNovels.allSatisfy(\.isAI))
+        XCTAssertEqual(humanNovels.count + aiNovels.count, allNovels.count)
     }
 }

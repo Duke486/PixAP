@@ -44,6 +44,7 @@ public final class PixAPRuntime: Sendable {
     public let glanceStore: GlanceIllustStore
     public let novelHistoryStore: NovelHistoryStore
     public let novelViewerStore: NovelViewerStore
+    public let novelBookmarkStore: NovelLocalBookmarkStore
 
     public let hoster: HosterStore
     public let network: PixivNetworkEngine
@@ -94,6 +95,7 @@ public final class PixAPRuntime: Sendable {
         self.glanceStore = GlanceIllustStore(locations: locations)
         self.novelHistoryStore = NovelHistoryStore(locations: locations)
         self.novelViewerStore = NovelViewerStore(locations: locations)
+        self.novelBookmarkStore = NovelLocalBookmarkStore(locations: locations)
 
         self.hoster = HosterStore(settings: settings)
         self.network = PixivNetworkEngine(settings: settings, hoster: hoster)
@@ -142,6 +144,7 @@ public final class PixAPRuntime: Sendable {
         glanceStore.close()
         novelHistoryStore.close()
         novelViewerStore.close()
+        novelBookmarkStore.close()
     }
 
     // MARK: - High-Level Actions Used Across All Native Screens

@@ -12,6 +12,10 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
     let titles: [String]
     @Binding var selectedIndex: Int
     var height: CGFloat = 38
+    var apportionsByContent: Bool = true
+    var horizontalItemPadding: CGFloat = 14
+    var fillsProposedWidth: Bool = false
+    var fontSize: CGFloat = 14
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -20,7 +24,10 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
     func makeUIView(context: Context) -> LiquidGlassSegmentedControl {
         let control = LiquidGlassSegmentedControl()
         control.preferredControlHeight = height
-        control.apportionsSegmentWidthsByContent = true
+        control.apportionsSegmentWidthsByContent = apportionsByContent
+        control.horizontalItemPadding = horizontalItemPadding
+        control.titleFont = .systemFont(ofSize: fontSize, weight: .medium)
+        control.selectedTitleFont = .systemFont(ofSize: fontSize, weight: .semibold)
         control.addTarget(
             context.coordinator,
             action: #selector(Coordinator.valueChanged(_:)),
@@ -35,6 +42,16 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
         if uiView.preferredControlHeight != height {
             uiView.preferredControlHeight = height
         }
+        if uiView.apportionsSegmentWidthsByContent != apportionsByContent {
+            uiView.apportionsSegmentWidthsByContent = apportionsByContent
+        }
+        if uiView.horizontalItemPadding != horizontalItemPadding {
+            uiView.horizontalItemPadding = horizontalItemPadding
+        }
+        if abs(uiView.titleFont.pointSize - fontSize) > 0.1 {
+            uiView.titleFont = .systemFont(ofSize: fontSize, weight: .medium)
+            uiView.selectedTitleFont = .systemFont(ofSize: fontSize, weight: .semibold)
+        }
         syncSegments(on: uiView)
     }
 
@@ -42,7 +59,11 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
         let intrinsic = uiView.intrinsicContentSize
         let width: CGFloat
         if let proposedWidth = proposal.width, proposedWidth.isFinite {
-            width = min(max(intrinsic.width, 120), proposedWidth)
+            if fillsProposedWidth {
+                width = max(proposedWidth, 120)
+            } else {
+                width = min(max(intrinsic.width, 120), proposedWidth)
+            }
         } else {
             width = max(intrinsic.width, 120)
         }
@@ -63,7 +84,12 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
                 control.insertSegment(withTitle: title, at: idx, animated: false)
             }
         }
-        let clamped = titles.isEmpty ? UISegmentedControl.noSegment : min(max(0, selectedIndex), titles.count - 1)
+        let clamped: Int
+        if titles.isEmpty || selectedIndex == UISegmentedControl.noSegment {
+            clamped = UISegmentedControl.noSegment
+        } else {
+            clamped = min(max(0, selectedIndex), titles.count - 1)
+        }
         if control.selectedSegmentIndex != clamped {
             control.selectedSegmentIndex = clamped
         }
@@ -256,12 +282,13 @@ enum NovelReaderTheme: String, CaseIterable, Identifiable {
     }
 
     var title: String {
+        let lang = PixAPRuntime.shared.settings.language
         switch self {
-        case .auto: return "跟随"
-        case .paper: return "纸白"
-        case .sepia: return "羊皮纸"
-        case .sage: return "护眼绿"
-        case .night: return "纯黑"
+        case .auto: return PixAPL10n.text("novel_theme_auto", language: lang, fallback: "跟随")
+        case .paper: return PixAPL10n.text("novel_theme_paper", language: lang, fallback: "纸白")
+        case .sepia: return PixAPL10n.text("novel_theme_sepia", language: lang, fallback: "羊皮纸")
+        case .sage: return PixAPL10n.text("novel_theme_sage", language: lang, fallback: "护眼绿")
+        case .night: return PixAPL10n.text("novel_theme_night", language: lang, fallback: "纯黑")
         }
     }
 
@@ -325,9 +352,27 @@ enum NovelReaderTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    var backgroundUIColor: UIColor {
+        switch self {
+        case .auto: return .pixapGroupedBackground
+        case .paper: return UIColor(red: 0.992, green: 0.992, blue: 0.985, alpha: 1)
+        case .sepia: return UIColor(red: 0.961, green: 0.933, blue: 0.875, alpha: 1)
+        case .sage: return UIColor(red: 0.886, green: 0.937, blue: 0.894, alpha: 1)
+        case .night: return .black
+        }
+    }
+
     var preferredColorScheme: ColorScheme? {
         switch self {
         case .auto: return nil
+        case .paper, .sepia, .sage: return .light
+        case .night: return .dark
+        }
+    }
+
+    var uiUserInterfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .auto: return .unspecified
         case .paper, .sepia, .sage: return .light
         case .night: return .dark
         }
@@ -344,12 +389,13 @@ enum NovelFontChoice: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var title: String {
+        let lang = PixAPRuntime.shared.settings.language
         switch self {
-        case .system: return "苹方"
-        case .serif: return "宋体"
-        case .kaiti: return "楷体"
-        case .fangsong: return "仿宋"
-        case .rounded: return "圆体"
+        case .system: return PixAPL10n.text("novel_font_system", language: lang, fallback: "苹方")
+        case .serif: return PixAPL10n.text("novel_font_serif", language: lang, fallback: "宋体")
+        case .kaiti: return PixAPL10n.text("novel_font_kaiti", language: lang, fallback: "楷体")
+        case .fangsong: return PixAPL10n.text("novel_font_fangsong", language: lang, fallback: "仿宋")
+        case .rounded: return PixAPL10n.text("novel_font_rounded", language: lang, fallback: "圆体")
         }
     }
 
@@ -686,10 +732,11 @@ enum NovelMarginPreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var title: String {
+        let lang = PixAPRuntime.shared.settings.language
         switch self {
-        case .narrow: return "窄"
-        case .standard: return "标准"
-        case .wide: return "宽"
+        case .narrow: return PixAPL10n.text("novel_margin_narrow", language: lang, fallback: "窄")
+        case .standard: return PixAPL10n.text("novel_margin_standard", language: lang, fallback: "标准")
+        case .wide: return PixAPL10n.text("novel_margin_wide", language: lang, fallback: "宽")
         }
     }
 
@@ -702,9 +749,96 @@ enum NovelMarginPreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum NovelParagraphSpacingPreset: String, CaseIterable, Identifiable {
+    case compact
+    case standard
+    case wide
+
+    var id: String { rawValue }
+
+    var title: String {
+        let lang = PixAPRuntime.shared.settings.language
+        switch self {
+        case .compact: return PixAPL10n.text("novel_spacing_compact", language: lang, fallback: "紧凑")
+        case .standard: return PixAPL10n.text("novel_spacing_standard", language: lang, fallback: "标准")
+        case .wide: return PixAPL10n.text("novel_spacing_wide", language: lang, fallback: "宽松")
+        }
+    }
+
+    var points: CGFloat {
+        switch self {
+        case .compact: return 4.0
+        case .standard: return 10.0
+        case .wide: return 20.0
+        }
+    }
+
+    init(points: Double) {
+        if points < 7 {
+            self = .compact
+        } else if points > 15 {
+            self = .wide
+        } else {
+            self = .standard
+        }
+    }
+}
+
+// 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），并精细调校动效质感与速率。
+enum NovelPageTurnStyle: String, CaseIterable, Identifiable {
+    case curl
+    case cover
+    case slide
+    case fade
+    case none
+
+    var id: String { rawValue }
+
+    init(persistedRawValue: String?) {
+        switch persistedRawValue {
+        case "curl": self = .curl
+        case "cover": self = .cover
+        case "slide": self = .slide
+        case "fade": self = .fade
+        case "none": self = .none
+        default: self = .cover
+        }
+    }
+
+    var title: String {
+        let lang = PixAPRuntime.shared.settings.language
+        switch self {
+        case .curl: return PixAPL10n.text("novel_page_turn_curl", language: lang, fallback: "仿真")
+        case .cover: return PixAPL10n.text("novel_page_turn_cover", language: lang, fallback: "覆盖")
+        case .slide: return PixAPL10n.text("novel_page_turn_slide", language: lang, fallback: "平移")
+        case .fade: return PixAPL10n.text("novel_page_turn_fade", language: lang, fallback: "淡入")
+        case .none: return PixAPL10n.text("novel_page_turn_none", language: lang, fallback: "无")
+        }
+    }
+
+    var segmentIndex: Int {
+        Self.allCases.firstIndex(of: self) ?? 1
+    }
+}
+
 // MARK: - Novel Typography Builder (100% Unified Single-Font Rendering)
 
 enum NovelTypography {
+    /// Fast deterministic 64-bit FNV-1a fingerprint combined with UTF-16 length for `NovelTextKit2View` cache keys.
+    static func stableTextFingerprint(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        let prime: UInt64 = 0x0000_0100_0000_01b3
+        var utf16Count = 0
+        for unit in text.utf16 {
+            hash ^= UInt64(unit & 0xFF)
+            hash &*= prime
+            hash ^= UInt64(unit >> 8)
+            hash &*= prime
+            utf16Count &+= 1
+        }
+        return "\(utf16Count)-\(String(hash, radix: 36))"
+    }
+
     /// Resolves a guaranteed full-CJK-coverage PostScript font name.
     /// NEVER falls back to Japanese-only fonts for Simplified Chinese; if the requested font
     /// is not yet installed on this device, cleanly falls back to unified `PingFangSC`.
@@ -754,9 +888,11 @@ enum NovelTypography {
         segments: [NovelParsedSegment],
         fontSize: Double,
         lineSpacing: Double,
+        paragraphSpacing: CGFloat = 0,
         fontFamily: String,
         bold: Bool = false,
         firstLineIndent: Bool = false,
+        justified: Bool = false,
         textColor: UIColor = .label,
         secondaryColor: UIColor = .secondaryLabel,
         translatedOverride: String? = nil
@@ -766,8 +902,9 @@ enum NovelTypography {
         let para = NSMutableParagraphStyle()
         // Align exact line spacing metric with SwiftUI's `.lineSpacing(...)` so plain and rich blocks match 1:1.
         para.lineSpacing = CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15))
-        para.paragraphSpacing = CGFloat(fontSize * 0.45)
+        para.paragraphSpacing = paragraphSpacing
         para.lineBreakMode = .byWordWrapping
+        para.alignment = justified ? .justified : .natural
         if firstLineIndent {
             para.firstLineHeadIndent = CGFloat(fontSize * 2.0)
         }
@@ -817,6 +954,31 @@ enum NovelTypography {
             }
         }
         return result
+    }
+
+    static func buildPlainAttributedProse(
+        text: String,
+        fontSize: Double,
+        lineSpacing: Double,
+        extraLineSpacingOverride: CGFloat? = nil,
+        paragraphSpacing: CGFloat = 0,
+        fontFamily: String,
+        bold: Bool = false,
+        justified: Bool = false,
+        textColor: UIColor = .label
+    ) -> NSAttributedString {
+        let bodyFont = font(size: fontSize, family: fontFamily, weight: bold ? .semibold : .regular)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = extraLineSpacingOverride ?? (CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15)))
+        para.paragraphSpacing = paragraphSpacing
+        para.lineBreakMode = .byWordWrapping
+        para.alignment = justified ? .justified : .natural
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: bodyFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: para,
+        ]
+        return NSAttributedString(string: text, attributes: attrs)
     }
 }
 

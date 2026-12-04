@@ -635,7 +635,7 @@ struct NativeSearchFilterState: Equatable {
     var datePreset: String = "none" // none, day1, week1, month1, month6, year1, custom
     var customStartDate: Date?
     var customEndDate: Date?
-    var searchAIType: Int = 0 // 0=include/default, 1=hide AI
+    var searchAIType: Int = 0 // 0=all (AI+human), 1=human only (hide AI), 2=AI only
     var rememberSelection: Bool = false
     var popularPreview: Bool = false
 
@@ -734,6 +734,7 @@ final class SearchResultViewController: UIViewController,
     private var hasLoadedIllusts = false
     private var illustError: String?
     private var illustRequestToken = 0
+    private var illustAutoFillRemaining = 1
 
     private var mangaArtworks: [ArtworkCardItem] = []
     private var mangaNextUrl: String?
@@ -741,6 +742,7 @@ final class SearchResultViewController: UIViewController,
     private var hasLoadedManga = false
     private var mangaError: String?
     private var mangaRequestToken = 0
+    private var mangaAutoFillRemaining = 1
 
     private var novels: [PixivNovel] = []
     private var novelsNextUrl: String?
@@ -748,6 +750,7 @@ final class SearchResultViewController: UIViewController,
     private var hasLoadedNovels = false
     private var novelsError: String?
     private var novelRequestToken = 0
+    private var novelAutoFillRemaining = 1
 
     private var artists: [UserPreviewItem] = []
     private var artistsNextUrl: String?
@@ -763,26 +766,21 @@ final class SearchResultViewController: UIViewController,
     private var activeArtistZoomID: Int?
 
     // Header UI
-    private let headerContainer = SearchResultHeaderPassthroughView()
-    private let topRow = UIView()
-    private let backButton = UIButton(type: .system)
+    // 用户决策：搜索结果页取消独立收藏数门槛排（users入り 改回筛选选项），将「插画 / 漫画 / 小说 / 画师」领域切换内置到搜索框右侧作为下拉选单，顶部压缩为两行；
+    // 向上滑动时除左上角返回按钮外，其余顶部控件均随页面内容向上滚走不再置顶；向下滑动超过半页时在右上角显示圆形液态玻璃回顶部按钮。
+    private let scrollableHeaderContainer = SearchResultHeaderPassthroughView()
     private let queryGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let queryIcon = UIImageView(image: UIImage(systemName: "magnifyingglass"))
     private let queryLabel = UILabel()
     private let queryButton = UIButton(type: .custom)
-    // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
-    private let tabControl = LiquidGlassSegmentedControl(items: [
-        PixAPL10n.text("illust", language: PixAPRuntime.shared.settings.language, fallback: "插画"),
-        PixAPL10n.text("manga", language: PixAPRuntime.shared.settings.language, fallback: "漫画"),
-        PixAPL10n.text("novel", language: PixAPRuntime.shared.settings.language, fallback: "小说"),
-        PixAPL10n.text("painter", language: PixAPRuntime.shared.settings.language, fallback: "画师"),
-    ])
-    // 用户决策：搜索结果页提供单层液态玻璃快捷收藏数门槛胶囊（全部 / 1000+ / 5000+ / 10000+ users入り）。
-    private static let quickStarThresholds = [0, 1000, 5000, 10000]
-    private let quickStarControl = LiquidGlassSegmentedControl(items: ["全部", "1000+", "5000+", "10000+"])
-    private var responsiveHeaderConstraints: [NSLayoutConstraint] = []
-    private var filterStackLeadingConstraint: NSLayoutConstraint?
-    private var appliedWideHeaderLayout: Bool?
+    private let domainDivider = UIView()
+    private let domainMenuButton = UIButton(type: .system)
+
+    // Pinned top corner Liquid Glass buttons (left: Back always pinned; right: Back-to-Top appears past half a page)
+    private let backButton = UIButton(type: .system)
+    private let scrollToTopButton = UIButton(type: .system)
+    private var scrollToTopVisible = false
+
     // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
     private var lastAutoNavigatedURL: String?
     private var lastAutoNavigatedAt: CFTimeInterval = 0
@@ -791,6 +789,8 @@ final class SearchResultViewController: UIViewController,
     private let filterScrollView = UIScrollView()
     private let filterStack = UIStackView()
     private let filterSheetButton = UIButton(type: .system)
+    // 用户决策：搜索筛选栏中的「AI 作品筛选」采用紧凑的液态玻璃下拉胶囊（默认显示「含AI」，菜单顺序：全部（含AI）、只看手绘、只看AI），不占用三段切换条宽度。
+    private let aiMenuButton = UIButton(type: .system)
     private let sortMenuButton = UIButton(type: .system)
     private let minBookmarksMenuButton = UIButton(type: .system)
     private let starMenuButton = UIButton(type: .system)
@@ -811,7 +811,9 @@ final class SearchResultViewController: UIViewController,
     private let artistRefresh = UIRefreshControl()
 
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyStateStack = UIStackView()
     private let emptyLabel = UILabel()
+    private let loadMoreEmptyButton = UIButton(type: .system)
     private let errorStateView = NativeErrorStateView()
 
     private var displayedArtworks: [ArtworkCardItem] {
@@ -832,6 +834,10 @@ final class SearchResultViewController: UIViewController,
         fatalError("Use init(word:)")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
@@ -842,6 +848,7 @@ final class SearchResultViewController: UIViewController,
         buildCollectionViews()
         buildHeader()
         buildStatusViews()
+        updateDomainMenuAppearance()
         updateFilterPillsAppearance()
         updateTabVisibility()
 
@@ -889,6 +896,7 @@ final class SearchResultViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyLayoutMetrics()
+        updateFloatingChromeForActiveScrollView(animated: false)
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -971,31 +979,15 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func buildHeader() {
-        headerContainer.backgroundColor = .clear
-        headerContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(headerContainer)
-
-        topRow.translatesAutoresizingMaskIntoConstraints = false
-        headerContainer.addSubview(topRow)
-
-        var backCfg = UIButton.Configuration.glass()
-        backCfg.cornerStyle = .capsule
-        backCfg.image = UIImage(
-            systemName: "chevron.backward",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        )
-        backCfg.baseForegroundColor = .label
-        backCfg.contentInsets = .zero
-        backButton.configuration = backCfg
-        backButton.applyLiquidGlassButtonStyle()
-        backButton.accessibilityLabel = PixAPL10n.text("back", language: PixAPRuntime.shared.settings.language, fallback: "返回")
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
-        topRow.addSubview(backButton)
+        // Scrollable header container: query pill (with inline domain dropdown) + filter bar.
+        // Scrolls naturally upward off-screen with the page; only the top-left Back button stays pinned.
+        scrollableHeaderContainer.backgroundColor = .clear
+        scrollableHeaderContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollableHeaderContainer)
 
         queryGlass.cornerConfiguration = .capsule()
         queryGlass.translatesAutoresizingMaskIntoConstraints = false
-        topRow.addSubview(queryGlass)
+        scrollableHeaderContainer.addSubview(queryGlass)
 
         queryIcon.tintColor = .secondaryLabel
         queryIcon.contentMode = .scaleAspectFit
@@ -1008,82 +1000,105 @@ final class SearchResultViewController: UIViewController,
         queryLabel.numberOfLines = 1
         queryLabel.lineBreakMode = .byTruncatingTail
         queryLabel.isUserInteractionEnabled = false
+        queryLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        queryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         queryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         queryButton.backgroundColor = .clear
         queryButton.translatesAutoresizingMaskIntoConstraints = false
         queryButton.addTarget(self, action: #selector(handleEditQuery), for: .touchUpInside)
 
+        // 用户决策：将搜索领域（插画 / 漫画 / 小说 / 画师）放在搜索框内部右侧作为下拉选单，节约一行高度。
+        domainDivider.backgroundColor = UIColor.separator.withAlphaComponent(0.35)
+        domainDivider.isUserInteractionEnabled = false
+        domainDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        domainMenuButton.showsMenuAsPrimaryAction = true
+        domainMenuButton.accessibilityIdentifier = "search-domain-dropdown"
+        domainMenuButton.setContentHuggingPriority(.required, for: .horizontal)
+        domainMenuButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        domainMenuButton.translatesAutoresizingMaskIntoConstraints = false
+
         queryGlass.contentView.addSubview(queryIcon)
         queryGlass.contentView.addSubview(queryLabel)
         queryGlass.contentView.addSubview(queryButton)
-
-        tabControl.preferredControlHeight = 38
-        tabControl.selectedSegmentIndex = 0
-        tabControl.apportionsSegmentWidthsByContent = false
-        tabControl.horizontalItemPadding = 10
-        tabControl.translatesAutoresizingMaskIntoConstraints = false
-        tabControl.addTarget(self, action: #selector(handleTabChanged), for: .valueChanged)
-        headerContainer.addSubview(tabControl)
-
-        // 用户决策：搜索结果页提供单层液态玻璃快捷收藏数门槛胶囊（全部 / 1000+ / 5000+ / 10000+ users入り）。
-        quickStarControl.preferredControlHeight = 34
-        quickStarControl.selectedSegmentIndex = 0
-        quickStarControl.apportionsSegmentWidthsByContent = true
-        quickStarControl.horizontalItemPadding = 10
-        quickStarControl.titleFont = .systemFont(ofSize: 13, weight: .medium)
-        quickStarControl.selectedTitleFont = .systemFont(ofSize: 13, weight: .semibold)
-        quickStarControl.accessibilityIdentifier = "search-quick-star-capsule"
-        quickStarControl.translatesAutoresizingMaskIntoConstraints = false
-        quickStarControl.addTarget(self, action: #selector(handleQuickStarChanged), for: .valueChanged)
-        headerContainer.addSubview(quickStarControl)
+        queryGlass.contentView.addSubview(domainDivider)
+        queryGlass.contentView.addSubview(domainMenuButton)
 
         filterScrollView.showsHorizontalScrollIndicator = false
         filterScrollView.alwaysBounceHorizontal = true
+        filterScrollView.canCancelContentTouches = true
+        filterScrollView.delaysContentTouches = false
         filterScrollView.clipsToBounds = false
         filterScrollView.translatesAutoresizingMaskIntoConstraints = false
-        headerContainer.addSubview(filterScrollView)
+        scrollableHeaderContainer.addSubview(filterScrollView)
 
         filterStack.axis = .horizontal
         filterStack.alignment = .center
-        filterStack.spacing = 8
+        filterStack.spacing = 7
         filterStack.translatesAutoresizingMaskIntoConstraints = false
         filterScrollView.addSubview(filterStack)
 
         filterSheetButton.addTarget(self, action: #selector(handleOpenFilterSheet), for: .touchUpInside)
+        aiMenuButton.showsMenuAsPrimaryAction = true
+        aiMenuButton.accessibilityIdentifier = "search-ai-filter-button"
         sortMenuButton.showsMenuAsPrimaryAction = true
         minBookmarksMenuButton.showsMenuAsPrimaryAction = true
         starMenuButton.showsMenuAsPrimaryAction = true
         dateMenuButton.showsMenuAsPrimaryAction = true
         resetButton.addTarget(self, action: #selector(handleResetFilters), for: .touchUpInside)
 
-        for btn in [filterSheetButton, sortMenuButton, minBookmarksMenuButton, starMenuButton, dateMenuButton, resetButton] {
+        for btn in [filterSheetButton, aiMenuButton, sortMenuButton, minBookmarksMenuButton, starMenuButton, dateMenuButton, resetButton] {
             btn.translatesAutoresizingMaskIntoConstraints = false
-            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            // Prevent UIStackView's `UISV-text-width-disambiguation` (priority 951-955) inside
+            // an unbounded horizontal UIScrollView from equalizing every pill to the widest sibling.
+            btn.setContentHuggingPriority(.required, for: .horizontal)
+            btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            btn.heightAnchor.constraint(equalToConstant: 32).isActive = true
             filterStack.addArrangedSubview(btn)
         }
 
+        // Fixed top-left Back button (stays pinned when scrolling)
+        let lang = PixAPRuntime.shared.settings.language
+        configureCircleGlassButton(
+            backButton,
+            symbol: "chevron.backward",
+            label: PixAPL10n.text("back", language: lang, fallback: "返回")
+        )
+        backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
+        view.addSubview(backButton)
+
+        // 用户决策：右上角新增圆形液态玻璃回顶部按钮，向下滑动超过半页后显示，点击平滑回到顶部。
+        configureCircleGlassButton(
+            scrollToTopButton,
+            symbol: "chevron.up",
+            label: PixAPL10n.text("back_to_top", language: lang, fallback: "返回顶部")
+        )
+        scrollToTopButton.accessibilityIdentifier = "search-scroll-to-top"
+        scrollToTopButton.alpha = 0
+        scrollToTopButton.isHidden = true
+        scrollToTopButton.addTarget(self, action: #selector(handleScrollToTop), for: .touchUpInside)
+        view.addSubview(scrollToTopButton)
+
         let safe = view.safeAreaLayoutGuide
-        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12)
-        filterStackLeadingConstraint = stackLeading
-
         NSLayoutConstraint.activate([
-            headerContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
-            headerContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            headerContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-
-            topRow.topAnchor.constraint(equalTo: headerContainer.topAnchor),
-            topRow.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
-            topRow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
-            topRow.heightAnchor.constraint(equalToConstant: 42),
-
-            backButton.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
-            backButton.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            backButton.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
+            backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
             backButton.widthAnchor.constraint(equalToConstant: 40),
             backButton.heightAnchor.constraint(equalToConstant: 40),
 
-            queryGlass.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
-            queryGlass.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            scrollToTopButton.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
+            scrollToTopButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            scrollToTopButton.widthAnchor.constraint(equalToConstant: 40),
+            scrollToTopButton.heightAnchor.constraint(equalToConstant: 40),
+
+            scrollableHeaderContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
+            scrollableHeaderContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            scrollableHeaderContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+
+            queryGlass.topAnchor.constraint(equalTo: scrollableHeaderContainer.topAnchor),
+            queryGlass.leadingAnchor.constraint(equalTo: scrollableHeaderContainer.leadingAnchor, constant: 60),
+            queryGlass.trailingAnchor.constraint(equalTo: scrollableHeaderContainer.trailingAnchor, constant: -12),
             queryGlass.heightAnchor.constraint(equalToConstant: 40),
 
             queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
@@ -1092,81 +1107,50 @@ final class SearchResultViewController: UIViewController,
             queryIcon.heightAnchor.constraint(equalToConstant: 15),
 
             queryLabel.leadingAnchor.constraint(equalTo: queryIcon.trailingAnchor, constant: 6),
-            queryLabel.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor, constant: -12),
+            queryLabel.trailingAnchor.constraint(equalTo: domainDivider.leadingAnchor, constant: -8),
             queryLabel.centerYAnchor.constraint(equalTo: queryGlass.contentView.centerYAnchor),
 
             queryButton.topAnchor.constraint(equalTo: queryGlass.contentView.topAnchor),
             queryButton.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor),
-            queryButton.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor),
+            queryButton.trailingAnchor.constraint(equalTo: domainDivider.leadingAnchor),
             queryButton.bottomAnchor.constraint(equalTo: queryGlass.contentView.bottomAnchor),
 
-            filterScrollView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            domainDivider.trailingAnchor.constraint(equalTo: domainMenuButton.leadingAnchor, constant: -2),
+            domainDivider.centerYAnchor.constraint(equalTo: queryGlass.contentView.centerYAnchor),
+            domainDivider.widthAnchor.constraint(equalToConstant: 0.5),
+            domainDivider.heightAnchor.constraint(equalToConstant: 18),
+
+            domainMenuButton.trailingAnchor.constraint(equalTo: queryGlass.contentView.trailingAnchor, constant: -4),
+            domainMenuButton.topAnchor.constraint(equalTo: queryGlass.contentView.topAnchor),
+            domainMenuButton.bottomAnchor.constraint(equalTo: queryGlass.contentView.bottomAnchor),
+
+            filterScrollView.topAnchor.constraint(equalTo: queryGlass.bottomAnchor, constant: 8),
+            filterScrollView.leadingAnchor.constraint(equalTo: scrollableHeaderContainer.leadingAnchor),
+            filterScrollView.trailingAnchor.constraint(equalTo: scrollableHeaderContainer.trailingAnchor),
             filterScrollView.heightAnchor.constraint(equalToConstant: 36),
+            filterScrollView.bottomAnchor.constraint(equalTo: scrollableHeaderContainer.bottomAnchor),
 
             filterStack.topAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.topAnchor),
             filterStack.bottomAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.bottomAnchor),
-            stackLeading,
+            filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
             filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
             filterStack.heightAnchor.constraint(equalTo: filterScrollView.frameLayoutGuide.heightAnchor),
         ])
-
-        applyResponsiveHeaderLayout(force: true)
     }
 
-    private func applyResponsiveHeaderLayout(force: Bool = false) {
-        let wide = isPad
-        guard force || appliedWideHeaderLayout != wide else { return }
-        appliedWideHeaderLayout = wide
-        NSLayoutConstraint.deactivate(responsiveHeaderConstraints)
-        responsiveHeaderConstraints.removeAll()
-
-        if wide {
-            tabControl.preferredControlHeight = 40
-            quickStarControl.preferredControlHeight = 36
-            filterStackLeadingConstraint?.constant = 2
-            filterScrollView.clipsToBounds = true
-            headerContainer.bringSubviewToFront(quickStarControl)
-            responsiveHeaderConstraints = [
-                tabControl.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
-                tabControl.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
-                tabControl.heightAnchor.constraint(equalToConstant: 40),
-                tabControl.widthAnchor.constraint(equalToConstant: 268),
-
-                queryGlass.trailingAnchor.constraint(equalTo: tabControl.leadingAnchor, constant: -10),
-
-                quickStarControl.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
-                quickStarControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
-                quickStarControl.widthAnchor.constraint(equalToConstant: 258),
-                quickStarControl.heightAnchor.constraint(equalToConstant: 36),
-                quickStarControl.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-
-                filterScrollView.leadingAnchor.constraint(equalTo: quickStarControl.trailingAnchor, constant: 8),
-                filterScrollView.centerYAnchor.constraint(equalTo: quickStarControl.centerYAnchor),
-            ]
-        } else {
-            tabControl.preferredControlHeight = 38
-            quickStarControl.preferredControlHeight = 34
-            filterStackLeadingConstraint?.constant = 12
-            filterScrollView.clipsToBounds = false
-            responsiveHeaderConstraints = [
-                queryGlass.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
-
-                tabControl.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
-                tabControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
-                tabControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
-                tabControl.heightAnchor.constraint(equalToConstant: 38),
-
-                quickStarControl.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 8),
-                quickStarControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 12),
-                quickStarControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -12),
-                quickStarControl.heightAnchor.constraint(equalToConstant: 34),
-
-                filterScrollView.topAnchor.constraint(equalTo: quickStarControl.bottomAnchor, constant: 8),
-                filterScrollView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
-                filterScrollView.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-            ]
-        }
-        NSLayoutConstraint.activate(responsiveHeaderConstraints)
+    private func configureCircleGlassButton(_ button: UIButton, symbol: String, label: String) {
+        var cfg = UIButton.Configuration.glass()
+        cfg.cornerStyle = .capsule
+        cfg.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        )
+        cfg.baseForegroundColor = .label
+        cfg.contentInsets = .zero
+        button.configuration = cfg
+        button.applyLiquidGlassButtonStyle()
+        button.accessibilityLabel = label
+        button.translatesAutoresizingMaskIntoConstraints = false
     }
 
     private func buildStatusViews() {
@@ -1174,13 +1158,43 @@ final class SearchResultViewController: UIViewController,
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
+        emptyStateStack.axis = .vertical
+        emptyStateStack.alignment = .center
+        emptyStateStack.spacing = 14
+        emptyStateStack.isHidden = true
+        emptyStateStack.translatesAutoresizingMaskIntoConstraints = false
+
         emptyLabel.font = .preferredFont(forTextStyle: .callout)
         emptyLabel.textColor = .secondaryLabel
         emptyLabel.textAlignment = .center
         emptyLabel.numberOfLines = 0
-        emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
+
+        let lang = PixAPRuntime.shared.settings.language
+        var loadMoreCfg = UIButton.Configuration.prominentGlass()
+        loadMoreCfg.cornerStyle = .capsule
+        loadMoreCfg.image = UIImage(
+            systemName: "arrow.down.circle",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        )
+        loadMoreCfg.imagePadding = 6
+        loadMoreCfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
+        loadMoreCfg.title = PixAPL10n.text("search_load_next_page", language: lang, fallback: "继续查找下一页")
+        loadMoreCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 14.5, weight: .semibold)
+            return out
+        }
+        loadMoreEmptyButton.configuration = loadMoreCfg
+        loadMoreEmptyButton.applyLiquidGlassButtonStyle()
+        loadMoreEmptyButton.accessibilityIdentifier = "search-empty-load-next-page"
+        loadMoreEmptyButton.isHidden = true
+        loadMoreEmptyButton.addTarget(self, action: #selector(handleLoadNextPageFromEmptyState), for: .touchUpInside)
+        loadMoreEmptyButton.translatesAutoresizingMaskIntoConstraints = false
+
+        emptyStateStack.addArrangedSubview(emptyLabel)
+        emptyStateStack.addArrangedSubview(loadMoreEmptyButton)
+        view.addSubview(emptyStateStack)
 
         view.addSubview(errorStateView)
 
@@ -1188,12 +1202,12 @@ final class SearchResultViewController: UIViewController,
             loadingIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+            emptyStateStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            emptyStateStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
+            emptyStateStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
 
-            errorStateView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            errorStateView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 96),
             errorStateView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             errorStateView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -1201,43 +1215,159 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
-        applyResponsiveHeaderLayout()
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
         waterfallLayout.columnSpacing = pad ? 14 : 10
         waterfallLayout.rowSpacing = pad ? 14 : 10
         waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
 
-        let topChromeWithFilters: CGFloat = pad ? 94 : 184
-        let topChromeNoFilters: CGFloat = pad ? 54 : 100
-        if abs(illustCollectionView.contentInset.top - topChromeWithFilters) > 0.5 {
-            illustCollectionView.contentInset.top = topChromeWithFilters
-            illustCollectionView.verticalScrollIndicatorInsets.top = topChromeWithFilters
-        }
-        if abs(novelCollectionView.contentInset.top - topChromeWithFilters) > 0.5 {
-            novelCollectionView.contentInset.top = topChromeWithFilters
-            novelCollectionView.verticalScrollIndicatorInsets.top = topChromeWithFilters
-        }
-        if abs(artistCollectionView.contentInset.top - topChromeNoFilters) > 0.5 {
-            artistCollectionView.contentInset.top = topChromeNoFilters
-            artistCollectionView.verticalScrollIndicatorInsets.top = topChromeNoFilters
-        }
+        let topChromeWithFilters: CGFloat = 94
+        let topChromeNoFilters: CGFloat = 50
+        applyTopInset(topChromeWithFilters, to: illustCollectionView)
+        applyTopInset(topChromeWithFilters, to: novelCollectionView)
+        applyTopInset(topChromeNoFilters, to: artistCollectionView)
         novelLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
         artistLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
     }
 
-    // MARK: - Filter UI
+    private func applyTopInset(_ targetTop: CGFloat, to scrollView: UIScrollView) {
+        guard abs(scrollView.contentInset.top - targetTop) > 0.5 else { return }
+        let oldAdjustedTop = scrollView.adjustedContentInset.top
+        let wasAtTop = abs(scrollView.contentOffset.y + oldAdjustedTop) < 8
+            || (!scrollView.isDragging && !scrollView.isDecelerating && abs(scrollView.contentOffset.y) < 1)
+        scrollView.contentInset.top = targetTop
+        scrollView.verticalScrollIndicatorInsets.top = targetTop
+        if wasAtTop {
+            scrollView.contentOffset = CGPoint(x: 0, y: -scrollView.adjustedContentInset.top)
+        }
+    }
+
+    private var activeScrollView: UIScrollView {
+        switch selectedTab {
+        case 2: return novelCollectionView
+        case 3: return artistCollectionView
+        default: return illustCollectionView
+        }
+    }
+
+    private func updateFloatingChromeForActiveScrollView(animated: Bool) {
+        let scrollView = activeScrollView
+        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let clampedUp = max(0, scrolled)
+        let headerHeight: CGFloat = selectedTab == 3 ? 40 : max(84, scrollableHeaderContainer.bounds.height)
+        let maxTravel = view.safeAreaInsets.top + headerHeight + 20
+        let translateY = -min(clampedUp, maxTravel)
+        let fadeStart = headerHeight * 0.35
+        let fadeSpan = max(1, headerHeight * 0.70)
+        let headerAlpha = max(0, min(1, 1 - max(0, clampedUp - fadeStart) / fadeSpan))
+
+        scrollableHeaderContainer.transform = CGAffineTransform(translationX: 0, y: translateY)
+        scrollableHeaderContainer.alpha = headerAlpha
+        scrollableHeaderContainer.isUserInteractionEnabled = headerAlpha > 0.15
+
+        // 用户决策：向下滑动超过半页时，右上角显示回顶部按钮。
+        let halfPage = max(240, scrollView.bounds.height * 0.5)
+        setScrollToTopButtonVisible(scrolled > halfPage, animated: animated)
+    }
+
+    private func setScrollToTopButtonVisible(_ visible: Bool, animated: Bool) {
+        guard visible != scrollToTopVisible else { return }
+        scrollToTopVisible = visible
+        if visible {
+            scrollToTopButton.isHidden = false
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                scrollToTopButton.alpha = 0
+                scrollToTopButton.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+                UIView.animate(springDuration: 0.28, bounce: 0.14) {
+                    self.scrollToTopButton.alpha = 1
+                    self.scrollToTopButton.transform = .identity
+                }
+            } else {
+                scrollToTopButton.alpha = 1
+                scrollToTopButton.transform = .identity
+            }
+        } else {
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.scrollToTopButton.alpha = 0
+                    self.scrollToTopButton.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+                } completion: { _ in
+                    if !self.scrollToTopVisible {
+                        self.scrollToTopButton.isHidden = true
+                    }
+                }
+            } else {
+                scrollToTopButton.alpha = 0
+                scrollToTopButton.transform = .identity
+                scrollToTopButton.isHidden = true
+            }
+        }
+    }
+
+    // MARK: - Domain Dropdown & Filter UI
+
+    private func domainTitle(for index: Int, language: AppLanguage) -> String {
+        switch index {
+        case 1: return PixAPL10n.text("manga", language: language, fallback: "漫画")
+        case 2: return PixAPL10n.text("novel", language: language, fallback: "小说")
+        case 3: return PixAPL10n.text("painter", language: language, fallback: "画师")
+        default: return PixAPL10n.text("illust", language: language, fallback: "插画")
+        }
+    }
+
+    private func updateDomainMenuAppearance() {
+        let lang = PixAPRuntime.shared.settings.language
+        var cfg = UIButton.Configuration.plain()
+        cfg.title = domainTitle(for: selectedTab, language: lang)
+        cfg.image = UIImage(
+            systemName: "chevron.up.chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        )
+        cfg.imagePlacement = .trailing
+        cfg.imagePadding = 4
+        cfg.baseForegroundColor = .label
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            return out
+        }
+        domainMenuButton.configuration = cfg
+        domainMenuButton.menu = buildDomainMenu(language: lang)
+    }
+
+    private func buildDomainMenu(language: AppLanguage) -> UIMenu {
+        let entries: [(Int, String, String)] = [
+            (0, domainTitle(for: 0, language: language), "photo"),
+            (1, domainTitle(for: 1, language: language), "book.pages"),
+            (2, domainTitle(for: 2, language: language), "text.book.closed"),
+            (3, domainTitle(for: 3, language: language), "person.2"),
+        ]
+        let actions = entries.map { index, title, symbol in
+            UIAction(
+                title: title,
+                image: UIImage(systemName: symbol),
+                state: selectedTab == index ? .on : .off
+            ) { [weak self] _ in
+                self?.selectSearchDomain(index)
+            }
+        }
+        let menuTitle = PixAPL10n.text("search_domain_menu_title", language: language, fallback: "搜索范围")
+        return UIMenu(title: menuTitle, children: actions)
+    }
 
     private func makePillConfig(title: String, symbol: String?, active: Bool) -> UIButton.Configuration {
         var cfg = active ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
+        cfg.buttonSize = .small
         cfg.cornerStyle = .capsule
         cfg.title = title
+        cfg.titleLineBreakMode = .byTruncatingTail
         if let symbol {
             cfg.image = UIImage(
                 systemName: symbol,
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
             )
-            cfg.imagePadding = 5
+            cfg.imagePadding = 4
         }
         if active {
             cfg.baseBackgroundColor = view.tintColor
@@ -1245,10 +1375,10 @@ final class SearchResultViewController: UIViewController,
         } else {
             cfg.baseForegroundColor = .label
         }
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = .systemFont(ofSize: 13, weight: .medium)
+            out.font = .systemFont(ofSize: 12.5, weight: .medium)
             return out
         }
         return cfg
@@ -1285,7 +1415,6 @@ final class SearchResultViewController: UIViewController,
 
         filterSheetButton.isHidden = isNovelTab
         starMenuButton.isHidden = false
-        syncQuickStarControl(animated: view.window != nil)
 
         let filterBaseTitle = PixAPL10n.text("filter", language: lang, fallback: "筛选")
         filterSheetButton.configuration = makePillConfig(
@@ -1294,6 +1423,15 @@ final class SearchResultViewController: UIViewController,
             active: count > 0
         )
         filterSheetButton.applyLiquidGlassButtonStyle()
+
+        let aiActive = filterState.searchAIType != 0
+        aiMenuButton.configuration = makePillConfig(
+            title: aiFilterCapsuleTitle(filterState.searchAIType, language: lang),
+            symbol: "sparkles",
+            active: aiActive
+        )
+        aiMenuButton.applyLiquidGlassButtonStyle()
+        aiMenuButton.menu = buildAIFilterMenu(language: lang)
 
         let sortActive = filterState.sort != "date_desc" || filterState.popularPreview
         sortMenuButton.configuration = makePillConfig(
@@ -1332,18 +1470,12 @@ final class SearchResultViewController: UIViewController,
         dateMenuButton.applyLiquidGlassButtonStyle()
         dateMenuButton.menu = buildDateMenu()
 
-        var resetCfg = UIButton.Configuration.glass()
-        resetCfg.cornerStyle = .capsule
-        resetCfg.image = UIImage(systemName: "arrow.counterclockwise")
-        resetCfg.title = PixAPL10n.text("reset", language: lang, fallback: "重置")
-        resetCfg.imagePadding = 4
+        var resetCfg = makePillConfig(
+            title: PixAPL10n.text("reset", language: lang, fallback: "重置"),
+            symbol: "arrow.counterclockwise",
+            active: false
+        )
         resetCfg.baseForegroundColor = .secondaryLabel
-        resetCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
-        resetCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 13, weight: .medium)
-            return out
-        }
         resetButton.configuration = resetCfg
         resetButton.applyLiquidGlassButtonStyle()
         resetButton.isHidden = count == 0
@@ -1451,22 +1583,62 @@ final class SearchResultViewController: UIViewController,
         return UIMenu(title: "投稿时间", children: actions)
     }
 
-    private func syncQuickStarControl(animated: Bool) {
-        if let idx = Self.quickStarThresholds.firstIndex(of: filterState.starValue) {
-            quickStarControl.setSelectedIndex(idx, animated: animated)
-        } else {
-            quickStarControl.setSelectedIndex(UISegmentedControl.noSegment, animated: animated)
+    // 用户决策：AI 筛选胶囊默认显示「含AI」，展开下拉菜单顺序为：全部（含AI）、只看手绘、只看AI。
+    private func aiFilterCapsuleTitle(_ value: Int, language: AppLanguage) -> String {
+        switch value {
+        case 1:
+            return PixAPL10n.text("search_ai_human_only", language: language, fallback: "只看手绘")
+        case 2:
+            return PixAPL10n.text("search_ai_only", language: language, fallback: "只看AI")
+        default:
+            return PixAPL10n.text("search_ai_capsule_all", language: language, fallback: "含AI")
         }
     }
 
-    @objc private func handleQuickStarChanged() {
-        let idx = quickStarControl.selectedSegmentIndex
-        guard Self.quickStarThresholds.indices.contains(idx) else { return }
-        let targetStar = Self.quickStarThresholds[idx]
-        guard filterState.starValue != targetStar else { return }
-        applyQuickFilter {
-            $0.starValue = targetStar
-            $0.popularPreview = false
+    private func buildAIFilterMenu(language: AppLanguage) -> UIMenu {
+        let entries: [(Int, String)] = [
+            (0, PixAPL10n.text("search_ai_all", language: language, fallback: "全部（含AI）")),
+            (1, PixAPL10n.text("search_ai_human_only", language: language, fallback: "只看手绘")),
+            (2, PixAPL10n.text("search_ai_only", language: language, fallback: "只看AI")),
+        ]
+        let actions = entries.map { value, title in
+            UIAction(
+                title: title,
+                state: filterState.searchAIType == value ? .on : .off
+            ) { [weak self] _ in
+                guard let self, self.filterState.searchAIType != value else { return }
+                self.applyQuickFilter {
+                    $0.searchAIType = value
+                    $0.popularPreview = false
+                }
+            }
+        }
+        let menuTitle = PixAPL10n.text("search_ai_filter", language: language, fallback: "AI 作品筛选")
+        return UIMenu(title: menuTitle, children: actions)
+    }
+
+    @objc private func handleScrollToTop() {
+        PixAPHaptics.selection()
+        let scrollView = activeScrollView
+        let target = CGPoint(x: 0, y: -scrollView.adjustedContentInset.top)
+        scrollView.setContentOffset(target, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func resetActiveScrollPositionToTop() {
+        let scrollView = activeScrollView
+        scrollView.setContentOffset(
+            CGPoint(x: 0, y: -scrollView.adjustedContentInset.top),
+            animated: false
+        )
+        updateFloatingChromeForActiveScrollView(animated: false)
+    }
+
+    private func resetAutoFillBudget(forTab tab: Int) {
+        switch tab {
+        case 0: illustAutoFillRemaining = 1
+        case 1: mangaAutoFillRemaining = 1
+        case 2: novelAutoFillRemaining = 1
+        default: break
         }
     }
 
@@ -1481,15 +1653,36 @@ final class SearchResultViewController: UIViewController,
         hasLoadedIllusts = false
         hasLoadedManga = false
         hasLoadedNovels = false
+        illustAutoFillRemaining = 1
+        mangaAutoFillRemaining = 1
+        novelAutoFillRemaining = 1
+        resetActiveScrollPositionToTop()
         switch selectedTab {
         case 0:
             fetchArtworks(forTab: 0, reset: true, persistPreferences: persistPreferences)
         case 1:
             fetchArtworks(forTab: 1, reset: true, persistPreferences: persistPreferences)
         case 2:
+            if persistPreferences {
+                NativeCoreService.shared.persistSearchFilterPreferences(
+                    rememberSelection: filterState.rememberSelection,
+                    sort: filterState.sort,
+                    searchTarget: filterState.searchTarget,
+                    ugoiraFilter: filterState.ugoiraFilter,
+                    searchAIType: filterState.searchAIType
+                )
+            }
             fetchNovels(reset: true)
         default:
-            break
+            if persistPreferences {
+                NativeCoreService.shared.persistSearchFilterPreferences(
+                    rememberSelection: filterState.rememberSelection,
+                    sort: filterState.sort,
+                    searchTarget: filterState.searchTarget,
+                    ugoiraFilter: filterState.ugoiraFilter,
+                    searchAIType: filterState.searchAIType
+                )
+            }
         }
     }
 
@@ -1589,16 +1782,19 @@ final class SearchResultViewController: UIViewController,
         illustNextUrl = nil
         hasLoadedIllusts = false
         illustError = nil
+        illustAutoFillRemaining = 1
 
         mangaArtworks = []
         mangaNextUrl = nil
         hasLoadedManga = false
         mangaError = nil
+        mangaAutoFillRemaining = 1
 
         novels = []
         novelsNextUrl = nil
         hasLoadedNovels = false
         novelsError = nil
+        novelAutoFillRemaining = 1
 
         artists = []
         artistsNextUrl = nil
@@ -1608,13 +1804,17 @@ final class SearchResultViewController: UIViewController,
         illustCollectionView.reloadData()
         novelCollectionView.reloadData()
         artistCollectionView.reloadData()
+        resetActiveScrollPositionToTop()
 
         retryCurrentTab()
     }
 
-    @objc private func handleTabChanged() {
+    private func selectSearchDomain(_ index: Int) {
+        let clamped = min(max(0, index), 3)
+        guard clamped != selectedTab else { return }
         PixAPHaptics.selection()
-        selectedTab = tabControl.selectedSegmentIndex
+        selectedTab = clamped
+        updateDomainMenuAppearance()
         updateFilterPillsAppearance()
         updateTabVisibility()
 
@@ -1622,18 +1822,27 @@ final class SearchResultViewController: UIViewController,
         case 0:
             illustCollectionView.reloadData()
             waterfallLayout.invalidateLayout()
+            illustCollectionView.setContentOffset(CGPoint(x: 0, y: -illustCollectionView.adjustedContentInset.top), animated: false)
             if !hasLoadedIllusts && !isLoadingIllusts {
                 fetchArtworks(forTab: 0, reset: true)
+            } else {
+                scheduleShortContentAutoFillIfNeeded(forTab: 0)
             }
         case 1:
             illustCollectionView.reloadData()
             waterfallLayout.invalidateLayout()
+            illustCollectionView.setContentOffset(CGPoint(x: 0, y: -illustCollectionView.adjustedContentInset.top), animated: false)
             if !hasLoadedManga && !isLoadingManga {
                 fetchArtworks(forTab: 1, reset: true)
+            } else {
+                scheduleShortContentAutoFillIfNeeded(forTab: 1)
             }
         case 2:
             if !hasLoadedNovels && !isLoadingNovels {
+                novelCollectionView.setContentOffset(CGPoint(x: 0, y: -novelCollectionView.adjustedContentInset.top), animated: false)
                 fetchNovels(reset: true)
+            } else {
+                scheduleShortContentAutoFillIfNeeded(forTab: 2)
             }
         case 3:
             if !hasLoadedArtists && !isLoadingArtists {
@@ -1642,6 +1851,7 @@ final class SearchResultViewController: UIViewController,
         default:
             break
         }
+        updateFloatingChromeForActiveScrollView(animated: true)
         updateStatusViews()
     }
 
@@ -1653,7 +1863,6 @@ final class SearchResultViewController: UIViewController,
         illustCollectionView.isHidden = !isArtworkTab
         novelCollectionView.isHidden = !isNovelTab
         artistCollectionView.isHidden = !isArtistTab
-        quickStarControl.isHidden = isArtistTab
         filterScrollView.isHidden = isArtistTab
         updateStatusViews()
     }
@@ -1714,6 +1923,29 @@ final class SearchResultViewController: UIViewController,
         invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
     }
 
+    @objc private func handleLoadNextPageFromEmptyState() {
+        PixAPHaptics.selection()
+        loadMoreCurrentTab()
+    }
+
+    private func loadMoreCurrentTab() {
+        switch selectedTab {
+        case 0:
+            resetAutoFillBudget(forTab: 0)
+            fetchArtworks(forTab: 0, reset: false)
+        case 1:
+            resetAutoFillBudget(forTab: 1)
+            fetchArtworks(forTab: 1, reset: false)
+        case 2:
+            resetAutoFillBudget(forTab: 2)
+            fetchNovels(reset: false)
+        case 3:
+            fetchArtists(reset: false)
+        default:
+            break
+        }
+    }
+
     @objc private func handleIllustRefresh() {
         let tab = selectedTab == 1 ? 1 : 0
         fetchArtworks(forTab: tab, reset: true, force: true)
@@ -1751,12 +1983,26 @@ final class SearchResultViewController: UIViewController,
             let snapshot = await NativeCoreService.shared.fetchSearchFilterInit()
             self.isPremium = snapshot.isPremium
             self.filterState.rememberSelection = snapshot.rememberSelection
-            if !snapshot.sort.isEmpty { self.filterState.sort = snapshot.sort }
-            if !snapshot.searchTarget.isEmpty { self.filterState.searchTarget = snapshot.searchTarget }
-            self.filterState.ugoiraFilter = snapshot.ugoiraFilter
-            self.filterState.searchAIType = snapshot.searchAIType
+            // 用户决策：未开启「记住当前筛选条件」时，每次打开搜索页默认回到「含AI」（searchAIType = 0）与默认排序，不沿用一次性临时筛选。
+            if snapshot.rememberSelection {
+                if !snapshot.sort.isEmpty { self.filterState.sort = snapshot.sort }
+                if !snapshot.searchTarget.isEmpty { self.filterState.searchTarget = snapshot.searchTarget }
+                self.filterState.ugoiraFilter = snapshot.ugoiraFilter
+                self.filterState.searchAIType = snapshot.searchAIType
+            }
             self.updateFilterPillsAppearance()
-            self.fetchArtworks(forTab: 0, reset: true)
+            switch self.selectedTab {
+            case 0:
+                self.fetchArtworks(forTab: 0, reset: true)
+            case 1:
+                self.fetchArtworks(forTab: 1, reset: true)
+            case 2:
+                self.fetchNovels(reset: true)
+            case 3:
+                self.fetchArtists(reset: true)
+            default:
+                self.fetchArtworks(forTab: 0, reset: true)
+            }
         }
     }
 
@@ -1770,6 +2016,10 @@ final class SearchResultViewController: UIViewController,
         let currentNext = isManga ? mangaNextUrl : illustNextUrl
         let alreadyLoading = isManga ? isLoadingManga : isLoadingIllusts
         if !reset && (alreadyLoading || currentNext == nil) { return }
+
+        if reset {
+            resetAutoFillBudget(forTab: tab)
+        }
 
         let token: Int
         if isManga {
@@ -1787,9 +2037,9 @@ final class SearchResultViewController: UIViewController,
         }
 
         let currentItemsEmpty = isManga ? mangaArtworks.isEmpty : illustArtworks.isEmpty
-        if reset && currentItemsEmpty && selectedTab == tab {
+        if currentItemsEmpty && selectedTab == tab {
             loadingIndicator.startAnimating()
-            emptyLabel.isHidden = true
+            emptyStateStack.isHidden = true
             errorStateView.hide()
         }
 
@@ -1853,14 +2103,16 @@ final class SearchResultViewController: UIViewController,
                 return
             }
 
+            let normalizedNext = (snapshot.nextUrl?.isEmpty == false) ? snapshot.nextUrl : nil
             if isManga {
-                self.mangaNextUrl = snapshot.nextUrl
+                self.mangaNextUrl = normalizedNext
                 self.mangaError = nil
                 if reset {
                     self.mangaArtworks = snapshot.artworks
                     if self.selectedTab == 1 {
                         self.illustCollectionView.reloadData()
                         self.waterfallLayout.invalidateLayout()
+                        self.updateFloatingChromeForActiveScrollView(animated: false)
                     }
                 } else if !snapshot.artworks.isEmpty {
                     let existing = Set(self.mangaArtworks.map(\.id))
@@ -1869,8 +2121,13 @@ final class SearchResultViewController: UIViewController,
                         let start = self.mangaArtworks.count
                         self.mangaArtworks.append(contentsOf: appended)
                         if self.selectedTab == 1 {
-                            let paths = (start..<self.mangaArtworks.count).map { IndexPath(item: $0, section: 0) }
-                            self.illustCollectionView.insertItems(at: paths)
+                            if start == 0 {
+                                self.illustCollectionView.reloadData()
+                                self.waterfallLayout.invalidateLayout()
+                            } else {
+                                let paths = (start..<self.mangaArtworks.count).map { IndexPath(item: $0, section: 0) }
+                                self.illustCollectionView.insertItems(at: paths)
+                            }
                         }
                     }
                 }
@@ -1878,13 +2135,14 @@ final class SearchResultViewController: UIViewController,
                     self.activePager?.updateItems(self.mangaArtworks)
                 }
             } else {
-                self.illustNextUrl = snapshot.nextUrl
+                self.illustNextUrl = normalizedNext
                 self.illustError = nil
                 if reset {
                     self.illustArtworks = snapshot.artworks
                     if self.selectedTab == 0 {
                         self.illustCollectionView.reloadData()
                         self.waterfallLayout.invalidateLayout()
+                        self.updateFloatingChromeForActiveScrollView(animated: false)
                     }
                 } else if !snapshot.artworks.isEmpty {
                     let existing = Set(self.illustArtworks.map(\.id))
@@ -1893,8 +2151,13 @@ final class SearchResultViewController: UIViewController,
                         let start = self.illustArtworks.count
                         self.illustArtworks.append(contentsOf: appended)
                         if self.selectedTab == 0 {
-                            let paths = (start..<self.illustArtworks.count).map { IndexPath(item: $0, section: 0) }
-                            self.illustCollectionView.insertItems(at: paths)
+                            if start == 0 {
+                                self.illustCollectionView.reloadData()
+                                self.waterfallLayout.invalidateLayout()
+                            } else {
+                                let paths = (start..<self.illustArtworks.count).map { IndexPath(item: $0, section: 0) }
+                                self.illustCollectionView.insertItems(at: paths)
+                            }
                         }
                     }
                 }
@@ -1903,25 +2166,29 @@ final class SearchResultViewController: UIViewController,
                 }
             }
             self.updateStatusViews()
+            self.scheduleShortContentAutoFillIfNeeded(forTab: tab)
         }
     }
 
     private func fetchNovels(reset: Bool) {
         if !reset && (isLoadingNovels || novelsNextUrl == nil) { return }
+        if reset {
+            resetAutoFillBudget(forTab: 2)
+        }
         isLoadingNovels = true
         hasLoadedNovels = true
         novelsError = nil
         novelRequestToken += 1
         let token = novelRequestToken
 
-        if reset && novels.isEmpty && selectedTab == 2 {
+        if novels.isEmpty && selectedTab == 2 {
             loadingIndicator.startAnimating()
-            emptyLabel.isHidden = true
+            emptyStateStack.isHidden = true
             errorStateView.hide()
         }
 
         let word = filterState.starValue > 0 ? "\(queryWord) \(filterState.starValue)users入り" : queryWord
-        let cursor = reset ? nil : novelsNextUrl
+        let initialCursor = reset ? nil : novelsNextUrl
         let range = filterState.resolvedDateRange()
         let novelSort: String = {
             switch filterState.sort {
@@ -1944,34 +2211,77 @@ final class SearchResultViewController: UIViewController,
             }
         }()
         let minBm = filterState.minBookmarks
+        let aiFilter = filterState.searchAIType
+        let needsClientFiltering = aiFilter != 0 || minBm > 0
+        let maxPages = needsClientFiltering ? 4 : 1
+        let initialSeen = reset ? Set<Int>() : Set(novels.map(\.id))
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let resp = try await PixAPRuntime.shared.api.searchNovels(
-                    word: word,
-                    sort: novelSort,
-                    searchTarget: novelTarget,
-                    startDate: range?.start,
-                    endDate: range?.end,
-                    nextURL: cursor
-                )
+                var cursor = initialCursor
+                var collected: [PixivNovel] = []
+                var seen = initialSeen
+                var attempts = 0
+
+                while attempts < maxPages {
+                    attempts += 1
+                    let resp: PixivNovelListResponse
+                    do {
+                        resp = try await PixAPRuntime.shared.api.searchNovels(
+                            word: word,
+                            sort: novelSort,
+                            searchTarget: novelTarget,
+                            searchAIType: aiFilter,
+                            startDate: range?.start,
+                            endDate: range?.end,
+                            nextURL: cursor
+                        )
+                    } catch {
+                        if attempts == 1 {
+                            throw error
+                        }
+                        break
+                    }
+                    guard self.novelRequestToken == token else { return }
+
+                    var filtered = resp.novels
+                    if aiFilter == 1 {
+                        filtered = filtered.filter { !$0.isAI }
+                    } else if aiFilter == 2 {
+                        filtered = filtered.filter(\.isAI)
+                    }
+                    if minBm > 0 {
+                        filtered = filtered.filter { $0.totalBookmarks >= minBm }
+                    }
+                    for novel in filtered where seen.insert(novel.id).inserted {
+                        collected.append(novel)
+                    }
+                    cursor = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                    if collected.count >= 10 || cursor == nil {
+                        break
+                    }
+                }
+
                 guard self.novelRequestToken == token else { return }
                 self.isLoadingNovels = false
                 self.loadingIndicator.stopAnimating()
                 self.novelRefresh.endRefreshing()
                 self.novelsError = nil
-                self.novelsNextUrl = resp.nextUrl
+                self.novelsNextUrl = cursor
 
-                let filtered = minBm > 0 ? resp.novels.filter { $0.totalBookmarks >= minBm } : resp.novels
                 if reset {
-                    self.novels = filtered
-                } else {
+                    self.novels = collected
+                } else if !collected.isEmpty {
                     let existing = Set(self.novels.map(\.id))
-                    self.novels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
+                    self.novels.append(contentsOf: collected.filter { !existing.contains($0.id) })
                 }
                 self.novelCollectionView.reloadData()
+                if reset && self.selectedTab == 2 {
+                    self.updateFloatingChromeForActiveScrollView(animated: false)
+                }
                 self.updateStatusViews()
+                self.scheduleShortContentAutoFillIfNeeded(forTab: 2)
             } catch {
                 guard self.novelRequestToken == token else { return }
                 self.isLoadingNovels = false
@@ -1995,9 +2305,9 @@ final class SearchResultViewController: UIViewController,
         artistsError = nil
         artistRequestToken += 1
         let token = artistRequestToken
-        if reset && artists.isEmpty && selectedTab == 3 {
+        if artists.isEmpty && selectedTab == 3 {
             loadingIndicator.startAnimating()
-            emptyLabel.isHidden = true
+            emptyStateStack.isHidden = true
             errorStateView.hide()
         }
 
@@ -2032,7 +2342,7 @@ final class SearchResultViewController: UIViewController,
             }
 
             self.artistsError = nil
-            self.artistsNextUrl = snapshot.nextUrl
+            self.artistsNextUrl = (snapshot.nextUrl?.isEmpty == false) ? snapshot.nextUrl : nil
             if reset {
                 self.artists = snapshot.users
             } else {
@@ -2044,10 +2354,75 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
+    private func scheduleShortContentAutoFillIfNeeded(forTab tab: Int) {
+        guard tab == selectedTab, tab == 0 || tab == 1 || tab == 2 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.selectedTab == tab, self.view.window != nil else { return }
+            self.performShortContentAutoFillIfNeeded(forTab: tab)
+        }
+    }
+
+    private func performShortContentAutoFillIfNeeded(forTab tab: Int) {
+        let scrollView: UICollectionView
+        let hasItems: Bool
+        let hasNextPage: Bool
+        let isLoading: Bool
+        let budgetRemaining: Int
+
+        switch tab {
+        case 0:
+            scrollView = illustCollectionView
+            hasItems = !illustArtworks.isEmpty
+            hasNextPage = (illustNextUrl?.isEmpty == false)
+            isLoading = isLoadingIllusts
+            budgetRemaining = illustAutoFillRemaining
+        case 1:
+            scrollView = illustCollectionView
+            hasItems = !mangaArtworks.isEmpty
+            hasNextPage = (mangaNextUrl?.isEmpty == false)
+            isLoading = isLoadingManga
+            budgetRemaining = mangaAutoFillRemaining
+        case 2:
+            scrollView = novelCollectionView
+            hasItems = !novels.isEmpty
+            hasNextPage = (novelsNextUrl?.isEmpty == false)
+            isLoading = isLoadingNovels
+            budgetRemaining = novelAutoFillRemaining
+        default:
+            return
+        }
+
+        guard hasItems, hasNextPage, !isLoading, budgetRemaining > 0 else { return }
+        scrollView.layoutIfNeeded()
+        guard scrollView.bounds.height > 100 else { return }
+
+        let contentHeight = max(
+            scrollView.contentSize.height,
+            scrollView.collectionViewLayout.collectionViewContentSize.height
+        )
+        guard contentHeight <= scrollView.bounds.height else { return }
+
+        switch tab {
+        case 0:
+            illustAutoFillRemaining -= 1
+            fetchArtworks(forTab: 0, reset: false)
+        case 1:
+            mangaAutoFillRemaining -= 1
+            fetchArtworks(forTab: 1, reset: false)
+        case 2:
+            novelAutoFillRemaining -= 1
+            fetchNovels(reset: false)
+        default:
+            break
+        }
+    }
+
     private func updateStatusViews() {
+        let lang = PixAPRuntime.shared.settings.language
         let isLoadingCurrent: Bool
         let currentIsEmpty: Bool
         let currentError: String?
+        let currentHasNextPage: Bool
         let emptyMessage: String
 
         switch selectedTab {
@@ -2055,34 +2430,38 @@ final class SearchResultViewController: UIViewController,
             isLoadingCurrent = isLoadingIllusts
             currentIsEmpty = illustArtworks.isEmpty
             currentError = illustError
+            currentHasNextPage = (illustNextUrl?.isEmpty == false)
             emptyMessage = "没有找到与“\(queryWord)”相关的插画"
         case 1:
             isLoadingCurrent = isLoadingManga
             currentIsEmpty = mangaArtworks.isEmpty
             currentError = mangaError
+            currentHasNextPage = (mangaNextUrl?.isEmpty == false)
             emptyMessage = "没有找到与“\(queryWord)”相关的漫画"
         case 2:
             isLoadingCurrent = isLoadingNovels
             currentIsEmpty = novels.isEmpty
             currentError = novelsError
+            currentHasNextPage = (novelsNextUrl?.isEmpty == false)
             emptyMessage = "没有找到与“\(queryWord)”相关的小说"
         default:
             isLoadingCurrent = isLoadingArtists
             currentIsEmpty = artists.isEmpty
             currentError = artistsError
+            currentHasNextPage = (artistsNextUrl?.isEmpty == false)
             emptyMessage = "没有找到与“\(queryWord)”相关的画师"
         }
 
         if isLoadingCurrent && currentIsEmpty {
             loadingIndicator.startAnimating()
-            emptyLabel.isHidden = true
+            emptyStateStack.isHidden = true
             errorStateView.hide()
             return
         }
         loadingIndicator.stopAnimating()
 
         if let err = currentError, currentIsEmpty {
-            emptyLabel.isHidden = true
+            emptyStateStack.isHidden = true
             errorStateView.show(message: err) { [weak self] in
                 self?.retryCurrentTab()
             }
@@ -2090,8 +2469,23 @@ final class SearchResultViewController: UIViewController,
         }
 
         errorStateView.hide()
-        emptyLabel.text = emptyMessage
-        emptyLabel.isHidden = !currentIsEmpty
+        if currentIsEmpty && currentHasNextPage {
+            emptyLabel.text = selectedTab == 3
+                ? PixAPL10n.text("search_current_page_no_artist_match", language: lang, fallback: "当前页暂无可显示的画师")
+                : PixAPL10n.text("search_current_page_no_match", language: lang, fallback: "当前页暂无符合筛选条件的作品")
+            var cfg = loadMoreEmptyButton.configuration ?? UIButton.Configuration.prominentGlass()
+            cfg.title = PixAPL10n.text("search_load_next_page", language: lang, fallback: "继续查找下一页")
+            loadMoreEmptyButton.configuration = cfg
+            loadMoreEmptyButton.isHidden = false
+            emptyStateStack.isHidden = false
+        } else if currentIsEmpty {
+            emptyLabel.text = emptyMessage
+            loadMoreEmptyButton.isHidden = true
+            emptyStateStack.isHidden = false
+        } else {
+            loadMoreEmptyButton.isHidden = true
+            emptyStateStack.isHidden = true
+        }
     }
 
     // MARK: - UICollectionViewDataSource & Delegate
@@ -2178,7 +2572,7 @@ final class SearchResultViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)
@@ -2231,6 +2625,9 @@ final class SearchResultViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === activeScrollView {
+            updateFloatingChromeForActiveScrollView(animated: true)
+        }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
@@ -2411,8 +2808,16 @@ final class SearchResultViewController: UIViewController,
     #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
     func selectDemoTab(_ index: Int) {
         loadViewIfNeeded()
-        tabControl.selectedSegmentIndex = index
-        handleTabChanged()
+        selectSearchDomain(index)
+    }
+
+    func scrollDemo(by points: CGFloat) {
+        loadViewIfNeeded()
+        view.layoutIfNeeded()
+        let sv = activeScrollView
+        let targetY = -sv.adjustedContentInset.top + points
+        sv.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+        updateFloatingChromeForActiveScrollView(animated: false)
     }
     #endif
 
@@ -2441,7 +2846,7 @@ final class SearchResultViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)
@@ -2576,11 +2981,18 @@ private struct SearchResultFilterSheetView: View {
                     }
                 }
 
+                Section(PixAPL10n.text("search_ai_filter", language: PixAPRuntime.shared.settings.language, fallback: "AI 作品筛选")) {
+                    Picker(
+                        PixAPL10n.text("search_ai_filter", language: PixAPRuntime.shared.settings.language, fallback: "AI 作品筛选"),
+                        selection: $draft.searchAIType
+                    ) {
+                        Text(PixAPL10n.text("search_ai_all", language: PixAPRuntime.shared.settings.language, fallback: "全部（含AI）")).tag(0)
+                        Text(PixAPL10n.text("search_ai_human_only", language: PixAPRuntime.shared.settings.language, fallback: "只看手绘")).tag(1)
+                        Text(PixAPL10n.text("search_ai_only", language: PixAPRuntime.shared.settings.language, fallback: "只看AI")).tag(2)
+                    }
+                }
+
                 Section("偏好设置") {
-                    Toggle("排除 AI 生成作品", isOn: Binding(
-                        get: { draft.searchAIType == 1 },
-                        set: { draft.searchAIType = $0 ? 1 : 0 }
-                    ))
                     Toggle("记住当前筛选条件", isOn: $draft.rememberSelection)
                 }
 
