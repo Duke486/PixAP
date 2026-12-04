@@ -642,16 +642,25 @@ struct NativeSearchFilterState: Equatable {
     static let starNumbers = [0, 100, 250, 500, 1000, 5000, 10000, 20000, 30000, 50000, 100000]
     static let minBookmarkNumbers = [0, 50, 100, 500, 1000, 5000, 10000]
 
-    var activeFilterCount: Int {
+    func sheetActiveFilterCount(includesUgoira: Bool) -> Int {
         var c = 0
-        if sort != "date_desc" || popularPreview { c += 1 }
         if searchTarget != "partial_match_for_tags" { c += 1 }
-        if ugoiraFilter != 0 { c += 1 }
+        if includesUgoira && ugoiraFilter != 0 { c += 1 }
+        return c
+    }
+
+    func activeFilterCount(includesUgoira: Bool) -> Int {
+        var c = sheetActiveFilterCount(includesUgoira: includesUgoira)
+        if sort != "date_desc" || popularPreview { c += 1 }
         if searchAIType != 0 { c += 1 }
         if starValue > 0 { c += 1 }
         if minBookmarks > 0 { c += 1 }
         if datePreset != "none" { c += 1 }
         return c
+    }
+
+    var activeFilterCount: Int {
+        activeFilterCount(includesUgoira: true)
     }
 
     func resolvedDateRange() -> (start: Date, end: Date)? {
@@ -698,6 +707,32 @@ private final class SearchResultHeaderPassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
+    }
+}
+
+// 用户决策：搜索结果页顶部筛选胶囊栏超出屏幕宽度时必须支持流畅左右滑动（即使从按钮/下拉胶囊上起手拖拽也需取消控件跟踪并横向滚动）。
+private final class SearchFilterScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isScrollEnabled = true
+        isDirectionalLockEnabled = true
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        alwaysBounceHorizontal = true
+        alwaysBounceVertical = false
+        canCancelContentTouches = true
+        delaysContentTouches = true
+        contentInsetAdjustmentBehavior = .never
+        clipsToBounds = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
     }
 }
 
@@ -786,8 +821,10 @@ final class SearchResultViewController: UIViewController,
     private var lastAutoNavigatedAt: CFTimeInterval = 0
     private weak var standaloneEditAlert: UIAlertController?
 
-    private let filterScrollView = UIScrollView()
+    private let filterScrollView = SearchFilterScrollView()
     private let filterStack = UIStackView()
+    private var filterStackLeadingConstraint: NSLayoutConstraint?
+    private var filterStackTrailingConstraint: NSLayoutConstraint?
     private let filterSheetButton = UIButton(type: .system)
     // 用户决策：搜索筛选栏中的「AI 作品筛选」采用紧凑的液态玻璃下拉胶囊（默认显示「含AI」，菜单顺序：全部（含AI）、只看手绘、只看AI），不占用三段切换条宽度。
     private let aiMenuButton = UIButton(type: .system)
@@ -1025,11 +1062,6 @@ final class SearchResultViewController: UIViewController,
         queryGlass.contentView.addSubview(domainDivider)
         queryGlass.contentView.addSubview(domainMenuButton)
 
-        filterScrollView.showsHorizontalScrollIndicator = false
-        filterScrollView.alwaysBounceHorizontal = true
-        filterScrollView.canCancelContentTouches = true
-        filterScrollView.delaysContentTouches = false
-        filterScrollView.clipsToBounds = false
         filterScrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollableHeaderContainer.addSubview(filterScrollView)
 
@@ -1081,6 +1113,11 @@ final class SearchResultViewController: UIViewController,
         view.addSubview(scrollToTopButton)
 
         let safe = view.safeAreaLayoutGuide
+        let stackLeading = filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12)
+        let stackTrailing = filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12)
+        filterStackLeadingConstraint = stackLeading
+        filterStackTrailingConstraint = stackTrailing
+
         NSLayoutConstraint.activate([
             backButton.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
             backButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
@@ -1093,12 +1130,12 @@ final class SearchResultViewController: UIViewController,
             scrollToTopButton.heightAnchor.constraint(equalToConstant: 40),
 
             scrollableHeaderContainer.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
-            scrollableHeaderContainer.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            scrollableHeaderContainer.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            scrollableHeaderContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollableHeaderContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
             queryGlass.topAnchor.constraint(equalTo: scrollableHeaderContainer.topAnchor),
-            queryGlass.leadingAnchor.constraint(equalTo: scrollableHeaderContainer.leadingAnchor, constant: 60),
-            queryGlass.trailingAnchor.constraint(equalTo: scrollableHeaderContainer.trailingAnchor, constant: -12),
+            queryGlass.leadingAnchor.constraint(equalTo: scrollableHeaderContainer.safeAreaLayoutGuide.leadingAnchor, constant: 60),
+            queryGlass.trailingAnchor.constraint(equalTo: scrollableHeaderContainer.safeAreaLayoutGuide.trailingAnchor, constant: -12),
             queryGlass.heightAnchor.constraint(equalToConstant: 40),
 
             queryIcon.leadingAnchor.constraint(equalTo: queryGlass.contentView.leadingAnchor, constant: 12),
@@ -1132,8 +1169,8 @@ final class SearchResultViewController: UIViewController,
 
             filterStack.topAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.topAnchor),
             filterStack.bottomAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.bottomAnchor),
-            filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor, constant: 12),
-            filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor, constant: -12),
+            stackLeading,
+            stackTrailing,
             filterStack.heightAnchor.constraint(equalTo: filterScrollView.frameLayoutGuide.heightAnchor),
         ])
     }
@@ -1217,6 +1254,14 @@ final class SearchResultViewController: UIViewController,
     private func applyLayoutMetrics() {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
+        let targetFilterLeading = view.safeAreaInsets.left + side
+        if let leading = filterStackLeadingConstraint, abs(leading.constant - targetFilterLeading) > 0.5 {
+            leading.constant = targetFilterLeading
+        }
+        let targetFilterTrailing = -(view.safeAreaInsets.right + side)
+        if let trailing = filterStackTrailingConstraint, abs(trailing.constant - targetFilterTrailing) > 0.5 {
+            trailing.constant = targetFilterTrailing
+        }
         waterfallLayout.columnSpacing = pad ? 14 : 10
         waterfallLayout.rowSpacing = pad ? 14 : 10
         waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
@@ -1410,17 +1455,18 @@ final class SearchResultViewController: UIViewController,
 
     private func updateFilterPillsAppearance() {
         let lang = PixAPRuntime.shared.settings.language
-        let isNovelTab = selectedTab == 2
-        let count = filterState.activeFilterCount
+        let includesUgoira = (selectedTab == 0)
+        let sheetCount = filterState.sheetActiveFilterCount(includesUgoira: includesUgoira)
+        let totalActiveCount = filterState.activeFilterCount(includesUgoira: includesUgoira)
 
-        filterSheetButton.isHidden = isNovelTab
+        filterSheetButton.isHidden = false
         starMenuButton.isHidden = false
 
         let filterBaseTitle = PixAPL10n.text("filter", language: lang, fallback: "筛选")
         filterSheetButton.configuration = makePillConfig(
-            title: count > 0 ? "\(filterBaseTitle) (\(count))" : filterBaseTitle,
+            title: sheetCount > 0 ? "\(filterBaseTitle) (\(sheetCount))" : filterBaseTitle,
             symbol: "slider.horizontal.3",
-            active: count > 0
+            active: sheetCount > 0
         )
         filterSheetButton.applyLiquidGlassButtonStyle()
 
@@ -1452,9 +1498,10 @@ final class SearchResultViewController: UIViewController,
         minBookmarksMenuButton.applyLiquidGlassButtonStyle()
         minBookmarksMenuButton.menu = buildMinBookmarksMenu()
 
+        // 用户决策：搜索筛选胶囊使用「人气标签」展示，下拉菜单标题与选项保留完整 `users入り` 标注。
         let starActive = filterState.starValue > 0
         starMenuButton.configuration = makePillConfig(
-            title: starActive ? "\(filterState.starValue) users入り" : PixAPL10n.text("users_iri_tag_filter", language: lang, fallback: "users入り"),
+            title: starPillTitle(for: filterState.starValue, language: lang),
             symbol: "tag",
             active: starActive
         )
@@ -1478,7 +1525,8 @@ final class SearchResultViewController: UIViewController,
         resetCfg.baseForegroundColor = .secondaryLabel
         resetButton.configuration = resetCfg
         resetButton.applyLiquidGlassButtonStyle()
-        resetButton.isHidden = count == 0
+        resetButton.isHidden = totalActiveCount == 0
+        filterScrollView.setNeedsLayout()
     }
 
     private func buildSortMenu() -> UIMenu {
@@ -1545,16 +1593,41 @@ final class SearchResultViewController: UIViewController,
         return UIMenu(title: menuTitle, children: actions)
     }
 
+    private func starPillTitle(for value: Int, language: AppLanguage) -> String {
+        guard value > 0 else {
+            return PixAPL10n.text("users_iri_tag_filter", language: language, fallback: "人气标签")
+        }
+        switch language {
+        case .zhCN:
+            return (value >= 10_000 && value % 10_000 == 0) ? "人气 \(value / 10_000)万+" : "人气 \(value)+"
+        case .zhTW:
+            return (value >= 10_000 && value % 10_000 == 0) ? "人氣 \(value / 10_000)萬+" : "人氣 \(value)+"
+        case .enUS:
+            return (value >= 10_000 && value % 1_000 == 0) ? "\(value / 1_000)k+ Tag" : "\(value)+ Tag"
+        case .ko:
+            return (value >= 10_000 && value % 10_000 == 0) ? "인기 \(value / 10_000)만+" : "인기 \(value)+"
+        case .ja:
+            return "\(value) users入り"
+        }
+    }
+
     private func buildStarMenu() -> UIMenu {
+        let lang = PixAPRuntime.shared.settings.language
+        let unlimited = PixAPL10n.text("filter_unlimited", language: lang, fallback: "默认不限")
         let actions = NativeSearchFilterState.starNumbers.map { num in
             UIAction(
-                title: num == 0 ? "默认不限" : "\(num) users入り",
+                title: num == 0 ? unlimited : "\(num) users入り",
                 state: filterState.starValue == num ? .on : .off
             ) { [weak self] _ in
                 self?.applyQuickFilter { $0.starValue = num; $0.popularPreview = false }
             }
         }
-        return UIMenu(title: "users入り 标签筛选", children: actions)
+        let menuTitle = PixAPL10n.text(
+            "users_iri_tag_filter_menu_title",
+            language: lang,
+            fallback: "人气标签（users入り）"
+        )
+        return UIMenu(title: menuTitle, children: actions)
     }
 
     private func buildDateMenu() -> UIMenu {
@@ -1869,26 +1942,23 @@ final class SearchResultViewController: UIViewController,
 
     @objc private func handleOpenFilterSheet() {
         PixAPHaptics.selection()
+        let showsUgoiraFilter = (selectedTab == 0)
+        let isNovelDomain = (selectedTab == 2)
         let sheet = SearchResultFilterSheetView(
             initial: filterState,
-            isPremium: isPremium,
+            showsUgoiraFilter: showsUgoiraFilter,
+            isNovelDomain: isNovelDomain,
             onApply: { [weak self] updated in
                 guard let self else { return }
                 self.filterState = updated
                 self.updateFilterPillsAppearance()
                 self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
-            },
-            onPopularPreview: { [weak self] in
-                guard let self else { return }
-                self.filterState.popularPreview = true
-                self.updateFilterPillsAppearance()
-                self.invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: false)
             }
         )
         let host = UIHostingController(rootView: sheet)
         host.modalPresentationStyle = isPad ? .formSheet : .pageSheet
         if let spc = host.sheetPresentationController {
-            spc.detents = [.large()]
+            spc.detents = [.medium(), .large()]
             spc.prefersGrabberVisible = true
         }
         present(host, animated: true)
@@ -1920,6 +1990,7 @@ final class SearchResultViewController: UIViewController,
         PixAPHaptics.selection()
         filterState.reset()
         updateFilterPillsAppearance()
+        filterScrollView.setContentOffset(.zero, animated: !UIAccessibility.isReduceMotionEnabled)
         invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: true)
     }
 
@@ -2049,7 +2120,7 @@ final class SearchResultViewController: UIViewController,
             word: queryWord,
             sort: filterState.sort,
             searchTarget: filterState.searchTarget,
-            ugoiraFilter: filterState.ugoiraFilter,
+            ugoiraFilter: isManga ? 0 : filterState.ugoiraFilter,
             starValue: filterState.starValue,
             minBookmarks: filterState.minBookmarks,
             contentTypeFilter: contentFilter,
@@ -2213,7 +2284,7 @@ final class SearchResultViewController: UIViewController,
         let minBm = filterState.minBookmarks
         let aiFilter = filterState.searchAIType
         let needsClientFiltering = aiFilter != 0 || minBm > 0
-        let maxPages = needsClientFiltering ? 4 : 1
+        let maxPages = aiFilter == 2 ? 7 : (needsClientFiltering ? 4 : 1)
         let initialSeen = reset ? Set<Int>() : Set(novels.map(\.id))
 
         Task { @MainActor [weak self] in
@@ -2879,116 +2950,48 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
 
 // MARK: - SwiftUI Native Filter & Custom Date Sheets
 
+// 用户决策：搜索结果页筛选菜单移除已在顶部胶囊筛选栏提供的选项（AI、排序、最低收藏、users入り、投稿时间），避免重复，仅保留匹配范围、动图筛选（仅插画）、记住条件与恢复默认。
 private struct SearchResultFilterSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NativeSearchFilterState
-    @State private var customStart: Date
-    @State private var customEnd: Date
-    let isPremium: Bool
+    let showsUgoiraFilter: Bool
+    let isNovelDomain: Bool
     let onApply: (NativeSearchFilterState) -> Void
-    let onPopularPreview: () -> Void
 
     init(
         initial: NativeSearchFilterState,
-        isPremium: Bool,
-        onApply: @escaping (NativeSearchFilterState) -> Void,
-        onPopularPreview: @escaping () -> Void
+        showsUgoiraFilter: Bool,
+        isNovelDomain: Bool,
+        onApply: @escaping (NativeSearchFilterState) -> Void
     ) {
         _draft = State(initialValue: initial)
-        _customStart = State(initialValue: initial.customStartDate ?? Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date())
-        _customEnd = State(initialValue: initial.customEndDate ?? Date())
-        self.isPremium = isPremium
+        self.showsUgoiraFilter = showsUgoiraFilter
+        self.isNovelDomain = isNovelDomain
         self.onApply = onApply
-        self.onPopularPreview = onPopularPreview
     }
 
     var body: some View {
+        let lang = PixAPRuntime.shared.settings.language
         NavigationStack {
             Form {
-                Section("排序方式") {
-                    Picker("排序", selection: $draft.sort) {
-                        Text("最新（从新到旧）").tag("date_desc")
-                        Text("从旧到新").tag("date_asc")
-                        Text("热度估算").tag("estimated")
-                        if isPremium {
-                            Text("按热度").tag("popular_desc")
-                            Text("男性热门").tag("popular_male_desc")
-                            Text("女性热门").tag("popular_female_desc")
-                        }
-                    }
-                    if !isPremium {
-                        Button {
-                            dismiss()
-                            onPopularPreview()
-                        } label: {
-                            Label("查看热门预览（非会员）", systemImage: "flame")
-                        }
-                    }
-                }
-
                 Section("匹配范围") {
                     Picker("匹配", selection: $draft.searchTarget) {
                         Text("标签部分一致").tag("partial_match_for_tags")
                         Text("标签完全一致").tag("exact_match_for_tags")
-                        Text("标题与简介").tag("title_and_caption")
+                        Text(isNovelDomain ? "标题、简介与正文" : "标题与简介").tag("title_and_caption")
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
 
-                Section {
-                    Picker(
-                        PixAPL10n.text("min_bookmarks_filter", language: PixAPRuntime.shared.settings.language, fallback: "最低收藏数"),
-                        selection: $draft.minBookmarks
-                    ) {
-                        ForEach(NativeSearchFilterState.minBookmarkNumbers, id: \.self) { num in
-                            Text(num == 0 ? PixAPL10n.text("filter_unlimited", language: PixAPRuntime.shared.settings.language, fallback: "默认不限") : "≥ \(num)").tag(num)
+                if showsUgoiraFilter {
+                    Section("动图筛选") {
+                        Picker("动图筛选", selection: $draft.ugoiraFilter) {
+                            Text("全部").tag(0)
+                            Text("仅动图").tag(1)
+                            Text("排除动图").tag(2)
                         }
-                    }
-                    Picker(
-                        PixAPL10n.text("users_iri_tag_filter", language: PixAPRuntime.shared.settings.language, fallback: "users入り 标签"),
-                        selection: $draft.starValue
-                    ) {
-                        ForEach(NativeSearchFilterState.starNumbers, id: \.self) { num in
-                            Text(num == 0 ? PixAPL10n.text("filter_unlimited", language: PixAPRuntime.shared.settings.language, fallback: "默认不限") : "\(num) users入り").tag(num)
-                        }
-                    }
-                    Picker("动图筛选", selection: $draft.ugoiraFilter) {
-                        Text("全部").tag(0)
-                        Text("仅动图").tag(1)
-                        Text("排除动图").tag(2)
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("收藏数与动图")
-                } footer: {
-                    Text(PixAPL10n.text("min_bookmarks_filter_hint", language: PixAPRuntime.shared.settings.language, fallback: "「最低收藏数」按实际收藏量进行客户端过滤，可筛选尚未被添加 users入り 标签的新作。"))
-                }
-
-                Section("投稿时间") {
-                    Picker("时间范围", selection: $draft.datePreset) {
-                        Text("不限").tag("none")
-                        Text("24小时").tag("day1")
-                        Text("1周内").tag("week1")
-                        Text("1个月内").tag("month1")
-                        Text("半年内").tag("month6")
-                        Text("1年内").tag("year1")
-                        Text("自定义").tag("custom")
-                    }
-                    if draft.datePreset == "custom" {
-                        DatePicker("开始日期", selection: $customStart, in: ...Date(), displayedComponents: .date)
-                        DatePicker("结束日期", selection: $customEnd, in: ...Date(), displayedComponents: .date)
-                    }
-                }
-
-                Section(PixAPL10n.text("search_ai_filter", language: PixAPRuntime.shared.settings.language, fallback: "AI 作品筛选")) {
-                    Picker(
-                        PixAPL10n.text("search_ai_filter", language: PixAPRuntime.shared.settings.language, fallback: "AI 作品筛选"),
-                        selection: $draft.searchAIType
-                    ) {
-                        Text(PixAPL10n.text("search_ai_all", language: PixAPRuntime.shared.settings.language, fallback: "全部（含AI）")).tag(0)
-                        Text(PixAPL10n.text("search_ai_human_only", language: PixAPRuntime.shared.settings.language, fallback: "只看手绘")).tag(1)
-                        Text(PixAPL10n.text("search_ai_only", language: PixAPRuntime.shared.settings.language, fallback: "只看AI")).tag(2)
+                        .pickerStyle(.segmented)
                     }
                 }
 
@@ -3002,7 +3005,7 @@ private struct SearchResultFilterSheetView: View {
                     }
                 }
             }
-            .navigationTitle("筛选与排序")
+            .navigationTitle(PixAPL10n.text("filter", language: lang, fallback: "筛选"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -3010,11 +3013,6 @@ private struct SearchResultFilterSheetView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("应用") {
-                        draft.popularPreview = false
-                        if draft.datePreset == "custom" {
-                            draft.customStartDate = customStart
-                            draft.customEndDate = customEnd
-                        }
                         dismiss()
                         onApply(draft)
                     }

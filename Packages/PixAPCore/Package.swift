@@ -20,6 +20,7 @@ let package = Package(
             resources: [
                 .copy("Resources/Demo"),
                 .copy("Resources/Images"),
+                .copy("Resources/LICENSE.txt"),
                 .process("Resources/Localizable.xcstrings"),
             ],
             linkerSettings: [

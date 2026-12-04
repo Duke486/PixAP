@@ -175,7 +175,9 @@ public actor DemoCatalog {
         let imgPath = Self.photoPath(clampedId)
         let multiPage = (clampedId % 5 == 0)
         let pageCount = multiPage ? (clampedId % 10 == 0 ? 4 : 3) : 1
-        let isAI = !multiPage && (clampedId % 7 == 0)
+        let isOfficialAI = !multiPage && (clampedId % 7 == 0)
+        let isTagOnlyAI = !multiPage && !isOfficialAI && (clampedId % 19 == 0)
+        let isToolOnlyAI = !multiPage && !isOfficialAI && !isTagOnlyAI && (clampedId == 23 || clampedId == 47)
         let isUgoira = !multiPage && (clampedId % 11 == 0)
 
         let title: String
@@ -198,6 +200,11 @@ public actor DemoCatalog {
             PixivTag(name: foreign2, translatedName: nil),
             PixivTag(name: theme, translatedName: "插画"),
         ]
+        if isOfficialAI && clampedId % 14 == 0 {
+            tags.append(PixivTag(name: "AIイラスト", translatedName: "AI插画"))
+        } else if isTagOnlyAI {
+            tags.append(PixivTag(name: "AI生成", translatedName: "AI-generated"))
+        }
         if clampedId % 18 == 0 {
             tags.append(PixivTag(name: "ネタバレ", translatedName: "剧透"))
         }
@@ -205,6 +212,7 @@ public actor DemoCatalog {
             tags.append(PixivTag(name: "R-18", translatedName: "R-18"))
         }
 
+        let tools = isToolOnlyAI ? ["Stable Diffusion"] : ["相机"]
         let caption = Self.captions[(clampedId - 1) % Self.captions.count]
         return PixivIllust(
             id: clampedId,
@@ -215,7 +223,7 @@ public actor DemoCatalog {
             restrict: 0,
             user: user,
             tags: tags,
-            tools: ["相机"],
+            tools: tools,
             createDate: Self.fixedTimestamp,
             pageCount: pageCount,
             width: w,
@@ -231,7 +239,7 @@ public actor DemoCatalog {
             visible: true,
             isMuted: false,
             totalComments: (commentsByIllust[clampedId]?.count ?? 5),
-            illustAIType: isAI ? 2 : 1
+            illustAIType: isOfficialAI ? 2 : 1
         )
     }
 
@@ -859,11 +867,14 @@ public actor DemoCatalog {
         let seriesId = 201 + (idx % 3)
         let cover = Self.photoPath(safeId)
         let title = "\(Self.novelTitles[idx]) · 第\((safeId - 101) / 3 + 1)话"
-        let tags = [
+        var tags = [
             PixivTag(name: Self.novelTagsPool[idx % Self.novelTagsPool.count], translatedName: "原创"),
             PixivTag(name: Self.novelTagsPool[(idx + 2) % Self.novelTagsPool.count], translatedName: "日常"),
             PixivTag(name: Self.novelTagsPool[(idx + 4) % Self.novelTagsPool.count], translatedName: "风景"),
         ]
+        if idx == 9 {
+            tags.append(PixivTag(name: "AI小説", translatedName: "AI小说"))
+        }
         let caption = "潮風と柔らかな光に包まれた海辺の街で綴る、穏やかな日常の短編小説です。挿絵と一緒にゆっくりお楽しみください。"
         return PixivNovel(
             id: safeId,

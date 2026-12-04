@@ -722,6 +722,153 @@ final class PixAPAPITests: XCTestCase {
         }
     }
 
+    func testSearchAITypeAPIParameterMapping() {
+        // Pixiv App API semantics: 1 = include AI works, 0 = hide/exclude AI works.
+        // PixAP 3-state searchAIType: 0 = all (含AI), 1 = human only (只看手绘), 2 = AI only (只看AI).
+        XCTAssertEqual(PixivAPIClient.apiSearchAITypeValue(for: 0), 1)
+        XCTAssertEqual(PixivAPIClient.apiSearchAITypeValue(for: 1), 0)
+        XCTAssertEqual(PixivAPIClient.apiSearchAITypeValue(for: 2), 1)
+
+        // Standard /v1/search/illust query parameters
+        let allParams = PixivAPIClient.searchIllustQueryParameters(for: SearchIllustQuery(word: "風景", searchAIType: 0))
+        let humanParams = PixivAPIClient.searchIllustQueryParameters(for: SearchIllustQuery(word: "風景", searchAIType: 1))
+        let aiOnlyParams = PixivAPIClient.searchIllustQueryParameters(for: SearchIllustQuery(word: "風景", searchAIType: 2))
+        XCTAssertEqual(allParams["search_ai_type"], "1")
+        XCTAssertEqual(humanParams["search_ai_type"], "0")
+        XCTAssertEqual(aiOnlyParams["search_ai_type"], "1")
+
+        // Popular preview & estimated popularity query parameters
+        let previewHuman = PixivAPIClient.searchIllustQueryParameters(
+            for: SearchIllustQuery(word: "風景", searchAIType: 1, popularPreview: true)
+        )
+        let previewAI = PixivAPIClient.searchIllustQueryParameters(
+            for: SearchIllustQuery(word: "風景", searchAIType: 2, popularPreview: true)
+        )
+        XCTAssertEqual(previewHuman["search_ai_type"], "0")
+        XCTAssertEqual(previewAI["search_ai_type"], "1")
+
+        let estimatedAI = PixivAPIClient.searchIllustQueryParameters(
+            for: SearchIllustQuery(word: "風景", sort: "estimated", searchAIType: 2),
+            sortOverride: "date_desc"
+        )
+        XCTAssertEqual(estimatedAI["search_ai_type"], "1")
+        XCTAssertEqual(estimatedAI["sort"], "date_desc")
+
+        // Novel /v1/search/novel query parameters
+        XCTAssertEqual(PixivAPIClient.searchNovelQueryParameters(word: "星空", searchAIType: 0)["search_ai_type"], "1")
+        XCTAssertEqual(PixivAPIClient.searchNovelQueryParameters(word: "星空", searchAIType: 1)["search_ai_type"], "0")
+        XCTAssertEqual(PixivAPIClient.searchNovelQueryParameters(word: "星空", searchAIType: 2)["search_ai_type"], "1")
+    }
+
+    func testMultiSignalAIDetectionAndFalsePositiveGuards() {
+        let img = PixivImageUrls(squareMedium: "sq", medium: "m", large: "l")
+        let user = PixivUser(id: 1, name: "Creator")
+
+        // 1) Official Pixiv metadata (`illust_ai_type == 2` / `novel_ai_type == 2`)
+        let officialAIIllust = PixivIllust(id: 1, title: "A", imageUrls: img, user: user, illustAIType: 2)
+        let humanIllust = PixivIllust(id: 2, title: "B", imageUrls: img, user: user, illustAIType: 1)
+        let unsetIllust = PixivIllust(id: 3, title: "C", imageUrls: img, user: user, illustAIType: 0)
+        XCTAssertTrue(officialAIIllust.isAI)
+        XCTAssertFalse(humanIllust.isAI)
+        XCTAssertFalse(unsetIllust.isAI)
+
+        let officialAINovel = PixivNovel(id: 10, title: "NA", imageUrls: img, user: user, novelAIType: 2)
+        let humanNovel = PixivNovel(id: 11, title: "NB", imageUrls: img, user: user, novelAIType: 1)
+        XCTAssertTrue(officialAINovel.isAI)
+        XCTAssertFalse(humanNovel.isAI)
+
+        // 2) AI generator tools metadata on illusts (even when `illust_ai_type == 1`)
+        let aiTools = [
+            "NovelAI", "Stable Diffusion", "Stable Diffusion WebUI", "Midjourney v6",
+            "NijiJourney", "DALL-E 3", "ComfyUI", "PixAI", "SeaArt", "Flux", "Flux.1 dev",
+        ]
+        for tool in aiTools {
+            let ill = PixivIllust(id: 20, title: "Tool", imageUrls: img, user: user, tools: [tool], illustAIType: 1)
+            XCTAssertTrue(ill.isAI, "Tool '\(tool)' must be detected as AI")
+        }
+
+        let humanTools = [
+            "CLIP STUDIO PAINT", "PaintTool SAI", "SAI", "ibisPaint", "Photoshop", "Procreate", "相机",
+        ]
+        for tool in humanTools {
+            let ill = PixivIllust(id: 21, title: "HumanTool", imageUrls: img, user: user, tools: [tool], illustAIType: 1)
+            XCTAssertFalse(ill.isAI, "Human tool '\(tool)' must NOT trigger false positive")
+        }
+
+        // 3) AI tags & translated tags (exact, prefixes, suffixes, fullwidth ASCII, leading `#`)
+        let aiTags = [
+            "AI", "AI生成", "AIイラスト", "AIイラスト生成", "AI絵", "AIアート", "AI作品", "AIグラビア",
+            "AI術師", "AI絵画", "AI绘画", "AI绘图", "AI小説", "AI小说",
+            "AI_generated", "ai-generated", "AI Art", "AI Illustration",
+            "NovelAI", "StableDiffusion", "Stable Diffusion", "Midjourney", "NijiJourney",
+            "DALL-E", "DALL·E", "ComfyUI", "PixAI", "SeaArt", "Civitai", "LoRA", "ControlNet",
+            "img2img", "txt2img", "生成AI", "画像生成AI", "文章生成AI",
+            "ＡＩ生成", "#AIイラスト", "AIイラスト1000users入り", "美少女AI生成",
+        ]
+        for tag in aiTags {
+            let ill = PixivIllust(
+                id: 30,
+                title: "Tag",
+                imageUrls: img,
+                user: user,
+                tags: [PixivTag(name: tag)],
+                illustAIType: 1
+            )
+            XCTAssertTrue(ill.isAI, "AI tag '\(tag)' must be detected as AI")
+        }
+
+        // Translated tag detection
+        let translatedAIIllust = PixivIllust(
+            id: 31,
+            title: "Translated",
+            imageUrls: img,
+            user: user,
+            tags: [PixivTag(name: "オリジナル", translatedName: "AI-generated")],
+            illustAIType: 1
+        )
+        XCTAssertTrue(translatedAIIllust.isAI)
+
+        // Tag-based AI novel detection
+        let tagAINovel = PixivNovel(
+            id: 32,
+            title: "NovelTagAI",
+            imageUrls: img,
+            tags: [PixivTag(name: "AI小説", translatedName: "AI小说")],
+            user: user,
+            novelAIType: 1
+        )
+        XCTAssertTrue(tagAINovel.isAI)
+
+        // 4) Strict false-positive guards (substrings containing "ai", character names, and anti-AI tags)
+        let nonAITags = [
+            "maid", "rain", "hair", "paint", "painting", "sailor", "taiwan", "kaiba",
+            "airi", "aizawa", "raiden", "kawaii", "isekai", "shikai", "hentai",
+            "sekai", "mirai", "fukai", "itai", "アイ", "愛", "星野アイ", "キズナアイ", "Kizuna AI",
+            "AI学習禁止", "生成AI禁止", "AI不使用", "NoAI", "no_ai", "anti-ai", "手描き",
+        ]
+        for tag in nonAITags {
+            let ill = PixivIllust(
+                id: 40,
+                title: "Safe",
+                imageUrls: img,
+                user: user,
+                tags: [PixivTag(name: tag, translatedName: tag)],
+                illustAIType: 1
+            )
+            XCTAssertFalse(ill.isAI, "Non-AI tag '\(tag)' must NOT trigger false positive")
+        }
+
+        let safeNovel = PixivNovel(
+            id: 41,
+            title: "SafeNovel",
+            imageUrls: img,
+            tags: [PixivTag(name: "isekai"), PixivTag(name: "maid"), PixivTag(name: "アイ")],
+            user: user,
+            novelAIType: 1
+        )
+        XCTAssertFalse(safeNovel.isAI)
+    }
+
     func testDemoCatalogThreeStateAISearchFilter() async {
         let demo = DemoCatalog()
 
@@ -737,6 +884,9 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertTrue(allIllusts.contains(where: { !$0.isAI }))
         XCTAssertTrue(humanIllusts.allSatisfy { !$0.isAI })
         XCTAssertTrue(aiIllusts.allSatisfy(\.isAI))
+        // Verify AI-only includes official metadata (illustAIType == 2) as well as tag-only / tool-only AI works
+        XCTAssertTrue(aiIllusts.contains(where: { $0.illustAIType == 2 }))
+        XCTAssertTrue(aiIllusts.contains(where: { $0.illustAIType != 2 && $0.isAI }))
         XCTAssertEqual(humanIllusts.count + aiIllusts.count, allIllusts.count)
 
         // Novels: 0 = all, 1 = human only, 2 = AI only
@@ -749,6 +899,8 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertFalse(aiNovels.isEmpty)
         XCTAssertTrue(humanNovels.allSatisfy { !$0.isAI })
         XCTAssertTrue(aiNovels.allSatisfy(\.isAI))
+        XCTAssertTrue(aiNovels.contains(where: { $0.novelAIType == 2 }))
+        XCTAssertTrue(aiNovels.contains(where: { $0.novelAIType != 2 && $0.isAI }))
         XCTAssertEqual(humanNovels.count + aiNovels.count, allNovels.count)
     }
 }

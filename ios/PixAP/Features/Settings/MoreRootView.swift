@@ -1,5 +1,6 @@
 import PixAPCore
 import SwiftUI
+import UIKit
 
 enum SettingsDestination: String, Hashable {
     case quality
@@ -51,15 +52,32 @@ struct AccountSheetEntry: Identifiable {
     let name: String
     let email: String
     let active: Bool
+    var avatarPath: String?
 }
 
 struct AccountsSheetModel: Identifiable {
-    let id = UUID()
+    let id: UUID
     let title: String
     let loginTitle: String
     let cancelTitle: String
-    let accounts: [AccountSheetEntry]
+    var accounts: [AccountSheetEntry]
     let onFinish: (AccountSheetOutcome?) -> Void
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        loginTitle: String,
+        cancelTitle: String,
+        accounts: [AccountSheetEntry],
+        onFinish: @escaping (AccountSheetOutcome?) -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.loginTitle = loginTitle
+        self.cancelTitle = cancelTitle
+        self.accounts = accounts
+        self.onFinish = onFinish
+    }
 }
 
 @MainActor
@@ -139,14 +157,54 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
+    private var avatarRefreshTask: Task<Void, Never>?
+
     func reload() {
         settingsRevision &+= 1
-        Task { [weak self] in
+        avatarRefreshTask?.cancel()
+        avatarRefreshTask = Task { [weak self] in
             guard let self else { return }
-            let (activeAccount, avatarPath) = await AccountAvatarLoader.loadActiveAccountAndAvatarPath()
+            let activeAccount = await self.runtime.auth.activeAccount()
+            guard !Task.isCancelled else { return }
             self.account = activeAccount
-            self.avatar = avatarPath
+            if let activeAccount,
+               let cachedPath = AccountAvatarLoader.cachedAvatarPathSync(for: activeAccount) {
+                self.avatar = cachedPath
+            } else if activeAccount == nil {
+                self.avatar = nil
+            }
             self.settingsRevision &+= 1
+
+            guard let activeAccount else { return }
+            let resolved = await AccountAvatarLoader.resolveAvatarPath(
+                for: activeAccount,
+                allowProfileRefresh: true
+            )
+            guard !Task.isCancelled else { return }
+            if let resolved {
+                self.avatar = resolved
+            }
+            self.account = await self.runtime.auth.activeAccount() ?? activeAccount
+            self.settingsRevision &+= 1
+        }
+    }
+
+    /// Retries loading the active account's avatar when returning to the More page if it is still missing.
+    func ensureAvatarLoadedIfNeeded() {
+        guard let account else { return }
+        let needsRetry: Bool
+        if let path = avatar, !path.isEmpty {
+            needsRetry = !FileManager.default.fileExists(atPath: path)
+        } else {
+            needsRetry = true
+        }
+        if needsRetry {
+            if let cached = AccountAvatarLoader.cachedAvatarPathSync(for: account) {
+                avatar = cached
+                settingsRevision &+= 1
+            } else {
+                reload()
+            }
         }
     }
 
@@ -185,6 +243,7 @@ final class MoreSettingsModel: ObservableObject {
             guard let self else { return }
             let accounts = await self.runtime.auth.allAccounts()
             let activeIdx = await self.runtime.auth.activeIndex()
+            let sheetID = UUID()
             let entries = accounts.enumerated().map { idx, acc in
                 AccountSheetEntry(
                     id: acc.id ?? idx,
@@ -192,10 +251,12 @@ final class MoreSettingsModel: ObservableObject {
                     userId: acc.userId,
                     name: acc.name,
                     email: acc.mailAddress,
-                    active: idx == activeIdx
+                    active: idx == activeIdx,
+                    avatarPath: AccountAvatarLoader.cachedAvatarPathSync(for: acc)
                 )
             }
             self.accountsSheet = AccountsSheetModel(
+                id: sheetID,
                 title: self.l10n("account_change"),
                 loginTitle: self.l10n("login"),
                 cancelTitle: self.l10n("cancel"),
@@ -211,8 +272,12 @@ final class MoreSettingsModel: ObservableObject {
                             self.reload()
                         }
                     case .delete(let id):
+                        let deletedUserId = accounts.first(where: { $0.id == id })?.userId
                         Task {
                             try? await self.runtime.auth.deleteAccount(id: id)
+                            if let deletedUserId {
+                                AccountAvatarLoader.removePersistentAvatar(forUserId: deletedUserId)
+                            }
                             PixAPNavigationBus.postAccountChanged()
                             self.reload()
                         }
@@ -221,6 +286,23 @@ final class MoreSettingsModel: ObservableObject {
                     }
                 }
             )
+
+            // Hydrate any uncached account avatars in the background while keeping the sheet open.
+            for (idx, acc) in accounts.enumerated() where entries[idx].avatarPath == nil {
+                Task { @MainActor [weak self] in
+                    let resolved = await AccountAvatarLoader.resolveAvatarPath(
+                        for: acc,
+                        allowProfileRefresh: idx == activeIdx
+                    )
+                    guard let self,
+                          let resolved,
+                          var current = self.accountsSheet,
+                          current.id == sheetID,
+                          current.accounts.indices.contains(idx) else { return }
+                    current.accounts[idx].avatarPath = resolved
+                    self.accountsSheet = current
+                }
+            }
         }
     }
 
@@ -591,8 +673,82 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
+    // 用户决策：点击更新详情页「前往下载」先关闭弹窗，待弹窗完全收起且宿主控制器无转场时再打开下载网页，避免网页随弹窗收起一并被关闭。
     func openUpdateDownload(_ info: ReleaseUpdateInfo) {
-        UpdateManager.shared.openDownload(for: info, using: presenter)
+        if UpdateManager.shared.beginDownload(for: info) == .openImmediately {
+            openExternalURLWhenReady(info.htmlURL)
+        }
+    }
+
+    func openExternalURLWhenReady(_ urlString: String, attempt: Int = 0) {
+        // Yield one main runloop tick first so SwiftUI's sheet `onDismiss` finishes UIKit presentation teardown.
+        if attempt == 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.openExternalURLWhenReady(urlString, attempt: 1)
+            }
+            return
+        }
+        guard let visible = AppRootCoordinator.visibleViewController() else {
+            if attempt < 25 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.openExternalURLWhenReady(urlString, attempt: attempt + 1)
+                }
+            } else if let url = URL(string: urlString) {
+                UIApplication.shared.open(url)
+            }
+            return
+        }
+        let transition = presentationTransitionState(around: visible)
+        if transition.isBusy {
+            guard attempt < 25 else {
+                if let url = URL(string: urlString), visible.isBeingDismissed {
+                    UIApplication.shared.open(url)
+                } else {
+                    presenter.openExternalURL(urlString)
+                }
+                return
+            }
+            if let coordinator = transition.coordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.openExternalURLWhenReady(urlString, attempt: attempt + 1)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.openExternalURLWhenReady(urlString, attempt: attempt + 1)
+                }
+            }
+            return
+        }
+        presenter.openExternalURL(urlString)
+    }
+
+    private func presentationTransitionState(
+        around visible: UIViewController
+    ) -> (isBusy: Bool, coordinator: UIViewControllerTransitionCoordinator?) {
+        if visible.viewIfLoaded?.window == nil {
+            return (true, visible.transitionCoordinator)
+        }
+        var inspected = Set<ObjectIdentifier>()
+        var cursor: UIViewController? = visible
+        while let vc = cursor, inspected.insert(ObjectIdentifier(vc)).inserted {
+            if vc.isBeingDismissed || vc.isBeingPresented || vc.transitionCoordinator != nil {
+                return (true, vc.transitionCoordinator)
+            }
+            if let presented = vc.presentedViewController,
+               presented.isBeingDismissed || presented.isBeingPresented || presented.transitionCoordinator != nil {
+                return (true, presented.transitionCoordinator ?? vc.transitionCoordinator)
+            }
+            if let parent = vc.parent {
+                cursor = parent
+            } else if let presenting = vc.presentingViewController {
+                cursor = presenting
+            } else {
+                break
+            }
+        }
+        return (false, nil)
     }
 
     func presentOOBEPreviewWithoutMutatingData() {
@@ -629,14 +785,6 @@ final class MoreSettingsModel: ObservableObject {
 
     func openURL(_ urlString: String) {
         presenter.openExternalURL(urlString)
-    }
-
-    func openLicense() {
-        presenter.presentAlert(
-            title: "PixAP · GNU GPL v3",
-            message: "PixAP is free software released under the GNU General Public License v3.0. Maintained by Duke486 for Apple platforms.",
-            okTitle: l10n("ok")
-        )
     }
 
     // 用户决策：「分享 PixAP」改为直接分享本项目 GitHub 地址 URL，便于系统分享面板按原生链接卡片/复制链接处理。
@@ -738,7 +886,14 @@ struct MoreRootView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(item: $updateManager.detailSheetInfo) { info in
+        .sheet(
+            item: $updateManager.detailSheetInfo,
+            onDismiss: {
+                if let urlString = updateManager.consumePendingDownloadURL() {
+                    model.openExternalURLWhenReady(urlString)
+                }
+            }
+        ) { info in
             UpdateDetailSheetView(
                 info: info,
                 currentVersion: updateManager.currentVersion,
@@ -746,7 +901,7 @@ struct MoreRootView: View {
                 l10n: { key, fallback in model.l10n(key, fallback: fallback) },
                 onIgnoreVersion: { updateManager.ignoreVersion(info) },
                 onDownload: { model.openUpdateDownload(info) },
-                onClose: { updateManager.detailSheetInfo = nil },
+                onClose: { updateManager.dismissDetails() },
                 preferredColorScheme: preferredScheme
             )
             .preferredColorScheme(preferredScheme)
@@ -915,8 +1070,13 @@ struct MoreMenuListView: View {
             Section(header: Text(model.l10n("setting"))) {
                 destinationRow(.quality, title: model.l10n("quality_setting"), symbol: "slider.horizontal.3")
                     .accessibilityIdentifier("settings-more-quality")
-                destinationRow(.theme, title: model.l10n("theme"), symbol: "paintbrush")
-                    .accessibilityIdentifier("settings-more-theme")
+                // 用户决策：小说阅读设置外提至「更多 → 设置」翻译上方，改名为「阅读器」；主题设置移入「偏好设置」网络下方。
+                destinationRow(
+                    .novelReader,
+                    title: model.l10n("novel_reading_settings", fallback: "阅读器"),
+                    symbol: "text.book.closed"
+                )
+                .accessibilityIdentifier("settings-more-novel-reader")
                 if translationSettings.isFeatureAvailable {
                     destinationRow(.translation, title: model.l10n("translation_title", fallback: "翻译"), symbol: "translate")
                         .accessibilityIdentifier("settings-more-ai-translation")
@@ -971,6 +1131,9 @@ struct MoreMenuListView: View {
         .navigationTitle(model.l10n("more"))
         .navigationBarTitleDisplayMode(.large)
         .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
+        .onAppear {
+            model.ensureAvatarLoadedIfNeeded()
+        }
     }
 
     private func guestLoginRow() -> some View {
@@ -1014,18 +1177,7 @@ struct MoreMenuListView: View {
             model.openProfile()
         } label: {
             HStack(spacing: 12) {
-                Group {
-                    if let path = model.avatar,
-                       let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "person.crop.circle.fill")
-                            .resizable()
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .frame(width: 48, height: 48)
-                .clipShape(Circle())
+                AccountAvatarCircleView(path: model.avatar, size: 48)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(account.name)
@@ -1231,9 +1383,11 @@ private struct PadLiquidGlassAccountSheet: View {
                                         complete(.select(index: account.index))
                                     } label: {
                                         HStack(spacing: 12) {
-                                            Image(systemName: "person.crop.circle.fill")
-                                                .font(.title2)
-                                                .foregroundStyle(Color.accentColor)
+                                            AccountAvatarCircleView(
+                                                path: account.avatarPath,
+                                                size: 36,
+                                                placeholderTint: Color.accentColor
+                                            )
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(account.name)
                                                     .font(.body.weight(.medium))
@@ -1322,9 +1476,11 @@ private struct NativeAccountSwitcherSheet: View {
                                 complete(.select(index: account.index))
                             } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: "person.crop.circle.fill")
-                                        .font(.title2)
-                                        .foregroundStyle(Color.accentColor)
+                                    AccountAvatarCircleView(
+                                        path: account.avatarPath,
+                                        size: 36,
+                                        placeholderTint: Color.accentColor
+                                    )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(account.name).font(.body)
                                         if !account.email.isEmpty {
@@ -1389,5 +1545,32 @@ private struct NativeAccountSwitcherSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct AccountAvatarCircleView: View {
+    let path: String?
+    let size: CGFloat
+    var placeholderTint: Color = .secondary
+
+    var body: some View {
+        Group {
+            if let path,
+               let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable()
+                    .foregroundStyle(placeholderTint.opacity(0.45))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(
+            Circle()
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 }

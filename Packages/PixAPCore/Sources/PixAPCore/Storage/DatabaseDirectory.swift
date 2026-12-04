@@ -52,6 +52,13 @@ public struct StorageLocations: Sendable, Equatable {
         return cachesDirectory.appendingPathComponent(folder, isDirectory: true)
     }
 
+    /// Persistent directory for logged-in account avatars (stored outside `imageCacheDirectory`
+    /// so clearing image cache or LRU eviction never wipes More / account switcher avatars).
+    // 用户决策：已登录账号头像独立持久化缓存，避免清理图片缓存或弱网时变灰，并供多账号切换器直接展示。
+    public var accountAvatarsDirectory: URL {
+        databaseDirectory.appendingPathComponent("AccountAvatars", isDirectory: true)
+    }
+
     public var ugoiraCacheDirectory: URL {
         cachesDirectory.appendingPathComponent("PixAPUgoira", isDirectory: true)
     }

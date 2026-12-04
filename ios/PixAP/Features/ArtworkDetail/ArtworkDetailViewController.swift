@@ -333,7 +333,20 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     /// Used by `ArtworkPagerViewController`'s interactive pull-down dismiss gesture.
     var isScrolledToTop: Bool {
         let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
-        return activeScroll.contentOffset.y <= -activeScroll.contentInset.top + 2.0
+        return activeScroll.contentOffset.y <= -activeScroll.adjustedContentInset.top + 2.0
+    }
+
+    /// Checks whether the scroll view under `pointInView` is currently scrolled to the very top.
+    func isScrolledToTop(at pointInView: CGPoint) -> Bool {
+        let activeScroll: UIScrollView
+        if isTwoColumnActive && pointInView.x >= padLeftContainer.frame.maxX {
+            activeScroll = padRightScroll
+        } else if isTwoColumnActive {
+            activeScroll = padLeftScroll
+        } else {
+            activeScroll = phoneScrollView
+        }
+        return activeScroll.contentOffset.y <= -activeScroll.adjustedContentInset.top + 2.0
     }
 
     override func viewWillAppear(_ animated: Bool) {

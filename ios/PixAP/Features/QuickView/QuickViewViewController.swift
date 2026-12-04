@@ -203,6 +203,22 @@ private final class WatchlistSeriesCell: UICollectionViewCell {
     }
 }
 
+// MARK: - Passthrough Header Containers
+
+private final class QuickViewPassthroughView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
+private final class QuickViewPassthroughStackView: UIStackView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
 // MARK: - QuickViewViewController
 
 /// Pure Swift native QuickView / Library tab (`收藏 / 动态 / 追更 / 关注`) replacing
@@ -397,12 +413,21 @@ final class QuickViewViewController: UIViewController,
 
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
     // 用户决策：收藏/关注页的公开与非公开切换必须使用单层液态玻璃 LiquidGlassSegmentedControl 直达胶囊，严禁改为二级下拉菜单。
-    private let headerStack = UIStackView()
+    // 用户决策：速览所有含筛选胶囊的分栏（收藏、动态、关注）保持现有位置不变；上滑浏览内容时平滑自动隐藏筛选栏并透传点击，轻微下滑、位于/回到顶部或切换分栏时重新浮现。
+    private let headerStack = QuickViewPassthroughStackView()
     private let primaryControl = LiquidGlassSegmentedControl(items: SubTab.allCases.map(\.title))
-    private let filterRow = UIStackView()
+    private let filterRowContainer = QuickViewPassthroughView()
+    private let filterRow = QuickViewPassthroughStackView()
     private let filterControl = LiquidGlassSegmentedControl()
     private let tagFilterButton = UIButton(type: .system)
     private var suppressControlEvents = false
+    private var isFilterBarHidden = false
+    private var lastScrollOffsetY: CGFloat = 0
+    private var filterScrollAnchorY: CGFloat = 0
+    private var filterScrollDirection: Int = 0
+    private var filterBarAnimationToken = 0
+    private var scrollFilterUpdateSuppressionDepth = 0
+    private var lastLayoutBoundsSize: CGSize = .zero
 
     // Lists
     private let waterfallLayout = WaterfallLayout()
@@ -428,6 +453,12 @@ final class QuickViewViewController: UIViewController,
         currentTab == .activity ? activityItems : bookmarkItems
     }
 
+    private var activeScrollView: UIScrollView {
+        (currentTab == .bookmark || currentTab == .activity)
+            ? artworkCollectionView
+            : listCollectionView
+    }
+
     init() {
         super.init(nibName: nil, bundle: nil)
     }
@@ -449,10 +480,13 @@ final class QuickViewViewController: UIViewController,
         buildCollectionViews()
         buildStatusViews()
         buildHeader()
-        syncFilterControls()
-        // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
-        hydrateSnapshotIfAvailable(for: currentTab)
-        updateActiveListVisibility()
+        withScrollFilterUpdatesSuppressed {
+            syncFilterControls()
+            // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
+            hydrateSnapshotIfAvailable(for: currentTab)
+            updateActiveListVisibility()
+        }
+        resetFilterBarForCurrentTab(animated: false)
 
         let nc = NotificationCenter.default
         nc.addObserver(
@@ -498,10 +532,13 @@ final class QuickViewViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
-        suppressControlEvents = true
-        primaryControl.configure(titles: SubTab.allCases.map(\.title), selectedIndex: currentTab.rawValue)
-        suppressControlEvents = false
-        syncFilterControls()
+        withScrollFilterUpdatesSuppressed {
+            suppressControlEvents = true
+            primaryControl.configure(titles: SubTab.allCases.map(\.title), selectedIndex: currentTab.rawValue)
+            suppressControlEvents = false
+            syncFilterControls()
+        }
+        resetFilterBarForCurrentTab(animated: false)
         loadedTabs.removeAll()
         if isPixAPActivelyVisible {
             fetch(tab: currentTab, reset: true, force: true)
@@ -539,8 +576,17 @@ final class QuickViewViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        updateHeaderAxis()
-        applyLayoutMetrics()
+        let boundsChanged = view.bounds.size != lastLayoutBoundsSize
+        if boundsChanged {
+            lastLayoutBoundsSize = view.bounds.size
+        }
+        withScrollFilterUpdatesSuppressed {
+            updateHeaderAxis()
+            applyLayoutMetrics()
+        }
+        if boundsChanged {
+            syncFilterScrollAnchor(for: activeScrollView)
+        }
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -557,11 +603,13 @@ final class QuickViewViewController: UIViewController,
 
     func scrollToTop() {
         guard isViewLoaded else { return }
-        let target: UIScrollView = (currentTab == .bookmark || currentTab == .activity)
-            ? artworkCollectionView
-            : listCollectionView
+        let target = activeScrollView
         let top = CGPoint(x: 0, y: -target.adjustedContentInset.top)
         target.setContentOffset(top, animated: !UIAccessibility.isReduceMotionEnabled)
+        syncFilterScrollAnchor(for: target)
+        if !currentTab.filterTitles.isEmpty {
+            setFilterBarHidden(false, animated: true)
+        }
     }
 
     func refreshForAccountChange() {
@@ -579,8 +627,11 @@ final class QuickViewViewController: UIViewController,
         bookmarkTags = []
         tabErrors.removeAll()
         guard isViewLoaded else { return }
-        syncFilterControls()
-        updateActiveListVisibility()
+        withScrollFilterUpdatesSuppressed {
+            syncFilterControls()
+            updateActiveListVisibility()
+        }
+        resetFilterBarForCurrentTab(animated: false)
         fetch(tab: currentTab, reset: true, force: true)
         if currentTab == .bookmark {
             fetchBookmarkTags()
@@ -660,15 +711,23 @@ final class QuickViewViewController: UIViewController,
         filterRow.axis = .horizontal
         filterRow.alignment = .center
         filterRow.spacing = 8
+        filterRow.clipsToBounds = false
         filterRow.translatesAutoresizingMaskIntoConstraints = false
         filterRow.addArrangedSubview(filterControl)
         filterRow.addArrangedSubview(tagFilterButton)
 
+        filterRowContainer.backgroundColor = .clear
+        filterRowContainer.clipsToBounds = false
+        filterRowContainer.translatesAutoresizingMaskIntoConstraints = false
+        filterRowContainer.addSubview(filterRow)
+
         headerStack.alignment = .center
         headerStack.spacing = 8
+        headerStack.clipsToBounds = false
         headerStack.translatesAutoresizingMaskIntoConstraints = false
         headerStack.addArrangedSubview(primaryControl)
-        headerStack.addArrangedSubview(filterRow)
+        headerStack.addArrangedSubview(filterRowContainer)
+        headerStack.bringSubviewToFront(primaryControl)
         view.addSubview(headerStack)
 
         let safe = view.safeAreaLayoutGuide
@@ -676,6 +735,11 @@ final class QuickViewViewController: UIViewController,
             primaryControl.heightAnchor.constraint(equalToConstant: 40),
             filterControl.heightAnchor.constraint(equalToConstant: 36),
             tagFilterButton.heightAnchor.constraint(equalToConstant: 36),
+
+            filterRow.topAnchor.constraint(equalTo: filterRowContainer.topAnchor),
+            filterRow.leadingAnchor.constraint(equalTo: filterRowContainer.leadingAnchor),
+            filterRow.trailingAnchor.constraint(equalTo: filterRowContainer.trailingAnchor),
+            filterRow.bottomAnchor.constraint(equalTo: filterRowContainer.bottomAnchor),
 
             headerStack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
             headerStack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
@@ -768,7 +832,7 @@ final class QuickViewViewController: UIViewController,
         let availableWidth = max(0, (safeWidth > 0 ? safeWidth : view.bounds.width) - 24)
         let primaryWidth = primaryControl.intrinsicContentSize.width
         let filterWidth: CGFloat = {
-            guard !filterRow.isHidden else { return 0 }
+            guard !filterRowContainer.isHidden else { return 0 }
             let segW = filterControl.intrinsicContentSize.width
             let tagW = tagFilterButton.isHidden ? 0 : (min(tagFilterButton.intrinsicContentSize.width, 160) + filterRow.spacing)
             return segW + tagW + 10
@@ -804,13 +868,15 @@ final class QuickViewViewController: UIViewController,
 
         let hasSecondRow = headerStack.axis == .vertical && !currentTab.filterTitles.isEmpty
         let topInset: CGFloat = hasSecondRow ? 94 : 52
-        if abs(artworkCollectionView.contentInset.top - topInset) > 0.5 {
-            artworkCollectionView.contentInset.top = topInset
-            artworkCollectionView.verticalScrollIndicatorInsets.top = topInset
-        }
-        if abs(listCollectionView.contentInset.top - topInset) > 0.5 {
-            listCollectionView.contentInset.top = topInset
-            listCollectionView.verticalScrollIndicatorInsets.top = topInset
+        withScrollFilterUpdatesSuppressed {
+            if abs(artworkCollectionView.contentInset.top - topInset) > 0.5 {
+                artworkCollectionView.contentInset.top = topInset
+                artworkCollectionView.verticalScrollIndicatorInsets.top = topInset
+            }
+            if abs(listCollectionView.contentInset.top - topInset) > 0.5 {
+                listCollectionView.contentInset.top = topInset
+                listCollectionView.verticalScrollIndicatorInsets.top = topInset
+            }
         }
     }
 
@@ -821,9 +887,16 @@ final class QuickViewViewController: UIViewController,
         // 用户决策：收藏/关注页的公开与非公开切换必须使用单层液态玻璃 LiquidGlassSegmentedControl 直达胶囊，严禁改为二级下拉菜单。
         let titles = currentTab.filterTitles
         if titles.isEmpty {
+            filterBarAnimationToken += 1
+            filterRow.layer.removeAllAnimations()
+            filterRowContainer.isHidden = true
             filterRow.isHidden = true
+            filterRow.alpha = 0
+            filterRow.transform = .identity
+            filterRow.isUserInteractionEnabled = false
+            isFilterBarHidden = true
         } else {
-            filterRow.isHidden = false
+            filterRowContainer.isHidden = false
             let idx = min(max(0, filterIndices[currentTab] ?? 0), titles.count - 1)
             let existing = (0..<filterControl.numberOfSegments).compactMap { filterControl.titleForSegment(at: $0) }
             if existing != titles {
@@ -839,6 +912,173 @@ final class QuickViewViewController: UIViewController,
         }
         updateHeaderAxis()
         applyLayoutMetrics()
+    }
+
+    private func withScrollFilterUpdatesSuppressed(_ body: () -> Void) {
+        scrollFilterUpdateSuppressionDepth += 1
+        defer { scrollFilterUpdateSuppressionDepth -= 1 }
+        body()
+    }
+
+    private func syncFilterScrollAnchor(for scrollView: UIScrollView) {
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = max(
+            minY,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        )
+        let clampedY = min(max(scrollView.contentOffset.y, minY), maxY)
+        lastScrollOffsetY = clampedY
+        filterScrollAnchorY = clampedY
+        filterScrollDirection = 0
+    }
+
+    private func resetFilterBarForCurrentTab(animated: Bool) {
+        syncFilterScrollAnchor(for: activeScrollView)
+        guard !currentTab.filterTitles.isEmpty else {
+            filterBarAnimationToken += 1
+            filterRow.layer.removeAllAnimations()
+            filterRowContainer.isHidden = true
+            filterRow.isHidden = true
+            filterRow.alpha = 0
+            filterRow.transform = .identity
+            filterRow.isUserInteractionEnabled = false
+            isFilterBarHidden = true
+            return
+        }
+        filterRowContainer.isHidden = false
+        setFilterBarHidden(false, animated: animated, forceApply: true)
+    }
+
+    // 用户决策：速览所有含公开/非公开筛选栏的页面（收藏、动态、关注）保持现有位置不变；
+    // 上滑浏览内容时平滑自动隐藏筛选栏，轻微下滑、位于/回到顶部或切换分栏时重新浮现。
+    private func setFilterBarHidden(_ hidden: Bool, animated: Bool, forceApply: Bool = false) {
+        guard !currentTab.filterTitles.isEmpty else { return }
+        guard forceApply || hidden != isFilterBarHidden else { return }
+        isFilterBarHidden = hidden
+        filterBarAnimationToken += 1
+        let token = filterBarAnimationToken
+
+        let hiddenTransform = CGAffineTransform(translationX: 0, y: -20)
+        let revealStartTransform = CGAffineTransform(translationX: 0, y: -18)
+
+        if !hidden {
+            let wasHidden = filterRow.isHidden
+            filterRow.isHidden = false
+            filterRow.isUserInteractionEnabled = true
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                if wasHidden {
+                    filterRow.alpha = 0
+                    filterRow.transform = revealStartTransform
+                }
+                UIView.animate(
+                    springDuration: 0.34,
+                    bounce: 0.12,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.filterRow.alpha = 1
+                    self.filterRow.transform = .identity
+                }
+            } else {
+                filterRow.layer.removeAllAnimations()
+                filterRow.alpha = 1
+                filterRow.transform = .identity
+            }
+        } else {
+            filterRow.isUserInteractionEnabled = false
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(
+                    springDuration: 0.30,
+                    bounce: 0.0,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.filterRow.alpha = 0
+                    self.filterRow.transform = hiddenTransform
+                } completion: { _ in
+                    guard self.filterBarAnimationToken == token else { return }
+                    if self.isFilterBarHidden || self.currentTab.filterTitles.isEmpty {
+                        self.filterRow.isHidden = true
+                    }
+                }
+            } else {
+                filterRow.layer.removeAllAnimations()
+                filterRow.alpha = 0
+                filterRow.transform = hiddenTransform
+                filterRow.isHidden = true
+            }
+        }
+    }
+
+    private func updateFilterBarForScroll(_ scrollView: UIScrollView) {
+        guard scrollFilterUpdateSuppressionDepth == 0,
+              loggedIn,
+              !currentTab.filterTitles.isEmpty,
+              scrollView.bounds.height > 0 else {
+            return
+        }
+
+        let y = scrollView.contentOffset.y
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = max(
+            minY,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+        )
+        let scrollableRange = maxY - minY
+
+        // Short lists that do not meaningfully exceed the viewport keep the filter bar visible.
+        if scrollableRange <= 60 {
+            lastScrollOffsetY = minY
+            filterScrollAnchorY = minY
+            filterScrollDirection = 0
+            setFilterBarHidden(false, animated: true)
+            return
+        }
+
+        // Pull-to-refresh or near top: always reveal and reset anchor.
+        let isPullRefreshing = scrollView.refreshControl?.isRefreshing == true
+        if y <= minY + 24 || (isPullRefreshing && y <= minY + 64) {
+            let clampedY = max(y, minY)
+            lastScrollOffsetY = clampedY
+            filterScrollAnchorY = clampedY
+            filterScrollDirection = 0
+            setFilterBarHidden(false, animated: true)
+            return
+        }
+
+        // Bottom rubber-band bounce: pin anchor to maxY so bounce-back never falsely triggers reveal/jitter.
+        if y >= maxY - 4 {
+            lastScrollOffsetY = maxY
+            filterScrollAnchorY = maxY
+            filterScrollDirection = 0
+            return
+        }
+
+        let step = y - lastScrollOffsetY
+        lastScrollOffsetY = y
+
+        // 用户决策：速览所有页的公开/非公开筛选器上滑浏览自动隐藏，轻微下滑或回到顶部时重新浮现。
+        if step > 0.2 {
+            if filterScrollDirection != 1 {
+                filterScrollDirection = 1
+                filterScrollAnchorY = y - step
+            }
+            if y - filterScrollAnchorY > 18, y > minY + 48 {
+                filterScrollAnchorY = y
+                setFilterBarHidden(true, animated: true)
+            }
+        } else if step < -0.2 {
+            if filterScrollDirection != -1 {
+                filterScrollDirection = -1
+                filterScrollAnchorY = y - step
+            }
+            if filterScrollAnchorY - y > 10, y < maxY - 12 {
+                filterScrollAnchorY = y
+                setFilterBarHidden(false, animated: true)
+            }
+        }
     }
 
     private func updateTagFilterButton() {
@@ -871,15 +1111,18 @@ final class QuickViewViewController: UIViewController,
             ) { [weak self] _ in
                 guard let self, self.selectedBookmarkTag != nil else { return }
                 PixAPHaptics.selection()
-                self.selectedBookmarkTag = nil
-                self.updateTagFilterButton()
-                self.updateHeaderAxis()
-                self.applyLayoutMetrics()
-                self.bookmarkNextUrl = nil
-                if !self.hydrateSnapshotIfAvailable(for: .bookmark) {
-                    self.bookmarkItems = []
+                self.withScrollFilterUpdatesSuppressed {
+                    self.selectedBookmarkTag = nil
+                    self.updateTagFilterButton()
+                    self.updateHeaderAxis()
+                    self.applyLayoutMetrics()
+                    self.bookmarkNextUrl = nil
+                    if !self.hydrateSnapshotIfAvailable(for: .bookmark) {
+                        self.bookmarkItems = []
+                    }
+                    self.updateActiveListVisibility()
                 }
-                self.updateActiveListVisibility()
+                self.resetFilterBarForCurrentTab(animated: true)
                 self.fetch(tab: .bookmark, reset: true)
             },
         ]
@@ -891,13 +1134,16 @@ final class QuickViewViewController: UIViewController,
                 ) { [weak self] _ in
                     guard let self else { return }
                     PixAPHaptics.selection()
-                    self.selectedBookmarkTag = tag.name
-                    self.updateTagFilterButton()
-                    self.updateHeaderAxis()
-                    self.applyLayoutMetrics()
-                    self.bookmarkNextUrl = nil
-                    self.bookmarkItems = []
-                    self.updateActiveListVisibility()
+                    self.withScrollFilterUpdatesSuppressed {
+                        self.selectedBookmarkTag = tag.name
+                        self.updateTagFilterButton()
+                        self.updateHeaderAxis()
+                        self.applyLayoutMetrics()
+                        self.bookmarkNextUrl = nil
+                        self.bookmarkItems = []
+                        self.updateActiveListVisibility()
+                    }
+                    self.resetFilterBarForCurrentTab(animated: true)
                     self.fetch(tab: .bookmark, reset: true)
                 }
             )
@@ -909,11 +1155,14 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func updateActiveListVisibility() {
+        let wasHeaderHidden = headerStack.isHidden
         headerStack.isHidden = !loggedIn
         guestContainer.isHidden = loggedIn
         if !loggedIn {
             artworkCollectionView.isHidden = true
             listCollectionView.isHidden = true
+            artworkCollectionView.scrollsToTop = false
+            listCollectionView.scrollsToTop = false
             emptyLabel.isHidden = true
             errorStateView.hide()
             loadingIndicator.stopAnimating()
@@ -922,6 +1171,8 @@ final class QuickViewViewController: UIViewController,
         let isArtworkTab = (currentTab == .bookmark || currentTab == .activity)
         artworkCollectionView.isHidden = !isArtworkTab
         listCollectionView.isHidden = isArtworkTab
+        artworkCollectionView.scrollsToTop = isArtworkTab
+        listCollectionView.scrollsToTop = !isArtworkTab
         if isArtworkTab {
             waterfallLayout.defaultColumns = max(1, config.columns)
             waterfallLayout.invalidateLayout()
@@ -930,6 +1181,13 @@ final class QuickViewViewController: UIViewController,
             listCollectionView.reloadData()
         }
         updateEmptyState()
+        if scrollFilterUpdateSuppressionDepth == 0 {
+            if wasHeaderHidden {
+                resetFilterBarForCurrentTab(animated: false)
+            } else if isCurrentTabEmpty(), !currentTab.filterTitles.isEmpty {
+                setFilterBarHidden(false, animated: true)
+            }
+        }
     }
 
     private func updateEmptyState() {
@@ -982,12 +1240,15 @@ final class QuickViewViewController: UIViewController,
             scrollToTop()
             return
         }
-        currentTab = next
-        syncFilterControls()
-        if !loadedTabs.contains(next) && isTabEmpty(next) {
-            hydrateSnapshotIfAvailable(for: next)
+        withScrollFilterUpdatesSuppressed {
+            currentTab = next
+            syncFilterControls()
+            if !loadedTabs.contains(next) && isTabEmpty(next) {
+                hydrateSnapshotIfAvailable(for: next)
+            }
+            updateActiveListVisibility()
         }
-        updateActiveListVisibility()
+        resetFilterBarForCurrentTab(animated: true)
         if !loadedTabs.contains(next) && !loadingTabs.contains(next) {
             fetch(tab: next, reset: true)
             if next == .bookmark { fetchBookmarkTags() }
@@ -997,19 +1258,22 @@ final class QuickViewViewController: UIViewController,
     @objc private func handleFilterChanged() {
         guard !suppressControlEvents else { return }
         PixAPHaptics.selection()
-        filterIndices[currentTab] = filterControl.selectedSegmentIndex
-        if currentTab == .bookmark {
-            selectedBookmarkTag = nil
-            updateTagFilterButton()
-            updateHeaderAxis()
-            applyLayoutMetrics()
-            fetchBookmarkTags()
+        withScrollFilterUpdatesSuppressed {
+            filterIndices[currentTab] = filterControl.selectedSegmentIndex
+            if currentTab == .bookmark {
+                selectedBookmarkTag = nil
+                updateTagFilterButton()
+                updateHeaderAxis()
+                applyLayoutMetrics()
+                fetchBookmarkTags()
+            }
+            clearCursor(for: currentTab)
+            if !hydrateSnapshotIfAvailable(for: currentTab) {
+                clearItems(for: currentTab)
+            }
+            updateActiveListVisibility()
         }
-        clearCursor(for: currentTab)
-        if !hydrateSnapshotIfAvailable(for: currentTab) {
-            clearItems(for: currentTab)
-        }
-        updateActiveListVisibility()
+        resetFilterBarForCurrentTab(animated: true)
         fetch(tab: currentTab, reset: true, force: true)
     }
 
@@ -1451,14 +1715,28 @@ final class QuickViewViewController: UIViewController,
                 Task {
                     await NativeCoreService.shared.muteAuthor(id: item.authorId)
                 }
-                self?.activityItems.removeAll { $0.authorId == item.authorId }
-                self?.bookmarkItems.removeAll { $0.authorId == item.authorId }
-                self?.artworkCollectionView.reloadData()
+                guard let self else { return }
+                self.activityItems.removeAll { $0.authorId == item.authorId }
+                self.bookmarkItems.removeAll { $0.authorId == item.authorId }
+                self.artworkCollectionView.reloadData()
+                self.updateEmptyState()
+                if self.isCurrentTabEmpty(), !self.currentTab.filterTitles.isEmpty {
+                    self.setFilterBarHidden(false, animated: true)
+                }
             }
         )
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === activeScrollView else { return }
+        syncFilterScrollAnchor(for: scrollView)
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === activeScrollView else { return }
+
+        updateFilterBarForScroll(scrollView)
+
         guard !loadingTabs.contains(currentTab) else { return }
         let hasMore: Bool = {
             switch currentTab {
@@ -1474,6 +1752,23 @@ final class QuickViewViewController: UIViewController,
         let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
         guard remaining < 650 else { return }
         fetch(tab: currentTab, reset: false)
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        guard scrollView === activeScrollView else { return }
+        syncFilterScrollAnchor(for: scrollView)
+        if !currentTab.filterTitles.isEmpty {
+            setFilterBarHidden(false, animated: true)
+        }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === activeScrollView else { return }
+        syncFilterScrollAnchor(for: scrollView)
+        let minY = -scrollView.adjustedContentInset.top
+        if scrollView.contentOffset.y <= minY + 24, !currentTab.filterTitles.isEmpty {
+            setFilterBarHidden(false, animated: true)
+        }
     }
 
     // MARK: - WaterfallLayoutDelegate
@@ -1565,6 +1860,10 @@ final class QuickViewViewController: UIViewController,
             bookmarkItems.removeAll { $0.id == id }
         }
         artworkCollectionView.reloadData()
+        updateEmptyState()
+        if isCurrentTabEmpty(), !currentTab.filterTitles.isEmpty {
+            setFilterBarHidden(false, animated: true)
+        }
     }
 
     private func openArtistProfile(_ artist: UserPreviewItem) {
@@ -1586,10 +1885,13 @@ final class QuickViewViewController: UIViewController,
     func selectDemoSubTab(_ index: Int) {
         loadViewIfNeeded()
         guard let next = SubTab(rawValue: index) else { return }
-        primaryControl.selectedSegmentIndex = index
-        currentTab = next
-        syncFilterControls()
-        updateActiveListVisibility()
+        withScrollFilterUpdatesSuppressed {
+            primaryControl.selectedSegmentIndex = index
+            currentTab = next
+            syncFilterControls()
+            updateActiveListVisibility()
+        }
+        resetFilterBarForCurrentTab(animated: false)
         fetch(tab: next, reset: true, force: true)
     }
     #endif

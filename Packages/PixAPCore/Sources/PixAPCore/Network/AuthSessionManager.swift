@@ -279,6 +279,49 @@ public actor AuthSessionManager {
         }
     }
 
+    /// Synchronizes fresh profile metadata (latest avatar URL, display name, account handle)
+    /// into a stored account record (e.g. after viewing own profile or healing a stale login avatar URL).
+    // 用户决策：个人主页拉取到最新头像后反向同步至账号记录并刷新「更多」页与账号切换器。
+    @discardableResult
+    public func updateAccountProfileMetadata(
+        userId: String,
+        userImage: String?,
+        name: String? = nil,
+        account: String? = nil
+    ) -> Bool {
+        guard !userId.isEmpty,
+              let idx = cachedAccounts.firstIndex(where: { $0.userId == userId }) else {
+            return false
+        }
+        var updated = cachedAccounts[idx]
+        var changed = false
+        if let userImage, !userImage.isEmpty, updated.userImage != userImage {
+            updated.userImage = userImage
+            changed = true
+        }
+        if let name, !name.isEmpty, updated.name != name {
+            updated.name = name
+            changed = true
+        }
+        if let account, !account.isEmpty, updated.account != account {
+            updated.account = account
+            changed = true
+        }
+        guard changed else { return false }
+        if settings.isDemoMode {
+            cachedAccounts[idx] = updated
+        } else {
+            try? accountStore.update(updated)
+            if let reloaded = try? accountStore.allAccounts() {
+                cachedAccounts = reloaded
+            } else {
+                cachedAccounts[idx] = updated
+            }
+        }
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
+        return true
+    }
+
     // MARK: - Helpers
 
     private func saveAuthenticatedAccount(_ record: AccountRecord) throws -> AccountRecord {

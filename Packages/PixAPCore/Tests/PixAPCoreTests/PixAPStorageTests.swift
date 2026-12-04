@@ -1344,4 +1344,116 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "pixap.novel.reader.lastDayTheme"), "paper")
         XCTAssertEqual(defaults.string(forKey: "pixap.demo.novel.reader.lastDayTheme"), "auto")
     }
+
+    func testUpdateClientFallbackParsersAndSemverComparison() throws {
+        // 1) Semver comparison: local 2.5.1 vs latest GitHub release v2.2.1 MUST report up-to-date (hasUpdate == false).
+        XCTAssertFalse(UpdateClient.compareSemver("v2.2.1", isNewerThan: "2.5.1"))
+        XCTAssertFalse(UpdateClient.compareSemver("2.2.1", isNewerThan: "2.5.1"))
+        XCTAssertFalse(UpdateClient.compareSemver("2.5.1", isNewerThan: "2.5.1"))
+        XCTAssertTrue(UpdateClient.compareSemver("2.5.2", isNewerThan: "2.5.1"))
+        XCTAssertTrue(UpdateClient.compareSemver("v2.6.0", isNewerThan: "2.5.1"))
+        XCTAssertTrue(UpdateClient.compareSemver("v3.0.0", isNewerThan: "2.5.1"))
+
+        // 2) Atom XML fallback parser (`github.com/.../releases.atom`)
+        let atomXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Release notes from PixAP</title>
+          <entry>
+            <id>tag:github.com,2008:Repository/1465577941/v2.2.1</id>
+            <updated>2026-12-04T06:04:48Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.2.1"/>
+            <title>PixAP 2.2.1</title>
+            <content type="html">&lt;h2&gt;稳定性修复&lt;/h2&gt;
+        &lt;ul&gt;
+        &lt;li&gt;&lt;strong&gt;主线程派发&lt;/strong&gt;：修复 &lt;code&gt;@MainActor&lt;/code&gt; 与泛型 &lt;code&gt;Array&amp;lt;String&amp;gt;&lt;/code&gt; 问题，详见 &lt;a href=&quot;https://github.com/Duke486/PixAP/pull/42&quot;&gt;#42&lt;/a&gt;。&lt;/li&gt;
+        &lt;/ul&gt;
+        &lt;blockquote&gt;&lt;p&gt;支持 iOS / iPadOS 27&lt;/p&gt;&lt;/blockquote&gt;
+        &lt;pre&gt;&lt;code&gt;sha256sum PixAP-iOS.ipa&lt;/code&gt;&lt;/pre&gt;
+        &lt;p&gt;&lt;code&gt;PixAP-iOS.ipa&lt;/code&gt; 适用于 iPhone 和 iPad。&lt;/p&gt;</content>
+            <author><name>Duke486</name></author>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/1465577941/v2.2.0</id>
+            <updated>2026-12-03T15:27:46Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.2.0"/>
+            <title>PixAP 2.2.0</title>
+            <content type="html">&lt;p&gt;Older release&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """
+        let atomData = Data(atomXML.utf8)
+
+        let upToDateAtom = try UpdateClient.parseAtomFeed(atomData, currentVersion: "2.5.1")
+        XCTAssertEqual(upToDateAtom.tagName, "v2.2.1")
+        XCTAssertEqual(upToDateAtom.version, "2.2.1")
+        XCTAssertEqual(upToDateAtom.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.2.1")
+        XCTAssertFalse(upToDateAtom.hasUpdate)
+        XCTAssertNotNil(upToDateAtom.publishedAt)
+        XCTAssertTrue(upToDateAtom.releaseNotes.contains("## 稳定性修复"))
+        XCTAssertTrue(upToDateAtom.releaseNotes.contains("- **主线程派发**：修复 `@MainActor` 与泛型 `Array<String>` 问题，详见 [#42](https://github.com/Duke486/PixAP/pull/42)。"))
+        XCTAssertTrue(upToDateAtom.releaseNotes.contains("> 支持 iOS / iPadOS 27"))
+        XCTAssertTrue(upToDateAtom.releaseNotes.contains("```\nsha256sum PixAP-iOS.ipa\n```"))
+        XCTAssertTrue(upToDateAtom.releaseNotes.contains("`PixAP-iOS.ipa` 适用于 iPhone 和 iPad。"))
+
+        let olderLocalAtom = try UpdateClient.parseAtomFeed(atomData, currentVersion: "2.2.0")
+        XCTAssertTrue(olderLocalAtom.hasUpdate)
+
+        // Atom entry without <link> falls back to <id> for tag extraction.
+        let atomIDOnlyXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>tag:github.com,2008:Repository/1465577941/v2.6.0</id>
+            <updated>2026-12-05T00:00:00Z</updated>
+            <title>PixAP 2.6.0</title>
+            <content type="text">Plain release notes</content>
+          </entry>
+        </feed>
+        """
+        let atomIDOnly = try UpdateClient.parseAtomFeed(Data(atomIDOnlyXML.utf8), currentVersion: "2.5.1")
+        XCTAssertEqual(atomIDOnly.tagName, "v2.6.0")
+        XCTAssertEqual(atomIDOnly.version, "2.6.0")
+        XCTAssertEqual(atomIDOnly.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.6.0")
+        XCTAssertEqual(atomIDOnly.releaseNotes, "Plain release notes")
+        XCTAssertTrue(atomIDOnly.hasUpdate)
+
+        // Empty Atom feed must throw so caller can fall back further.
+        let emptyAtomXML = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom"><title>Empty</title></feed>
+        """.utf8)
+        XCTAssertThrowsError(try UpdateClient.parseAtomFeed(emptyAtomXML, currentVersion: "2.5.1"))
+
+        // 3) GitHub web JSON fallback (`https://github.com/Duke486/PixAP/releases/latest` with Accept: application/json)
+        let webJSON = Data("""
+        {"id":468755259,"tag_name":"v2.2.1","update_url":"/Duke486/PixAP/releases/tag/v2.2.1"}
+        """.utf8)
+        let webInfoUpToDate = try UpdateClient.parseWebLatestJSONPayload(webJSON, finalURL: nil, currentVersion: "2.5.1")
+        XCTAssertEqual(webInfoUpToDate.tagName, "v2.2.1")
+        XCTAssertEqual(webInfoUpToDate.version, "2.2.1")
+        XCTAssertEqual(webInfoUpToDate.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.2.1")
+        XCTAssertFalse(webInfoUpToDate.hasUpdate)
+
+        let webInfoHasUpdate = try UpdateClient.parseWebLatestJSONPayload(
+            webJSON,
+            finalURL: URL(string: "https://github.com/Duke486/PixAP/releases/tag/v2.2.1"),
+            currentVersion: "2.0.0"
+        )
+        XCTAssertTrue(webInfoHasUpdate.hasUpdate)
+
+        // 4) Redirect URL fallback (`302 Location` / final URL `.../releases/tag/<tag>`)
+        let redirectURL = URL(string: "https://github.com/Duke486/PixAP/releases/tag/v2.2.1")!
+        let redirectUpToDate = try UpdateClient.parseReleaseRedirectURL(redirectURL, currentVersion: "2.5.1")
+        XCTAssertEqual(redirectUpToDate.tagName, "v2.2.1")
+        XCTAssertEqual(redirectUpToDate.version, "2.2.1")
+        XCTAssertEqual(redirectUpToDate.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.2.1")
+        XCTAssertFalse(redirectUpToDate.hasUpdate)
+
+        let redirectHasUpdate = try UpdateClient.parseReleaseRedirectURL(redirectURL, currentVersion: "2.1.9")
+        XCTAssertTrue(redirectHasUpdate.hasUpdate)
+
+        let invalidRedirectURL = URL(string: "https://github.com/Duke486/PixAP/releases")!
+        XCTAssertThrowsError(try UpdateClient.parseReleaseRedirectURL(invalidRedirectURL, currentVersion: "2.5.1"))
+    }
 }

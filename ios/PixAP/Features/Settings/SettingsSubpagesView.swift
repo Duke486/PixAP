@@ -90,17 +90,14 @@ struct QualitySettingsView: View {
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-network")
 
-                // 用户决策：偏好设置新增「小说阅读设置」入口，与小说阅读器内部样式设置完全同步并内嵌《爱丽丝梦游仙境》实时预览视口。
-                NavigationLink(value: SettingsDestination.novelReader.rawValue) {
-                    SettingsRowLabel(
-                        title: model.l10n("novel_reading_settings", fallback: "小说阅读设置"),
-                        symbol: "text.book.closed"
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                // 用户决策：主题设置收口于「偏好设置 → 通用」网络下方；语言选项使用文A图标（translate）。
+                NavigationLink(value: SettingsDestination.theme.rawValue) {
+                    SettingsRowLabel(title: model.l10n("theme"), symbol: "paintbrush")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .settingsRowBackground()
-                .accessibilityIdentifier("settings-quality-novel_reader")
+                .accessibilityIdentifier("settings-quality-theme")
 
                 Picker(
                     selection: Binding(
@@ -112,7 +109,7 @@ struct QualitySettingsView: View {
                         Text(lang.displayName).tag(idx)
                     }
                 } label: {
-                    SettingsRowLabel(title: model.l10n("select_language"), symbol: "globe")
+                    SettingsRowLabel(title: model.l10n("select_language"), symbol: "translate")
                 }
                 .pickerStyle(.menu)
                 .settingsRowBackground()
@@ -1295,6 +1292,7 @@ struct AboutSettingsView: View {
     @State private var brandIconTapCount = 0
     @State private var lastBrandIconTapAt: Date = .distantPast
     @State private var showDebugMenu = false
+    @State private var debugMenuDismissGuardDuration: TimeInterval = 1.0
     @State private var pendingDebugAction: AboutDebugPendingAction?
 
     private var versionLabel: String {
@@ -1304,6 +1302,8 @@ struct AboutSettingsView: View {
     }
 
     private func handleBrandIconTap() {
+        // 用户决策：十连击打开调试菜单后 1 秒内禁止点击空白处误关菜单，同时在弹窗已展开时忽略多余连击。
+        guard !showDebugMenu else { return }
         let now = Date()
         if now.timeIntervalSince(lastBrandIconTapAt) > 2.5 {
             brandIconTapCount = 0
@@ -1312,6 +1312,7 @@ struct AboutSettingsView: View {
         brandIconTapCount += 1
         if brandIconTapCount >= 10 {
             brandIconTapCount = 0
+            debugMenuDismissGuardDuration = 1.0
             PixAPHaptics.notification(.success)
             showDebugMenu = true
         } else {
@@ -1352,7 +1353,7 @@ struct AboutSettingsView: View {
                         // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
                         versionStatusControl(status: status)
 
-                        Text(model.l10n("about_tagline", fallback: "果味的 PixEz · iPhone / iPad / Mac"))
+                        Text(model.l10n("about_tagline", fallback: "专为Apple设计的Pixiv体验 · iPhone / iPad / Mac"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -1369,23 +1370,22 @@ struct AboutSettingsView: View {
                     model.openRepo()
                 }
 
-                aboutActionRow(
-                    id: "license",
-                    title: model.l10n("about_open_source_licenses"),
-                    detail: "GNU GPL v3",
-                    symbol: "doc.text"
-                ) {
-                    model.openLicense()
+                // 用户决策：关于页「开放源代码许可」提供独立原生两段式列表页（项目许可 + 系统开源组件），支持离线阅读与复制完整许可正文。
+                NavigationLink {
+                    OpenSourceLicensesView(model: model)
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("about_open_source_licenses"),
+                        detail: "GNU GPL v3",
+                        symbol: "doc.text"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-
-                SettingsRowLabel(
-                    title: model.l10n("about_signing_certificate"),
-                    detail: model.l10n("about_signing_certificate_summary"),
-                    symbol: "checkmark.seal"
-                )
                 .settingsRowBackground()
-                .accessibilityIdentifier("settings-about-signing")
+                .accessibilityIdentifier("settings-about-license")
 
+                // 用户决策：关于页移除无实际信息的「签名证书」静态占位项。
                 aboutActionRow(id: "share", title: model.l10n("about_share_app", fallback: "分享 PixAP"), symbol: "square.and.arrow.up") {
                     model.shareApp()
                 }
@@ -1449,6 +1449,7 @@ struct AboutSettingsView: View {
             if PixAPRuntime.shared.isDemoMode,
                (ProcessInfo.processInfo.environment["PIXAP_DEMO_ABOUT_DEBUG"] == "1"
                 || ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "about_debug") {
+                debugMenuDismissGuardDuration = 0
                 showDebugMenu = true
             }
             #endif
@@ -1469,6 +1470,7 @@ struct AboutSettingsView: View {
             AboutDebugMenuSheetView(
                 model: model,
                 updateManager: updateManager,
+                dismissGuardDuration: debugMenuDismissGuardDuration,
                 onClose: { showDebugMenu = false },
                 onLaunchOOBEPreview: {
                     pendingDebugAction = .oobe
@@ -1695,5 +1697,225 @@ private struct CreditAvatarView: View {
         }
         .frame(width: 40, height: 40)
         .clipShape(Circle())
+    }
+}
+
+// MARK: - Open Source Licenses
+
+private struct OpenSourceLicenseEntry: Identifiable {
+    let id: String
+    let name: String
+    let licenseName: String
+    let role: String
+    let symbol: String
+    let urlString: String
+    let fullTextProvider: () -> String
+}
+
+struct OpenSourceLicensesView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private var projectEntries: [OpenSourceLicenseEntry] {
+        [
+            OpenSourceLicenseEntry(
+                id: "pixap",
+                name: "PixAP",
+                licenseName: "GNU GPL v3.0",
+                role: model.l10n(
+                    "about_licenses_pixap_role",
+                    fallback: "面向 Apple 平台的自由软件，由 Duke486 维护"
+                ),
+                symbol: "app.badge.checkmark",
+                urlString: "https://github.com/Duke486/PixAP/blob/main/LICENSE",
+                fullTextProvider: { OpenSourceLicenseCatalog.gplV3FullText() }
+            ),
+            OpenSourceLicenseEntry(
+                id: "pixez-flutter",
+                name: "PixEz Flutter",
+                licenseName: "GNU GPL v3.0",
+                role: model.l10n(
+                    "about_licenses_pixez_role",
+                    fallback: "上游开源项目基线（Perol_Notsfsssf）"
+                ),
+                symbol: "shippingbox",
+                urlString: "https://github.com/Notsfsssf/pixez-flutter/blob/master/LICENSE",
+                fullTextProvider: { OpenSourceLicenseCatalog.gplV3FullText() }
+            ),
+        ]
+    }
+
+    private var systemEntries: [OpenSourceLicenseEntry] {
+        [
+            OpenSourceLicenseEntry(
+                id: "sqlite3",
+                name: "SQLite 3",
+                licenseName: "Public Domain",
+                role: model.l10n(
+                    "about_licenses_sqlite_role",
+                    fallback: "本地数据与历史记录存储（libsqlite3）"
+                ),
+                symbol: "cylinder.split.1x2",
+                urlString: "https://www.sqlite.org/copyright.html",
+                fullTextProvider: { OpenSourceLicenseCatalog.sqlitePublicDomainNotice }
+            ),
+            OpenSourceLicenseEntry(
+                id: "zlib",
+                name: "zlib",
+                licenseName: "zlib License",
+                role: model.l10n(
+                    "about_licenses_zlib_role",
+                    fallback: "动图数据解压支持（libz）"
+                ),
+                symbol: "archivebox",
+                urlString: "https://zlib.net/zlib_license.html",
+                fullTextProvider: { OpenSourceLicenseCatalog.zlibLicenseText }
+            ),
+        ]
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+
+        List {
+            Section(
+                header: Text(
+                    model.l10n("about_licenses_project_section", fallback: "项目许可")
+                )
+            ) {
+                ForEach(projectEntries) { entry in
+                    licenseRow(entry)
+                }
+            }
+
+            Section {
+                ForEach(systemEntries) { entry in
+                    licenseRow(entry)
+                }
+            } header: {
+                Text(
+                    model.l10n("about_licenses_system_section", fallback: "系统开源组件")
+                )
+            } footer: {
+                Text(
+                    model.l10n(
+                        "about_licenses_zero_third_party_footer",
+                        fallback: "PixAP 采用纯 Swift 原生构建，未引入外部第三方依赖包，仅链接上述系统内置开源组件。"
+                    )
+                )
+            }
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("about_open_source_licenses", fallback: "开放源代码许可"),
+            pageKey: "open_source_licenses",
+            preferredColorScheme: model.preferredColorScheme
+        )
+    }
+
+    private func licenseRow(_ entry: OpenSourceLicenseEntry) -> some View {
+        NavigationLink {
+            LicenseDetailDocumentView(model: model, entry: entry)
+        } label: {
+            HStack(spacing: 12) {
+                SettingsRowLabel(
+                    title: entry.name,
+                    detail: entry.role,
+                    symbol: entry.symbol
+                )
+                Spacer(minLength: 8)
+                Text(entry.licenseName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-license-\(entry.id)")
+    }
+}
+
+private struct LicenseDetailDocumentView: View {
+    @ObservedObject var model: MoreSettingsModel
+    let entry: OpenSourceLicenseEntry
+    @State private var fullText: String = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(entry.name)
+                            .font(.headline)
+                        Text(entry.licenseName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+
+                    Text(entry.role)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    if !entry.urlString.isEmpty {
+                        Button {
+                            model.triggerHaptic()
+                            model.openURL(entry.urlString)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "safari")
+                                    .font(.caption.weight(.semibold))
+                                Text(
+                                    model.l10n("about_licenses_view_online", fallback: "在线查看原文")
+                                )
+                                .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.top, 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Text(fullText)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .padding(16)
+        }
+        .background(Color.pixapGroupedBackground.ignoresSafeArea())
+        .navigationTitle(entry.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    UIPasteboard.general.string = fullText
+                    PixAPHaptics.notification(.success)
+                    NativeHUD.showSuccess(model.l10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .disabled(fullText.isEmpty)
+                .accessibilityLabel(model.l10n("copy", fallback: "复制"))
+            }
+        }
+        .task {
+            if fullText.isEmpty {
+                fullText = entry.fullTextProvider()
+            }
+        }
+        .accessibilityIdentifier("settings-license-detail-\(entry.id)")
     }
 }
