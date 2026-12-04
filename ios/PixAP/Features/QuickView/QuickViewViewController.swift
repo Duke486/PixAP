@@ -950,18 +950,19 @@ final class QuickViewViewController: UIViewController,
     }
 
     // 用户决策：速览所有含公开/非公开筛选栏的页面（收藏、动态、关注）保持现有位置不变；
-    // 上滑浏览内容时平滑自动隐藏筛选栏，轻微下滑、位于/回到顶部或切换分栏时重新浮现。
+    // iPhone 上滑浏览内容时平滑自动隐藏筛选栏，轻微下滑、位于/回到顶部或切换分栏时重新浮现；iPad / Mac 始终常显不动态隐藏。
     private func setFilterBarHidden(_ hidden: Bool, animated: Bool, forceApply: Bool = false) {
         guard !currentTab.filterTitles.isEmpty else { return }
-        guard forceApply || hidden != isFilterBarHidden else { return }
-        isFilterBarHidden = hidden
+        let effectiveHidden = UIDevice.current.isPadOrMac ? false : hidden
+        guard forceApply || effectiveHidden != isFilterBarHidden else { return }
+        isFilterBarHidden = effectiveHidden
         filterBarAnimationToken += 1
         let token = filterBarAnimationToken
 
         let hiddenTransform = CGAffineTransform(translationX: 0, y: -20)
         let revealStartTransform = CGAffineTransform(translationX: 0, y: -18)
 
-        if !hidden {
+        if !effectiveHidden {
             let wasHidden = filterRow.isHidden
             filterRow.isHidden = false
             filterRow.isUserInteractionEnabled = true
@@ -1013,7 +1014,8 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func updateFilterBarForScroll(_ scrollView: UIScrollView) {
-        guard scrollFilterUpdateSuppressionDepth == 0,
+        guard !UIDevice.current.isPadOrMac,
+              scrollFilterUpdateSuppressionDepth == 0,
               loggedIn,
               !currentTab.filterTitles.isEmpty,
               scrollView.bounds.height > 0 else {
