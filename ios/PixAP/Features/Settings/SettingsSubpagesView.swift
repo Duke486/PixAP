@@ -1220,51 +1220,24 @@ struct AboutSettingsView: View {
         return "v\(short) (\(build))"
     }
 
-    private var resolvedAppIcon: UIImage? {
-        if let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
-           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
-           let files = primary["CFBundleIconFiles"] as? [String],
-           let last = files.last,
-           let img = UIImage(named: last) {
-            return img
-        }
-        if let path = DemoAssetBundle.filePath(for: "assets/images/pixap_login_icon.png"),
-           let img = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
-            return img
-        }
-        return UIImage(named: "AppIcon")
-    }
-
     var body: some View {
         let _ = model.settingsRevision
 
         List {
             Section {
                 VStack(spacing: 12) {
-                    Group {
-                        if let icon = resolvedAppIcon {
-                            Image(uiImage: icon)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 78, height: 78)
-                                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                )
-                                .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
-                        } else {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                    .fill(Color.accentColor.gradient)
-                                    .frame(width: 78, height: 78)
-                                    .shadow(color: Color.accentColor.opacity(0.28), radius: 12, y: 5)
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 34, weight: .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    }
+                    // 用户决策：关于页同样展示自适应亮暗色的 V4 精修版品牌图标。
+                    Image("PixAPBrandIcon")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: 78, height: 78)
+                        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
 
                     VStack(spacing: 6) {
                         Text("PixAP")
