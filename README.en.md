@@ -51,7 +51,7 @@
 
 ## Highlights
 
-PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% pure Swift 6 native codebase** (SwiftUI + UIKit + CoreText + Apple Translation), fine-tuned for Apple-platform fluidity, optics, and tactile craft:
+PixAP 2.3 has been completely rebuilt from Flutter / Dart / Rust into a **100% pure Swift 6 native codebase** (SwiftUI + UIKit + CoreText + Apple Translation), fine-tuned for Apple-platform fluidity, optics, and tactile craft:
 
 <table>
   <tr>
@@ -71,7 +71,7 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
     </td>
     <td width="50%" valign="top">
       <h3>📖 Apple Books–Grade Novel Reader</h3>
-      Exact CoreText screen-fitted pagination, single/two-column layouts, paragraph-by-paragraph bilingual view, on-demand official Chinese fonts, long-press retranslation, and seamless next-episode preloading.
+      5 full-bleed page-turn animations (3D Curl, Cover, Slide, Fade, None), pixel-identical CoreText pagination, single/two-column &amp; bilingual view, in-text search, local multi-bookmarks, seamless series transitions, and a live settings preview.
     </td>
   </tr>
   <tr>
@@ -80,8 +80,8 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
       Ready out of the box with Apple on-device offline language packs, or pair your own AI model with automatic offline fallback, token analytics, and persistent cross-model caching.
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Threshold Capsules, Instant Links &amp; Reverse Search</h3>
-      Quick <code>1000+ / 5000+ / 10000+</code> bookmark filters right on search results, instant deep-link jumps when pasting any Pixiv URL, plus SauceNAO, Ascii2D, and Trace.moe reverse image search.
+      <h3>🔍 Compact Two-Row Search, 3-State AI Filter &amp; Reverse Search</h3>
+      Inline accent-tinted domain dropdown, horizontally scrollable filter pills with multi-signal AI filtering (All / Human-Only / AI-Only) &amp; <code>users入り</code>, instant Pixiv URL jump, plus triple-engine reverse image search.
     </td>
   </tr>
 </table>
@@ -96,19 +96,19 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
   <img src="docs/posters/v2-02-artwork-detail.jpg" alt="Dynamic Palette Artwork Detail and Liquid Glass Comments" width="100%" />
 </p>
 
-- **Ambient Palette & Priority Loading**: Automatically extracts dominant artwork colors to tint metadata cards and tags; prioritizes loading the active page first before lightly prefetching neighbors.
+- **Ambient Palette & Priority Loading**: Automatically extracts dominant artwork colors to tint metadata cards and tags; prioritizes loading the active page first before lightly prefetching neighbors; includes a one-time spotlight guide for jumping straight to captions on multi-page (>3) works and 3-column related feeds on iPad portrait.
 - **Immersive Viewer & Ugoira**: 3-step double-tap zoom (fill screen → deep zoom → reset fit), real byte-level progress bar, interactive `1x` swipe-to-dismiss, and quick long-press actions. Ugoira cards carry crisp `GIF` badges with automatic fullscreen playback and scrubbing; manga viewers support optional right-swipe RTL paging.
 - **Full Paginated Comments**: Displays accurate total comment counts in a translucent Liquid Glass sheet with auto-translation, official Pixiv stickers, and threaded replies.
 
 ---
 
-### Smart Search, Bookmark Thresholds & Triple-Engine Reverse Search
+### Smart Search, 3-State AI Filtering & Triple-Engine Reverse Search
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Smart Search, Autocomplete and Bookmark Threshold Capsule" width="100%" />
+  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Smart Search, Autocomplete and 3-State AI Filter" width="100%" />
 </p>
 
-- **Quick Bookmark Threshold Capsule**: Filter high-bookmark masterpieces (`All / 1000+ / 5000+ / 10000+`) directly via a single-layer Liquid Glass pill without cluttering your search query.
+- **Two-Row Header & Multi-Signal AI Filter**: An inline accent-colored domain dropdown (`Illust / Manga / Novel / Artist`) sits right inside the search bar; horizontally scrollable Liquid Glass filter pills include a compact **3-state AI filter** (`All (incl. AI)` / `Human Only` / `AI Only`, combining official AI flags, tools, and low-false-positive tags), plus sort, min bookmarks, `users入り`, and date range. Scrolling down hides the header cleanly and reveals a floating circular glass back-to-top button.
 - **Live Autocomplete & Link Jump**: Real-time tag suggestions as you type; paste any Pixiv or Pixivision URL (even inside shared text) to open the artwork, artist, novel, series, or spotlight immediately.
 - **Triple-Engine Reverse Image Search**: Search from Photos, Camera, Files, Clipboard, or long-press any full-screen artwork with one-tap switching between **SauceNAO** (optional personal API Key), **Ascii2D**, and **Trace.moe**.
 
@@ -131,9 +131,9 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
   <img src="docs/posters/v2-05-novel-reader.jpg" alt="Apple Books-Grade Novel Reader" width="100%" />
 </p>
 
-- **True CoreText Screen Pagination**: Ignores Pixiv's artificial `[newpage]` breaks and lays out every line cleanly to your exact screen size, font, and spacing — supporting smooth horizontal paging and single/two-column spreads.
-- **Bilingual Mode & Paragraph Menu**: Display translations directly alongside the original text; long-press any paragraph to retranslate, copy translation, copy original, or copy both.
-- **Paper Themes & Official CJK Fonts**: Choose from 5 reading themes (System, White, Parchment, Soft Green, OLED Black) and 5 downloadable official Chinese typefaces that reactivate automatically across launches, plus background preloading for the next chapter in a series.
+- **5 Full-Bleed Page-Turn Styles & Unified CoreText Engine**: Choose from **3D Page Curl, Cover, Slide, Asymmetric Fade, or None** across the full edge-to-edge screen. Measurement and rendering share one CoreText engine to eliminate ellipsis truncation and clipped half-lines, with paragraph spacing, justified alignment, single/two-column spreads, and a customizable immersive status bar (chapter, progress, clock, battery).
+- **In-Text Search, Local Multi-Bookmarks & Bilingual Mode**: Full-text search across original and translated text with a floating *Return to Previous Spot* capsule; SQLite-backed local multi-bookmarks with excerpts and swipe-to-delete; side-by-side bilingual paragraphs with long-press retranslation and copy actions.
+- **Paper Themes, Seamless Series & Live Preferences Preview**: 5 reading themes and 5 downloadable official Chinese fonts; seamless episode switching across page boundaries plus visual episode divider cards in scroll mode; a synced Preferences reading view with a live *Alice in Wonderland* preview viewport.
 
 ---
 
@@ -155,8 +155,8 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
   <img src="docs/posters/v2-07-quickview-artist.jpg" alt="QuickView Gallery and Artist Profile" width="100%" />
 </p>
 
-- **Direct Public / Private Capsules**: Switch Public and Private bookmarks or following feeds in a single tap via a single-layer Liquid Glass capsule, hydrated instantly on cold start from local disk snapshots.
-- **3-Preview Artist Cards & Expansive Profiles**: Followed artists showcase 3 seamless `1:1` previews above a clean circular avatar bar; artist profiles unify illustrations, manga, novels, bookmarks, and series.
+- **Direct Public / Private Capsules & Auto-Hide**: Switch Public and Private bookmarks, activity, or following feeds in a single tap via a single-layer Liquid Glass capsule hydrated instantly from local disk snapshots; on iPhone, the filter bar auto-hides while scrolling down and reappears on a slight upward scroll or at top (kept permanently visible on iPad/Mac).
+- **3-Preview Artist Cards & Single-Layer 4-Tab Profiles**: Followed artists showcase 3 seamless `1:1` previews above a clean circular avatar bar; artist profiles feature a single-layer 4-tab Liquid Glass switcher (`Illust / Manga / Novel / Bookmarks`), a native modal Bio/Stats/Links sheet with AI translation, and a floating bottom bookmark filter bar.
 
 ---
 
@@ -177,8 +177,8 @@ PixAP 2.2 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
   <img src="docs/posters/v2-09-more-preferences.jpg" alt="Redesigned More Page and Split Preferences" width="100%" />
 </p>
 
-- **Clean Information Architecture**: Prominent side-by-side Manga and Novel cards sit at the top of *More*; iPad presents native split preferences for quality, grid columns, themes, translation, filters, and data.
-- **Full Settings Backup & 5 Languages**: Export or import all preferences, saved tags, mute rules, and search history in one file; built-in GitHub release checker with *Skip This Version*; localized in Simplified Chinese, Traditional Chinese, English, Japanese, and Korean.
+- **Clean Information Architecture & Account Polish**: Prominent side-by-side Manga and Novel cards sit at the top of *More*; logged-in account avatars are cached persistently outside the image cache and stay synced with your profile; iPad presents native split preferences, and first-launch OOBE switches language live.
+- **Smart Update Banner, Full Backup & 5 Languages**: Configurable update check intervals (default 6h) with rate-limit-resilient fallbacks, an unobtrusive *More* update banner, Markdown release-note sheet, and an offline native Open Source Licenses viewer in *About*; one-file full backup export/import and complete 5-language localization.
 
 ---
 
