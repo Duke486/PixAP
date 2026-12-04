@@ -1235,9 +1235,29 @@ final class NativeCoreService: Sendable {
         )
     }
 
+    func persistSearchFilterPreferences(
+        rememberSelection: Bool,
+        sort: String,
+        searchTarget: String,
+        ugoiraFilter: Int,
+        searchAIType: Int
+    ) {
+        if rememberSelection {
+            runtime.settings.searchFilterPreferences = SearchFilterPreferences(
+                rememberSelection: true,
+                sort: sort,
+                searchTarget: searchTarget,
+                ugoiraFilter: ugoiraFilter,
+                searchAIType: searchAIType
+            )
+        } else {
+            runtime.settings.searchFilterPreferences = SearchFilterPreferences(rememberSelection: false)
+        }
+    }
+
     func searchIllusts(_ request: IllustSearchRequest) async -> IllustSearchSnapshot {
         if request.persistPreferences {
-            runtime.settings.searchFilterPreferences = SearchFilterPreferences(
+            persistSearchFilterPreferences(
                 rememberSelection: request.rememberSelection,
                 sort: request.sort,
                 searchTarget: request.searchTarget,
@@ -1252,28 +1272,46 @@ final class NativeCoreService: Sendable {
         do {
             var cursor = request.nextUrl
             var collected: [PixivIllust] = []
-            let needsClientFiltering = request.minBookmarks > 0 || request.contentTypeFilter != nil || request.ugoiraFilter != 0
+            // 用户决策：搜索页支持三态 AI 作品筛选（0 = 全部（AI+手绘），1 = 仅手绘，2 = 仅 AI）；
+            // 此处透传 allowAI: true 跳过全局 aiFilterRule（避免全局「仅看 AI」与搜索「只看手绘」冲突清空全部结果），由下方按 searchAIType 精确执行。
+            let needsClientFiltering = request.minBookmarks > 0
+                || request.contentTypeFilter != nil
+                || request.ugoiraFilter != 0
+                || request.searchAIType != 0
             let maxPages = needsClientFiltering ? 4 : 1
             var attempts = 0
             var seen = Set<Int>()
 
             while attempts < maxPages {
                 attempts += 1
-                let resp = try await runtime.api.searchIllusts(SearchIllustQuery(
-                    word: request.word,
-                    sort: request.sort,
-                    searchTarget: request.searchTarget,
-                    ugoiraFilter: request.ugoiraFilter,
-                    starValue: request.starValue,
-                    searchAIType: request.searchAIType,
-                    popularPreview: request.popularPreview,
-                    startDate: request.startDate,
-                    endDate: request.endDate,
-                    nextUrl: cursor,
-                    sessionKey: request.sessionKey,
-                    force: attempts == 1 ? request.force : false
-                ))
-                var list = await filterMuted(resp.illusts, allowAI: request.searchAIType == 0)
+                let resp: PixivIllustsResponse
+                do {
+                    resp = try await runtime.api.searchIllusts(SearchIllustQuery(
+                        word: request.word,
+                        sort: request.sort,
+                        searchTarget: request.searchTarget,
+                        ugoiraFilter: request.ugoiraFilter,
+                        starValue: request.starValue,
+                        searchAIType: request.searchAIType,
+                        popularPreview: request.popularPreview,
+                        startDate: request.startDate,
+                        endDate: request.endDate,
+                        nextUrl: cursor,
+                        sessionKey: request.sessionKey,
+                        force: attempts == 1 ? request.force : false
+                    ))
+                } catch {
+                    if attempts == 1 {
+                        throw error
+                    }
+                    break
+                }
+                var list = await filterMuted(resp.illusts, allowAI: true)
+                if request.searchAIType == 1 {
+                    list = list.filter { !$0.isAI }
+                } else if request.searchAIType == 2 {
+                    list = list.filter(\.isAI)
+                }
                 if request.ugoiraFilter == 1 {
                     list = list.filter(\.isUgoira)
                 } else if request.ugoiraFilter == 2 {
@@ -1292,13 +1330,13 @@ final class NativeCoreService: Sendable {
                 for ill in list where seen.insert(ill.id).inserted {
                     collected.append(ill)
                 }
-                cursor = resp.nextUrl
-                if collected.count >= 12 || cursor == nil || cursor?.isEmpty == true {
+                cursor = (resp.nextUrl?.isEmpty == false) ? resp.nextUrl : nil
+                if collected.count >= 12 || cursor == nil {
                     break
                 }
             }
             return IllustSearchSnapshot(
-                artworks: collected.map { cardItem(from: $0, allowAI: request.searchAIType == 0) },
+                artworks: collected.map { cardItem(from: $0, allowAI: true) },
                 nextUrl: cursor,
                 config: cfg,
                 isPremium: isPremium,

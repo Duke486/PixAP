@@ -1,0 +1,644 @@
+import PixAPCore
+import SwiftUI
+import UIKit
+
+// MARK: - Mature Reader Page-Turn Physics & Timing
+// 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），并精细调校动效质感与速率。
+
+enum NovelPageTurnTiming {
+    /// Tap-triggered Cover / Slide curve: brisk peel-off with velvety zero-overshoot settle (260ms, no long spring tail).
+    static let tapSlideCurve: Animation = .timingCurve(0.20, 0.95, 0.32, 1.0, duration: 0.26)
+
+    /// Tap-triggered asymmetric Fade curve (210ms, Apple Books Fast Fade feel).
+    static let tapFadeCurve: Animation = .timingCurve(0.25, 0.10, 0.25, 1.0, duration: 0.21)
+
+    /// Velocity-preserving commit curve after interactive horizontal drag release.
+    static func releaseCommitAnimation(
+        style: NovelPageTurnStyle,
+        remainingProgress: CGFloat,
+        pageWidth: CGFloat,
+        velocityX: CGFloat
+    ) -> Animation {
+        let rem = min(max(remainingProgress, 0), 1)
+        switch style {
+        case .fade:
+            let duration = Double(min(max(rem * 0.21, 0.08), 0.21))
+            return .timingCurve(0.25, 0.10, 0.25, 1.0, duration: duration)
+        case .cover, .slide, .curl, .none:
+            let w = max(pageWidth, 1)
+            let remainingPts = rem * w
+            let speed = max(abs(velocityX) * 0.92, w * 3.1)
+            let duration = Double(min(max(remainingPts / speed, 0.11), 0.26))
+            return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
+        }
+    }
+
+    /// Crisp magnetic settle back to resting page when a drag is cancelled.
+    static func snapBackAnimation(currentProgress: CGFloat) -> Animation {
+        let duration = Double(min(max(abs(currentProgress) * 0.24, 0.14), 0.24))
+        return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
+    }
+
+    /// Smooth asymptotic rubber-band resistance at first / last page boundaries.
+    static func rubberBandProgress(dx: CGFloat, pageWidth: CGFloat) -> CGFloat {
+        let w = max(pageWidth, 1)
+        let damped = (dx * 0.22) / (1.0 + abs(dx) / (w * 1.1))
+        return damped / w
+    }
+
+    /// Evaluates whether a finished drag should turn forward (+1), backward (-1), or snap back (0).
+    /// Respects opposite-direction flick cancellation (e.g. peeking forward then flicking back).
+    static func evaluateDragCommit(
+        dx: CGFloat,
+        velocityX: CGFloat,
+        pageWidth: CGFloat,
+        canGoNext: Bool,
+        canGoPrev: Bool
+    ) -> Int {
+        let w = max(pageWidth, 1)
+        let commitDistance = min(w * 0.20, 110)
+        let flickVelocity: CGFloat = 380
+
+        if canGoNext && ((dx < -commitDistance && velocityX <= 260) || (velocityX < -flickVelocity && dx < -10)) {
+            return 1
+        }
+        if canGoPrev && ((dx > commitDistance && velocityX >= -260) || (velocityX > flickVelocity && dx > 10)) {
+            return -1
+        }
+        return 0
+    }
+}
+
+// MARK: - Asymmetric Cross-Dissolve Modifier (Apple Books Fast Fade)
+
+/// Evaluates an asymmetric two-phase cross-dissolve on every animation frame so outgoing text clears
+/// swiftly before incoming text reaches full ink density — avoiding muddy overlapping double-text.
+struct NovelFadePhaseModifier: ViewModifier, Animatable {
+    var progress: CGFloat
+    let isIncoming: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let clamped = min(max(progress, 0), 1)
+        let alpha: Double
+        if isIncoming {
+            alpha = Double(min(max((clamped - 0.22) / 0.78, 0), 1))
+        } else {
+            alpha = Double(min(max(1.0 - (clamped / 0.56), 0), 1))
+        }
+        return content.opacity(alpha)
+    }
+}
+
+// MARK: - GPU-Friendly Directional Page-Edge Cast Shadow
+
+/// Lightweight linear-gradient paper-edge shadow for Cover and Slide animations.
+/// Uses a smooth progress envelope (0 -> 1 -> 0) to eliminate shadow popping and maintain locked 120 FPS.
+struct NovelPageEdgeShadow: View {
+    let progress: CGFloat
+    let width: CGFloat
+    let isDarkTheme: Bool
+    let isCoverStyle: Bool
+
+    private var envelope: Double {
+        let p = min(max(Double(progress), 0), 1)
+        guard p > 0.001, p < 0.999 else { return 0 }
+        let fadeIn = min(1.0, p * 14.0)
+        let fadeOut = min(1.0, (1.0 - p) * 14.0)
+        return fadeIn * fadeOut
+    }
+
+    var body: some View {
+        let alpha = envelope
+        let leadOpacity: Double = {
+            if isDarkTheme {
+                return isCoverStyle ? 0.52 : 0.34
+            }
+            return isCoverStyle ? 0.22 : 0.13
+        }()
+        let midOpacity = leadOpacity * 0.30
+
+        return HStack(spacing: 0) {
+            if isDarkTheme {
+                Rectangle()
+                    .fill(Color.white.opacity(0.085 * alpha))
+                    .frame(width: 0.75)
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(leadOpacity * alpha), location: 0.0),
+                    .init(color: Color.black.opacity(midOpacity * alpha), location: 0.38),
+                    .init(color: Color.clear, location: 1.0),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: width)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Native Hardware-Accelerated 3D Page Curl Container
+
+struct NovelCurlTurnRequest: Equatable {
+    var token: UInt64 = 0
+    var direction: Int = 0 // +1 forward, -1 backward
+}
+
+private final class NovelCurlPageViewController: UIPageViewController {
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        configureEdgeSwipeBackCoexistence()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        configureEdgeSwipeBackCoexistence()
+    }
+
+    func configureEdgeSwipeBackCoexistence() {
+        guard let popGR = navigationController?.interactivePopGestureRecognizer else { return }
+        for gr in gestureRecognizers where gr is UIPanGestureRecognizer {
+            gr.require(toFail: popGR)
+        }
+        if isViewLoaded {
+            for gr in (view.gestureRecognizers ?? []) where gr is UIPanGestureRecognizer {
+                gr.require(toFail: popGR)
+            }
+        }
+    }
+}
+
+private struct NovelCurlSlotTapWrapper<Content: View>: View {
+    let slotIndex: Int
+    let isTwoColumn: Bool
+    let allowsTapZones: Bool
+    let leftTapRatio: CGFloat
+    let rightTapRatio: CGFloat
+    let onTurnDirection: (Int) -> Void
+    let onCenterTap: () -> Void
+    let content: Content
+
+    var body: some View {
+        GeometryReader { geo in
+            content
+                .frame(width: geo.size.width, height: geo.size.height)
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard allowsTapZones else { return }
+                    let width = max(geo.size.width, 1)
+                    let fullRatio: CGFloat
+                    if isTwoColumn {
+                        let halfRatio = min(max(location.x / width, 0), 1)
+                        fullRatio = (slotIndex % 2 == 0) ? (halfRatio * 0.5) : (0.5 + halfRatio * 0.5)
+                    } else {
+                        fullRatio = location.x / width
+                    }
+                    if fullRatio < leftTapRatio {
+                        onTurnDirection(-1)
+                    } else if fullRatio > rightTapRatio {
+                        onTurnDirection(1)
+                    } else {
+                        onCenterTap()
+                    }
+                }
+        }
+    }
+}
+
+private final class NovelCurlSlotHostController<Content: View>: UIHostingController<NovelCurlSlotTapWrapper<Content>> {
+    let slotIndex: Int
+
+    init(
+        slotIndex: Int,
+        isTwoColumn: Bool,
+        allowsTapZones: Bool,
+        leftTapRatio: CGFloat,
+        rightTapRatio: CGFloat,
+        theme: NovelReaderTheme,
+        onTurnDirection: @escaping (Int) -> Void,
+        onCenterTap: @escaping () -> Void,
+        content: Content
+    ) {
+        self.slotIndex = slotIndex
+        let wrapped = NovelCurlSlotTapWrapper(
+            slotIndex: slotIndex,
+            isTwoColumn: isTwoColumn,
+            allowsTapZones: allowsTapZones,
+            leftTapRatio: leftTapRatio,
+            rightTapRatio: rightTapRatio,
+            onTurnDirection: onTurnDirection,
+            onCenterTap: onCenterTap,
+            content: content
+        )
+        super.init(rootView: wrapped)
+        if #available(iOS 16.4, *) {
+            safeAreaRegions = []
+        }
+        applyTheme(theme)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func applyTheme(_ theme: NovelReaderTheme) {
+        view.backgroundColor = theme.backgroundUIColor
+        overrideUserInterfaceStyle = theme.uiUserInterfaceStyle
+    }
+
+    func updateContent(
+        isTwoColumn: Bool,
+        allowsTapZones: Bool,
+        leftTapRatio: CGFloat,
+        rightTapRatio: CGFloat,
+        onTurnDirection: @escaping (Int) -> Void,
+        onCenterTap: @escaping () -> Void,
+        content: Content
+    ) {
+        rootView = NovelCurlSlotTapWrapper(
+            slotIndex: slotIndex,
+            isTwoColumn: isTwoColumn,
+            allowsTapZones: allowsTapZones,
+            leftTapRatio: leftTapRatio,
+            rightTapRatio: rightTapRatio,
+            onTurnDirection: onTurnDirection,
+            onCenterTap: onCenterTap,
+            content: content
+        )
+    }
+}
+
+/// Authentic Apple Books-style 3D paper-curl container backed by UIKit's hardware-accelerated
+/// `UIPageViewController(transitionStyle: .pageCurl)`.
+/// Supports single-page curl (`spineLocation: .min`) and iPad/Mac landscape open-book spread curl
+/// (`spineLocation: .mid`, `isDoubleSided: true`), with theme-matched opaque page backing and
+/// crash-proof rapid-tap transition queueing.
+struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
+    let currentPageIndex: Int
+    let totalPages: Int
+    let isTwoColumn: Bool
+    let theme: NovelReaderTheme
+    let contentVersion: Int
+    let turnRequest: NovelCurlTurnRequest
+    var allowsTapZones: Bool = true
+    var leftTapRatio: CGFloat = 0.24
+    var rightTapRatio: CGFloat = 0.76
+    let onCommitPageIndex: (Int) -> Void
+    let onCenterTap: () -> Void
+    var onBoundaryTurn: ((Int) -> Void)? = nil
+    let pageBuilder: (Int) -> PageContent
+
+    private var totalSlotCount: Int {
+        let pages = max(1, totalPages)
+        if isTwoColumn {
+            return max(2, ((pages + 1) / 2) * 2)
+        }
+        return pages
+    }
+
+    private var normalizedCurrentStart: Int {
+        let clamped = min(max(0, currentPageIndex), max(0, totalSlotCount - (isTwoColumn ? 2 : 1)))
+        return isTwoColumn ? (clamped - (clamped % 2)) : clamped
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let spine: UIPageViewController.SpineLocation = isTwoColumn ? .mid : .min
+        let pageVC = NovelCurlPageViewController(
+            transitionStyle: .pageCurl,
+            navigationOrientation: .horizontal,
+            options: [.spineLocation: spine.rawValue]
+        )
+        pageVC.isDoubleSided = isTwoColumn
+        pageVC.dataSource = context.coordinator
+        pageVC.delegate = context.coordinator
+        pageVC.view.backgroundColor = theme.backgroundUIColor
+        pageVC.overrideUserInterfaceStyle = theme.uiUserInterfaceStyle
+
+        // Disable UIPageViewController's built-in narrow edge tap recognizers so our SwiftUI
+        // tap zones (left/center/right) handle taps while yielding natively to Buttons, Links & context menus.
+        for gr in pageVC.gestureRecognizers where gr is UITapGestureRecognizer {
+            gr.isEnabled = false
+        }
+
+        // Lightweight boundary-only pan recognizer for seamless episode switching on first/last page in 3D curl mode.
+        let boundaryPan = UIPanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleBoundaryPan(_:))
+        )
+        boundaryPan.delegate = context.coordinator
+        boundaryPan.cancelsTouchesInView = false
+        boundaryPan.delaysTouchesBegan = false
+        boundaryPan.delaysTouchesEnded = false
+        pageVC.view.addGestureRecognizer(boundaryPan)
+        context.coordinator.boundaryPanRecognizer = boundaryPan
+        pageVC.configureEdgeSwipeBackCoexistence()
+
+        context.coordinator.pageVC = pageVC
+        let start = normalizedCurrentStart
+        let initialVCs = context.coordinator.makeSpreadControllers(startSlot: start)
+        pageVC.setViewControllers(initialVCs, direction: .forward, animated: false)
+        context.coordinator.lastSyncedStartSlot = start
+        context.coordinator.lastContentVersion = contentVersion
+        context.coordinator.lastTotalSlotCount = totalSlotCount
+        context.coordinator.lastTurnToken = turnRequest.token
+        return pageVC
+    }
+
+    func updateUIViewController(_ pageVC: UIPageViewController, context: Context) {
+        let coord = context.coordinator
+        coord.parent = self
+        coord.pageVC = pageVC
+
+        pageVC.view.backgroundColor = theme.backgroundUIColor
+        pageVC.overrideUserInterfaceStyle = theme.uiUserInterfaceStyle
+
+        let targetStart = normalizedCurrentStart
+        let needsSync = targetStart != coord.lastSyncedStartSlot
+            || contentVersion != coord.lastContentVersion
+            || totalSlotCount != coord.lastTotalSlotCount
+
+        let hasNewTurnRequest = turnRequest.token != coord.lastTurnToken
+        if hasNewTurnRequest {
+            coord.lastTurnToken = turnRequest.token
+        }
+
+        if needsSync {
+            if coord.isTransitionInFlight {
+                coord.needsDeferredSync = true
+                if let visible = pageVC.viewControllers as? [NovelCurlSlotHostController<PageContent>] {
+                    for host in visible {
+                        host.applyTheme(theme)
+                    }
+                }
+            } else {
+                coord.syncControllersWithoutAnimation(startSlot: targetStart, on: pageVC)
+            }
+        } else if let visible = pageVC.viewControllers as? [NovelCurlSlotHostController<PageContent>] {
+            for host in visible {
+                host.applyTheme(theme)
+                if !coord.isTransitionInFlight {
+                    host.updateContent(
+                        isTwoColumn: isTwoColumn,
+                        allowsTapZones: allowsTapZones,
+                        leftTapRatio: leftTapRatio,
+                        rightTapRatio: rightTapRatio,
+                        onTurnDirection: { [weak coord] dir in
+                            guard let coord, let pvc = coord.pageVC else { return }
+                            coord.performAnimatedTurn(direction: dir, on: pvc)
+                        },
+                        onCenterTap: { [weak coord] in
+                            coord?.parent.onCenterTap()
+                        },
+                        content: pageBuilder(host.slotIndex)
+                    )
+                }
+            }
+        }
+
+        if hasNewTurnRequest, turnRequest.direction != 0, !coord.needsDeferredSync {
+            coord.performAnimatedTurn(direction: turnRequest.direction, on: pageVC)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
+        var parent: NovelPageCurlView
+        weak var pageVC: UIPageViewController?
+        weak var boundaryPanRecognizer: UIPanGestureRecognizer?
+
+        var isTransitionInFlight = false
+        var pendingTurnDirection: Int = 0
+        var needsDeferredSync = false
+        var lastSyncedStartSlot: Int = 0
+        var lastContentVersion: Int = 0
+        var lastTotalSlotCount: Int = 1
+        var lastTurnToken: UInt64 = 0
+
+        init(parent: NovelPageCurlView) {
+            self.parent = parent
+        }
+
+        private func currentAlignedStartSlot() -> Int {
+            let currentStart = (pageVC?.viewControllers?.first as? NovelCurlSlotHostController<PageContent>)?.slotIndex
+                ?? lastSyncedStartSlot
+            return parent.isTwoColumn ? (currentStart - (currentStart % 2)) : currentStart
+        }
+
+        fileprivate func makeHost(slotIndex: Int) -> NovelCurlSlotHostController<PageContent> {
+            NovelCurlSlotHostController(
+                slotIndex: slotIndex,
+                isTwoColumn: parent.isTwoColumn,
+                allowsTapZones: parent.allowsTapZones,
+                leftTapRatio: parent.leftTapRatio,
+                rightTapRatio: parent.rightTapRatio,
+                theme: parent.theme,
+                onTurnDirection: { [weak self] dir in
+                    guard let self, let pageVC = self.pageVC else { return }
+                    self.performAnimatedTurn(direction: dir, on: pageVC)
+                },
+                onCenterTap: { [weak self] in
+                    self?.parent.onCenterTap()
+                },
+                content: parent.pageBuilder(slotIndex)
+            )
+        }
+
+        func makeSpreadControllers(startSlot: Int) -> [UIViewController] {
+            let maxStart = max(0, parent.totalSlotCount - (parent.isTwoColumn ? 2 : 1))
+            let safeStart = min(max(0, startSlot), maxStart)
+            let alignedStart = parent.isTwoColumn ? (safeStart - (safeStart % 2)) : safeStart
+            if parent.isTwoColumn {
+                return [makeHost(slotIndex: alignedStart), makeHost(slotIndex: alignedStart + 1)]
+            }
+            return [makeHost(slotIndex: alignedStart)]
+        }
+
+        func syncControllersWithoutAnimation(startSlot: Int, on pageVC: UIPageViewController) {
+            let alignedStart = parent.isTwoColumn ? (startSlot - (startSlot % 2)) : startSlot
+            let vcs = makeSpreadControllers(startSlot: alignedStart)
+            pageVC.setViewControllers(vcs, direction: .forward, animated: false)
+            lastSyncedStartSlot = alignedStart
+            lastContentVersion = parent.contentVersion
+            lastTotalSlotCount = parent.totalSlotCount
+            needsDeferredSync = false
+        }
+
+        func performAnimatedTurn(direction: Int, on pageVC: UIPageViewController) {
+            guard direction != 0 else { return }
+            if isTransitionInFlight {
+                // Coalesce a rapid follow-up tap so the next curl launches cleanly once the current curl settles.
+                pendingTurnDirection = direction
+                return
+            }
+
+            let step = parent.isTwoColumn ? 2 : 1
+            let currentStart = (pageVC.viewControllers?.first as? NovelCurlSlotHostController<PageContent>)?.slotIndex
+                ?? lastSyncedStartSlot
+            let alignedCurrent = parent.isTwoColumn ? (currentStart - (currentStart % 2)) : currentStart
+            let targetStart = alignedCurrent + (direction > 0 ? step : -step)
+            let maxStart = max(0, parent.totalSlotCount - (parent.isTwoColumn ? 2 : 1))
+            if targetStart < 0 {
+                pendingTurnDirection = 0
+                Task { @MainActor [weak self] in
+                    self?.parent.onBoundaryTurn?(-1)
+                }
+                return
+            }
+            if targetStart > maxStart {
+                pendingTurnDirection = 0
+                Task { @MainActor [weak self] in
+                    self?.parent.onBoundaryTurn?(1)
+                }
+                return
+            }
+
+            let targets = makeSpreadControllers(startSlot: targetStart)
+            let navDir: UIPageViewController.NavigationDirection = direction > 0 ? .forward : .reverse
+            isTransitionInFlight = true
+            pageVC.setViewControllers(targets, direction: navDir, animated: true) { [weak self, weak pageVC] completed in
+                guard let self else { return }
+                self.isTransitionInFlight = false
+                if self.needsDeferredSync {
+                    self.pendingTurnDirection = 0
+                    if let pageVC {
+                        self.syncControllersWithoutAnimation(startSlot: self.parent.normalizedCurrentStart, on: pageVC)
+                    }
+                    return
+                }
+                if completed {
+                    self.lastSyncedStartSlot = targetStart
+                    self.lastContentVersion = self.parent.contentVersion
+                    self.lastTotalSlotCount = self.parent.totalSlotCount
+                    self.parent.onCommitPageIndex(min(targetStart, max(0, self.parent.totalPages - 1)))
+                }
+                guard let pageVC else { return }
+                if self.pendingTurnDirection != 0 {
+                    let queued = self.pendingTurnDirection
+                    self.pendingTurnDirection = 0
+                    self.performAnimatedTurn(direction: queued, on: pageVC)
+                }
+            }
+        }
+
+        // MARK: - UIPageViewControllerDataSource
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            viewControllerBefore viewController: UIViewController
+        ) -> UIViewController? {
+            guard let host = viewController as? NovelCurlSlotHostController<PageContent> else { return nil }
+            let prev = host.slotIndex - 1
+            guard prev >= 0 else { return nil }
+            return makeHost(slotIndex: prev)
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            viewControllerAfter viewController: UIViewController
+        ) -> UIViewController? {
+            guard let host = viewController as? NovelCurlSlotHostController<PageContent> else { return nil }
+            let next = host.slotIndex + 1
+            guard next < parent.totalSlotCount else { return nil }
+            return makeHost(slotIndex: next)
+        }
+
+        // MARK: - UIPageViewControllerDelegate
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            willTransitionTo pendingViewControllers: [UIViewController]
+        ) {
+            isTransitionInFlight = true
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController,
+            didFinishAnimating finished: Bool,
+            previousViewControllers: [UIViewController],
+            transitionCompleted completed: Bool
+        ) {
+            isTransitionInFlight = false
+            if needsDeferredSync {
+                pendingTurnDirection = 0
+                syncControllersWithoutAnimation(startSlot: parent.normalizedCurrentStart, on: pageViewController)
+                return
+            }
+            if completed,
+               let firstHost = pageViewController.viewControllers?.first as? NovelCurlSlotHostController<PageContent> {
+                let rawSlot = firstHost.slotIndex
+                let aligned = parent.isTwoColumn ? (rawSlot - (rawSlot % 2)) : rawSlot
+                lastSyncedStartSlot = aligned
+                lastContentVersion = parent.contentVersion
+                lastTotalSlotCount = parent.totalSlotCount
+                parent.onCommitPageIndex(min(aligned, max(0, parent.totalPages - 1)))
+            }
+            if pendingTurnDirection != 0 {
+                let queued = pendingTurnDirection
+                pendingTurnDirection = 0
+                performAnimatedTurn(direction: queued, on: pageViewController)
+            }
+        }
+
+        // MARK: - Boundary Episode Drag Switching (.curl)
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === boundaryPanRecognizer,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view,
+                  parent.onBoundaryTurn != nil,
+                  !isTransitionInFlight else {
+                return false
+            }
+            let loc = pan.location(in: view)
+            // Yield left-edge swipe back to the navigation controller.
+            guard loc.x >= 28 else { return false }
+            let vel = pan.velocity(in: view)
+            guard abs(vel.x) > abs(vel.y) * 1.15 else { return false }
+
+            let currentStart = currentAlignedStartSlot()
+            let maxStart = max(0, parent.totalSlotCount - (parent.isTwoColumn ? 2 : 1))
+            if vel.x > 0 && currentStart <= 0 {
+                return true
+            }
+            if vel.x < 0 && currentStart >= maxStart {
+                return true
+            }
+            return false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            gestureRecognizer === boundaryPanRecognizer
+        }
+
+        @objc func handleBoundaryPan(_ pan: UIPanGestureRecognizer) {
+            guard pan.state == .ended,
+                  !isTransitionInFlight,
+                  let view = pan.view else {
+                return
+            }
+            let dx = pan.translation(in: view).x
+            let vx = pan.velocity(in: view).x
+            let currentStart = currentAlignedStartSlot()
+            let maxStart = max(0, parent.totalSlotCount - (parent.isTwoColumn ? 2 : 1))
+            if currentStart <= 0 && ((dx > 68 && vx >= -120) || (vx > 420 && dx > 16)) {
+                parent.onBoundaryTurn?(-1)
+            } else if currentStart >= maxStart && ((dx < -68 && vx <= 120) || (vx < -420 && dx < -16)) {
+                parent.onBoundaryTurn?(1)
+            }
+        }
+    }
+}

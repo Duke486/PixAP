@@ -13,6 +13,7 @@ enum SettingsDestination: String, Hashable {
     case jobs
     case board
     case translation
+    case novelReader
 }
 
 // 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
@@ -74,10 +75,6 @@ final class MoreSettingsModel: ObservableObject {
     @Published var account: AccountRecord?
     @Published var hideEmail = true
     @Published var hasBoardNotices = true
-    @Published var hasNewVersion = false
-    @Published var isCheckingUpdates = false
-    @Published var availableUpdateInfo: ReleaseUpdateInfo?
-    @Published var latestReleaseURL: String = UpdateClient.latestReleaseWebURL
     @Published var accountsSheet: AccountsSheetModel?
     @Published var settingsRevision: Int = 0
     @Published var cacheSizeText: String?
@@ -90,6 +87,15 @@ final class MoreSettingsModel: ObservableObject {
     var settings: AppSettingsStore { runtime.settings }
     var muteStore: MuteStore { runtime.muteStore }
     var isDemoMode: Bool { runtime.isDemoMode }
+
+    var preferredColorScheme: ColorScheme? {
+        _ = settingsRevision
+        switch settings.themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
 
     init() {
         let nc = NotificationCenter.default
@@ -130,12 +136,6 @@ final class MoreSettingsModel: ObservableObject {
             guard let self else { return }
             let (_, notices) = await self.runtime.board.fetchNotices(forceRefresh: false)
             self.hasBoardNotices = !notices.isEmpty
-            if !self.runtime.isDemoMode,
-               let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-               let info = try? await UpdateClient.check(currentVersion: version) {
-                self.hasNewVersion = info.hasUpdate && (self.runtime.settings.ignoreUpdateVersion != info.version)
-                self.latestReleaseURL = info.htmlURL
-            }
         }
     }
 
@@ -574,44 +574,49 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
-    // MARK: - About Actions
+    // MARK: - About & Update Actions
 
-    // 用户决策：设置内检查更新必须实时拉取最新 Release 对比当前版本并明确提示结果，不再直接跳转网页；更新弹窗支持「跳过此版本」。
-    func checkForUpdates() {
-        guard !isCheckingUpdates else { return }
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        isCheckingUpdates = true
-        Task { [weak self] in
-            guard let self else { return }
-            defer { self.isCheckingUpdates = false }
-            do {
-                let info = try await UpdateClient.check(currentVersion: currentVersion)
-                self.latestReleaseURL = info.htmlURL
-                self.hasNewVersion = info.hasUpdate && (self.runtime.settings.ignoreUpdateVersion != info.version)
-                if info.hasUpdate {
-                    self.availableUpdateInfo = info
-                } else {
-                    let fmt = self.l10n("already_latest_version_format", fallback: "当前已是最新版本 (v%@)")
-                    NativeHUD.showSuccess(String(format: fmt, currentVersion))
-                }
-            } catch {
-                let fmt = self.l10n("check_update_failed_format", fallback: "检查更新失败：%@")
-                NativeHUD.showError(String(format: fmt, error.localizedDescription))
-            }
+    func updateFrequencyTitle(_ frequency: UpdateCheckFrequency) -> String {
+        switch frequency {
+        case .everyLaunch:
+            return l10n("update_frequency_every_launch", fallback: "每次启动")
+        case .sixHours:
+            return l10n("update_frequency_six_hours", fallback: "六小时")
+        case .oneDay:
+            return l10n("update_frequency_one_day", fallback: "一天")
+        case .oneWeek:
+            return l10n("update_frequency_one_week", fallback: "一周")
+        case .never:
+            return l10n("update_frequency_never", fallback: "永不")
         }
     }
 
-    func skipUpdateVersion(_ info: ReleaseUpdateInfo) {
-        runtime.settings.ignoreUpdateVersion = info.version
-        hasNewVersion = false
-        availableUpdateInfo = nil
-        let fmt = l10n("skipped_version_format", fallback: "已跳过版本 %@")
-        NativeHUD.showInfo(String(format: fmt, info.tagName))
+    func openUpdateDownload(_ info: ReleaseUpdateInfo) {
+        UpdateManager.shared.openDownload(for: info, using: presenter)
     }
 
-    func openUpdateDownload(_ info: ReleaseUpdateInfo) {
-        availableUpdateInfo = nil
-        presenter.openExternalURL(info.htmlURL)
+    func presentOOBEPreviewWithoutMutatingData() {
+        guard let host = AppRootCoordinator.visibleViewController() else { return }
+        let oobe = NativeOOBEViewController(dryRun: true) { [weak host] in
+            host?.dismiss(animated: true)
+        }
+        host.present(oobe, animated: true)
+    }
+
+    func presentAliceNovelSample() {
+        guard let host = AppRootCoordinator.visibleViewController() else { return }
+        let sample = DebugNovelSamples.aliceInWonderlandJapanese()
+        let vc = NovelReaderViewController(
+            novelId: sample.novel.id,
+            preloadedNovel: sample.novel,
+            startInReader: true,
+            ephemeralSample: sample
+        )
+        let nav = UINavigationController(rootViewController: vc)
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.enableSystemEdgeSwipeBack()
+        nav.modalPresentationStyle = .fullScreen
+        host.present(nav, animated: true)
     }
 
     func openRepo() {
@@ -634,8 +639,11 @@ final class MoreSettingsModel: ObservableObject {
         )
     }
 
+    // 用户决策：「分享 PixAP」改为直接分享本项目 GitHub 地址 URL，便于系统分享面板按原生链接卡片/复制链接处理。
     func shareApp() {
-        presenter.shareActivityItems(["PixAP · https://github.com/Duke486/PixAP"])
+        if let url = URL(string: "https://github.com/Duke486/PixAP") {
+            presenter.shareActivityItems([url])
+        }
     }
 
     static func maskedEmail(_ email: String) -> String {
@@ -652,11 +660,14 @@ final class MoreSettingsModel: ObservableObject {
 struct MoreRootView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    @ObservedObject private var updateManager = UpdateManager.shared
     let pad: Bool
     @State private var accountDragOffset: CGFloat = 0
     @State private var pendingAccountSheetOutcome: (sheet: AccountsSheetModel, outcome: AccountSheetOutcome?)?
 
     var body: some View {
+        let _ = model.settingsRevision
+        let preferredScheme = model.preferredColorScheme
         ZStack(alignment: .bottom) {
             navigation(wide: pad && model.wide)
             if pad, let sheet = model.accountsSheet {
@@ -716,13 +727,33 @@ struct MoreRootView: View {
                 }
             }
         ) { sheet in
-            NativeAccountSwitcherSheet(sheet: sheet) { outcome in
+            NativeAccountSwitcherSheet(
+                sheet: sheet,
+                preferredColorScheme: preferredScheme
+            ) { outcome in
                 pendingAccountSheetOutcome = (sheet, outcome)
                 model.accountsSheet = nil
             }
+            .preferredColorScheme(preferredScheme)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(item: $updateManager.detailSheetInfo) { info in
+            UpdateDetailSheetView(
+                info: info,
+                currentVersion: updateManager.currentVersion,
+                language: model.settings.language,
+                l10n: { key, fallback in model.l10n(key, fallback: fallback) },
+                onIgnoreVersion: { updateManager.ignoreVersion(info) },
+                onDownload: { model.openUpdateDownload(info) },
+                onClose: { updateManager.detailSheetInfo = nil },
+                preferredColorScheme: preferredScheme
+            )
+            .preferredColorScheme(preferredScheme)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .preferredColorScheme(preferredScheme)
     }
 
     private func dismissPadAccounts(_ sheet: AccountsSheetModel, outcome: AccountSheetOutcome?) {
@@ -751,9 +782,12 @@ struct MoreRootView: View {
                 .padding(.leading, inset)
             }
         } else {
-            NavigationStack(path: $model.path) {
-                MoreMenuListView(model: model, split: false)
-                    .navigationDestination(for: String.self) { destinationView($0) }
+            ZStack {
+                Color.pixapGroupedBackground.ignoresSafeArea()
+                NavigationStack(path: $model.path) {
+                    MoreMenuListView(model: model, split: false)
+                        .navigationDestination(for: String.self) { destinationView($0) }
+                }
             }
         }
     }
@@ -787,6 +821,8 @@ struct MoreRootView: View {
             } else {
                 QualitySettingsView(model: model)
             }
+        case .novelReader:
+            NovelReaderSettingsView(model: model)
         }
     }
 }
@@ -796,6 +832,7 @@ struct MoreRootView: View {
 struct MoreMenuListView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject private var translationSettings = TranslationSettingsStore.shared
+    @ObservedObject private var updateManager = UpdateManager.shared
     let split: Bool
 
     var body: some View {
@@ -823,29 +860,44 @@ struct MoreMenuListView: View {
                 }
             }
 
-            // 用户决策：漫画与小说上移至「更多」顶部，以两个并排大方块卡片展示。
+            // 用户决策：漫画与小说上移至「更多」顶部，以两个并排大方块卡片展示；如有更新，在其下方展示更新长卡片。
             Section {
-                HStack(spacing: 12) {
-                    featuredEntryCard(
-                        title: model.l10n("manga"),
-                        subtitle: model.l10n("manga_entry_subtitle", fallback: "漫画推荐"),
-                        symbol: "book.fill",
-                        tint: .orange
-                    ) {
-                        model.openMangaFeed()
-                    }
-                    .accessibilityIdentifier("settings-more-manga")
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        featuredEntryCard(
+                            title: model.l10n("manga"),
+                            subtitle: model.l10n("manga_entry_subtitle", fallback: "漫画推荐"),
+                            symbol: "book.fill",
+                            tint: .orange
+                        ) {
+                            model.openMangaFeed()
+                        }
+                        .accessibilityIdentifier("settings-more-manga")
 
-                    featuredEntryCard(
-                        title: model.l10n("novel"),
-                        subtitle: model.l10n("novel_entry_subtitle", fallback: "轻小说"),
-                        symbol: "text.book.closed.fill",
-                        tint: .blue
-                    ) {
-                        model.openNovel()
+                        featuredEntryCard(
+                            title: model.l10n("novel"),
+                            subtitle: model.l10n("novel_entry_subtitle", fallback: "轻小说"),
+                            symbol: "text.book.closed.fill",
+                            tint: .blue
+                        ) {
+                            model.openNovel()
+                        }
+                        .accessibilityIdentifier("settings-more-novel")
                     }
-                    .accessibilityIdentifier("settings-more-novel")
+
+                    if let updateInfo = updateManager.bannerUpdateInfo {
+                        MoreUpdateBannerCard(
+                            info: updateInfo,
+                            l10n: { key, fallback in model.l10n(key, fallback: fallback) },
+                            onDismiss: { updateManager.dismissBannerForSession() },
+                            onIgnoreVersion: { updateManager.ignoreVersion(updateInfo) },
+                            onNeverCheck: { updateManager.neverCheckUpdates() },
+                            onShowDetails: { updateManager.openDetails(for: updateInfo) }
+                        )
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
+                .animation(.spring(duration: 0.28, bounce: 0.1), value: updateManager.bannerUpdateInfo?.tagName)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -885,7 +937,6 @@ struct MoreMenuListView: View {
                 destinationRow(
                     .about,
                     title: model.l10n("about"),
-                    detail: model.hasNewVersion ? model.l10n("new_version_update_information") : nil,
                     symbol: "info.circle"
                 )
                 .accessibilityIdentifier("settings-more-about")
@@ -919,6 +970,7 @@ struct MoreMenuListView: View {
         .accessibilityIdentifier("settings-page-more")
         .navigationTitle(model.l10n("more"))
         .navigationBarTitleDisplayMode(.large)
+        .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
     }
 
     private func guestLoginRow() -> some View {
@@ -1257,6 +1309,7 @@ private struct PadLiquidGlassAccountSheet: View {
 
 private struct NativeAccountSwitcherSheet: View {
     let sheet: AccountsSheetModel
+    var preferredColorScheme: ColorScheme? = nil
     let complete: (AccountSheetOutcome?) -> Void
 
     var body: some View {
@@ -1322,6 +1375,7 @@ private struct NativeAccountSwitcherSheet: View {
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(sheet.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(sheet.cancelTitle) { complete(nil) }

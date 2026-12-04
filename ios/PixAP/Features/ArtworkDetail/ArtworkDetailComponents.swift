@@ -1074,3 +1074,311 @@ private struct BookmarkTagEditorSheet: View {
         }
     }
 }
+
+// MARK: - First-Time Multi-Page (>3 Pages) Quick Jump Spotlight Coach Mark
+
+/// Full-screen dimmed spotlight coach mark highlighting the top-right jump-to-info button
+/// on the first time a user opens an artwork with > 3 pages in single-column layout.
+///
+/// 用户决策：首次打开大于 3 张图的多图作品时，淡入全屏暗化引导提示并高亮右上角下翻按钮，
+/// 提示点击可直达作品简介；点击「我知道了」或直接点击下翻按钮一次即可永久关闭。
+final class MultiPageJumpCoachMarkView: UIView {
+    var onTapSpotlight: (() -> Void)?
+    var onAcknowledge: (() -> Void)?
+
+    private let dimLayer = CAShapeLayer()
+    private let haloRingLayer = CAShapeLayer()
+    private let pulseRingLayer = CAShapeLayer()
+    private let spotlightButton = UIButton(type: .custom)
+
+    private let pointerView = UIImageView()
+    private let cardGlass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let titleRow = UIStackView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let acknowledgeButton = UIButton(type: .system)
+
+    private var spotlightCenter: CGPoint = .zero
+    private let spotlightRadius: CGFloat = 26
+    private var cardTopConstraint: NSLayoutConstraint?
+    private var cardTrailingConstraint: NSLayoutConstraint?
+    private var pointerCenterXConstraint: NSLayoutConstraint?
+    private var pointerTopConstraint: NSLayoutConstraint?
+
+    init(title: String, message: String, acknowledgeTitle: String, spotlightLabel: String) {
+        super.init(frame: .zero)
+        buildView(
+            title: title,
+            message: message,
+            acknowledgeTitle: acknowledgeTitle,
+            spotlightLabel: spotlightLabel
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func buildView(
+        title: String,
+        message: String,
+        acknowledgeTitle: String,
+        spotlightLabel: String
+    ) {
+        backgroundColor = .clear
+        isUserInteractionEnabled = true
+        accessibilityIdentifier = "multi-page-jump-coach-mark"
+        accessibilityViewIsModal = true
+
+        dimLayer.fillRule = .evenOdd
+        dimLayer.fillColor = UIColor.black.withAlphaComponent(0.64).cgColor
+        layer.addSublayer(dimLayer)
+
+        haloRingLayer.fillColor = UIColor.clear.cgColor
+        haloRingLayer.strokeColor = UIColor.white.withAlphaComponent(0.82).cgColor
+        haloRingLayer.lineWidth = 2.0
+        layer.addSublayer(haloRingLayer)
+
+        pulseRingLayer.fillColor = UIColor.clear.cgColor
+        pulseRingLayer.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        pulseRingLayer.lineWidth = 2.0
+        layer.addSublayer(pulseRingLayer)
+
+        spotlightButton.backgroundColor = .clear
+        spotlightButton.accessibilityLabel = spotlightLabel
+        spotlightButton.accessibilityIdentifier = "multi-page-jump-coach-spotlight"
+        spotlightButton.addTarget(self, action: #selector(handleSpotlightTap), for: .touchUpInside)
+        addSubview(spotlightButton)
+
+        pointerView.image = UIImage(
+            systemName: "arrowtriangle.up.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        )
+        pointerView.tintColor = UIColor.white.withAlphaComponent(0.85)
+        pointerView.isUserInteractionEnabled = false
+        pointerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pointerView)
+
+        cardGlass.cornerConfiguration = .corners(radius: 22)
+        cardGlass.layer.shadowColor = UIColor.black.cgColor
+        cardGlass.layer.shadowOpacity = 0.24
+        cardGlass.layer.shadowRadius = 20
+        cardGlass.layer.shadowOffset = CGSize(width: 0, height: 8)
+        cardGlass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(cardGlass)
+
+        let contentStack = UIStackView()
+        contentStack.axis = .vertical
+        contentStack.alignment = .fill
+        contentStack.spacing = 10
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        cardGlass.contentView.addSubview(contentStack)
+
+        iconView.image = UIImage(
+            systemName: "arrow.down.circle.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+        )
+        iconView.tintColor = tintColor
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 2
+
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = 8
+        titleRow.addArrangedSubview(iconView)
+        titleRow.addArrangedSubview(titleLabel)
+
+        messageLabel.text = message
+        messageLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        messageLabel.textColor = .secondaryLabel
+        messageLabel.numberOfLines = 0
+
+        var ackCfg = UIButton.Configuration.filled()
+        ackCfg.cornerStyle = .capsule
+        ackCfg.title = acknowledgeTitle
+        ackCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+        ackCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 14, weight: .semibold)
+            return out
+        }
+        acknowledgeButton.configuration = ackCfg
+        acknowledgeButton.accessibilityIdentifier = "multi-page-jump-coach-ack"
+        acknowledgeButton.addTarget(self, action: #selector(handleAcknowledgeTap), for: .touchUpInside)
+
+        let footerRow = UIStackView()
+        footerRow.axis = .horizontal
+        footerRow.alignment = .center
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        footerRow.addArrangedSubview(spacer)
+        footerRow.addArrangedSubview(acknowledgeButton)
+
+        contentStack.addArrangedSubview(titleRow)
+        contentStack.addArrangedSubview(messageLabel)
+        contentStack.addArrangedSubview(footerRow)
+
+        let pTop = pointerView.topAnchor.constraint(equalTo: topAnchor, constant: 100)
+        let pCenterX = pointerView.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 200)
+        let cTop = cardGlass.topAnchor.constraint(equalTo: topAnchor, constant: 112)
+        let cTrailing = cardGlass.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        pointerTopConstraint = pTop
+        pointerCenterXConstraint = pCenterX
+        cardTopConstraint = cTop
+        cardTrailingConstraint = cTrailing
+
+        NSLayoutConstraint.activate([
+            pTop,
+            pCenterX,
+
+            cTop,
+            cTrailing,
+            cardGlass.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
+            cardGlass.widthAnchor.constraint(lessThanOrEqualToConstant: 292),
+
+            contentStack.topAnchor.constraint(equalTo: cardGlass.contentView.topAnchor, constant: 16),
+            contentStack.leadingAnchor.constraint(equalTo: cardGlass.contentView.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(equalTo: cardGlass.contentView.trailingAnchor, constant: -16),
+            contentStack.bottomAnchor.constraint(equalTo: cardGlass.contentView.bottomAnchor, constant: -14),
+        ])
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        iconView.tintColor = tintColor
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateCutoutGeometry()
+    }
+
+    func updateSpotlight(center: CGPoint) {
+        spotlightCenter = center
+        updateCutoutGeometry()
+    }
+
+    func presentAnimated() {
+        updateCutoutGeometry()
+        startPulseAnimationIfAllowed()
+        if UIAccessibility.isReduceMotionEnabled {
+            alpha = 1
+            cardGlass.transform = .identity
+            return
+        }
+        alpha = 0
+        cardGlass.transform = CGAffineTransform(translationX: 0, y: -8).scaledBy(x: 0.94, y: 0.94)
+        UIView.animate(
+            springDuration: 0.34,
+            bounce: 0.10,
+            initialSpringVelocity: 0,
+            delay: 0,
+            options: [.curveEaseOut, .allowUserInteraction]
+        ) {
+            self.alpha = 1
+            self.cardGlass.transform = .identity
+        }
+    }
+
+    func dismissAnimated(completion: @escaping () -> Void) {
+        isUserInteractionEnabled = false
+        pulseRingLayer.removeAllAnimations()
+        if UIAccessibility.isReduceMotionEnabled {
+            removeFromSuperview()
+            completion()
+            return
+        }
+        UIView.animate(
+            withDuration: 0.22,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState]
+        ) {
+            self.alpha = 0
+            self.cardGlass.transform = CGAffineTransform(translationX: 0, y: -6).scaledBy(x: 0.96, y: 0.96)
+        } completion: { _ in
+            self.removeFromSuperview()
+            completion()
+        }
+    }
+
+    private func updateCutoutGeometry() {
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        dimLayer.frame = bounds
+        haloRingLayer.frame = bounds
+        pulseRingLayer.frame = CGRect(
+            x: spotlightCenter.x - spotlightRadius,
+            y: spotlightCenter.y - spotlightRadius,
+            width: spotlightRadius * 2,
+            height: spotlightRadius * 2
+        )
+
+        let outer = UIBezierPath(rect: bounds)
+        let holeRect = CGRect(
+            x: spotlightCenter.x - spotlightRadius,
+            y: spotlightCenter.y - spotlightRadius,
+            width: spotlightRadius * 2,
+            height: spotlightRadius * 2
+        )
+        let hole = UIBezierPath(ovalIn: holeRect)
+        outer.append(hole)
+        outer.usesEvenOddFillRule = true
+        dimLayer.path = outer.cgPath
+
+        let haloRect = holeRect.insetBy(dx: -2, dy: -2)
+        haloRingLayer.path = UIBezierPath(ovalIn: haloRect).cgPath
+        pulseRingLayer.path = UIBezierPath(ovalIn: pulseRingLayer.bounds).cgPath
+        CATransaction.commit()
+
+        spotlightButton.frame = holeRect.insetBy(dx: -4, dy: -4)
+
+        pointerTopConstraint?.constant = spotlightCenter.y + spotlightRadius + 8
+        pointerCenterXConstraint?.constant = spotlightCenter.x
+        cardTopConstraint?.constant = spotlightCenter.y + spotlightRadius + 18
+        let rightMargin = max(16, bounds.width - min(bounds.width - 16, spotlightCenter.x + 68))
+        cardTrailingConstraint?.constant = -rightMargin
+    }
+
+    private func startPulseAnimationIfAllowed() {
+        pulseRingLayer.removeAllAnimations()
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            pulseRingLayer.isHidden = true
+            return
+        }
+        pulseRingLayer.isHidden = false
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 1.0
+        scale.toValue = 1.38
+
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = 0.72
+        opacity.toValue = 0.0
+
+        let group = CAAnimationGroup()
+        group.animations = [scale, opacity]
+        group.duration = 1.5
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        pulseRingLayer.add(group, forKey: "spotlightPulse")
+    }
+
+    @objc private func handleSpotlightTap() {
+        PixAPHaptics.selection()
+        onTapSpotlight?()
+    }
+
+    @objc private func handleAcknowledgeTap() {
+        PixAPHaptics.selection()
+        onAcknowledge?()
+    }
+}

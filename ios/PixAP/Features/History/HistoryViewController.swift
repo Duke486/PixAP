@@ -530,7 +530,7 @@ final class HistoryViewController: UIViewController,
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)

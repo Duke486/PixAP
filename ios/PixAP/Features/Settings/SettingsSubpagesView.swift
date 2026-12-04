@@ -30,6 +30,7 @@ struct SettingsRowLabel: View {
 private struct SettingsPageStyleModifier: ViewModifier {
     let title: String
     let pageKey: String
+    let preferredColorScheme: ColorScheme?
 
     func body(content: Content) -> some View {
         content
@@ -39,12 +40,23 @@ private struct SettingsPageStyleModifier: ViewModifier {
             .accessibilityIdentifier("settings-page-\(pageKey)")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
     }
 }
 
 private extension View {
-    func settingsSubpageStyle(title: String, pageKey: String) -> some View {
-        modifier(SettingsPageStyleModifier(title: title, pageKey: pageKey))
+    func settingsSubpageStyle(
+        title: String,
+        pageKey: String,
+        preferredColorScheme: ColorScheme?
+    ) -> some View {
+        modifier(
+            SettingsPageStyleModifier(
+                title: title,
+                pageKey: pageKey,
+                preferredColorScheme: preferredColorScheme
+            )
+        )
     }
 
     func settingsRowBackground() -> some View {
@@ -78,6 +90,18 @@ struct QualitySettingsView: View {
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-network")
 
+                // 用户决策：偏好设置新增「小说阅读设置」入口，与小说阅读器内部样式设置完全同步并内嵌《爱丽丝梦游仙境》实时预览视口。
+                NavigationLink(value: SettingsDestination.novelReader.rawValue) {
+                    SettingsRowLabel(
+                        title: model.l10n("novel_reading_settings", fallback: "小说阅读设置"),
+                        symbol: "text.book.closed"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-novel_reader")
+
                 Picker(
                     selection: Binding(
                         get: { s.languageNum },
@@ -88,11 +112,35 @@ struct QualitySettingsView: View {
                         Text(lang.displayName).tag(idx)
                     }
                 } label: {
-                    SettingsRowLabel(title: model.l10n("select_language"))
+                    SettingsRowLabel(title: model.l10n("select_language"), symbol: "globe")
                 }
                 .pickerStyle(.menu)
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-language")
+
+                // 用户决策：偏好设置允许设置检查更新频率（每次启动 / 六小时 / 一天 / 一周 / 永不），默认六小时。
+                Picker(
+                    selection: Binding(
+                        get: { s.updateCheckFrequency },
+                        set: { newValue in
+                            model.triggerHaptic()
+                            UpdateManager.shared.handlePreferenceFrequencyChange(to: newValue)
+                            model.bumpRevision()
+                        }
+                    )
+                ) {
+                    ForEach(UpdateCheckFrequency.allCases, id: \.self) { freq in
+                        Text(model.updateFrequencyTitle(freq)).tag(freq)
+                    }
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("update_check_frequency", fallback: "检查更新频率"),
+                        symbol: "arrow.down.circle"
+                    )
+                }
+                .pickerStyle(.menu)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-quality-update_frequency")
             }
 
             Section(header: Text(model.l10n("artwork_quality"))) {
@@ -422,7 +470,11 @@ struct QualitySettingsView: View {
                 }
             }
         }
-        .settingsSubpageStyle(title: model.l10n("quality_setting"), pageKey: "quality")
+        .settingsSubpageStyle(
+            title: model.l10n("quality_setting"),
+            pageKey: "quality",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 
     private func qualityPicker(
@@ -586,7 +638,11 @@ struct ThemeSettingsView: View {
                 .accessibilityIdentifier("settings-theme-presets")
             }
         }
-        .settingsSubpageStyle(title: model.l10n("theme"), pageKey: "theme")
+        .settingsSubpageStyle(
+            title: model.l10n("theme"),
+            pageKey: "theme",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 }
 
@@ -863,7 +919,11 @@ struct ShieldSettingsView: View {
         } message: {
             Text(model.l10n("regex_hint", fallback: "支持正则，如 r'关键词'"))
         }
-        .settingsSubpageStyle(title: model.l10n("content_filter_and_shield", fallback: "内容过滤与屏蔽"), pageKey: "shield")
+        .settingsSubpageStyle(
+            title: model.l10n("content_filter_and_shield", fallback: "内容过滤与屏蔽"),
+            pageKey: "shield",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 
     private func contentFilterPicker(
@@ -992,7 +1052,11 @@ struct AppDataSettingsView: View {
         .task {
             model.refreshCacheSize()
         }
-        .settingsSubpageStyle(title: model.l10n("app_data"), pageKey: "data")
+        .settingsSubpageStyle(
+            title: model.l10n("app_data"),
+            pageKey: "data",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 }
 
@@ -1113,7 +1177,11 @@ struct NetworkSettingsView: View {
         } message: {
             Text(AppSettingsStore.defaultImageHost)
         }
-        .settingsSubpageStyle(title: model.l10n("network"), pageKey: "network")
+        .settingsSubpageStyle(
+            title: model.l10n("network"),
+            pageKey: "network",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 
     private func checkRow(
@@ -1205,14 +1273,29 @@ struct FavoriteTagsSettingsView: View {
             }
             Button(model.l10n("cancel"), role: .cancel) {}
         }
-        .settingsSubpageStyle(title: model.l10n("favorited_tag"), pageKey: "tags")
+        .settingsSubpageStyle(
+            title: model.l10n("favorited_tag"),
+            pageKey: "tags",
+            preferredColorScheme: model.preferredColorScheme
+        )
     }
 }
 
 // MARK: - About & Credits Settings
 
+private enum AboutDebugPendingAction {
+    case oobe
+    case aliceNovel
+}
+
 struct AboutSettingsView: View {
     @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var updateManager = UpdateManager.shared
+
+    @State private var brandIconTapCount = 0
+    @State private var lastBrandIconTapAt: Date = .distantPast
+    @State private var showDebugMenu = false
+    @State private var pendingDebugAction: AboutDebugPendingAction?
 
     private var versionLabel: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -1220,13 +1303,30 @@ struct AboutSettingsView: View {
         return "v\(short) (\(build))"
     }
 
+    private func handleBrandIconTap() {
+        let now = Date()
+        if now.timeIntervalSince(lastBrandIconTapAt) > 2.5 {
+            brandIconTapCount = 0
+        }
+        lastBrandIconTapAt = now
+        brandIconTapCount += 1
+        if brandIconTapCount >= 10 {
+            brandIconTapCount = 0
+            PixAPHaptics.notification(.success)
+            showDebugMenu = true
+        } else {
+            PixAPHaptics.impact(.light)
+        }
+    }
+
     var body: some View {
         let _ = model.settingsRevision
+        let status = updateManager.activeAboutStatus
 
         List {
             Section {
                 VStack(spacing: 12) {
-                    // 用户决策：关于页同样展示自适应亮暗色的 V4 精修版品牌图标。
+                    // 用户决策：关于页展示自适应亮暗色的 V4 精修版品牌图标，连续点击 10 次触发调试菜单。
                     Image("PixAPBrandIcon")
                         .resizable()
                         .interpolation(.high)
@@ -1238,18 +1338,19 @@ struct AboutSettingsView: View {
                                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                         )
                         .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+                        .contentShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .onTapGesture {
+                            handleBrandIconTap()
+                        }
+                        .accessibilityIdentifier("settings-about-brand-icon")
 
-                    VStack(spacing: 6) {
+                    VStack(spacing: 8) {
                         Text("PixAP")
                             .font(.title2.weight(.bold))
                             .foregroundStyle(.primary)
 
-                        Text(versionLabel)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
+                        versionStatusControl(status: status)
 
                         Text(model.l10n("about_tagline", fallback: "果味的 PixEz · iPhone / iPad / Mac"))
                             .font(.subheadline)
@@ -1267,39 +1368,6 @@ struct AboutSettingsView: View {
                 aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right") {
                     model.openRepo()
                 }
-
-                // 用户决策：设置内检查更新必须实时拉取最新 Release 对比当前版本并明确提示结果，不再直接跳转网页；更新弹窗支持「跳过此版本」。
-                Button {
-                    model.checkForUpdates()
-                } label: {
-                    HStack(spacing: 10) {
-                        SettingsRowLabel(
-                            title: model.l10n("check_for_updates"),
-                            symbol: "arrow.down.circle"
-                        )
-                        Spacer()
-                        if model.isCheckingUpdates {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else if model.hasNewVersion {
-                            Text(model.l10n("new_version_update_information"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor, in: Capsule())
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.isCheckingUpdates)
-                .settingsRowBackground()
-                .accessibilityIdentifier("settings-about-updates")
 
                 aboutActionRow(
                     id: "license",
@@ -1375,47 +1443,120 @@ struct AboutSettingsView: View {
                 .accessibilityIdentifier("settings-about-upstream-credits")
             }
         }
-        .alert(
-            model.availableUpdateInfo.map {
-                String(
-                    format: model.l10n("update_available_title_format", fallback: "发现新版本 %@"),
-                    $0.tagName
-                )
-            } ?? model.l10n("update_available_title", fallback: "发现新版本"),
-            isPresented: Binding(
-                get: { model.availableUpdateInfo != nil },
-                set: { if !$0 { model.availableUpdateInfo = nil } }
-            ),
-            presenting: model.availableUpdateInfo
-        ) { info in
-            Button(model.l10n("go_to_download", fallback: "前往下载")) {
-                model.openUpdateDownload(info)
+        .task {
+            updateManager.checkImmediatelyForAbout()
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            if PixAPRuntime.shared.isDemoMode,
+               (ProcessInfo.processInfo.environment["PIXAP_DEMO_ABOUT_DEBUG"] == "1"
+                || ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "about_debug") {
+                showDebugMenu = true
             }
-            Button(model.l10n("skip_this_version", fallback: "跳过此版本")) {
-                model.skipUpdateVersion(info)
-            }
-            Button(model.l10n("later", fallback: "稍后"), role: .cancel) {
-                model.availableUpdateInfo = nil
-            }
-        } message: { info in
-            let notes = info.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            if notes.isEmpty {
-                Text(
-                    String(
-                        format: model.l10n(
-                            "update_available_message_format",
-                            fallback: "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"
-                        ),
-                        info.tagName
-                    )
-                )
-            } else if notes.count > 260 {
-                Text(String(notes.prefix(260)) + "…")
-            } else {
-                Text(notes)
-            }
+            #endif
         }
-        .settingsSubpageStyle(title: model.l10n("about"), pageKey: "about")
+        .sheet(
+            isPresented: $showDebugMenu,
+            onDismiss: {
+                guard let action = pendingDebugAction else { return }
+                pendingDebugAction = nil
+                switch action {
+                case .oobe:
+                    model.presentOOBEPreviewWithoutMutatingData()
+                case .aliceNovel:
+                    model.presentAliceNovelSample()
+                }
+            }
+        ) {
+            AboutDebugMenuSheetView(
+                model: model,
+                updateManager: updateManager,
+                onClose: { showDebugMenu = false },
+                onLaunchOOBEPreview: {
+                    pendingDebugAction = .oobe
+                    showDebugMenu = false
+                },
+                onLaunchAliceNovelSample: {
+                    pendingDebugAction = .aliceNovel
+                    showDebugMenu = false
+                }
+            )
+            .preferredColorScheme(model.preferredColorScheme)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("about"),
+            pageKey: "about",
+            preferredColorScheme: model.preferredColorScheme
+        )
+    }
+
+    @ViewBuilder
+    private func versionStatusControl(status: AboutUpdateStatus) -> some View {
+        let isUpdateAvailable: Bool = {
+            if case .updateAvailable = status { return true }
+            return false
+        }()
+
+        Button {
+            switch status {
+            case .updateAvailable(let info):
+                updateManager.openDetails(for: info)
+            case .upToDate, .failed, .idle:
+                model.triggerHaptic()
+                updateManager.checkImmediatelyForAbout()
+            case .checking:
+                break
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(versionLabel)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(isUpdateAvailable ? Color.accentColor : .secondary)
+
+                Text("·")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.quaternary)
+
+                switch status {
+                case .idle, .checking:
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(model.l10n("checking_for_updates", fallback: "检查中…"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                case .upToDate:
+                    Text(model.l10n("version_up_to_date", fallback: "已是最新"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                case .updateAvailable:
+                    HStack(spacing: 3) {
+                        Text(model.l10n("version_update_available", fallback: "有新版本"))
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(Color.accentColor)
+
+                case .failed:
+                    Text(model.l10n("update_check_failed", fallback: "检查失败"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(
+                isUpdateAvailable ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings-about-updates")
     }
 
     private func aboutActionRow(
@@ -1525,7 +1666,8 @@ struct UpstreamCreditsView: View {
         }
         .settingsSubpageStyle(
             title: model.l10n("about_upstream_contributors", fallback: "上游贡献者名单"),
-            pageKey: "upstream_credits"
+            pageKey: "upstream_credits",
+            preferredColorScheme: model.preferredColorScheme
         )
     }
 }

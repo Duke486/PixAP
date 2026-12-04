@@ -7,28 +7,38 @@ import WebKit
 // MARK: - Native OOBE Controller (Language + Network Setup)
 
 final class NativeOOBEViewController: UIHostingController<NativeOOBEView> {
-    init(onComplete: @escaping () -> Void) {
-        let model = NativeOOBEModel(onComplete: onComplete)
-        super.init(rootView: NativeOOBEView(model: model))
-        modalPresentationStyle = UIDevice.current.isPadOrMac ? .formSheet : .fullScreen
-        if UIDevice.current.isPadOrMac {
-            preferredContentSize = CGSize(width: 540, height: 640)
+    let model: NativeOOBEModel
+
+    init(
+        dryRun: Bool = false,
+        isRootPresentation: Bool = false,
+        onComplete: @escaping () -> Void
+    ) {
+        let model = NativeOOBEModel(dryRun: dryRun, onComplete: onComplete)
+        self.model = model
+        super.init(rootView: NativeOOBEView(model: model, isRootPresentation: isRootPresentation))
+        view.backgroundColor = .pixapGroupedBackground
+        if !isRootPresentation {
+            modalPresentationStyle = UIDevice.current.isPadOrMac ? .formSheet : .fullScreen
+            if UIDevice.current.isPadOrMac {
+                preferredContentSize = CGSize(width: 540, height: 720)
+            }
+            isModalInPresentation = !dryRun
         }
-        isModalInPresentation = true
     }
 
     @available(*, unavailable)
     required init?(coder aDecoder: NSCoder) {
-        fatalError("Use init(onComplete:)")
+        fatalError("Use init(dryRun:isRootPresentation:onComplete:)")
     }
 }
 
 @MainActor
 final class NativeOOBEModel: ObservableObject {
     struct LanguageOption: Identifiable {
-        let index: Int
-        let title: String
-        let subtitle: String
+        let language: AppLanguage
+        var index: Int { language.rawValue }
+        var title: String { language.displayName }
         var id: Int { index }
     }
 
@@ -41,47 +51,93 @@ final class NativeOOBEModel: ObservableObject {
     }
 
     static let languages: [LanguageOption] = [
-        .init(index: 1, title: "简体中文", subtitle: "Simplified Chinese"),
-        .init(index: 2, title: "繁體中文", subtitle: "Traditional Chinese"),
-        .init(index: 0, title: "English", subtitle: "English (US)"),
-        .init(index: 3, title: "日本語", subtitle: "Japanese"),
-        .init(index: 4, title: "한국어", subtitle: "Korean"),
-    ]
-
-    static let networkModes: [NetworkOption] = [
-        .init(code: "standard", title: "标准连接", detail: "直接通过系统网络或代理访问 Pixiv", symbol: "network"),
-        .init(code: "compat", title: "兼容直连", detail: "启用内置兼容连接方式，适合直连受限环境", symbol: "bolt.shield"),
-        .init(code: "ech", title: "ECH 增强连接", detail: "使用加密客户端问候（ECH）建立直连", symbol: "lock.shield"),
+        .init(language: .zhCN),
+        .init(language: .zhTW),
+        .init(language: .enUS),
+        .init(language: .ja),
+        .init(language: .ko),
     ]
 
     @Published var step = 0
-    @Published var selectedLanguage: Int = 1
-    @Published var selectedNetworkMode: String = "ech"
+    @Published var selectedLanguage: Int
+    @Published var selectedNetworkMode: String
     @Published var isBusy = false
 
+    /// When `true`, OOBE runs in pure UI preview mode from the Debug Menu without mutating any persisted settings or `guideCompleted`.
+    let dryRun: Bool
     private let onComplete: () -> Void
 
-    init(onComplete: @escaping () -> Void) {
+    init(dryRun: Bool = false, onComplete: @escaping () -> Void) {
+        self.dryRun = dryRun
         self.onComplete = onComplete
-        loadState()
+        let settings = PixAPRuntime.shared.settings
+        self.selectedLanguage = settings.languageNum
+        self.selectedNetworkMode = settings.networkMode.rawValue
     }
 
-    private func loadState() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let state = await NativeCoreService.shared.fetchOOBEState()
-            self.selectedLanguage = state.languageNum
-            self.selectedNetworkMode = state.networkMode.rawValue
+    // 用户决策：OOBE 界面选择语言后立即按所选语言实时刷新界面文案（含调试预览模式）。
+    var currentLanguage: AppLanguage {
+        AppLanguage(rawValue: selectedLanguage) ?? .zhCN
+    }
+
+    func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: currentLanguage, fallback: fallback)
+    }
+
+    func languageSubtitle(for option: AppLanguage) -> String {
+        switch option {
+        case .zhCN:
+            return l10n("oobe_language_name_zh_hans", fallback: "中文（简体）")
+        case .zhTW:
+            return l10n("oobe_language_name_zh_hant", fallback: "中文（繁体）")
+        case .enUS:
+            return l10n("oobe_language_name_en_us", fallback: "英语（美国）")
+        case .ja:
+            return l10n("oobe_language_name_ja", fallback: "日语")
+        case .ko:
+            return l10n("oobe_language_name_ko", fallback: "韩语")
         }
     }
 
+    var networkOptions: [NetworkOption] {
+        [
+            .init(
+                code: NetworkMode.standard.rawValue,
+                title: l10n("oobe_network_standard_title", fallback: "标准连接"),
+                detail: l10n("oobe_network_standard_detail", fallback: "直接通过系统网络或代理访问 Pixiv"),
+                symbol: "network"
+            ),
+            .init(
+                code: NetworkMode.compat.rawValue,
+                title: l10n("oobe_network_compat_title", fallback: "兼容直连"),
+                detail: l10n("oobe_network_compat_detail", fallback: "启用内置兼容连接方式，适合直连受限环境"),
+                symbol: "bolt.shield"
+            ),
+            .init(
+                code: NetworkMode.ech.rawValue,
+                title: l10n("oobe_network_ech_title", fallback: "ECH 增强连接"),
+                detail: l10n("oobe_network_ech_detail", fallback: "使用加密客户端问候（ECH）建立直连"),
+                symbol: "lock.shield"
+            ),
+        ]
+    }
+
     func selectLanguage(_ index: Int) {
-        selectedLanguage = index
-        NativeCoreService.shared.setLanguage(index: index)
+        let clamped = min(max(0, index), 4)
+        if selectedLanguage != clamped {
+            PixAPHaptics.selection()
+        }
+        selectedLanguage = clamped
+        guard !dryRun else { return }
+        NativeCoreService.shared.setLanguage(index: clamped)
     }
 
     func selectNetworkMode(_ code: String) {
+        if selectedNetworkMode != code {
+            PixAPHaptics.selection()
+        }
         selectedNetworkMode = code
+        guard !dryRun else { return }
         if let mode = NetworkMode(rawValue: code) {
             Task {
                 await NativeCoreService.shared.setNetworkMode(mode)
@@ -89,18 +145,43 @@ final class NativeOOBEModel: ObservableObject {
         }
     }
 
+    func goBack() {
+        guard !isBusy, step > 0 else { return }
+        withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
+            step = 0
+        }
+    }
+
     func advance() {
+        guard !isBusy else { return }
         if step == 0 {
-            selectLanguage(selectedLanguage)
+            if !dryRun {
+                NativeCoreService.shared.setLanguage(index: selectedLanguage)
+            }
             withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
                 step = 1
             }
         } else {
+            if dryRun {
+                onComplete()
+                return
+            }
             isBusy = true
-            NativeCoreService.shared.completeOOBE()
-            isBusy = false
-            onComplete()
+            let chosenLanguage = selectedLanguage
+            let chosenMode = NetworkMode(rawValue: selectedNetworkMode) ?? .standard
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                NativeCoreService.shared.setLanguage(index: chosenLanguage)
+                await NativeCoreService.shared.setNetworkMode(chosenMode)
+                NativeCoreService.shared.completeOOBE()
+                self.isBusy = false
+                self.onComplete()
+            }
         }
+    }
+
+    func closePreview() {
+        onComplete()
     }
 }
 
@@ -126,51 +207,81 @@ private struct PixAPBrandIconBadge: View {
 
 struct NativeOOBEView: View {
     @ObservedObject var model: NativeOOBEModel
+    let isRootPresentation: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var isWideRoot: Bool {
+        isRootPresentation && horizontalSizeClass == .regular
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if model.step == 0 {
-                    languageStep
-                        .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
-                } else {
-                    networkStep
-                        .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
-                }
+            ZStack {
+                Color.pixapGroupedBackground.ignoresSafeArea()
+                VStack(spacing: 0) {
+                    if model.step == 0 {
+                        languageStep
+                            .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
+                    } else {
+                        networkStep
+                            .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
+                    }
 
-                Divider()
-                HStack {
-                    if model.step > 0 {
-                        Button("上一步") {
-                            withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
-                                model.step = 0
+                    Divider()
+                    HStack {
+                        if model.step > 0 {
+                            Button {
+                                model.goBack()
+                            } label: {
+                                Text(model.l10n("oobe_previous_step", fallback: "上一步"))
                             }
+                            .disabled(model.isBusy)
+                            .accessibilityIdentifier("oobe-back-button")
                         }
-                        .disabled(model.isBusy)
-                    }
-                    Spacer()
-                    Button {
-                        model.advance()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(model.step == 0 ? "下一步" : "完成")
+                        Spacer()
+                        Button {
+                            model.advance()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(
+                                    model.step == 0
+                                        ? model.l10n("oobe_next_step", fallback: "下一步")
+                                        : model.l10n("done", fallback: "完成")
+                                )
                                 .fontWeight(.semibold)
-                            Image(systemName: model.step == 0 ? "arrow.right" : "checkmark")
-                                .font(.footnote.weight(.bold))
+                                Image(systemName: model.step == 0 ? "arrow.right" : "checkmark")
+                                    .font(.footnote.weight(.bold))
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .disabled(model.isBusy)
+                        .accessibilityIdentifier("oobe-advance-button")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .disabled(model.isBusy)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .frame(maxWidth: isWideRoot ? 580 : .infinity, maxHeight: .infinity)
+                .padding(.top, isWideRoot ? 28 : 0)
             }
-            .background(Color.pixapGroupedBackground)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(model.dryRun ? .visible : .hidden, for: .navigationBar)
+            .toolbar {
+                if model.dryRun {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            model.closePreview()
+                        } label: {
+                            Text(model.l10n("close", fallback: "关闭"))
+                        }
+                        .accessibilityIdentifier("oobe-close-button")
+                    }
+                }
+            }
         }
+        .environment(\.locale, Locale(identifier: model.currentLanguage.localeIdentifier))
     }
 
     private var languageStep: some View {
@@ -179,9 +290,9 @@ struct NativeOOBEView: View {
                 VStack(spacing: 12) {
                     PixAPBrandIconBadge(size: 76)
                         .padding(.bottom, 2)
-                    Text("选择语言")
+                    Text(model.l10n("oobe_language_title", fallback: "选择语言"))
                         .font(.title2.weight(.bold))
-                    Text("选择后将立即应用于界面与翻译策略")
+                    Text(model.l10n("oobe_language_subtitle", fallback: "选择后将立即应用于界面与翻译策略"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -201,7 +312,7 @@ struct NativeOOBEView: View {
                                 Text(option.title)
                                     .foregroundStyle(.primary)
                                     .font(.body.weight(.medium))
-                                Text(option.subtitle)
+                                Text(model.languageSubtitle(for: option.language))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -216,6 +327,7 @@ struct NativeOOBEView: View {
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("oobe-language-option-\(option.index)")
                 }
             }
         }
@@ -230,9 +342,9 @@ struct NativeOOBEView: View {
                 VStack(spacing: 12) {
                     PixAPBrandIconBadge(size: 72)
                         .padding(.bottom, 2)
-                    Text("网络连接方式")
+                    Text(model.l10n("oobe_network_title", fallback: "网络连接方式"))
                         .font(.title2.weight(.bold))
-                    Text("随时可以在「更多 → 网络设置」中调整")
+                    Text(model.l10n("oobe_network_subtitle", fallback: "随时可以在「更多 → 偏好设置 → 网络」中调整"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -243,7 +355,7 @@ struct NativeOOBEView: View {
             }
 
             Section {
-                ForEach(NativeOOBEModel.networkModes) { option in
+                ForEach(model.networkOptions) { option in
                     Button {
                         model.selectNetworkMode(option.code)
                     } label: {
@@ -271,6 +383,7 @@ struct NativeOOBEView: View {
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("oobe-network-option-\(option.code)")
                 }
             }
         }

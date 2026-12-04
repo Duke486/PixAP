@@ -7,11 +7,14 @@ import UIKit
 /// - Renders `ProfileHeaderCell` immediately on Frame 0 (`0ms`) using initial
 ///   metadata passed from the caller so opening an artist profile NEVER stalls
 ///   on a blank screen (#13).
-/// - 4-tab single-layer `LiquidGlassSegmentedControl`: 作品 / 收藏 / 小说 / 详情.
-/// - Full pagination across works, bookmarks (with tag & restrict filters), and novels,
+/// - 4-tab single-layer `LiquidGlassSegmentedControl`: 插画 / 漫画 / 小说 / 收藏 (zero secondary nested capsules).
+/// - Artist details sit as a compact caption entry inside the author info card (and top-right menu)
+///   and open in a native Liquid Glass modal sheet (`ProfileDetailSheetViewController`).
+/// - Bookmarks tab hosts a floating bottom Liquid Glass bar (`公开 / 非公开` + `标签`) that hides
+///   while scrolling up and reveals on slight downward scroll or at the top.
+/// - Full pagination across illusts, manga, novels, and bookmarks,
 ///   plus `requestMoreArtworksForPager()` for seamless paging inside `ArtworkPagerViewController`.
-/// - On iPad, constrains the cover banner, artist header, and bio card to a
-///   centered `maxWidth = 720pt` column (#17), matching the pre-refactor layout.
+/// - On iPad, constrains the cover banner and artist header to a centered `maxWidth = 720pt` column (#17).
 final class UserProfileViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
@@ -23,18 +26,19 @@ final class UserProfileViewController: UIViewController,
         case content
     }
 
+    // 用户决策：画师个人主页主 Tab 固定为「插画 / 漫画 / 小说 / 收藏」，消除插画、漫画、小说界面的二次嵌套胶囊。
     private enum PrimaryTab: Int, CaseIterable {
-        case works = 0
-        case bookmarks = 1
+        case illust = 0
+        case manga = 1
         case novels = 2
-        case about = 3
+        case bookmarks = 3
 
         static func titles(language: AppLanguage) -> [String] {
             [
-                PixAPL10n.text("menu_artwork", language: language, fallback: "作品"),
-                PixAPL10n.text("bookmark", language: language, fallback: "收藏"),
+                PixAPL10n.text("illust", language: language, fallback: "插画"),
+                PixAPL10n.text("manga", language: language, fallback: "漫画"),
                 PixAPL10n.text("novel", language: language, fallback: "小说"),
-                PixAPL10n.text("profile_tab_about", language: language, fallback: "详情"),
+                PixAPL10n.text("bookmark", language: language, fallback: "收藏"),
             ]
         }
     }
@@ -46,6 +50,8 @@ final class UserProfileViewController: UIViewController,
     private let errorStateView = NativeErrorStateView()
     private let contentEmptyLabel = UILabel()
     private let contentLoadingIndicator = UIActivityIndicatorView(style: .medium)
+    private var contentEmptyTopConstraint: NSLayoutConstraint?
+    private var contentLoadingTopConstraint: NSLayoutConstraint?
 
     // Floating top bar (3 uniform 44x44 circular Liquid Glass buttons)
     private let topBar = UIView()
@@ -57,19 +63,42 @@ final class UserProfileViewController: UIViewController,
     private let pinnedSegmented = LiquidGlassSegmentedControl(
         items: PrimaryTab.titles(language: PixAPRuntime.shared.settings.language)
     )
+    private var isShowingPinnedSegmented = false
+    private var isNarrowTopBarLayout = false
+    private var pinnedTrailingToShareConstraint: NSLayoutConstraint?
+    private var pinnedTrailingToMoreConstraint: NSLayoutConstraint?
+
+    // 用户决策：收藏界面的「公开 / 非公开」直达胶囊（及收藏标签筛选）以底部悬浮液态玻璃条呈现，
+    // 上滑浏览时消失，一旦轻微下滑、位于顶部或回到顶部时重新展示。
+    private let bookmarkFloatingBar = UIStackView()
+    private let bookmarkRestrictControl = LiquidGlassSegmentedControl(items: [
+        PixAPL10n.text("public", language: PixAPRuntime.shared.settings.language, fallback: "公开"),
+        PixAPL10n.text("private", language: PixAPRuntime.shared.settings.language, fallback: "非公开"),
+    ])
+    private let bookmarkTagButton = UIButton(type: .system)
+    private var bookmarkFloatingBarHidden = false
+    private var lastScrollY: CGFloat = 0
+    private var bookmarkScrollAnchorY: CGFloat = 0
+    private var bookmarkScrollDirection: Int = 0
 
     private var profile: UserProfileSnapshot
     private var hasLoadedProfile = false
-    private var primaryTab = 0 // 0: works, 1: bookmarks, 2: novels, 3: about/bio
-    private var workTypeIndex = 0 // 0: illust, 1: manga
+    private var primaryTab = 0 // 0: illust, 1: manga, 2: novels, 3: bookmarks
     private var bookmarkRestrictIndex = 0 // 0: public, 1: private
 
-    // Works state & pagination
-    private var worksItems: [ArtworkCardItem] = []
-    private var worksNextUrl: String?
-    private var isLoadingMoreWorks = false
-    private var worksLoaded = false
-    private var worksGeneration = 0
+    // Illusts state & pagination
+    private var illustItems: [ArtworkCardItem] = []
+    private var illustNextUrl: String?
+    private var isLoadingMoreIllusts = false
+    private var illustsLoaded = false
+    private var illustsGeneration = 0
+
+    // Manga state & pagination
+    private var mangaItems: [ArtworkCardItem] = []
+    private var mangaNextUrl: String?
+    private var isLoadingMoreManga = false
+    private var mangaLoaded = false
+    private var mangaGeneration = 0
 
     // Bookmarks state, tag filter & pagination
     private var bookmarkItems: [ArtworkCardItem] = []
@@ -90,13 +119,19 @@ final class UserProfileViewController: UIViewController,
 
     private var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
+    private weak var activeDetailSheet: ProfileDetailSheetViewController?
     private var translatedBio: String?
     private var showingOriginalBio = false
     private var bioTranslationHandle: TranslationHandle?
     private var lastTranslatedBioSource = ""
 
     private var activeArtworks: [ArtworkCardItem] {
-        primaryTab == 0 ? worksItems : (primaryTab == 1 ? bookmarkItems : [])
+        switch primaryTab {
+        case PrimaryTab.illust.rawValue: return illustItems
+        case PrimaryTab.manga.rawValue: return mangaItems
+        case PrimaryTab.bookmarks.rawValue: return bookmarkItems
+        default: return []
+        }
     }
 
     init(
@@ -164,7 +199,15 @@ final class UserProfileViewController: UIViewController,
         buildCollectionView()
         buildStatusViews()
         buildFloatingTopBar()
+        buildBookmarkFloatingBar()
+        updateCollectionBottomInset()
         configureEdgeSwipeBack()
+
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.waterfallLayout.invalidateLayout()
+            self.collectionView.reloadData()
+            self.updateStatusViewsPosition()
+        }
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
@@ -189,9 +232,22 @@ final class UserProfileViewController: UIViewController,
             pendingCoreRefetch = false
             let lang = PixAPRuntime.shared.settings.language
             pinnedSegmented.configure(titles: PrimaryTab.titles(language: lang), selectedIndex: primaryTab)
+            updateBookmarkFloatingBarContent()
             rebuildMoreMenu()
-            fetchProfile()
+            refetchProfileAndActiveTab()
         }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateTopBarLayoutForCurrentWidth()
+        updateStatusViewsPosition()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateCollectionBottomInset()
+        updateStatusViewsPosition()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -213,14 +269,50 @@ final class UserProfileViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
+        invalidateAllTabsForCoreRefetch()
         let lang = PixAPRuntime.shared.settings.language
         pinnedSegmented.configure(titles: PrimaryTab.titles(language: lang), selectedIndex: primaryTab)
+        updateBookmarkFloatingBarContent()
         rebuildMoreMenu()
         if isPixAPActivelyVisible {
             pendingCoreRefetch = false
-            fetchProfile()
+            refetchProfileAndActiveTab()
         } else {
             pendingCoreRefetch = true
+        }
+    }
+
+    private func invalidateAllTabsForCoreRefetch() {
+        illustsGeneration += 1
+        isLoadingMoreIllusts = false
+        illustsLoaded = false
+
+        mangaGeneration += 1
+        isLoadingMoreManga = false
+        mangaLoaded = false
+
+        novelsGeneration += 1
+        isLoadingMoreNovels = false
+        novelsLoaded = false
+
+        bookmarksGeneration += 1
+        isLoadingMoreBookmarks = false
+        bookmarksLoaded = false
+    }
+
+    private func refetchProfileAndActiveTab() {
+        fetchProfile()
+        switch primaryTab {
+        case PrimaryTab.manga.rawValue:
+            fetchWorks(isManga: true, reset: true)
+        case PrimaryTab.novels.rawValue:
+            fetchNovels(reset: true)
+        case PrimaryTab.bookmarks.rawValue:
+            // fetchProfile() already passes includeBookmarks: true on .bookmarks,
+            // so avoid launching a duplicate bookmarks request.
+            fetchBookmarkTagsIfNeeded()
+        default:
+            break
         }
     }
 
@@ -244,7 +336,7 @@ final class UserProfileViewController: UIViewController,
         waterfallLayout.defaultColumns = pad ? 3 : 2
         waterfallLayout.columnSpacing = pad ? 14 : 10
         waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: pad ? 16 : 12, bottom: 28, right: pad ? 16 : 12)
+        waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: pad ? 16 : 12, bottom: 14, right: pad ? 16 : 12)
 
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -258,10 +350,42 @@ final class UserProfileViewController: UIViewController,
         collectionView.refreshControl = refreshControl
 
         collectionView.register(ProfileHeaderCell.self, forCellWithReuseIdentifier: ProfileHeaderCell.reuseIdentifier)
-        collectionView.register(ProfileBioCell.self, forCellWithReuseIdentifier: ProfileBioCell.reuseIdentifier)
         collectionView.register(ProfileNovelCell.self, forCellWithReuseIdentifier: ProfileNovelCell.reuseIdentifier)
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         view.addSubview(collectionView)
+    }
+
+    private func updateCollectionBottomInset() {
+        let base: CGFloat = primaryTab == PrimaryTab.bookmarks.rawValue ? 68 : 16
+        let bottomInset = base + view.safeAreaInsets.bottom
+        if abs(collectionView.contentInset.bottom - bottomInset) > 0.5 {
+            collectionView.contentInset.bottom = bottomInset
+            collectionView.verticalScrollIndicatorInsets.bottom = bottomInset
+        }
+    }
+
+    private var currentHeaderHeight: CGFloat {
+        let availableWidth = max(
+            0,
+            collectionView.bounds.width - waterfallLayout.sectionInsets.left - waterfallLayout.sectionInsets.right
+        )
+        return ProfileHeaderCell.preferredHeight(forWidth: availableWidth)
+    }
+
+    private func updateStatusViewsPosition() {
+        guard isViewLoaded, view.bounds.height > 0 else { return }
+        let isBookmarks = primaryTab == PrimaryTab.bookmarks.rawValue
+        let headerBottom = currentHeaderHeight - collectionView.contentOffset.y
+        let minY = view.safeAreaInsets.top + 60
+        let visibleBottom = view.bounds.height - view.safeAreaInsets.bottom - (isBookmarks && !bookmarkFloatingBarHidden ? 64 : 16)
+        let maxY = max(minY, visibleBottom - 24)
+        let visibleTop = max(minY, headerBottom)
+        let rawCenterY = (visibleTop + visibleBottom) * 0.5
+        let clampedY = min(max(rawCenterY, minY), maxY)
+        if abs((contentEmptyTopConstraint?.constant ?? -1) - clampedY) > 0.5 {
+            contentEmptyTopConstraint?.constant = clampedY
+            contentLoadingTopConstraint?.constant = clampedY
+        }
     }
 
     private func buildStatusViews() {
@@ -280,14 +404,19 @@ final class UserProfileViewController: UIViewController,
         view.addSubview(errorStateView)
 
         let safe = view.safeAreaLayoutGuide
+        let initialCenterY: CGFloat = UIDevice.current.isPadOrMac ? 420 : 400
+        let emptyTop = contentEmptyLabel.centerYAnchor.constraint(equalTo: view.topAnchor, constant: initialCenterY)
+        let loadingTop = contentLoadingIndicator.centerYAnchor.constraint(equalTo: view.topAnchor, constant: initialCenterY)
+        contentEmptyTopConstraint = emptyTop
+        contentLoadingTopConstraint = loadingTop
         NSLayoutConstraint.activate([
             contentEmptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            contentEmptyLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 410),
+            emptyTop,
             contentEmptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
             contentEmptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
 
             contentLoadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            contentLoadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 410),
+            loadingTop,
 
             errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 56),
             errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
@@ -324,15 +453,19 @@ final class UserProfileViewController: UIViewController,
         moreButton.showsMenuAsPrimaryAction = true
         rebuildMoreMenu()
 
+        let initialNarrow = view.bounds.width > 0 ? (view.bounds.width < 440) : !UIDevice.current.isPadOrMac
+        isNarrowTopBarLayout = initialNarrow
         pinnedSegmented.translatesAutoresizingMaskIntoConstraints = false
         pinnedSegmented.preferredControlHeight = 38
-        pinnedSegmented.horizontalItemPadding = UIDevice.current.isPadOrMac ? 12 : 9
-        pinnedSegmented.titleFont = .systemFont(ofSize: 13, weight: .medium)
-        pinnedSegmented.selectedTitleFont = .systemFont(ofSize: 13, weight: .semibold)
+        pinnedSegmented.horizontalItemPadding = initialNarrow ? 6 : (UIDevice.current.isPadOrMac ? 12 : 9)
+        let pinnedFontSize: CGFloat = initialNarrow ? 12.5 : 13
+        pinnedSegmented.titleFont = .systemFont(ofSize: pinnedFontSize, weight: .medium)
+        pinnedSegmented.selectedTitleFont = .systemFont(ofSize: pinnedFontSize, weight: .semibold)
         pinnedSegmented.apportionsSegmentWidthsByContent = true
         pinnedSegmented.selectedSegmentIndex = 0
         pinnedSegmented.alpha = 0
         pinnedSegmented.isHidden = true
+        pinnedSegmented.isUserInteractionEnabled = false
         pinnedSegmented.addTarget(self, action: #selector(handlePinnedSegmentChanged), for: .valueChanged)
 
         topBar.addSubview(backButton)
@@ -343,6 +476,13 @@ final class UserProfileViewController: UIViewController,
         let safe = view.safeAreaLayoutGuide
         let pinnedCenterX = pinnedSegmented.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
         pinnedCenterX.priority = .defaultLow
+        let trailingToShare = pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: shareButton.leadingAnchor, constant: -6)
+        let trailingToMore = pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -6)
+        pinnedTrailingToShareConstraint = trailingToShare
+        pinnedTrailingToMoreConstraint = trailingToMore
+        trailingToShare.isActive = !initialNarrow
+        trailingToMore.isActive = initialNarrow
+
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
             topBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
@@ -366,10 +506,86 @@ final class UserProfileViewController: UIViewController,
 
             pinnedSegmented.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             pinnedSegmented.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
-            pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: shareButton.leadingAnchor, constant: -6),
             pinnedCenterX,
             pinnedSegmented.heightAnchor.constraint(equalToConstant: 38),
         ])
+    }
+
+    private func updateTopBarLayoutForCurrentWidth() {
+        let width = view.bounds.width
+        let narrow = width > 0 ? (width < 440) : !UIDevice.current.isPadOrMac
+        let changed = narrow != isNarrowTopBarLayout
+        isNarrowTopBarLayout = narrow
+
+        pinnedTrailingToShareConstraint?.isActive = !narrow
+        pinnedTrailingToMoreConstraint?.isActive = narrow
+
+        let targetPadding: CGFloat = narrow ? 6 : (UIDevice.current.isPadOrMac ? 12 : 9)
+        let targetFontSize: CGFloat = narrow ? 12.5 : 13
+        if abs(pinnedSegmented.horizontalItemPadding - targetPadding) > 0.1 {
+            pinnedSegmented.horizontalItemPadding = targetPadding
+        }
+        if abs(pinnedSegmented.titleFont.pointSize - targetFontSize) > 0.1 {
+            pinnedSegmented.titleFont = .systemFont(ofSize: targetFontSize, weight: .medium)
+            pinnedSegmented.selectedTitleFont = .systemFont(ofSize: targetFontSize, weight: .semibold)
+        }
+
+        if changed {
+            applyPinnedBarVisualState(showPinned: isShowingPinnedSegmented, animated: false)
+        }
+    }
+
+    private func updatePinnedBarForCurrentScroll(animated: Bool) {
+        let y = collectionView.contentOffset.y
+        let revealThreshold = max(245, currentHeaderHeight - 89)
+        let shouldShowPinned = y > revealThreshold
+        if shouldShowPinned != isShowingPinnedSegmented {
+            applyPinnedBarVisualState(showPinned: shouldShowPinned, animated: animated)
+        }
+    }
+
+    private func applyPinnedBarVisualState(showPinned: Bool, animated: Bool) {
+        isShowingPinnedSegmented = showPinned
+        let shouldHideShare = showPinned && isNarrowTopBarLayout
+
+        if showPinned {
+            pinnedSegmented.isHidden = false
+        }
+        if !shouldHideShare {
+            shareButton.isHidden = false
+        }
+        pinnedSegmented.isUserInteractionEnabled = showPinned
+        shareButton.isUserInteractionEnabled = !shouldHideShare
+
+        let changes = {
+            self.pinnedSegmented.alpha = showPinned ? 1 : 0
+            self.shareButton.alpha = shouldHideShare ? 0 : 1
+            self.shareButton.transform = shouldHideShare
+                ? CGAffineTransform(scaleX: 0.85, y: 0.85)
+                : .identity
+        }
+
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                springDuration: 0.28,
+                bounce: 0.1,
+                initialSpringVelocity: 0,
+                delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: changes
+            ) { _ in
+                if !self.isShowingPinnedSegmented {
+                    self.pinnedSegmented.isHidden = true
+                }
+                if self.isShowingPinnedSegmented && self.isNarrowTopBarLayout {
+                    self.shareButton.isHidden = true
+                }
+            }
+        } else {
+            changes()
+            pinnedSegmented.isHidden = !showPinned
+            shareButton.isHidden = shouldHideShare
+        }
     }
 
     private func configureCircleGlassButton(_ button: UIButton, symbol: String, label: String) {
@@ -387,8 +603,242 @@ final class UserProfileViewController: UIViewController,
         button.accessibilityLabel = label
     }
 
+    private func buildBookmarkFloatingBar() {
+        bookmarkFloatingBar.axis = .horizontal
+        bookmarkFloatingBar.alignment = .center
+        bookmarkFloatingBar.spacing = 8
+        bookmarkFloatingBar.translatesAutoresizingMaskIntoConstraints = false
+        bookmarkFloatingBar.accessibilityIdentifier = "profile-bookmark-floating-bar"
+        bookmarkFloatingBar.alpha = 0
+        bookmarkFloatingBar.isHidden = true
+        view.addSubview(bookmarkFloatingBar)
+
+        // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，且公开/非公开切换固定为直达胶囊。
+        bookmarkRestrictControl.preferredControlHeight = 38
+        bookmarkRestrictControl.apportionsSegmentWidthsByContent = true
+        bookmarkRestrictControl.horizontalItemPadding = 14
+        bookmarkRestrictControl.titleFont = .systemFont(ofSize: 13.5, weight: .medium)
+        bookmarkRestrictControl.selectedTitleFont = .systemFont(ofSize: 13.5, weight: .semibold)
+        bookmarkRestrictControl.accessibilityIdentifier = "profile-bookmark-restrict-control"
+        bookmarkRestrictControl.translatesAutoresizingMaskIntoConstraints = false
+        bookmarkRestrictControl.addTarget(self, action: #selector(handleBookmarkRestrictChanged), for: .valueChanged)
+
+        bookmarkTagButton.showsMenuAsPrimaryAction = true
+        bookmarkTagButton.accessibilityIdentifier = "profile-bookmark-tag-button"
+        bookmarkTagButton.translatesAutoresizingMaskIntoConstraints = false
+
+        bookmarkFloatingBar.addArrangedSubview(bookmarkRestrictControl)
+        bookmarkFloatingBar.addArrangedSubview(bookmarkTagButton)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            bookmarkFloatingBar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            bookmarkFloatingBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
+            bookmarkFloatingBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
+            bookmarkFloatingBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+            bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: 38),
+            bookmarkTagButton.heightAnchor.constraint(equalToConstant: 38),
+        ])
+
+        updateBookmarkFloatingBarContent()
+    }
+
+    private func updateBookmarkFloatingBarContent() {
+        let lang = PixAPRuntime.shared.settings.language
+        let restrictTitles = [
+            PixAPL10n.text("public", language: lang, fallback: "公开"),
+            PixAPL10n.text("private", language: lang, fallback: "非公开"),
+        ]
+        if bookmarkRestrictControl.titles != restrictTitles {
+            bookmarkRestrictControl.configure(titles: restrictTitles, selectedIndex: bookmarkRestrictIndex)
+        } else {
+            bookmarkRestrictControl.selectedSegmentIndex = bookmarkRestrictIndex
+        }
+        bookmarkRestrictControl.isHidden = !profile.isMe
+
+        let active = selectedBookmarkTag != nil
+        var cfg = active ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
+        cfg.cornerStyle = .capsule
+        cfg.image = UIImage(
+            systemName: "tag",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        )
+        cfg.title = selectedBookmarkTag ?? PixAPL10n.text("tag", language: lang, fallback: "标签")
+        cfg.imagePadding = 5
+        cfg.baseForegroundColor = active ? .white : .label
+        if active { cfg.baseBackgroundColor = view.tintColor }
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 13, bottom: 7, trailing: 13)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13.5, weight: .medium)
+            return out
+        }
+        bookmarkTagButton.configuration = cfg
+        bookmarkTagButton.applyLiquidGlassButtonStyle()
+
+        var actions: [UIAction] = [
+            UIAction(
+                title: PixAPL10n.text("all_tags", language: lang, fallback: "全部标签"),
+                state: selectedBookmarkTag == nil ? .on : .off
+            ) { [weak self] _ in
+                self?.selectBookmarkTag(nil)
+            }
+        ]
+        for tag in bookmarkTags.prefix(40) {
+            actions.append(
+                UIAction(
+                    title: "#\(tag.name) (\(tag.count))",
+                    state: selectedBookmarkTag == tag.name ? .on : .off
+                ) { [weak self] _ in
+                    self?.selectBookmarkTag(tag.name)
+                }
+            )
+        }
+        bookmarkTagButton.menu = UIMenu(
+            title: PixAPL10n.text("bookmark_tag_filter_title", language: lang, fallback: "按收藏标签筛选"),
+            children: actions
+        )
+    }
+
+    private func syncBookmarkFloatingBarVisibility(animated: Bool, forceReveal: Bool = false) {
+        let onBookmarks = primaryTab == PrimaryTab.bookmarks.rawValue
+        guard onBookmarks else {
+            bookmarkFloatingBarHidden = true
+            updateStatusViewsPosition()
+            if animated && !UIAccessibility.isReduceMotionEnabled && !bookmarkFloatingBar.isHidden {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.bookmarkFloatingBar.alpha = 0
+                    self.bookmarkFloatingBar.transform = CGAffineTransform(translationX: 0, y: 24)
+                } completion: { _ in
+                    if self.primaryTab != PrimaryTab.bookmarks.rawValue {
+                        self.bookmarkFloatingBar.isHidden = true
+                        self.bookmarkFloatingBar.isUserInteractionEnabled = false
+                    }
+                }
+            } else {
+                bookmarkFloatingBar.alpha = 0
+                bookmarkFloatingBar.transform = .identity
+                bookmarkFloatingBar.isHidden = true
+                bookmarkFloatingBar.isUserInteractionEnabled = false
+            }
+            return
+        }
+
+        updateBookmarkFloatingBarContent()
+        let shouldHide = forceReveal ? false : bookmarkFloatingBarHidden
+        setBookmarkFloatingBarHidden(shouldHide, animated: animated, forceApply: true)
+    }
+
+    private func setBookmarkFloatingBarHidden(_ hidden: Bool, animated: Bool, forceApply: Bool = false) {
+        guard primaryTab == PrimaryTab.bookmarks.rawValue else { return }
+        guard forceApply || hidden != bookmarkFloatingBarHidden else { return }
+        bookmarkFloatingBarHidden = hidden
+        updateStatusViewsPosition()
+
+        if !hidden {
+            let wasHidden = bookmarkFloatingBar.isHidden
+            bookmarkFloatingBar.isHidden = false
+            bookmarkFloatingBar.isUserInteractionEnabled = true
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                if wasHidden {
+                    bookmarkFloatingBar.alpha = 0
+                    bookmarkFloatingBar.transform = CGAffineTransform(translationX: 0, y: 24)
+                }
+                UIView.animate(
+                    springDuration: 0.34,
+                    bounce: 0.12,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.bookmarkFloatingBar.alpha = 1
+                    self.bookmarkFloatingBar.transform = .identity
+                }
+            } else {
+                bookmarkFloatingBar.alpha = 1
+                bookmarkFloatingBar.transform = .identity
+            }
+        } else {
+            bookmarkFloatingBar.isUserInteractionEnabled = false
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(
+                    springDuration: 0.30,
+                    bounce: 0.0,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.bookmarkFloatingBar.alpha = 0
+                    self.bookmarkFloatingBar.transform = CGAffineTransform(translationX: 0, y: 26)
+                } completion: { _ in
+                    if self.bookmarkFloatingBarHidden || self.primaryTab != PrimaryTab.bookmarks.rawValue {
+                        self.bookmarkFloatingBar.isHidden = true
+                    }
+                }
+            } else {
+                bookmarkFloatingBar.alpha = 0
+                bookmarkFloatingBar.transform = CGAffineTransform(translationX: 0, y: 26)
+                bookmarkFloatingBar.isHidden = true
+            }
+        }
+    }
+
+    private func resetBookmarksForFilterChange() {
+        bookmarkItems = []
+        bookmarksNextUrl = nil
+        bookmarksLoaded = false
+        let topY = -collectionView.adjustedContentInset.top
+        if collectionView.contentOffset.y > topY {
+            collectionView.setContentOffset(CGPoint(x: 0, y: topY), animated: false)
+        }
+        lastScrollY = collectionView.contentOffset.y
+        bookmarkScrollAnchorY = lastScrollY
+        bookmarkScrollDirection = 0
+        waterfallLayout.invalidateLayout()
+        collectionView.reloadData()
+        updatePinnedBarForCurrentScroll(animated: true)
+        setBookmarkFloatingBarHidden(false, animated: true)
+        updateStatusViewsPosition()
+        updateContentStatusViews()
+    }
+
+    @objc private func handleBookmarkRestrictChanged() {
+        let next = bookmarkRestrictControl.selectedSegmentIndex
+        guard next != bookmarkRestrictIndex else { return }
+        PixAPHaptics.selection()
+        bookmarkRestrictIndex = next
+        selectedBookmarkTag = nil
+        bookmarkTags = []
+        bookmarkTagsRestrictLoaded = nil
+        updateBookmarkFloatingBarContent()
+        resetBookmarksForFilterChange()
+        fetchBookmarkTagsIfNeeded(force: true)
+        fetchBookmarks(reset: true)
+    }
+
+    private func selectBookmarkTag(_ tag: String?) {
+        guard selectedBookmarkTag != tag else { return }
+        PixAPHaptics.selection()
+        selectedBookmarkTag = tag
+        updateBookmarkFloatingBarContent()
+        resetBookmarksForFilterChange()
+        fetchBookmarks(reset: true)
+    }
+
     private func rebuildMoreMenu() {
         let lang = PixAPRuntime.shared.settings.language
+        let viewDetail = UIAction(
+            title: PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情"),
+            image: UIImage(systemName: "person.text.rectangle")
+        ) { [weak self] _ in
+            self?.presentProfileDetailSheet()
+        }
+        let shareAction = UIAction(
+            title: PixAPL10n.text("share", language: lang, fallback: "分享"),
+            image: UIImage(systemName: "square.and.arrow.up")
+        ) { [weak self] _ in
+            self?.handleShare()
+        }
         let privateFollow = UIAction(
             title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
             image: UIImage(systemName: "lock")
@@ -419,29 +869,31 @@ final class UserProfileViewController: UIViewController,
             self.handleBack()
         }
         let danger = UIMenu(options: .displayInline, children: [muteAuthor])
-        moreButton.menu = UIMenu(title: "", children: [privateFollow, copyInfo, danger])
+        moreButton.menu = UIMenu(title: "", children: [viewDetail, shareAction, privateFollow, copyInfo, danger])
     }
 
     // MARK: - Parallel, Lazy & Paginated Networking (#13)
 
     private func fetchProfile() {
         errorStateView.hide()
-        let workType = workTypeIndex == 0 ? "illust" : "manga"
         let restrict = bookmarkRestrictIndex == 0 ? "public" : "private"
         let tag = selectedBookmarkTag
-        let includeBookmarks = primaryTab == 1
+        let includeBookmarks = primaryTab == PrimaryTab.bookmarks.rawValue
         let uid = userId
-        worksGeneration += 1
-        let wGen = worksGeneration
+        illustsGeneration += 1
+        let iGen = illustsGeneration
+        isLoadingMoreIllusts = true
         if includeBookmarks {
             bookmarksGeneration += 1
+            isLoadingMoreBookmarks = true
         }
         let bGen = bookmarksGeneration
+        updateContentStatusViews()
 
         Task { @MainActor [weak self] in
             let decoded = await NativeCoreService.shared.fetchUserProfile(
                 id: uid,
-                workType: workType,
+                workType: "illust",
                 restrict: restrict,
                 bookmarkTag: tag,
                 includeBookmarks: includeBookmarks
@@ -449,6 +901,12 @@ final class UserProfileViewController: UIViewController,
             guard let self else { return }
             self.refreshControl.endRefreshing()
             guard let decoded else {
+                if self.illustsGeneration == iGen {
+                    self.isLoadingMoreIllusts = false
+                }
+                if includeBookmarks, self.bookmarksGeneration == bGen {
+                    self.isLoadingMoreBookmarks = false
+                }
                 let lang = PixAPRuntime.shared.settings.language
                 if !self.hasLoadedProfile {
                     self.contentEmptyLabel.isHidden = true
@@ -458,25 +916,35 @@ final class UserProfileViewController: UIViewController,
                 } else {
                     NativeHUD.showError(PixAPL10n.text("loading_failed_retry_message", language: lang, fallback: "加载失败，点击重试"))
                 }
+                self.updateContentStatusViews()
                 return
             }
             self.hasLoadedProfile = true
             self.errorStateView.hide()
             self.profile = decoded
             self.config = decoded.config
-            if self.worksGeneration == wGen {
-                self.worksItems = decoded.works
-                self.worksNextUrl = decoded.worksNextUrl
-                self.worksLoaded = true
-                self.isLoadingMoreWorks = false
+            if self.illustsGeneration == iGen {
+                self.illustItems = decoded.works
+                self.illustNextUrl = decoded.worksNextUrl
+                self.illustsLoaded = true
+                self.isLoadingMoreIllusts = false
             }
-            if let books = decoded.bookmarks, self.bookmarksGeneration == bGen {
-                self.bookmarkItems = books
-                self.bookmarksNextUrl = decoded.bookmarksNextUrl
-                self.bookmarksLoaded = true
+            if includeBookmarks, self.bookmarksGeneration == bGen {
+                if let books = decoded.bookmarks {
+                    self.bookmarkItems = books
+                    self.bookmarksNextUrl = decoded.bookmarksNextUrl
+                    self.bookmarksLoaded = true
+                }
                 self.isLoadingMoreBookmarks = false
             }
+            self.updateBookmarkFloatingBarContent()
             self.triggerBioTranslationIfNeeded()
+            self.activeDetailSheet?.updateProfile(
+                self.profile,
+                translatedBio: self.translatedBio,
+                showingOriginal: self.showingOriginalBio,
+                animated: false
+            )
             self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
@@ -485,40 +953,75 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func fetchWorks(reset: Bool) {
-        let workType = workTypeIndex == 0 ? "illust" : "manga"
+    private func fetchWorks(isManga: Bool, reset: Bool) {
+        let workType = isManga ? "manga" : "illust"
+        let targetTab = isManga ? PrimaryTab.manga.rawValue : PrimaryTab.illust.rawValue
         let uid = userId
-        if reset {
-            worksGeneration += 1
-            isLoadingMoreWorks = true
-            worksNextUrl = nil
-            worksLoaded = false
-            worksItems = []
-            collectionView.reloadData()
-            updateContentStatusViews()
+        let gen: Int
+        let cursor: String?
+        if isManga {
+            if reset {
+                mangaGeneration += 1
+                isLoadingMoreManga = true
+                mangaNextUrl = nil
+                mangaLoaded = false
+                if primaryTab == targetTab {
+                    updateContentStatusViews()
+                }
+            } else {
+                guard !isLoadingMoreManga, let next = mangaNextUrl, !next.isEmpty else { return }
+                isLoadingMoreManga = true
+            }
+            gen = mangaGeneration
+            cursor = reset ? nil : mangaNextUrl
         } else {
-            guard !isLoadingMoreWorks, let cursor = worksNextUrl, !cursor.isEmpty else { return }
-            isLoadingMoreWorks = true
+            if reset {
+                illustsGeneration += 1
+                isLoadingMoreIllusts = true
+                illustNextUrl = nil
+                illustsLoaded = false
+                if primaryTab == targetTab {
+                    updateContentStatusViews()
+                }
+            } else {
+                guard !isLoadingMoreIllusts, let next = illustNextUrl, !next.isEmpty else { return }
+                isLoadingMoreIllusts = true
+            }
+            gen = illustsGeneration
+            cursor = reset ? nil : illustNextUrl
         }
-        let gen = worksGeneration
-        let cursor = reset ? nil : worksNextUrl
+
         Task { @MainActor [weak self] in
             let page = await NativeCoreService.shared.fetchUserWorksPage(
                 userId: uid,
                 workType: workType,
                 nextUrl: cursor
             )
-            guard let self, self.worksGeneration == gen else { return }
-            self.isLoadingMoreWorks = false
-            self.worksLoaded = true
-            self.worksNextUrl = page.nextUrl
-            if reset {
-                self.worksItems = page.items
+            guard let self else { return }
+            if isManga {
+                guard self.mangaGeneration == gen else { return }
+                self.isLoadingMoreManga = false
+                self.mangaLoaded = true
+                self.mangaNextUrl = page.nextUrl
+                if reset {
+                    self.mangaItems = page.items
+                } else {
+                    let seen = Set(self.mangaItems.map(\.id))
+                    self.mangaItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                }
             } else {
-                let seen = Set(self.worksItems.map(\.id))
-                self.worksItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                guard self.illustsGeneration == gen else { return }
+                self.isLoadingMoreIllusts = false
+                self.illustsLoaded = true
+                self.illustNextUrl = page.nextUrl
+                if reset {
+                    self.illustItems = page.items
+                } else {
+                    let seen = Set(self.illustItems.map(\.id))
+                    self.illustItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                }
             }
-            if self.primaryTab == 0 {
+            if self.primaryTab == targetTab {
                 self.waterfallLayout.invalidateLayout()
                 self.collectionView.reloadData()
                 self.activePager?.updateItems(self.activeArtworks)
@@ -536,7 +1039,7 @@ final class UserProfileViewController: UIViewController,
             isLoadingMoreBookmarks = true
             bookmarksNextUrl = nil
             bookmarksLoaded = false
-            if primaryTab == 1 {
+            if primaryTab == PrimaryTab.bookmarks.rawValue {
                 updateContentStatusViews()
             }
         } else {
@@ -562,7 +1065,7 @@ final class UserProfileViewController: UIViewController,
                 let seen = Set(self.bookmarkItems.map(\.id))
                 self.bookmarkItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             }
-            if self.primaryTab == 1 {
+            if self.primaryTab == PrimaryTab.bookmarks.rawValue {
                 self.waterfallLayout.invalidateLayout()
                 self.collectionView.reloadData()
                 self.activePager?.updateItems(self.activeArtworks)
@@ -582,9 +1085,7 @@ final class UserProfileViewController: UIViewController,
             let currentRestrict = self.bookmarkRestrictIndex == 0 ? "public" : "private"
             guard currentRestrict == restrict else { return }
             self.bookmarkTags = tags
-            if self.primaryTab == 1 {
-                self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
-            }
+            self.updateBookmarkFloatingBarContent()
         }
     }
 
@@ -595,7 +1096,7 @@ final class UserProfileViewController: UIViewController,
             isLoadingMoreNovels = true
             novelsNextUrl = nil
             novelsLoaded = false
-            if primaryTab == 2 {
+            if primaryTab == PrimaryTab.novels.rawValue {
                 updateContentStatusViews()
             }
         } else {
@@ -618,7 +1119,7 @@ final class UserProfileViewController: UIViewController,
                     let seen = Set(self.novelsItems.map(\.id))
                     self.novelsItems.append(contentsOf: resp.novels.filter { !seen.contains($0.id) })
                 }
-                if self.primaryTab == 2 {
+                if self.primaryTab == PrimaryTab.novels.rawValue {
                     self.waterfallLayout.invalidateLayout()
                     self.collectionView.reloadData()
                     self.updateContentStatusViews()
@@ -627,7 +1128,7 @@ final class UserProfileViewController: UIViewController,
                 guard self.novelsGeneration == gen else { return }
                 self.isLoadingMoreNovels = false
                 self.novelsLoaded = true
-                if self.primaryTab == 2 {
+                if self.primaryTab == PrimaryTab.novels.rawValue {
                     NativeHUD.showError(error.localizedDescription)
                     self.updateContentStatusViews()
                 }
@@ -636,28 +1137,37 @@ final class UserProfileViewController: UIViewController,
     }
 
     private func updateContentStatusViews() {
+        updateStatusViewsPosition()
         guard errorStateView.isHidden else {
             contentEmptyLabel.isHidden = true
             contentLoadingIndicator.stopAnimating()
             return
         }
+        // 用户决策：画师主页任一栏目为空时，统一显示「这里什么也没有喵」。
         let lang = PixAPRuntime.shared.settings.language
+        let emptyMeow = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
+        let isPullRefreshing = refreshControl.isRefreshing
         switch primaryTab {
-        case 0:
-            let loading = isLoadingMoreWorks && worksItems.isEmpty
-            loading ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = PixAPL10n.text("profile_empty_works", language: lang, fallback: "暂无作品")
-            contentEmptyLabel.isHidden = loading || !worksLoaded || !worksItems.isEmpty
-        case 1:
-            let loading = isLoadingMoreBookmarks && bookmarkItems.isEmpty
-            loading ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = PixAPL10n.text("profile_empty_bookmarks", language: lang, fallback: "暂无收藏")
-            contentEmptyLabel.isHidden = loading || !bookmarksLoaded || !bookmarkItems.isEmpty
-        case 2:
+        case PrimaryTab.illust.rawValue:
+            let loading = isLoadingMoreIllusts && illustItems.isEmpty
+            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
+            contentEmptyLabel.text = emptyMeow
+            contentEmptyLabel.isHidden = loading || !illustsLoaded || !illustItems.isEmpty
+        case PrimaryTab.manga.rawValue:
+            let loading = isLoadingMoreManga && mangaItems.isEmpty
+            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
+            contentEmptyLabel.text = emptyMeow
+            contentEmptyLabel.isHidden = loading || !mangaLoaded || !mangaItems.isEmpty
+        case PrimaryTab.novels.rawValue:
             let loading = isLoadingMoreNovels && novelsItems.isEmpty
-            loading ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = PixAPL10n.text("profile_empty_novels", language: lang, fallback: "暂无小说")
+            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
+            contentEmptyLabel.text = emptyMeow
             contentEmptyLabel.isHidden = loading || !novelsLoaded || !novelsItems.isEmpty
+        case PrimaryTab.bookmarks.rawValue:
+            let loading = isLoadingMoreBookmarks && bookmarkItems.isEmpty
+            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
+            contentEmptyLabel.text = emptyMeow
+            contentEmptyLabel.isHidden = loading || !bookmarksLoaded || !bookmarkItems.isEmpty
         default:
             contentLoadingIndicator.stopAnimating()
             contentEmptyLabel.isHidden = true
@@ -676,25 +1186,72 @@ final class UserProfileViewController: UIViewController,
         ) { [weak self] translated, fromCache, _ in
             guard let self, self.profile.comment.trimmingCharacters(in: .whitespacesAndNewlines) == rawBio else { return }
             self.translatedBio = translated
-            if self.primaryTab == 3 {
-                let bioPath = IndexPath(item: 0, section: Section.content.rawValue)
-                if let cell = self.collectionView.cellForItem(at: bioPath) as? ProfileBioCell {
-                    cell.updateTranslation(translated: translated, original: rawBio, showingOriginal: self.showingOriginalBio, animated: !fromCache)
-                }
-                UIView.animate(springDuration: 0.34, bounce: 0.0) {
-                    self.waterfallLayout.invalidateLayout()
-                    self.collectionView.layoutIfNeeded()
-                }
-            }
+            self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+            self.activeDetailSheet?.updateProfile(
+                self.profile,
+                translatedBio: translated,
+                showingOriginal: self.showingOriginalBio,
+                animated: !fromCache
+            )
         }
     }
 
+    private func presentProfileDetailSheet() {
+        // 用户决策：画师详情从作者信息卡小字（或右上角三点菜单）触发，以原生弹窗 Sheet 展示。
+        PixAPHaptics.selection()
+        weak var presentedSheet: ProfileDetailSheetViewController?
+        let sheetVC = ProfileDetailSheetViewController(
+            profile: profile,
+            translatedBio: translatedBio,
+            showingOriginal: showingOriginalBio,
+            onToggleTranslation: { [weak self] in
+                guard let self else { return }
+                self.showingOriginalBio.toggle()
+                self.activeDetailSheet?.updateProfile(
+                    self.profile,
+                    translatedBio: self.translatedBio,
+                    showingOriginal: self.showingOriginalBio,
+                    animated: true
+                )
+                self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+            },
+            onTapFollowing: { [weak self] in
+                guard let self else { return }
+                if let sheet = presentedSheet, sheet.presentingViewController != nil {
+                    sheet.dismiss(animated: true) { [weak self] in
+                        self?.openFollowingList()
+                    }
+                } else {
+                    self.openFollowingList()
+                }
+            },
+            onOpenURL: { [weak self] urlString, presenter in
+                self?.openExternalLink(urlString, from: presenter)
+            }
+        )
+        presentedSheet = sheetVC
+        activeDetailSheet = sheetVC
+        let nav = UINavigationController(rootViewController: sheetVC)
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+            sheet.preferredCornerRadius = 28
+        }
+        present(nav, animated: true)
+    }
+
     @objc private func handleRefresh() {
-        if primaryTab == 1 {
-            bookmarksLoaded = false
-            fetchBookmarkTagsIfNeeded(force: true)
-        } else if primaryTab == 2 {
+        switch primaryTab {
+        case PrimaryTab.manga.rawValue:
+            fetchWorks(isManga: true, reset: true)
+        case PrimaryTab.novels.rawValue:
             fetchNovels(reset: true)
+        case PrimaryTab.bookmarks.rawValue:
+            fetchBookmarkTagsIfNeeded(force: true)
+        default:
+            break
         }
         fetchProfile()
     }
@@ -711,8 +1268,9 @@ final class UserProfileViewController: UIViewController,
         let url = URL(string: "https://www.pixiv.net/users/\(userId)")!
         let vc = UIActivityViewController(activityItems: [profile.name, url], applicationActivities: nil)
         if let pop = vc.popoverPresentationController {
-            pop.sourceView = shareButton
-            pop.sourceRect = shareButton.bounds
+            let anchor: UIView = (shareButton.isHidden || shareButton.alpha < 0.05) ? moreButton : shareButton
+            pop.sourceView = anchor
+            pop.sourceRect = anchor.bounds
         }
         present(vc, animated: true)
     }
@@ -726,19 +1284,43 @@ final class UserProfileViewController: UIViewController,
         primaryTab = idx
         pinnedSegmented.selectedSegmentIndex = idx
         PixAPHaptics.selection()
-        if idx == 1 {
+
+        updateCollectionBottomInset()
+
+        switch idx {
+        case PrimaryTab.illust.rawValue:
+            if !illustsLoaded && !isLoadingMoreIllusts {
+                fetchWorks(isManga: false, reset: true)
+            }
+        case PrimaryTab.manga.rawValue:
+            if !mangaLoaded && !isLoadingMoreManga {
+                fetchWorks(isManga: true, reset: true)
+            }
+        case PrimaryTab.novels.rawValue:
+            if !novelsLoaded && !isLoadingMoreNovels {
+                fetchNovels(reset: true)
+            }
+        case PrimaryTab.bookmarks.rawValue:
             if !bookmarksLoaded && !isLoadingMoreBookmarks {
                 fetchBookmarks(reset: true)
             }
             fetchBookmarkTagsIfNeeded()
-        } else if idx == 2 {
-            if !novelsLoaded && !isLoadingMoreNovels {
-                fetchNovels(reset: true)
-            }
+        default:
+            break
+        }
+
+        lastScrollY = collectionView.contentOffset.y
+        bookmarkScrollAnchorY = lastScrollY
+        bookmarkScrollDirection = 0
+        if let headerCell = collectionView.cellForItem(
+            at: IndexPath(item: 0, section: Section.header.rawValue)
+        ) as? ProfileHeaderCell {
+            headerCell.setSelectedPrimaryTab(idx, animated: true)
         }
         waterfallLayout.invalidateLayout()
         collectionView.reloadData()
         updateContentStatusViews()
+        syncBookmarkFloatingBarVisibility(animated: true, forceReveal: idx == PrimaryTab.bookmarks.rawValue)
     }
 
     private func toggleFollow(isPrivate: Bool = false) {
@@ -778,9 +1360,13 @@ final class UserProfileViewController: UIViewController,
             )
             return true
         }
-        let changedWorks = patch(&worksItems)
+        let changedIllust = patch(&illustItems)
+        let changedManga = patch(&mangaItems)
         let changedBookmarks = patch(&bookmarkItems)
-        if (primaryTab == 0 && changedWorks) || (primaryTab == 1 && changedBookmarks) {
+        let needsReload = (primaryTab == PrimaryTab.illust.rawValue && changedIllust)
+            || (primaryTab == PrimaryTab.manga.rawValue && changedManga)
+            || (primaryTab == PrimaryTab.bookmarks.rawValue && changedBookmarks)
+        if needsReload {
             collectionView.reloadData()
             activePager?.updateItems(activeArtworks)
         }
@@ -789,7 +1375,7 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func openExternalLink(_ rawURL: String) {
+    private func openExternalLink(_ rawURL: String, from presenter: UIViewController? = nil) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
@@ -799,7 +1385,7 @@ final class UserProfileViewController: UIViewController,
         if scheme == "http" || scheme == "https" {
             let safari = SFSafariViewController(url: url)
             safari.modalPresentationStyle = .pageSheet
-            present(safari, animated: true)
+            (presenter ?? self).present(safari, animated: true)
         } else {
             UIApplication.shared.open(url)
         }
@@ -839,12 +1425,14 @@ final class UserProfileViewController: UIViewController,
 
     private func triggerPaginationIfNeeded() {
         switch primaryTab {
-        case 0:
-            fetchWorks(reset: false)
-        case 1:
-            fetchBookmarks(reset: false)
-        case 2:
+        case PrimaryTab.illust.rawValue:
+            fetchWorks(isManga: false, reset: false)
+        case PrimaryTab.manga.rawValue:
+            fetchWorks(isManga: true, reset: false)
+        case PrimaryTab.novels.rawValue:
             fetchNovels(reset: false)
+        case PrimaryTab.bookmarks.rawValue:
+            fetchBookmarks(reset: false)
         default:
             break
         }
@@ -863,10 +1451,10 @@ final class UserProfileViewController: UIViewController,
             return 1
         case .content:
             switch primaryTab {
-            case 0: return worksItems.count
-            case 1: return bookmarkItems.count
-            case 2: return novelsItems.count
-            case 3: return 1
+            case PrimaryTab.illust.rawValue: return illustItems.count
+            case PrimaryTab.manga.rawValue: return mangaItems.count
+            case PrimaryTab.novels.rawValue: return novelsItems.count
+            case PrimaryTab.bookmarks.rawValue: return bookmarkItems.count
             default: return 0
             }
         }
@@ -880,82 +1468,35 @@ final class UserProfileViewController: UIViewController,
                 withReuseIdentifier: ProfileHeaderCell.reuseIdentifier,
                 for: indexPath
             ) as! ProfileHeaderCell
+            let effectiveBioPreview: String = {
+                if !showingOriginalBio,
+                   TranslationService.shared.isFeatureAvailable,
+                   let tr = translatedBio, !tr.isEmpty {
+                    return tr
+                }
+                return profile.comment
+            }()
             cell.configure(
                 profile: profile,
+                bioPreviewText: effectiveBioPreview,
                 primaryTab: primaryTab,
-                workTypeIndex: workTypeIndex,
-                bookmarkRestrictIndex: bookmarkRestrictIndex,
-                bookmarkTags: bookmarkTags,
-                selectedBookmarkTag: selectedBookmarkTag,
                 onSelectPrimary: { [weak self] idx in
                     self?.switchPrimaryTab(to: idx)
-                },
-                onSelectSubFilter: { [weak self] subIdx in
-                    guard let self else { return }
-                    PixAPHaptics.selection()
-                    if self.primaryTab == 0 {
-                        guard self.workTypeIndex != subIdx else { return }
-                        self.workTypeIndex = subIdx
-                        self.fetchWorks(reset: true)
-                    } else if self.primaryTab == 1 {
-                        guard self.bookmarkRestrictIndex != subIdx else { return }
-                        self.bookmarkRestrictIndex = subIdx
-                        self.selectedBookmarkTag = nil
-                        self.bookmarkTags = []
-                        self.bookmarkTagsRestrictLoaded = nil
-                        self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
-                        self.fetchBookmarkTagsIfNeeded(force: true)
-                        self.fetchBookmarks(reset: true)
-                    }
-                },
-                onSelectBookmarkTag: { [weak self] tag in
-                    guard let self, self.selectedBookmarkTag != tag else { return }
-                    PixAPHaptics.selection()
-                    self.selectedBookmarkTag = tag
-                    self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
-                    self.fetchBookmarks(reset: true)
                 },
                 onToggleFollow: { [weak self] in
                     self?.toggleFollow()
                 },
                 onTapFollowing: { [weak self] in
                     self?.openFollowingList()
+                },
+                onTapDetail: { [weak self] in
+                    self?.presentProfileDetailSheet()
                 }
             )
             return cell
 
         case .content:
-            if primaryTab == 3 {
-                let cell = collectionView.dequeueReusableCell(
-                    withReuseIdentifier: ProfileBioCell.reuseIdentifier,
-                    for: indexPath
-                ) as! ProfileBioCell
-                let lang = PixAPRuntime.shared.settings.language
-                cell.configure(
-                    profile: profile,
-                    translatedBio: translatedBio,
-                    showingOriginal: showingOriginalBio,
-                    onToggleTranslation: { [weak self, weak cell] in
-                        guard let self else { return }
-                        self.showingOriginalBio.toggle()
-                        let raw = self.profile.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let fallback = PixAPL10n.text("profile_empty_bio", language: lang, fallback: "暂无个人简介")
-                        cell?.updateTranslation(
-                            translated: self.translatedBio,
-                            original: raw.isEmpty ? fallback : raw,
-                            showingOriginal: self.showingOriginalBio,
-                            animated: true
-                        )
-                        self.waterfallLayout.invalidateLayout()
-                    },
-                    onOpenURL: { [weak self] urlString in
-                        self?.openExternalLink(urlString)
-                    }
-                )
-                return cell
-            }
-
-            if primaryTab == 2 {
+            if primaryTab == PrimaryTab.novels.rawValue {
                 let cell = collectionView.dequeueReusableCell(
                     withReuseIdentifier: ProfileNovelCell.reuseIdentifier,
                     for: indexPath
@@ -994,13 +1535,12 @@ final class UserProfileViewController: UIViewController,
               !isPerformingEdgeSwipeBack else { return }
         guard Section(rawValue: indexPath.section) == .content else { return }
 
-        if primaryTab == 2 {
+        if primaryTab == PrimaryTab.novels.rawValue {
             guard novelsItems.indices.contains(indexPath.item) else { return }
             openNovel(novelsItems[indexPath.item])
             return
         }
 
-        guard primaryTab == 0 || primaryTab == 1 else { return }
         let items = activeArtworks
         guard items.indices.contains(indexPath.item) else { return }
         let pager = ArtworkPagerViewController(
@@ -1011,6 +1551,9 @@ final class UserProfileViewController: UIViewController,
         )
         pager.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak pager] _ in
+            pager?.activeDetailController?.isShowingMultiPageJumpGuide != true
+        }
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)
@@ -1025,7 +1568,7 @@ final class UserProfileViewController: UIViewController,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard Section(rawValue: indexPath.section) == .content,
-              primaryTab == 0 || primaryTab == 1 else {
+              primaryTab != PrimaryTab.novels.rawValue else {
             return nil
         }
         let items = activeArtworks
@@ -1039,7 +1582,8 @@ final class UserProfileViewController: UIViewController,
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteWork(id: item.id)
-                    self?.worksItems.removeAll { $0.id == item.id }
+                    self?.illustItems.removeAll { $0.id == item.id }
+                    self?.mangaItems.removeAll { $0.id == item.id }
                     self?.bookmarkItems.removeAll { $0.id == item.id }
                     self?.waterfallLayout.invalidateLayout()
                     self?.collectionView.reloadData()
@@ -1052,7 +1596,8 @@ final class UserProfileViewController: UIViewController,
                     if item.authorId == self.userId {
                         self.handleBack()
                     } else {
-                        self.worksItems.removeAll { $0.authorId == item.authorId }
+                        self.illustItems.removeAll { $0.authorId == item.authorId }
+                        self.mangaItems.removeAll { $0.authorId == item.authorId }
                         self.bookmarkItems.removeAll { $0.authorId == item.authorId }
                         self.waterfallLayout.invalidateLayout()
                         self.collectionView.reloadData()
@@ -1070,12 +1615,14 @@ final class UserProfileViewController: UIViewController,
         (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
         guard Section(rawValue: indexPath.section) == .content else { return }
         switch primaryTab {
-        case 0 where !worksItems.isEmpty && indexPath.item >= max(worksItems.count - 6, 0):
-            fetchWorks(reset: false)
-        case 1 where !bookmarkItems.isEmpty && indexPath.item >= max(bookmarkItems.count - 6, 0):
-            fetchBookmarks(reset: false)
-        case 2 where !novelsItems.isEmpty && indexPath.item >= max(novelsItems.count - 4, 0):
+        case PrimaryTab.illust.rawValue where !illustItems.isEmpty && indexPath.item >= max(illustItems.count - 6, 0):
+            fetchWorks(isManga: false, reset: false)
+        case PrimaryTab.manga.rawValue where !mangaItems.isEmpty && indexPath.item >= max(mangaItems.count - 6, 0):
+            fetchWorks(isManga: true, reset: false)
+        case PrimaryTab.novels.rawValue where !novelsItems.isEmpty && indexPath.item >= max(novelsItems.count - 4, 0):
             fetchNovels(reset: false)
+        case PrimaryTab.bookmarks.rawValue where !bookmarkItems.isEmpty && indexPath.item >= max(bookmarkItems.count - 6, 0):
+            fetchBookmarks(reset: false)
         default:
             break
         }
@@ -1090,19 +1637,43 @@ final class UserProfileViewController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let shouldShowPinned = scrollView.contentOffset.y > 230
-        if shouldShowPinned == pinnedSegmented.isHidden {
-            pinnedSegmented.isHidden = false
-            UIView.animate(springDuration: 0.28, bounce: 0.1) {
-                self.pinnedSegmented.alpha = shouldShowPinned ? 1 : 0
-            } completion: { _ in
-                if !shouldShowPinned {
-                    self.pinnedSegmented.isHidden = true
+        let y = scrollView.contentOffset.y
+        updatePinnedBarForCurrentScroll(animated: true)
+        updateStatusViewsPosition()
+
+        let minY = -scrollView.adjustedContentInset.top
+        let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let step = y - lastScrollY
+        lastScrollY = y
+
+        // 用户决策：收藏界面的「公开 / 非公开」直达胶囊上滑浏览时消失，一旦下滑一下或在顶部、回顶部时重新展示。
+        if primaryTab == PrimaryTab.bookmarks.rawValue {
+            if y <= minY + 24 {
+                bookmarkScrollAnchorY = y
+                bookmarkScrollDirection = 0
+                setBookmarkFloatingBarHidden(false, animated: true)
+            } else if step > 0.2 {
+                if bookmarkScrollDirection != 1 {
+                    bookmarkScrollDirection = 1
+                    bookmarkScrollAnchorY = y - step
+                }
+                if y - bookmarkScrollAnchorY > 18, y > minY + 48 {
+                    bookmarkScrollAnchorY = y
+                    setBookmarkFloatingBarHidden(true, animated: true)
+                }
+            } else if step < -0.2 {
+                if bookmarkScrollDirection != -1 {
+                    bookmarkScrollDirection = -1
+                    bookmarkScrollAnchorY = y - step
+                }
+                if bookmarkScrollAnchorY - y > 10, y < maxY - 12 {
+                    bookmarkScrollAnchorY = y
+                    setBookmarkFloatingBarHidden(false, animated: true)
                 }
             }
         }
 
-        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let scrolled = y + scrollView.adjustedContentInset.top
         if scrolled > 0 {
             let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
             if remaining < 600 {
@@ -1111,12 +1682,21 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        lastScrollY = scrollView.contentOffset.y
+        bookmarkScrollAnchorY = lastScrollY
+        bookmarkScrollDirection = 0
+        if primaryTab == PrimaryTab.bookmarks.rawValue {
+            setBookmarkFloatingBarHidden(false, animated: true)
+        }
+    }
+
     // MARK: - WaterfallLayoutDelegate
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
         guard let sec = Section(rawValue: section) else { return 1 }
-        if sec == .header || primaryTab == 3 { return 1 }
-        if primaryTab == 2 {
+        if sec == .header { return 1 }
+        if primaryTab == PrimaryTab.novels.rawValue {
             return (UIDevice.current.isPadOrMac && collectionView.bounds.width >= 680) ? 2 : 1
         }
         return max(1, config.columns)
@@ -1126,21 +1706,9 @@ final class UserProfileViewController: UIViewController,
         guard let sec = Section(rawValue: indexPath.section) else { return 200 }
         switch sec {
         case .header:
-            let showsSub = primaryTab == 0 || primaryTab == 1
-            return ProfileHeaderCell.preferredHeight(showsSubFilter: showsSub)
+            return ProfileHeaderCell.preferredHeight(forWidth: width)
         case .content:
-            if primaryTab == 3 {
-                let effectiveBio: String = {
-                    if !showingOriginalBio,
-                       TranslationService.shared.isFeatureAvailable,
-                       let tr = translatedBio, !tr.isEmpty {
-                        return tr
-                    }
-                    return profile.comment
-                }()
-                return ProfileBioCell.preferredHeight(profile: profile, bioText: effectiveBio, width: min(width, 720))
-            }
-            if primaryTab == 2 {
+            if primaryTab == PrimaryTab.novels.rawValue {
                 return ProfileNovelCell.preferredHeight
             }
             let items = activeArtworks
@@ -1164,22 +1732,140 @@ final class UserProfileViewController: UIViewController,
     }
 
     func requestMoreArtworksForPager() {
-        if primaryTab == 0 {
-            fetchWorks(reset: false)
-        } else if primaryTab == 1 {
+        switch primaryTab {
+        case PrimaryTab.illust.rawValue:
+            fetchWorks(isManga: false, reset: false)
+        case PrimaryTab.manga.rawValue:
+            fetchWorks(isManga: true, reset: false)
+        case PrimaryTab.bookmarks.rawValue:
             fetchBookmarks(reset: false)
+        default:
+            break
         }
     }
+
+    #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+    func selectDemoTab(_ index: Int) {
+        loadViewIfNeeded()
+        switchPrimaryTab(to: index)
+    }
+
+    func openDemoDetailSheet() {
+        loadViewIfNeeded()
+        presentProfileDetailSheet()
+    }
+
+    func scrollDemo(to offsetY: CGFloat, reverseStep: CGFloat? = nil) {
+        loadViewIfNeeded()
+        view.layoutIfNeeded()
+        collectionView.setContentOffset(CGPoint(x: 0, y: offsetY), animated: false)
+        scrollViewDidScroll(collectionView)
+        if let reverseStep {
+            let nextY = max(-collectionView.adjustedContentInset.top, offsetY - reverseStep)
+            collectionView.setContentOffset(CGPoint(x: 0, y: nextY), animated: false)
+            scrollViewDidScroll(collectionView)
+        }
+    }
+    #endif
 }
 
 // MARK: - Profile Header Cell (Centered maxWidth = 720pt on iPad — #17)
 
+private final class ProfileBioDetailButton: UIControl {
+    let previewLabel = UILabel()
+    let detailLabel = UILabel()
+    let chevronView = UIImageView()
+    private let stack = UIStackView()
+
+    override var isHighlighted: Bool {
+        didSet {
+            alpha = isHighlighted ? 0.55 : 1.0
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+
+        previewLabel.font = .preferredFont(forTextStyle: .caption1)
+        previewLabel.adjustsFontForContentSizeCategory = true
+        previewLabel.textColor = .secondaryLabel
+        previewLabel.numberOfLines = 1
+        previewLabel.lineBreakMode = .byTruncatingTail
+        previewLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        detailLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .medium))
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.textColor = .tintColor
+        detailLabel.setContentHuggingPriority(.required, for: .horizontal)
+        detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        chevronView.image = UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        )
+        chevronView.tintColor = .tintColor
+        chevronView.contentMode = .scaleAspectFit
+        chevronView.setContentHuggingPriority(.required, for: .horizontal)
+        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let trailingGroup = UIStackView(arrangedSubviews: [detailLabel, chevronView])
+        trailingGroup.axis = .horizontal
+        trailingGroup.alignment = .center
+        trailingGroup.spacing = 2
+        trailingGroup.isUserInteractionEnabled = false
+        trailingGroup.setContentHuggingPriority(.required, for: .horizontal)
+        trailingGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(previewLabel)
+        stack.addArrangedSubview(trailingGroup)
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 private final class ProfileHeaderCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileHeaderCell"
 
-    static func preferredHeight(showsSubFilter: Bool) -> CGFloat {
-        let padExtra: CGFloat = UIDevice.current.isPadOrMac ? 20 : 0
-        return (showsSubFilter ? 352 : 304) + padExtra
+    static func preferredHeight(forWidth _: CGFloat = 0) -> CGFloat {
+        let isPad = UIDevice.current.isPadOrMac
+        let bannerHeight: CGFloat = isPad ? 172 : 154
+        let nameFont = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
+        let captionFont = UIFont.preferredFont(forTextStyle: .caption1)
+        let bioDetailFont = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .medium))
+
+        let nameHeight = ceil(nameFont.lineHeight)
+        let statsHeight = max(22, ceil(captionFont.lineHeight) + 6)
+        let bioHeight = max(24, ceil(max(captionFont.lineHeight, bioDetailFont.lineHeight)) + 4)
+
+        let computed = 8 // banner top margin
+            + bannerHeight
+            + 39 // lower half of 78pt avatarContainer
+            + 4 + nameHeight
+            + 2 + statsHeight
+            + 3 + bioHeight
+            + 12 + 38 // primaryControl spacing + height
+            + 8 // bottom breathing margin
+
+        let minimumHeight: CGFloat = isPad ? 364 : 334
+        return max(minimumHeight, computed)
     }
 
     private let centeredColumn = UIView()
@@ -1194,28 +1880,27 @@ private final class ProfileHeaderCell: UICollectionViewCell {
     private let followingButton = UIButton(type: .system)
     private let dot2Label = UILabel()
     private let worksCountLabel = UILabel()
+    // 用户决策：画师详情以小字入口放在作者信息卡内，点击弹窗显示完整详情。
+    private let bioDetailButton = ProfileBioDetailButton()
     private let followButton = UIButton(type: .system)
 
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
+    // 用户决策：主 Tab 为「插画 / 漫画 / 小说 / 收藏」，消除二次嵌套胶囊。
     private let primaryControl = LiquidGlassSegmentedControl(
         items: [
-            PixAPL10n.text("menu_artwork", language: PixAPRuntime.shared.settings.language, fallback: "作品"),
-            PixAPL10n.text("bookmark", language: PixAPRuntime.shared.settings.language, fallback: "收藏"),
+            PixAPL10n.text("illust", language: PixAPRuntime.shared.settings.language, fallback: "插画"),
+            PixAPL10n.text("manga", language: PixAPRuntime.shared.settings.language, fallback: "漫画"),
             PixAPL10n.text("novel", language: PixAPRuntime.shared.settings.language, fallback: "小说"),
-            PixAPL10n.text("profile_tab_about", language: PixAPRuntime.shared.settings.language, fallback: "详情"),
+            PixAPL10n.text("bookmark", language: PixAPRuntime.shared.settings.language, fallback: "收藏"),
         ]
     )
-    private let subFilterRow = UIStackView()
-    private let subControl = LiquidGlassSegmentedControl()
-    private let tagFilterButton = UIButton(type: .system)
 
     private var bannerToken: UUID?
     private var avatarToken: UUID?
     private var onSelectPrimary: ((Int) -> Void)?
-    private var onSelectSub: ((Int) -> Void)?
-    private var onSelectBookmarkTag: ((String?) -> Void)?
     private var onToggleFollow: (() -> Void)?
     private var onTapFollowing: (() -> Void)?
+    private var onTapDetail: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1237,22 +1922,17 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 
     func configure(
         profile: UserProfileSnapshot,
+        bioPreviewText: String,
         primaryTab: Int,
-        workTypeIndex: Int,
-        bookmarkRestrictIndex: Int,
-        bookmarkTags: [PixivBookmarkTag],
-        selectedBookmarkTag: String?,
         onSelectPrimary: @escaping (Int) -> Void,
-        onSelectSubFilter: @escaping (Int) -> Void,
-        onSelectBookmarkTag: @escaping (String?) -> Void,
         onToggleFollow: @escaping () -> Void,
-        onTapFollowing: @escaping () -> Void
+        onTapFollowing: @escaping () -> Void,
+        onTapDetail: @escaping () -> Void
     ) {
         self.onSelectPrimary = onSelectPrimary
-        self.onSelectSub = onSelectSubFilter
-        self.onSelectBookmarkTag = onSelectBookmarkTag
         self.onToggleFollow = onToggleFollow
         self.onTapFollowing = onTapFollowing
+        self.onTapDetail = onTapDetail
 
         let lang = PixAPRuntime.shared.settings.language
         nameLabel.text = profile.name
@@ -1301,6 +1981,27 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             worksCountLabel.text = worksSummary
         }
 
+        // Small-text bio preview + "详情 ›" inside the author info block
+        let collapsedBio = bioPreviewText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let fallbackPreviewParts = [
+            profile.account.isEmpty ? nil : "@\(profile.account)",
+            profile.region?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+        ].compactMap { $0 }
+        let preview = !collapsedBio.isEmpty ? collapsedBio : fallbackPreviewParts.joined(separator: " · ")
+
+        bioDetailButton.previewLabel.text = preview
+        bioDetailButton.previewLabel.isHidden = preview.isEmpty
+        let detailWord = preview.isEmpty
+            ? PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情")
+            : PixAPL10n.text("profile_tab_about", language: lang, fallback: "详情")
+        bioDetailButton.detailLabel.text = detailWord
+        bioDetailButton.accessibilityLabel = PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情")
+        bioDetailButton.accessibilityIdentifier = "profile-header-detail-button"
+
         followButton.isHidden = profile.isMe
         var followCfg: UIButton.Configuration
         if profile.isFollowed {
@@ -1323,57 +2024,16 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         followButton.configuration = followCfg
 
         let primaryTitles = [
-            PixAPL10n.text("menu_artwork", language: lang, fallback: "作品"),
-            PixAPL10n.text("bookmark", language: lang, fallback: "收藏"),
+            PixAPL10n.text("illust", language: lang, fallback: "插画"),
+            PixAPL10n.text("manga", language: lang, fallback: "漫画"),
             PixAPL10n.text("novel", language: lang, fallback: "小说"),
-            PixAPL10n.text("profile_tab_about", language: lang, fallback: "详情"),
+            PixAPL10n.text("bookmark", language: lang, fallback: "收藏"),
         ]
         if primaryControl.titles != primaryTitles {
             primaryControl.configure(titles: primaryTitles, selectedIndex: primaryTab)
         } else {
-            primaryControl.selectedSegmentIndex = primaryTab
-        }
-
-        subControl.removeAllSegments()
-        if primaryTab == 0 {
-            subFilterRow.isHidden = false
-            subControl.isHidden = false
-            tagFilterButton.isHidden = true
-            subControl.insertSegment(
-                withTitle: PixAPL10n.text("illust", language: lang, fallback: "插画"),
-                at: 0,
-                animated: false
-            )
-            subControl.insertSegment(
-                withTitle: PixAPL10n.text("manga", language: lang, fallback: "漫画"),
-                at: 1,
-                animated: false
-            )
-            subControl.selectedSegmentIndex = workTypeIndex
-        } else if primaryTab == 1 {
-            subFilterRow.isHidden = false
-            if profile.isMe {
-                subControl.isHidden = false
-                subControl.insertSegment(
-                    withTitle: PixAPL10n.text("public", language: lang, fallback: "公开"),
-                    at: 0,
-                    animated: false
-                )
-                subControl.insertSegment(
-                    withTitle: PixAPL10n.text("private", language: lang, fallback: "私密"),
-                    at: 1,
-                    animated: false
-                )
-                subControl.selectedSegmentIndex = bookmarkRestrictIndex
-            } else {
-                subControl.isHidden = true
-            }
-            tagFilterButton.isHidden = false
-            configureTagFilterButton(tags: bookmarkTags, selectedTag: selectedBookmarkTag, language: lang)
-        } else {
-            subFilterRow.isHidden = true
-            subControl.isHidden = true
-            tagFilterButton.isHidden = true
+            primaryControl.setSelectedIndex(primaryTab, animated: false)
+            primaryControl.setNeedsLayout()
         }
 
         NativeArtworkImageLoader.shared.cancel(bannerToken)
@@ -1408,51 +2068,6 @@ private final class ProfileHeaderCell: UICollectionViewCell {
                 self.avatarImageView.setArtworkImage(img, animated: true)
             }
         }
-    }
-
-    private func configureTagFilterButton(tags: [PixivBookmarkTag], selectedTag: String?, language: AppLanguage) {
-        let active = selectedTag != nil
-        var cfg = active ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
-        cfg.cornerStyle = .capsule
-        cfg.image = UIImage(
-            systemName: "tag",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        )
-        cfg.title = selectedTag ?? PixAPL10n.text("tag", language: language, fallback: "标签")
-        cfg.imagePadding = 5
-        cfg.baseForegroundColor = active ? .white : .label
-        if active { cfg.baseBackgroundColor = tintColor }
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 11, bottom: 6, trailing: 11)
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 13, weight: .medium)
-            return out
-        }
-        tagFilterButton.configuration = cfg
-        tagFilterButton.applyLiquidGlassButtonStyle()
-
-        var actions: [UIAction] = [
-            UIAction(
-                title: PixAPL10n.text("all_tags", language: language, fallback: "全部标签"),
-                state: selectedTag == nil ? .on : .off
-            ) { [weak self] _ in
-                self?.onSelectBookmarkTag?(nil)
-            }
-        ]
-        for tag in tags.prefix(40) {
-            actions.append(
-                UIAction(
-                    title: "#\(tag.name) (\(tag.count))",
-                    state: selectedTag == tag.name ? .on : .off
-                ) { [weak self] _ in
-                    self?.onSelectBookmarkTag?(tag.name)
-                }
-            )
-        }
-        tagFilterButton.menu = UIMenu(
-            title: PixAPL10n.text("bookmark_tag_filter_title", language: language, fallback: "按收藏标签筛选"),
-            children: actions
-        )
     }
 
     private func buildView() {
@@ -1492,16 +2107,19 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
+        nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = .label
         nameLabel.numberOfLines = 1
         centeredColumn.addSubview(nameLabel)
 
         idLabel.font = .preferredFont(forTextStyle: .caption1)
+        idLabel.adjustsFontForContentSizeCategory = true
         idLabel.textColor = .secondaryLabel
         idLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         dot1Label.text = "·"
         dot1Label.font = .preferredFont(forTextStyle: .caption1)
+        dot1Label.adjustsFontForContentSizeCategory = true
         dot1Label.textColor = .tertiaryLabel
 
         followingButton.addTarget(self, action: #selector(tapFollowing), for: .touchUpInside)
@@ -1509,9 +2127,11 @@ private final class ProfileHeaderCell: UICollectionViewCell {
 
         dot2Label.text = "·"
         dot2Label.font = .preferredFont(forTextStyle: .caption1)
+        dot2Label.adjustsFontForContentSizeCategory = true
         dot2Label.textColor = .tertiaryLabel
 
         worksCountLabel.font = .preferredFont(forTextStyle: .caption1)
+        worksCountLabel.adjustsFontForContentSizeCategory = true
         worksCountLabel.textColor = .secondaryLabel
         worksCountLabel.lineBreakMode = .byTruncatingTail
 
@@ -1524,6 +2144,10 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         }
         centeredColumn.addSubview(statsStack)
 
+        bioDetailButton.translatesAutoresizingMaskIntoConstraints = false
+        bioDetailButton.addTarget(self, action: #selector(tapDetail), for: .touchUpInside)
+        centeredColumn.addSubview(bioDetailButton)
+
         followButton.translatesAutoresizingMaskIntoConstraints = false
         followButton.addTarget(self, action: #selector(tapFollow), for: .touchUpInside)
         centeredColumn.addSubview(followButton)
@@ -1534,22 +2158,6 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         primaryControl.translatesAutoresizingMaskIntoConstraints = false
         primaryControl.addTarget(self, action: #selector(changedPrimary), for: .valueChanged)
         centeredColumn.addSubview(primaryControl)
-
-        subControl.preferredControlHeight = 36
-        subControl.translatesAutoresizingMaskIntoConstraints = false
-        subControl.apportionsSegmentWidthsByContent = true
-        subControl.addTarget(self, action: #selector(changedSub), for: .valueChanged)
-
-        tagFilterButton.showsMenuAsPrimaryAction = true
-        tagFilterButton.translatesAutoresizingMaskIntoConstraints = false
-
-        subFilterRow.axis = .horizontal
-        subFilterRow.alignment = .center
-        subFilterRow.spacing = 8
-        subFilterRow.translatesAutoresizingMaskIntoConstraints = false
-        subFilterRow.addArrangedSubview(subControl)
-        subFilterRow.addArrangedSubview(tagFilterButton)
-        centeredColumn.addSubview(subFilterRow)
 
         let stretchWidth = centeredColumn.widthAnchor.constraint(equalTo: contentView.widthAnchor)
         stretchWidth.priority = .defaultHigh
@@ -1593,18 +2201,21 @@ private final class ProfileHeaderCell: UICollectionViewCell {
             statsStack.trailingAnchor.constraint(lessThanOrEqualTo: nameLabel.trailingAnchor),
             statsStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
 
-            primaryControl.topAnchor.constraint(equalTo: statsStack.bottomAnchor, constant: 12),
+            bioDetailButton.topAnchor.constraint(equalTo: statsStack.bottomAnchor, constant: 3),
+            bioDetailButton.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            bioDetailButton.trailingAnchor.constraint(lessThanOrEqualTo: nameLabel.trailingAnchor),
+            bioDetailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+
+            primaryControl.topAnchor.constraint(equalTo: bioDetailButton.bottomAnchor, constant: 12),
             primaryControl.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
             primaryControl.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
             primaryControl.heightAnchor.constraint(equalToConstant: 38),
-
-            subFilterRow.topAnchor.constraint(equalTo: primaryControl.bottomAnchor, constant: 8),
-            subFilterRow.centerXAnchor.constraint(equalTo: centeredColumn.centerXAnchor),
-            subFilterRow.leadingAnchor.constraint(greaterThanOrEqualTo: centeredColumn.leadingAnchor),
-            subFilterRow.trailingAnchor.constraint(lessThanOrEqualTo: centeredColumn.trailingAnchor),
-            subControl.heightAnchor.constraint(equalToConstant: 36),
-            tagFilterButton.heightAnchor.constraint(equalToConstant: 36),
         ])
+    }
+
+    func setSelectedPrimaryTab(_ index: Int, animated: Bool) {
+        primaryControl.setSelectedIndex(index, animated: animated)
+        primaryControl.setNeedsLayout()
     }
 
     @objc private func tapFollow() {
@@ -1615,12 +2226,12 @@ private final class ProfileHeaderCell: UICollectionViewCell {
         onTapFollowing?()
     }
 
-    @objc private func changedPrimary() {
-        onSelectPrimary?(primaryControl.selectedSegmentIndex)
+    @objc private func tapDetail() {
+        onTapDetail?()
     }
 
-    @objc private func changedSub() {
-        onSelectSub?(subControl.selectedSegmentIndex)
+    @objc private func changedPrimary() {
+        onSelectPrimary?(primaryControl.selectedSegmentIndex)
     }
 }
 
@@ -1868,15 +2479,387 @@ private final class ProfileNovelCell: UICollectionViewCell {
     }
 }
 
-// MARK: - Profile Bio Cell
+// MARK: - Profile Detail Modal Sheet
 
-private final class ProfileBioCell: UICollectionViewCell {
-    static let reuseIdentifier = "ProfileBioCell"
-
+/// Native Liquid Glass modal sheet displaying full artist details (identity, stats,
+/// translated bio with original/translated toggle, and external links).
+private final class ProfileDetailSheetViewController: UIViewController {
     private struct BioLinkItem {
         let symbol: String
         let title: String
         let url: String
+    }
+
+    private var profile: UserProfileSnapshot
+    private var translatedBio: String?
+    private var showingOriginal: Bool
+    private let onToggleTranslation: () -> Void
+    private let onTapFollowing: () -> Void
+    private let onOpenURL: (String, UIViewController) -> Void
+
+    private let scrollView = UIScrollView()
+    private let contentStack = UIStackView()
+
+    // Identity card
+    private let identityCard = UIView()
+    private let avatarView = UIImageView()
+    private let nameLabel = UILabel()
+    private let metaLabel = UILabel()
+    private let copyIdButton = UIButton(type: .system)
+    private var avatarToken: UUID?
+
+    // Stats card
+    private let statsCard = UIView()
+    private let statsStack = UIStackView()
+
+    // Bio card
+    private let bioCard = UIView()
+    private let bioTitleLabel = UILabel()
+    private let translateToggleButton = TranslationRevealAnimator.makeToggleButton(
+        accessibilityLabel: PixAPL10n.text("profile_toggle_bio_translation", language: PixAPRuntime.shared.settings.language, fallback: "切换简介原文与译文")
+    )
+    private let bioLabel = UILabel()
+
+    // Links card
+    private let linksCard = UIView()
+    private let linksTitleLabel = UILabel()
+    private let linksStack = UIStackView()
+
+    init(
+        profile: UserProfileSnapshot,
+        translatedBio: String?,
+        showingOriginal: Bool,
+        onToggleTranslation: @escaping () -> Void,
+        onTapFollowing: @escaping () -> Void,
+        onOpenURL: @escaping (String, UIViewController) -> Void
+    ) {
+        self.profile = profile
+        self.translatedBio = translatedBio
+        self.showingOriginal = showingOriginal
+        self.onToggleTranslation = onToggleTranslation
+        self.onTapFollowing = onTapFollowing
+        self.onOpenURL = onOpenURL
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .pixapGroupedBackground
+        let lang = PixAPRuntime.shared.settings.language
+        title = PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close,
+            target: self,
+            action: #selector(handleClose)
+        )
+
+        buildLayout()
+        render(animated: false)
+    }
+
+    func updateProfile(
+        _ profile: UserProfileSnapshot,
+        translatedBio: String?,
+        showingOriginal: Bool,
+        animated: Bool
+    ) {
+        self.profile = profile
+        self.translatedBio = translatedBio
+        self.showingOriginal = showingOriginal
+        guard isViewLoaded else { return }
+        render(animated: animated)
+    }
+
+    private func buildLayout() {
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        view.addSubview(scrollView)
+
+        contentStack.axis = .vertical
+        contentStack.alignment = .fill
+        contentStack.spacing = 14
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
+
+        // 1. Identity Card
+        styleCard(identityCard)
+        avatarView.contentMode = .scaleAspectFill
+        avatarView.clipsToBounds = true
+        avatarView.layer.cornerRadius = 26
+        avatarView.backgroundColor = .tertiarySystemFill
+        avatarView.tintColor = .tertiaryLabel
+        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+
+        nameLabel.font = .systemFont(ofSize: 18, weight: .bold)
+        nameLabel.textColor = .label
+        nameLabel.numberOfLines = 2
+
+        metaLabel.font = .preferredFont(forTextStyle: .footnote)
+        metaLabel.textColor = .secondaryLabel
+        metaLabel.numberOfLines = 0
+
+        let nameStack = UIStackView(arrangedSubviews: [nameLabel, metaLabel])
+        nameStack.axis = .vertical
+        nameStack.spacing = 3
+        nameStack.translatesAutoresizingMaskIntoConstraints = false
+
+        copyIdButton.translatesAutoresizingMaskIntoConstraints = false
+        copyIdButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        copyIdButton.setContentHuggingPriority(.required, for: .horizontal)
+        copyIdButton.addTarget(self, action: #selector(handleCopyID), for: .touchUpInside)
+
+        identityCard.addSubview(avatarView)
+        identityCard.addSubview(nameStack)
+        identityCard.addSubview(copyIdButton)
+
+        NSLayoutConstraint.activate([
+            avatarView.leadingAnchor.constraint(equalTo: identityCard.leadingAnchor, constant: 16),
+            avatarView.topAnchor.constraint(equalTo: identityCard.topAnchor, constant: 16),
+            avatarView.bottomAnchor.constraint(lessThanOrEqualTo: identityCard.bottomAnchor, constant: -16),
+            avatarView.widthAnchor.constraint(equalToConstant: 52),
+            avatarView.heightAnchor.constraint(equalToConstant: 52),
+
+            nameStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
+            nameStack.topAnchor.constraint(equalTo: identityCard.topAnchor, constant: 16),
+            nameStack.bottomAnchor.constraint(lessThanOrEqualTo: identityCard.bottomAnchor, constant: -16),
+            nameStack.trailingAnchor.constraint(lessThanOrEqualTo: copyIdButton.leadingAnchor, constant: -10),
+
+            copyIdButton.trailingAnchor.constraint(equalTo: identityCard.trailingAnchor, constant: -14),
+            copyIdButton.centerYAnchor.constraint(equalTo: identityCard.centerYAnchor),
+        ])
+
+        // 2. Stats Card
+        styleCard(statsCard)
+        statsStack.axis = .horizontal
+        statsStack.distribution = .fillEqually
+        statsStack.alignment = .center
+        statsStack.translatesAutoresizingMaskIntoConstraints = false
+        statsCard.addSubview(statsStack)
+        NSLayoutConstraint.activate([
+            statsStack.topAnchor.constraint(equalTo: statsCard.topAnchor, constant: 12),
+            statsStack.bottomAnchor.constraint(equalTo: statsCard.bottomAnchor, constant: -12),
+            statsStack.leadingAnchor.constraint(equalTo: statsCard.leadingAnchor, constant: 8),
+            statsStack.trailingAnchor.constraint(equalTo: statsCard.trailingAnchor, constant: -8),
+        ])
+
+        // 3. Bio Card
+        styleCard(bioCard)
+        bioTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        bioTitleLabel.textColor = .secondaryLabel
+        bioTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        translateToggleButton.isHidden = true
+        translateToggleButton.addTarget(self, action: #selector(handleToggleTranslation), for: .touchUpInside)
+
+        bioLabel.font = .preferredFont(forTextStyle: .body)
+        bioLabel.textColor = .label
+        bioLabel.numberOfLines = 0
+        bioLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        bioCard.addSubview(bioTitleLabel)
+        bioCard.addSubview(translateToggleButton)
+        bioCard.addSubview(bioLabel)
+
+        NSLayoutConstraint.activate([
+            bioTitleLabel.topAnchor.constraint(equalTo: bioCard.topAnchor, constant: 14),
+            bioTitleLabel.leadingAnchor.constraint(equalTo: bioCard.leadingAnchor, constant: 16),
+
+            translateToggleButton.centerYAnchor.constraint(equalTo: bioTitleLabel.centerYAnchor),
+            translateToggleButton.trailingAnchor.constraint(equalTo: bioCard.trailingAnchor, constant: -12),
+            translateToggleButton.widthAnchor.constraint(equalToConstant: 30),
+            translateToggleButton.heightAnchor.constraint(equalToConstant: 30),
+
+            bioLabel.topAnchor.constraint(equalTo: bioTitleLabel.bottomAnchor, constant: 10),
+            bioLabel.leadingAnchor.constraint(equalTo: bioCard.leadingAnchor, constant: 16),
+            bioLabel.trailingAnchor.constraint(equalTo: bioCard.trailingAnchor, constant: -16),
+            bioLabel.bottomAnchor.constraint(equalTo: bioCard.bottomAnchor, constant: -16),
+        ])
+
+        // 4. Links Card
+        styleCard(linksCard)
+        linksTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        linksTitleLabel.textColor = .secondaryLabel
+        linksTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        linksStack.axis = .vertical
+        linksStack.alignment = .leading
+        linksStack.spacing = 8
+        linksStack.translatesAutoresizingMaskIntoConstraints = false
+
+        linksCard.addSubview(linksTitleLabel)
+        linksCard.addSubview(linksStack)
+
+        NSLayoutConstraint.activate([
+            linksTitleLabel.topAnchor.constraint(equalTo: linksCard.topAnchor, constant: 14),
+            linksTitleLabel.leadingAnchor.constraint(equalTo: linksCard.leadingAnchor, constant: 16),
+            linksTitleLabel.trailingAnchor.constraint(equalTo: linksCard.trailingAnchor, constant: -16),
+
+            linksStack.topAnchor.constraint(equalTo: linksTitleLabel.bottomAnchor, constant: 10),
+            linksStack.leadingAnchor.constraint(equalTo: linksCard.leadingAnchor, constant: 16),
+            linksStack.trailingAnchor.constraint(lessThanOrEqualTo: linksCard.trailingAnchor, constant: -16),
+            linksStack.bottomAnchor.constraint(equalTo: linksCard.bottomAnchor, constant: -16),
+        ])
+
+        [identityCard, statsCard, bioCard, linksCard].forEach { contentStack.addArrangedSubview($0) }
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
+        ])
+    }
+
+    private func styleCard(_ card: UIView) {
+        card.backgroundColor = .pixapCardBackground
+        card.layer.cornerRadius = 18
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    private func render(animated: Bool) {
+        let lang = PixAPRuntime.shared.settings.language
+        nameLabel.text = profile.name
+
+        var metaParts: [String] = ["ID \(profile.id)"]
+        if !profile.account.isEmpty {
+            metaParts.append("@\(profile.account)")
+        }
+        if let region = profile.region?.trimmingCharacters(in: .whitespacesAndNewlines), !region.isEmpty {
+            metaParts.append(region)
+        }
+        metaLabel.text = metaParts.joined(separator: " · ")
+
+        var copyCfg = UIButton.Configuration.glass()
+        copyCfg.cornerStyle = .capsule
+        copyCfg.image = UIImage(
+            systemName: "doc.on.doc",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        )
+        copyCfg.title = "ID"
+        copyCfg.imagePadding = 4
+        copyCfg.baseForegroundColor = .secondaryLabel
+        copyCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        copyCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 12, weight: .semibold)
+            return out
+        }
+        copyIdButton.configuration = copyCfg
+        copyIdButton.applyLiquidGlassButtonStyle()
+
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        avatarToken = nil
+        let avatarUrl = profile.avatarUrl.isEmpty ? nil : profile.avatarUrl
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: profile.avatarPath, url: avatarUrl) {
+            avatarView.setArtworkImage(cached, animated: false)
+        } else {
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(path: profile.avatarPath, url: avatarUrl, priority: true) { [weak self] img in
+                guard let self, let img else { return }
+                self.avatarView.setArtworkImage(img, animated: true)
+            }
+        }
+
+        // Stats row
+        statsStack.arrangedSubviews.forEach {
+            statsStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        let statItems: [(String, Int, Bool)] = [
+            (PixAPL10n.text("illust", language: lang, fallback: "插画"), profile.totalIllusts, false),
+            (PixAPL10n.text("manga", language: lang, fallback: "漫画"), profile.totalManga, false),
+            (PixAPL10n.text("novel", language: lang, fallback: "小说"), profile.totalNovels, false),
+            (PixAPL10n.text("quick_view_following", language: lang, fallback: "关注"), profile.totalFollowUsers, true),
+        ]
+        for (label, count, isFollowing) in statItems {
+            let col = UIStackView()
+            col.axis = .vertical
+            col.alignment = .center
+            col.spacing = 2
+            let valLabel = UILabel()
+            valLabel.text = "\(count)"
+            valLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+            valLabel.textColor = isFollowing ? .tintColor : .label
+            let capLabel = UILabel()
+            capLabel.text = isFollowing ? "\(label) ›" : label
+            capLabel.font = .preferredFont(forTextStyle: .caption1)
+            capLabel.textColor = isFollowing ? .tintColor : .secondaryLabel
+            col.addArrangedSubview(valLabel)
+            col.addArrangedSubview(capLabel)
+            if isFollowing {
+                let tap = UITapGestureRecognizer(target: self, action: #selector(handleTapFollowing))
+                col.isUserInteractionEnabled = true
+                col.addGestureRecognizer(tap)
+            }
+            statsStack.addArrangedSubview(col)
+        }
+
+        // Bio
+        bioTitleLabel.text = PixAPL10n.text("profile_detail_bio_section", language: lang, fallback: "个人简介")
+        let emptyBio = PixAPL10n.text("profile_empty_bio", language: lang, fallback: "暂无个人简介")
+        let rawBio = profile.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalText = rawBio.isEmpty ? emptyBio : rawBio
+        let hasTranslation = !rawBio.isEmpty
+            && TranslationService.shared.isFeatureAvailable
+            && (translatedBio?.isEmpty == false)
+            && translatedBio != rawBio
+        translateToggleButton.isHidden = !hasTranslation
+        TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
+        let displayBio = (hasTranslation && !showingOriginal) ? (translatedBio ?? originalText) : originalText
+        TranslationRevealAnimator.applyMagicSweep(to: bioLabel, newText: displayBio, animated: animated)
+
+        // Links
+        linksTitleLabel.text = PixAPL10n.text("profile_detail_links_section", language: lang, fallback: "相关链接")
+        linksStack.arrangedSubviews.forEach {
+            linksStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        let items = Self.linkItems(for: profile)
+        linksCard.isHidden = items.isEmpty
+        for item in items {
+            let btn = UIButton(type: .system)
+            var cfg = UIButton.Configuration.glass()
+            cfg.cornerStyle = .capsule
+            cfg.image = UIImage(
+                systemName: item.symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            )
+            cfg.title = item.title
+            cfg.titleLineBreakMode = .byTruncatingTail
+            cfg.imagePadding = 6
+            cfg.baseForegroundColor = .tintColor
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 13, bottom: 7, trailing: 13)
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 13.5, weight: .medium)
+                return out
+            }
+            btn.configuration = cfg
+            btn.applyLiquidGlassButtonStyle()
+            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            let targetURL = item.url
+            btn.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.onOpenURL(targetURL, self)
+            }, for: .touchUpInside)
+            linksStack.addArrangedSubview(btn)
+        }
     }
 
     private static func linkItems(for profile: UserProfileSnapshot) -> [BioLinkItem] {
@@ -1901,205 +2884,29 @@ private final class ProfileBioCell: UICollectionViewCell {
         return result
     }
 
-    static func metaText(for profile: UserProfileSnapshot) -> String {
+    @objc private func handleClose() {
+        dismiss(animated: true)
+    }
+
+    @objc private func handleCopyID() {
+        UIPasteboard.general.string = "\(profile.id)"
+        PixAPHaptics.notification(.success)
         let lang = PixAPRuntime.shared.settings.language
-        let accountLine: String = profile.account.isEmpty
-            ? "ID \(profile.id)"
-            : String(
-                format: PixAPL10n.text("profile_meta_account_format", language: lang, fallback: "账号 @%@"),
-                profile.account
-            )
-        var extra: [String] = [accountLine]
-        if let region = profile.region, !region.isEmpty {
-            extra.append(
-                String(
-                    format: PixAPL10n.text("profile_meta_region_format", language: lang, fallback: "地区：%@"),
-                    region
-                )
-            )
-        }
-        return extra.joined(separator: "\n")
+        NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
     }
 
-    static func preferredHeight(
-        profile: UserProfileSnapshot,
-        bioText: String,
-        width: CGFloat
-    ) -> CGFloat {
-        let lang = PixAPRuntime.shared.settings.language
-        let emptyBio = PixAPL10n.text("profile_empty_bio", language: lang, fallback: "暂无个人简介")
-        let text = bioText.isEmpty ? emptyBio : bioText
-        let bioWidth = max(120, width - 64)
-        let bioRect = (text as NSString).boundingRect(
-            with: CGSize(width: bioWidth, height: 6000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .body)],
-            context: nil
-        )
-        let meta = metaText(for: profile)
-        let metaRect = (meta as NSString).boundingRect(
-            with: CGSize(width: max(120, width - 32), height: 2000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .footnote)],
-            context: nil
-        )
-        let linksCount = linkItems(for: profile).count
-        let linksExtra: CGFloat = linksCount > 0 ? (CGFloat(linksCount) * 38 + CGFloat(max(0, linksCount - 1)) * 8 + 14) : 0
-        // Top/bottom card insets (12) + inner padding (32) + spacing (14) + safety margin (14)
-        return max(140, ceil(bioRect.height) + ceil(metaRect.height) + linksExtra + 72)
-    }
-
-    private let card = UIView()
-    private let bioLabel = UILabel()
-    private let translateToggleButton = TranslationRevealAnimator.makeToggleButton(
-        accessibilityLabel: PixAPL10n.text("profile_toggle_bio_translation", language: PixAPRuntime.shared.settings.language, fallback: "切换简介原文与译文")
-    )
-    private let metaLabel = UILabel()
-    private let linksStack = UIStackView()
-    private var onToggleTranslation: (() -> Void)?
-    private var onOpenURL: ((String) -> Void)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        contentView.backgroundColor = .clear
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = .pixapCardBackground
-        card.layer.cornerRadius = 16
-        card.layer.cornerCurve = .continuous
-        contentView.addSubview(card)
-
-        bioLabel.translatesAutoresizingMaskIntoConstraints = false
-        bioLabel.font = .preferredFont(forTextStyle: .body)
-        bioLabel.textColor = .label
-        bioLabel.numberOfLines = 0
-        bioLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        bioLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        translateToggleButton.isHidden = true
-        translateToggleButton.setContentHuggingPriority(.required, for: .horizontal)
-        translateToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        translateToggleButton.addTarget(self, action: #selector(handleToggleTranslation), for: .touchUpInside)
-
-        metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.font = .preferredFont(forTextStyle: .footnote)
-        metaLabel.textColor = .secondaryLabel
-        metaLabel.numberOfLines = 0
-        metaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-
-        linksStack.axis = .vertical
-        linksStack.alignment = .leading
-        linksStack.spacing = 8
-        linksStack.translatesAutoresizingMaskIntoConstraints = false
-
-        card.addSubview(bioLabel)
-        card.addSubview(translateToggleButton)
-        card.addSubview(metaLabel)
-        card.addSubview(linksStack)
-
-        let stretch = card.widthAnchor.constraint(equalTo: contentView.widthAnchor)
-        stretch.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            card.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
-            stretch,
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
-
-            translateToggleButton.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            translateToggleButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            translateToggleButton.widthAnchor.constraint(equalToConstant: 30),
-            translateToggleButton.heightAnchor.constraint(equalToConstant: 30),
-
-            bioLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
-            bioLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            bioLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -48),
-
-            metaLabel.topAnchor.constraint(equalTo: bioLabel.bottomAnchor, constant: 14),
-            metaLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            metaLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-
-            linksStack.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 12),
-            linksStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            linksStack.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16),
-            linksStack.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -16),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        TranslationRevealAnimator.cancelAnimations(on: bioLabel)
-        onToggleTranslation = nil
-        onOpenURL = nil
-    }
-
-    func configure(
-        profile: UserProfileSnapshot,
-        translatedBio: String?,
-        showingOriginal: Bool,
-        onToggleTranslation: @escaping () -> Void,
-        onOpenURL: @escaping (String) -> Void
-    ) {
-        self.onToggleTranslation = onToggleTranslation
-        self.onOpenURL = onOpenURL
-        let lang = PixAPRuntime.shared.settings.language
-        let emptyBio = PixAPL10n.text("profile_empty_bio", language: lang, fallback: "暂无个人简介")
-        let rawBio = profile.comment.isEmpty ? emptyBio : profile.comment
-        updateTranslation(translated: translatedBio, original: rawBio, showingOriginal: showingOriginal, animated: false)
-        metaLabel.text = Self.metaText(for: profile)
-
-        for view in linksStack.arrangedSubviews {
-            linksStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let items = Self.linkItems(for: profile)
-        linksStack.isHidden = items.isEmpty
-        for item in items {
-            let btn = UIButton(type: .system)
-            var cfg = UIButton.Configuration.glass()
-            cfg.cornerStyle = .capsule
-            cfg.image = UIImage(
-                systemName: item.symbol,
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            )
-            cfg.title = item.title
-            cfg.titleLineBreakMode = .byTruncatingTail
-            cfg.imagePadding = 6
-            cfg.baseForegroundColor = .tintColor
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 13, bottom: 7, trailing: 13)
-            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = .systemFont(ofSize: 13.5, weight: .medium)
-                return out
-            }
-            btn.configuration = cfg
-            btn.applyLiquidGlassButtonStyle()
-            btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
-            let targetURL = item.url
-            btn.addAction(UIAction { [weak self] _ in
-                self?.onOpenURL?(targetURL)
-            }, for: .touchUpInside)
-            linksStack.addArrangedSubview(btn)
-        }
-    }
-
-    func updateTranslation(translated: String?, original: String, showingOriginal: Bool, animated: Bool) {
-        let hasTranslation = TranslationService.shared.isFeatureAvailable
-            && (translated?.isEmpty == false)
-            && translated != original
-        translateToggleButton.isHidden = !hasTranslation
-        TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
-        let targetText = (hasTranslation && !showingOriginal) ? (translated ?? original) : original
-        TranslationRevealAnimator.applyMagicSweep(to: bioLabel, newText: targetText, animated: animated)
+    @objc private func handleTapFollowing() {
+        onTapFollowing()
     }
 
     @objc private func handleToggleTranslation() {
-        onToggleTranslation?()
+        onToggleTranslation()
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }
 
@@ -2510,6 +3317,9 @@ final class UserFollowingListViewController: UIViewController,
         )
         pager.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak pager] _ in
+            pager?.activeDetailController?.isShowingMultiPageJumpGuide != true
+        }
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
             guard let self, let pager else { return nil }
             return self.sourceImageView(forArtworkID: pager.currentArtworkID)

@@ -20,6 +20,7 @@
 		AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
 		B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10600012700000100000001 /* DemoPreviewHarness.swift */; };
 		B10700022700000100000001 /* SettingsSubpagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100000001 /* SettingsSubpagesView.swift */; };
+		B10700022700000200000001 /* UpdateFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000200000001 /* UpdateFeatureViews.swift */; };
 		B10800022700000100000001 /* SpotlightCategoryStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000100000001 /* SpotlightCategoryStyle.swift */; };
 		B10800022700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */; };
 		B10800022700000300000001 /* SpotlightInterviewCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000300000001 /* SpotlightInterviewCells.swift */; };
@@ -97,6 +98,7 @@
 		B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
 		B10600032700000100000001 /* DemoPreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10600012700000100000001 /* DemoPreviewHarness.swift */; };
 		B10700032700000100000001 /* SettingsSubpagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100000001 /* SettingsSubpagesView.swift */; };
+		B10700032700000200000001 /* UpdateFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000200000001 /* UpdateFeatureViews.swift */; };
 		B10800032700000100000001 /* SpotlightCategoryStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000100000001 /* SpotlightCategoryStyle.swift */; };
 		B10800032700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */; };
 		B10800032700000300000001 /* SpotlightInterviewCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000300000001 /* SpotlightInterviewCells.swift */; };
@@ -150,6 +152,12 @@
 		B10500032700000200000001 /* NovelReaderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000200000001 /* NovelReaderViewController.swift */; };
 		B10500022700000300000001 /* NovelHubViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000300000001 /* NovelHubViewController.swift */; };
 		B10500032700000300000001 /* NovelHubViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000300000001 /* NovelHubViewController.swift */; };
+		B10500022700000400000001 /* NovelPageTurnEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000400000001 /* NovelPageTurnEngine.swift */; };
+		B10500032700000400000001 /* NovelPageTurnEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000400000001 /* NovelPageTurnEngine.swift */; };
+		B10500022700000500000001 /* NovelReaderSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000500000001 /* NovelReaderSettingsView.swift */; };
+		B10500032700000500000001 /* NovelReaderSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000500000001 /* NovelReaderSettingsView.swift */; };
+		B10500022700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */; };
+		B10500032700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -190,6 +198,7 @@
 		2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/PhoneTabShellController.swift; sourceTree = "<group>"; };
 		B10600012700000100000001 /* DemoPreviewHarness.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/DemoPreviewHarness.swift; sourceTree = "<group>"; };
 		B10700012700000100000001 /* SettingsSubpagesView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsSubpagesView.swift; sourceTree = "<group>"; };
+		B10700012700000200000001 /* UpdateFeatureViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/UpdateFeatureViews.swift; sourceTree = "<group>"; };
 		B10800012700000100000001 /* SpotlightCategoryStyle.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Spotlight/SpotlightCategoryStyle.swift; sourceTree = "<group>"; };
 		B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Spotlight/SpotlightHeaderAndWorkCells.swift; sourceTree = "<group>"; };
 		B10800012700000300000001 /* SpotlightInterviewCells.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Spotlight/SpotlightInterviewCells.swift; sourceTree = "<group>"; };
@@ -258,6 +267,9 @@
 		B10500012700000100000001 /* NovelSharedComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelSharedComponents.swift; path = Features/Novel/NovelSharedComponents.swift; sourceTree = "<group>"; };
 		B10500012700000200000001 /* NovelReaderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelReaderViewController.swift; path = Features/Novel/NovelReaderViewController.swift; sourceTree = "<group>"; };
 		B10500012700000300000001 /* NovelHubViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelHubViewController.swift; path = Features/Novel/NovelHubViewController.swift; sourceTree = "<group>"; };
+		B10500012700000400000001 /* NovelPageTurnEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelPageTurnEngine.swift; path = Features/Novel/NovelPageTurnEngine.swift; sourceTree = "<group>"; };
+		B10500012700000500000001 /* NovelReaderSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelReaderSettingsView.swift; path = Features/Novel/NovelReaderSettingsView.swift; sourceTree = "<group>"; };
+		B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelReaderAuxiliaryViews.swift; path = Features/Novel/NovelReaderAuxiliaryViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -343,6 +355,7 @@
 				2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */,
 				B10600012700000100000001 /* DemoPreviewHarness.swift */,
 				B10700012700000100000001 /* SettingsSubpagesView.swift */,
+				B10700012700000200000001 /* UpdateFeatureViews.swift */,
 				B10800012700000100000001 /* SpotlightCategoryStyle.swift */,
 				B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */,
 				B10800012700000300000001 /* SpotlightInterviewCells.swift */,
@@ -393,6 +406,9 @@
 				B10500012700000100000001 /* NovelSharedComponents.swift */,
 				B10500012700000200000001 /* NovelReaderViewController.swift */,
 				B10500012700000300000001 /* NovelHubViewController.swift */,
+				B10500012700000400000001 /* NovelPageTurnEngine.swift */,
+				B10500012700000500000001 /* NovelReaderSettingsView.swift */,
+				B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */,
 			);
 			path = PixAP;
 			sourceTree = "<group>";
@@ -582,6 +598,7 @@
 				AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */,
 				B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */,
 				B10700022700000100000001 /* SettingsSubpagesView.swift in Sources */,
+				B10700022700000200000001 /* UpdateFeatureViews.swift in Sources */,
 				B10800022700000100000001 /* SpotlightCategoryStyle.swift in Sources */,
 				B10800022700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */,
 				B10800022700000300000001 /* SpotlightInterviewCells.swift in Sources */,
@@ -632,6 +649,9 @@
 				B10500022700000100000001 /* NovelSharedComponents.swift in Sources */,
 				B10500022700000200000001 /* NovelReaderViewController.swift in Sources */,
 				B10500022700000300000001 /* NovelHubViewController.swift in Sources */,
+				B10500022700000400000001 /* NovelPageTurnEngine.swift in Sources */,
+				B10500022700000500000001 /* NovelReaderSettingsView.swift in Sources */,
+				B10500022700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -661,6 +681,7 @@
 				B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */,
 				B10600032700000100000001 /* DemoPreviewHarness.swift in Sources */,
 				B10700032700000100000001 /* SettingsSubpagesView.swift in Sources */,
+				B10700032700000200000001 /* UpdateFeatureViews.swift in Sources */,
 				B10800032700000100000001 /* SpotlightCategoryStyle.swift in Sources */,
 				B10800032700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */,
 				B10800032700000300000001 /* SpotlightInterviewCells.swift in Sources */,
@@ -711,6 +732,9 @@
 				B10500032700000100000001 /* NovelSharedComponents.swift in Sources */,
 				B10500032700000200000001 /* NovelReaderViewController.swift in Sources */,
 				B10500032700000300000001 /* NovelHubViewController.swift in Sources */,
+				B10500032700000400000001 /* NovelPageTurnEngine.swift in Sources */,
+				B10500032700000500000001 /* NovelReaderSettingsView.swift in Sources */,
+				B10500032700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

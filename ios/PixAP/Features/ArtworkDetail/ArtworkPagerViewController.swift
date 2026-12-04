@@ -55,6 +55,15 @@ final class ArtworkPagerViewController: UIViewController,
         pageVC.viewControllers?.first as? ArtworkDetailViewController
     }
 
+    // 用户决策：多图详情页「下翻直达简介」聚光引导显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导。
+    func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak self] _ in
+            self?.activeDetailController?.isShowingMultiPageJumpGuide != true
+        }
+        return options
+    }
+
     init(
         items: [ArtworkCardItem],
         initialIndex: Int,
@@ -130,6 +139,7 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     @objc func previousArtworkCommand() {
+        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
         let target = currentIndex - 1
         guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
         cancelNeighborPrefetch()
@@ -140,6 +150,7 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     @objc func nextArtworkCommand() {
+        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
         let target = currentIndex + 1
         guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
         cancelNeighborPrefetch()
@@ -195,9 +206,11 @@ final class ArtworkPagerViewController: UIViewController,
         }
     }
 
-    private func syncGestureSettings() {
+    private func syncPageScrollEnabled() {
         let settings = PixAPRuntime.shared.settings
-        let swipeEnabled = settings.swipeChangeArtwork && items.count > 1
+        let swipeEnabled = settings.swipeChangeArtwork
+            && items.count > 1
+            && (activeDetailController?.isShowingMultiPageJumpGuide != true)
         for subview in pageVC.view.subviews {
             if let sv = subview as? UIScrollView {
                 sv.isScrollEnabled = swipeEnabled
@@ -206,7 +219,11 @@ final class ArtworkPagerViewController: UIViewController,
                 sv.bounces = false
             }
         }
-        rightEdgePan?.isEnabled = settings.artworkRightEdgeBack
+    }
+
+    private func syncGestureSettings() {
+        syncPageScrollEnabled()
+        rightEdgePan?.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
     }
 
     private func installRightEdgeDismissGesture() {
@@ -234,7 +251,9 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private func shouldActivateLeftEdgeDismiss() -> Bool {
-        guard presentedViewController == nil, transitionCoordinator == nil else { return false }
+        guard presentedViewController == nil,
+              transitionCoordinator == nil,
+              activeDetailController?.isShowingMultiPageJumpGuide != true else { return false }
         if preferredTransition != nil {
             return PixAPRuntime.shared.settings.swipeChangeArtwork && items.count > 1 && currentIndex > 0
         }
@@ -245,6 +264,7 @@ final class ArtworkPagerViewController: UIViewController,
         PixAPRuntime.shared.settings.artworkRightEdgeBack
             && presentedViewController == nil
             && transitionCoordinator == nil
+            && activeDetailController?.isShowingMultiPageJumpGuide != true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -255,6 +275,7 @@ final class ArtworkPagerViewController: UIViewController,
             return shouldActivateLeftEdgeDismiss()
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return false }
             guard activeDetailController?.isScrolledToTop == true else { return false }
             let vel = pan.velocity(in: view)
             let tr = pan.translation(in: view)
@@ -389,10 +410,15 @@ final class ArtworkPagerViewController: UIViewController,
     private func bindActiveDetailForNeighborPrefetch(_ detailVC: ArtworkDetailViewController?) {
         if observedDetailController !== detailVC {
             observedDetailController?.onPrimaryMediaIdle = nil
+            observedDetailController?.onMultiPageJumpGuideVisibilityChanged = nil
             observedDetailController = detailVC
         }
         cancelNeighborPrefetch()
+        syncPageScrollEnabled()
         guard let detailVC else { return }
+        detailVC.onMultiPageJumpGuideVisibilityChanged = { [weak self] _ in
+            self?.syncPageScrollEnabled()
+        }
         detailVC.onPrimaryMediaIdle = { [weak self, weak detailVC] in
             guard let self, let detailVC else { return }
             self.scheduleNeighborPrefetchIfIdle(for: detailVC)
@@ -506,7 +532,7 @@ final class ArtworkPagerViewController: UIViewController,
 
     private func makeDetailController(at index: Int) -> ArtworkDetailViewController? {
         guard items.indices.contains(index) else { return nil }
-        return ArtworkDetailViewController(
+        let detail = ArtworkDetailViewController(
             card: items[index],
             nsfwMode: nsfwMode,
             onDismiss: { [weak self] in
@@ -541,6 +567,10 @@ final class ArtworkPagerViewController: UIViewController,
                 )
             }
         )
+        detail.onMultiPageJumpGuideVisibilityChanged = { [weak self] _ in
+            self?.syncPageScrollEnabled()
+        }
+        return detail
     }
 
     private func presentRelated(
@@ -555,7 +585,7 @@ final class ArtworkPagerViewController: UIViewController,
             zoomSource: nil
         )
         pager.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak pager] _ in
             guard let pager else { return nil }
             return sourceProvider(pager.currentArtworkID)
@@ -569,7 +599,8 @@ final class ArtworkPagerViewController: UIViewController,
         _ pageViewController: UIPageViewController,
         viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
-        guard PixAPRuntime.shared.settings.swipeChangeArtwork else { return nil }
+        guard PixAPRuntime.shared.settings.swipeChangeArtwork,
+              activeDetailController?.isShowingMultiPageJumpGuide != true else { return nil }
         guard let detail = viewController as? ArtworkDetailViewController,
               let idx = items.firstIndex(where: { $0.id == detail.artworkID }) else {
             return nil
@@ -581,7 +612,8 @@ final class ArtworkPagerViewController: UIViewController,
         _ pageViewController: UIPageViewController,
         viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
-        guard PixAPRuntime.shared.settings.swipeChangeArtwork else { return nil }
+        guard PixAPRuntime.shared.settings.swipeChangeArtwork,
+              activeDetailController?.isShowingMultiPageJumpGuide != true else { return nil }
         guard let detail = viewController as? ArtworkDetailViewController,
               let idx = items.firstIndex(where: { $0.id == detail.artworkID }) else {
             return nil

@@ -178,9 +178,27 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var lastPadLeftScrollY: CGFloat = 0
     private var lastPadRightScrollY: CGFloat = 0
     private var didFetchDetail = false
+    private var didCompleteDetailFetch = false
     private var commentCountIsLowerBound = false
     private var isMangaArtwork = false
+    private var isNavigatingToTag = false
     private var padCommentsSheetTransition: PadBottomGlassSheetTransition?
+
+    // 用户决策：首次打开大于 3 张图的作品时，淡入全屏暗化聚光灯引导高亮右上角下翻按钮，
+    // 并在引导出现前短暂锁定顶部滚动防止手快下翻导致按钮变成回顶；点击「我知道了」或点下翻按钮后永久不再显示。
+    private var multiPageJumpGuideView: MultiPageJumpCoachMarkView?
+    private var scrollLockedForMultiPageGuide = false
+    private var scrollUnlockSafetyWorkItem: DispatchWorkItem?
+    private var isViewCurrentlyVisible = false
+    private var pendingMultiPageGuideRecheckAfterModal = false
+
+    /// Fired whenever the multi-page spotlight coach mark is shown (`true`) or dismissed/torn down (`false`),
+    /// allowing `ArtworkPagerViewController` to lock/unlock horizontal artwork paging.
+    var onMultiPageJumpGuideVisibilityChanged: ((Bool) -> Void)?
+
+    var isShowingMultiPageJumpGuide: Bool {
+        multiPageJumpGuideView != nil
+    }
 
     init(
         card: ArtworkCardItem,
@@ -207,6 +225,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     deinit {
         padStageFallbackWorkItem?.cancel()
+        scrollUnlockSafetyWorkItem?.cancel()
         stopUgoira()
         ugoiraImages.removeAll(keepingCapacity: false)
         ugoiraDelays.removeAll(keepingCapacity: false)
@@ -294,6 +313,10 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             CATransaction.commit()
         }
         updateJumpButtonState(animated: false)
+        syncMultiPageJumpGuideLayout()
+        if pendingMultiPageGuideRecheckAfterModal && !hasActiveModalPresentation {
+            recheckMultiPageJumpGuideAfterModalDismissal()
+        }
         let cardSize = infoGlassCard.bounds.size
         if cardSize.width > 1 && cardSize.height > 1 && cardSize != lastInfoCardShadowSize {
             lastInfoCardShadowSize = cardSize
@@ -313,8 +336,16 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         return activeScroll.contentOffset.y <= -activeScroll.contentInset.top + 2.0
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        lockTopScrollBeforeMultiPageGuideIfNeeded()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isViewCurrentlyVisible = false
+        pendingMultiPageGuideRecheckAfterModal = false
+        tearDownMultiPageJumpGuideWithoutMarkingSeen()
         stopUgoira()
         cancelTranslations()
     }
@@ -340,12 +371,27 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isViewCurrentlyVisible = true
+        pendingMultiPageGuideRecheckAfterModal = false
+        isNavigatingToTag = false
         if !ugoiraImages.isEmpty && ugoiraPlaying {
             scheduleNextUgoiraFrame()
         }
+        view.layoutIfNeeded()
         updateJumpButtonState(animated: false)
+        presentMultiPageJumpGuideIfNeeded()
         checkRelatedFillAndPagination()
         triggerDetailTranslationsIfNeeded()
+    }
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        let wasDismissingChildModal = presentedViewController != nil
+        super.dismiss(animated: flag) { [weak self] in
+            completion?()
+            if wasDismissingChildModal {
+                self?.recheckMultiPageJumpGuideAfterModalDismissal()
+            }
+        }
     }
 
     // MARK: - Layout Setup
@@ -855,8 +901,17 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     @objc private func handleQuickJumpTap() {
+        performQuickJump(emitHaptic: true)
+    }
+
+    private func performQuickJump(emitHaptic: Bool) {
         guard !isTwoColumnActive else { return }
-        PixAPHaptics.selection()
+        if multiPageJumpGuideView != nil {
+            dismissMultiPageJumpGuide(markSeen: true, triggerJump: false)
+        }
+        if emitHaptic {
+            PixAPHaptics.selection()
+        }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
 
         switch jumpButtonMode {
@@ -882,6 +937,189 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self.updateVisibleMediaPages(force: true, prioritizeLastPage: true)
                 self.checkRelatedFillAndPagination()
             }
+        }
+    }
+
+    // MARK: - Multi-Page (>3 Pages) Quick-Jump Spotlight Guide
+
+    private var effectivePageCount: Int {
+        max(detail.pages.count, detail.expectedPageCount ?? 1, initialCard.pageCount)
+    }
+
+    private var isEligibleForMultiPageJumpGuide: Bool {
+        !PixAPRuntime.shared.settings.didShowMultiPageJumpGuide
+            && !isTwoColumnActive
+            && effectivePageCount > 3
+    }
+
+    private func setScrollLockedForMultiPageGuide(_ locked: Bool) {
+        guard scrollLockedForMultiPageGuide != locked else { return }
+        scrollLockedForMultiPageGuide = locked
+        phoneScrollView.isScrollEnabled = !locked
+        if !locked {
+            scrollUnlockSafetyWorkItem?.cancel()
+            scrollUnlockSafetyWorkItem = nil
+        }
+    }
+
+    private var hasActiveModalPresentation: Bool {
+        presentedViewController != nil
+            || parent?.presentedViewController != nil
+            || parent?.parent?.presentedViewController != nil
+            || navigationController?.presentedViewController != nil
+    }
+
+    /// Prevents a fast user from scrolling away from the top of a >3-page artwork before the
+    /// one-time spotlight guide appears (which would flip the top-right jump button into "to top").
+    private func lockTopScrollBeforeMultiPageGuideIfNeeded() {
+        guard isEligibleForMultiPageJumpGuide,
+              multiPageJumpGuideView == nil,
+              !hasActiveModalPresentation else {
+            releaseScrollLockIfMultiPageGuideUnavailable()
+            return
+        }
+        let atTop = phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 8
+        guard atTop else { return }
+        setScrollLockedForMultiPageGuide(true)
+
+        // Safety valve: never keep scrolling locked indefinitely if full detail fetch stalls offline.
+        scrollUnlockSafetyWorkItem?.cancel()
+        let safety = DispatchWorkItem { [weak self] in
+            guard let self, self.multiPageJumpGuideView == nil else { return }
+            self.setScrollLockedForMultiPageGuide(false)
+        }
+        scrollUnlockSafetyWorkItem = safety
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: safety)
+    }
+
+    private func releaseScrollLockIfMultiPageGuideUnavailable() {
+        if multiPageJumpGuideView == nil {
+            setScrollLockedForMultiPageGuide(false)
+        }
+    }
+
+    private func recheckMultiPageJumpGuideAfterModalDismissal() {
+        guard pendingMultiPageGuideRecheckAfterModal,
+              !hasActiveModalPresentation,
+              isViewCurrentlyVisible else { return }
+        pendingMultiPageGuideRecheckAfterModal = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  !self.hasActiveModalPresentation,
+                  self.isViewCurrentlyVisible else { return }
+            self.view.layoutIfNeeded()
+            self.updateJumpButtonState(animated: false)
+            self.presentMultiPageJumpGuideIfNeeded()
+        }
+    }
+
+    private func spotlightCenterInView() -> CGPoint {
+        jumpButton.convert(CGPoint(x: jumpButton.bounds.midX, y: jumpButton.bounds.midY), to: view)
+    }
+
+    private func presentMultiPageJumpGuideIfNeeded() {
+        guard isViewCurrentlyVisible,
+              multiPageJumpGuideView == nil,
+              view.window != nil else { return }
+
+        // Never mount the spotlight coach mark behind an active sheet/overFullScreen/alert modal.
+        guard !hasActiveModalPresentation else {
+            pendingMultiPageGuideRecheckAfterModal = true
+            releaseScrollLockIfMultiPageGuideUnavailable()
+            if let modal = presentedViewController
+                ?? parent?.presentedViewController
+                ?? parent?.parent?.presentedViewController
+                ?? navigationController?.presentedViewController,
+               modal.isBeingDismissed,
+               let tc = modal.transitionCoordinator {
+                tc.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.recheckMultiPageJumpGuideAfterModalDismissal()
+                }
+            }
+            return
+        }
+
+        guard isEligibleForMultiPageJumpGuide else {
+            releaseScrollLockIfMultiPageGuideUnavailable()
+            return
+        }
+
+        // Wait briefly for `fetchFullDetail()` if initial placeholder had only 1 short page.
+        guard jumpButtonMode == .toInfo, !jumpButton.isHidden, jumpButton.bounds.width > 1 else {
+            if didCompleteDetailFetch {
+                releaseScrollLockIfMultiPageGuideUnavailable()
+            }
+            return
+        }
+
+        // Cancel safety timer once the guide itself is presented and dismissible by the user.
+        pendingMultiPageGuideRecheckAfterModal = false
+        scrollUnlockSafetyWorkItem?.cancel()
+        scrollUnlockSafetyWorkItem = nil
+        setScrollLockedForMultiPageGuide(true)
+
+        let guide = MultiPageJumpCoachMarkView(
+            title: l10n("multi_page_jump_guide_title", fallback: "直达作品简介"),
+            message: l10n(
+                "multi_page_jump_guide_message",
+                fallback: "多图作品在顶部时，点击右上角下翻按钮即可一键直达作品简介与相关推荐。"
+            ),
+            acknowledgeTitle: l10n("got_it", fallback: "我知道了"),
+            spotlightLabel: l10n("artwork_info", fallback: "作品简介")
+        )
+        guide.frame = view.bounds
+        guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        guide.updateSpotlight(center: spotlightCenterInView())
+        guide.onAcknowledge = { [weak self] in
+            self?.dismissMultiPageJumpGuide(markSeen: true, triggerJump: false)
+        }
+        guide.onTapSpotlight = { [weak self] in
+            self?.dismissMultiPageJumpGuide(markSeen: true, triggerJump: true)
+        }
+        view.addSubview(guide)
+        view.bringSubviewToFront(guide)
+        multiPageJumpGuideView = guide
+        onMultiPageJumpGuideVisibilityChanged?(true)
+        guide.presentAnimated()
+    }
+
+    private func syncMultiPageJumpGuideLayout() {
+        guard let guide = multiPageJumpGuideView else { return }
+        if isTwoColumnActive || jumpButtonMode != .toInfo || jumpButton.isHidden {
+            dismissMultiPageJumpGuide(markSeen: false, triggerJump: false)
+            return
+        }
+        guide.updateSpotlight(center: spotlightCenterInView())
+    }
+
+    private func dismissMultiPageJumpGuide(markSeen: Bool, triggerJump: Bool) {
+        if markSeen {
+            PixAPRuntime.shared.settings.didShowMultiPageJumpGuide = true
+        }
+        let wasShowing = multiPageJumpGuideView != nil
+        let guide = multiPageJumpGuideView
+        multiPageJumpGuideView = nil
+        setScrollLockedForMultiPageGuide(false)
+        if wasShowing {
+            onMultiPageJumpGuideVisibilityChanged?(false)
+        }
+        guide?.dismissAnimated {}
+        if triggerJump {
+            performQuickJump(emitHaptic: false)
+        }
+    }
+
+    private func tearDownMultiPageJumpGuideWithoutMarkingSeen() {
+        scrollUnlockSafetyWorkItem?.cancel()
+        scrollUnlockSafetyWorkItem = nil
+        let wasShowing = multiPageJumpGuideView != nil
+        if let guide = multiPageJumpGuideView {
+            multiPageJumpGuideView = nil
+            guide.removeFromSuperview()
+        }
+        setScrollLockedForMultiPageGuide(false)
+        if wasShowing {
+            onMultiPageJumpGuideVisibilityChanged?(false)
         }
     }
 
@@ -1145,8 +1383,19 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         captionLabel.numberOfLines = 0
 
         tagsContainer.onSelectTag = { [weak self] tag in
-            guard let self else { return }
-            self.presentingViewController?.dismiss(animated: true) {
+            guard let self, !self.isNavigatingToTag, !self.isBeingDismissed else { return }
+            self.isNavigatingToTag = true
+            let presenter = self.presentingViewController
+            if let presenter {
+                presenter.dismiss(animated: true) {
+                    // Defer one runloop turn so UIKit's `.zoom` dismissal fully settles
+                    // before presenting the Search Results modal stack.
+                    DispatchQueue.main.async {
+                        NativeCoreService.shared.openTag(tag)
+                    }
+                }
+            } else {
+                self.isNavigatingToTag = false
                 NativeCoreService.shared.openTag(tag)
             }
         }
@@ -1503,8 +1752,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
                 self?.isMangaArtwork = cached.isManga
             }
-            guard var decoded = await NativeCoreService.shared.fetchArtworkDetail(id: id),
-                  let self else {
+            let fetched = await NativeCoreService.shared.fetchArtworkDetail(id: id)
+            guard let self else { return }
+            self.didCompleteDetailFetch = true
+            guard var decoded = fetched else {
+                self.releaseScrollLockIfMultiPageGuideUnavailable()
                 return
             }
             if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
@@ -1526,6 +1778,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self.renderMediaPages()
             }
             self.renderDetails()
+            self.view.layoutIfNeeded()
+            self.updateJumpButtonState(animated: false)
+            self.presentMultiPageJumpGuideIfNeeded()
 
             // Only query comment count when `/v1/illust/detail` (or cache) did not already
             // supply an exact `total_comments`, so `/v3/illust/comments`'s 30-item page size

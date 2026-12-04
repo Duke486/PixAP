@@ -82,6 +82,43 @@ public enum ContentFilterRule: String, Codable, CaseIterable, Sendable {
     case only = "only"
 }
 
+// 用户决策：检查更新频率支持「每次启动 / 六小时 / 一天 / 一周 / 永不」，默认六小时。
+public enum UpdateCheckFrequency: String, Codable, CaseIterable, Sendable {
+    case everyLaunch = "every_launch"
+    case sixHours = "six_hours"
+    case oneDay = "one_day"
+    case oneWeek = "one_week"
+    case never = "never"
+
+    public var intervalSeconds: TimeInterval? {
+        switch self {
+        case .everyLaunch: return 0
+        case .sixHours: return 6 * 3600
+        case .oneDay: return 24 * 3600
+        case .oneWeek: return 7 * 24 * 3600
+        case .never: return nil
+        }
+    }
+
+    public func shouldCheckOnLaunch(
+        lastCheckAt: Date?,
+        now: Date = Date(),
+        isColdLaunch: Bool
+    ) -> Bool {
+        switch self {
+        case .never:
+            return false
+        case .everyLaunch:
+            return isColdLaunch
+        case .sixHours, .oneDay, .oneWeek:
+            guard let interval = intervalSeconds else { return false }
+            guard let lastCheckAt else { return true }
+            let elapsed = now.timeIntervalSince(lastCheckAt)
+            return elapsed < 0 || elapsed >= interval
+        }
+    }
+}
+
 /// Evaluated display decision for an artwork under active content filter rules.
 public enum ContentFilterDecision: String, Codable, Equatable, Sendable {
     case show = "show"
@@ -217,6 +254,10 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func k(_ raw: String) -> String { prefix + raw }
 
+    private func novelReaderKey(_ suffix: String) -> String {
+        isDemoMode ? "pixap.demo.novel.reader.\(suffix)" : "pixap.novel.reader.\(suffix)"
+    }
+
     private func notifyChange(_ category: AppSettingsChangeCategory = .other) {
         NotificationCenter.default.postOnMain(
             name: .pixapSettingsDidChange,
@@ -286,6 +327,24 @@ public final class AppSettingsStore: @unchecked Sendable {
                 defaults.set(mapped, forKey: k("welcome_page_type"))
                 defaults.removeObject(forKey: k("welcome_page_num"))
                 defaults.removeObject(forKey: k("welcome_page_num_ios_migration_v2"))
+            }
+
+            // 3) Seed independent R-18 / R-18G rules once from legacy `nsfw_display_mode` / `h_is_not_allow`
+            // so subsequent edits to `r18FilterRule` (which still mirror `nsfw_display_mode`) never alter `r18gFilterRule`.
+            if defaults.string(forKey: k("filter_rule_r18")) == nil
+                || defaults.string(forKey: k("filter_rule_r18g")) == nil {
+                let legacyRule: ContentFilterRule
+                switch nsfwDisplayModeUnlocked() {
+                case .mask: legacyRule = .mask
+                case .replace: legacyRule = .replace
+                case .show: legacyRule = .show
+                }
+                if defaults.string(forKey: k("filter_rule_r18")) == nil {
+                    defaults.set(legacyRule.rawValue, forKey: k("filter_rule_r18"))
+                }
+                if defaults.string(forKey: k("filter_rule_r18g")) == nil {
+                    defaults.set(legacyRule.rawValue, forKey: k("filter_rule_r18g"))
+                }
             }
         }
     }
@@ -662,11 +721,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                    let rule = ContentFilterRule(rawValue: raw) {
                     return rule
                 }
-                switch nsfwDisplayModeUnlocked() {
-                case .mask: return .mask
-                case .replace: return .replace
-                case .show: return .show
-                }
+                return .mask
             }
         }
         set {
@@ -859,6 +914,15 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    /// 用户决策：首次打开大于 3 张图的多图作品时，展示全屏暗化聚光引导提示点击右上角下翻按钮直达作品简介；点击「我知道了」或下翻按钮关闭后永久不再显示。
+    public var didShowMultiPageJumpGuide: Bool {
+        get { defaults.bool(forKey: k("did_show_multi_page_jump_guide")) }
+        set {
+            guard newValue != didShowMultiPageJumpGuide else { return }
+            defaults.set(newValue, forKey: k("did_show_multi_page_jump_guide"))
+        }
+    }
+
     /// 小说阅读器双语对照模式（译文与原文逐段对照显示）。
     public var novelBilingualMode: Bool {
         get { defaults.bool(forKey: k("novel_bilingual_mode")) }
@@ -872,6 +936,36 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var ignoreUpdateVersion: String? {
         get { defaults.string(forKey: k("ignore_update_version")) }
         set { defaults.set(newValue, forKey: k("ignore_update_version")); notifyChange() }
+    }
+
+    // 用户决策：检查更新频率默认六小时，可在偏好设置切换为每次启动 / 六小时 / 一天 / 一周 / 永不。
+    public var updateCheckFrequency: UpdateCheckFrequency {
+        get {
+            guard let raw = defaults.string(forKey: k("update_check_frequency")),
+                  let freq = UpdateCheckFrequency(rawValue: raw) else {
+                return .sixHours
+            }
+            return freq
+        }
+        set {
+            guard newValue != updateCheckFrequency else { return }
+            defaults.set(newValue.rawValue, forKey: k("update_check_frequency"))
+            notifyChange(.other)
+        }
+    }
+
+    public var lastUpdateCheckAt: Date? {
+        get {
+            let ts = defaults.double(forKey: k("last_update_check_at"))
+            return ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+        }
+        set {
+            if let date = newValue {
+                defaults.set(date.timeIntervalSince1970, forKey: k("last_update_check_at"))
+            } else {
+                defaults.removeObject(forKey: k("last_update_check_at"))
+            }
+        }
     }
 
     // MARK: - Account, Mute, Ranking Modes, Book Tags, OOBE, Widget & Search Filters
@@ -1005,12 +1099,142 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    /// Novel reading layout mode: `"scroll"` or `"paged"`.
+    /// Novel reading layout mode: `"scroll"`, `"paged"`, or `"paged_two_col"`.
     public var novelReadingMode: String {
         get { defaults.string(forKey: k("novel_reading_mode")) ?? "scroll" }
         set {
             guard newValue != novelReadingMode else { return }
             defaults.set(newValue, forKey: k("novel_reading_mode"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    // 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），持久化并全量同步。
+    /// Novel paged-mode turn animation style: `"curl"`, `"cover"`, `"slide"`, `"fade"`, or `"none"`.
+    public var novelPageTurnStyle: String {
+        get {
+            let raw = defaults.string(forKey: k("novel_page_turn_style")) ?? "cover"
+            switch raw {
+            case "curl", "cover", "slide", "fade", "none":
+                return raw
+            default:
+                return "cover"
+            }
+        }
+        set {
+            let normalized: String
+            switch newValue {
+            case "curl", "cover", "slide", "fade", "none":
+                normalized = newValue
+            default:
+                normalized = "cover"
+            }
+            guard normalized != novelPageTurnStyle else { return }
+            defaults.set(normalized, forKey: k("novel_page_turn_style"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    // 用户决策：偏好设置中的「小说阅读设置」与小说阅读器内部样式设置完全双向同步，沿用原有 UserDefaults 键位确保平滑兼容，并在 DemoMode 下严格隔离。
+    /// Novel reader theme (`"auto"`, `"paper"`, `"sepia"`, `"sage"`, `"night"`).
+    public var novelReaderTheme: String {
+        get { defaults.string(forKey: novelReaderKey("theme")) ?? "auto" }
+        set {
+            guard newValue != novelReaderTheme else { return }
+            defaults.set(newValue, forKey: novelReaderKey("theme"))
+            if newValue != "night" {
+                defaults.set(newValue, forKey: novelReaderKey("lastDayTheme"))
+            }
+            notifyChange(.novelReader)
+        }
+    }
+
+    /// Remembers the last non-night reader theme for one-tap day/night switching.
+    public var novelLastDayTheme: String {
+        get { defaults.string(forKey: novelReaderKey("lastDayTheme")) ?? "sepia" }
+        set {
+            guard newValue != novelLastDayTheme else { return }
+            defaults.set(newValue, forKey: novelReaderKey("lastDayTheme"))
+        }
+    }
+
+    /// Novel reader margin preset (`"narrow"`, `"standard"`, `"wide"`).
+    public var novelMarginPreset: String {
+        get { defaults.string(forKey: novelReaderKey("margin")) ?? "standard" }
+        set {
+            guard newValue != novelMarginPreset else { return }
+            defaults.set(newValue, forKey: novelReaderKey("margin"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    /// Novel reader bold prose preference.
+    public var novelBoldText: Bool {
+        get { defaults.bool(forKey: novelReaderKey("bold")) }
+        set {
+            guard newValue != novelBoldText else { return }
+            defaults.set(newValue, forKey: novelReaderKey("bold"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    /// Novel reader first-line paragraph indent preference.
+    public var novelFirstLineIndent: Bool {
+        get { defaults.bool(forKey: novelReaderKey("firstLineIndent")) }
+        set {
+            guard newValue != novelFirstLineIndent else { return }
+            defaults.set(newValue, forKey: novelReaderKey("firstLineIndent"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    /// Novel reader keep-screen-awake preference.
+    public var novelKeepScreenAwake: Bool {
+        get { defaults.bool(forKey: novelReaderKey("keepScreenAwake")) }
+        set {
+            guard newValue != novelKeepScreenAwake else { return }
+            defaults.set(newValue, forKey: novelReaderKey("keepScreenAwake"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    // 用户决策：小说阅读器支持两端对齐排版与段间距调节。
+    /// Novel reader justified text alignment preference.
+    public var novelJustifiedText: Bool {
+        get { defaults.bool(forKey: novelReaderKey("justified")) }
+        set {
+            guard newValue != novelJustifiedText else { return }
+            defaults.set(newValue, forKey: novelReaderKey("justified"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    /// Novel reader paragraph spacing in points (`0.0...28.0`, default `10.0`).
+    public var novelParagraphSpacing: Double {
+        get {
+            guard defaults.object(forKey: novelReaderKey("paragraphSpacing")) != nil else { return 10.0 }
+            let v = defaults.double(forKey: novelReaderKey("paragraphSpacing"))
+            return min(max(v, 0.0), 28.0)
+        }
+        set {
+            let clamped = min(max(newValue, 0.0), 28.0)
+            guard abs(clamped - novelParagraphSpacing) > 0.001 else { return }
+            defaults.set(clamped, forKey: novelReaderKey("paragraphSpacing"))
+            notifyChange(.novelReader)
+        }
+    }
+
+    // 用户决策：沉浸阅读状态栏信息（时间、电量、章节名）支持自由开关。
+    /// Novel reader immersive status bar preference (time, battery, chapter title; default `true`).
+    public var novelImmersiveStatusBar: Bool {
+        get {
+            defaults.object(forKey: novelReaderKey("immersiveStatusBar")) == nil
+                ? true
+                : defaults.bool(forKey: novelReaderKey("immersiveStatusBar"))
+        }
+        set {
+            guard newValue != novelImmersiveStatusBar else { return }
+            defaults.set(newValue, forKey: novelReaderKey("immersiveStatusBar"))
             notifyChange(.novelReader)
         }
     }
@@ -1090,6 +1314,16 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var novelReaderFontFamily: String
         public var novelReadingMode: String
         public var novelBilingualMode: Bool
+        public var novelPageTurnStyle: String?
+        public var novelReaderTheme: String?
+        public var novelMarginPreset: String?
+        public var novelBoldText: Bool?
+        public var novelFirstLineIndent: Bool?
+        public var novelKeepScreenAwake: Bool?
+        public var novelJustifiedText: Bool?
+        public var novelParagraphSpacing: Double?
+        public var novelImmersiveStatusBar: Bool?
+        public var updateCheckFrequency: String?
         public var muteDataBase64: String?
         public var tagHistoryJSONBase64: String?
     }
@@ -1146,6 +1380,16 @@ public final class AppSettingsStore: @unchecked Sendable {
             novelReaderFontFamily: novelReaderFontFamily,
             novelReadingMode: novelReadingMode,
             novelBilingualMode: novelBilingualMode,
+            novelPageTurnStyle: novelPageTurnStyle,
+            novelReaderTheme: novelReaderTheme,
+            novelMarginPreset: novelMarginPreset,
+            novelBoldText: novelBoldText,
+            novelFirstLineIndent: novelFirstLineIndent,
+            novelKeepScreenAwake: novelKeepScreenAwake,
+            novelJustifiedText: novelJustifiedText,
+            novelParagraphSpacing: novelParagraphSpacing,
+            novelImmersiveStatusBar: novelImmersiveStatusBar,
+            updateCheckFrequency: updateCheckFrequency.rawValue,
             muteDataBase64: muteBase64,
             tagHistoryJSONBase64: tagHistBase64
         )
@@ -1209,6 +1453,18 @@ public final class AppSettingsStore: @unchecked Sendable {
             novelReaderFontFamily = full.novelReaderFontFamily
             novelReadingMode = full.novelReadingMode
             novelBilingualMode = full.novelBilingualMode
+            if let turnStyle = full.novelPageTurnStyle { novelPageTurnStyle = turnStyle }
+            if let theme = full.novelReaderTheme { novelReaderTheme = theme }
+            if let margin = full.novelMarginPreset { novelMarginPreset = margin }
+            if let bold = full.novelBoldText { novelBoldText = bold }
+            if let indent = full.novelFirstLineIndent { novelFirstLineIndent = indent }
+            if let awake = full.novelKeepScreenAwake { novelKeepScreenAwake = awake }
+            if let justified = full.novelJustifiedText { novelJustifiedText = justified }
+            if let paragraphSpacing = full.novelParagraphSpacing { novelParagraphSpacing = paragraphSpacing }
+            if let immersiveStatusBar = full.novelImmersiveStatusBar { novelImmersiveStatusBar = immersiveStatusBar }
+            if let freqRaw = full.updateCheckFrequency, let freq = UpdateCheckFrequency(rawValue: freqRaw) {
+                updateCheckFrequency = freq
+            }
             if let muteB64 = full.muteDataBase64, let muteData = Data(base64Encoded: muteB64) {
                 try muteStore?.importJSON(muteData)
                 NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
@@ -1216,7 +1472,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             if let tagB64 = full.tagHistoryJSONBase64, let tagData = Data(base64Encoded: tagB64) {
                 _ = try tagHistoryStore?.importJSON(tagData)
             }
-            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes])
+            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader])
             return
         }
         // Fallback: legacy tag-only JSON backup remains importable so old backups never break.

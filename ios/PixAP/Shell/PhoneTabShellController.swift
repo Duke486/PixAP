@@ -8,9 +8,16 @@ import UIKit
 /// 100% Apple native — zero Flutter, zero Dart, zero Rust.
 class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     let moreModel = MoreSettingsModel()
-    private lazy var more = UIHostingController(
-        rootView: MoreRootView(model: moreModel, pad: UIDevice.current.isPadOrMac)
-    )
+    private lazy var more: UIHostingController<MoreRootView> = {
+        let hc = UIHostingController(
+            rootView: MoreRootView(model: moreModel, pad: UIDevice.current.isPadOrMac)
+        )
+        hc.overrideUserInterfaceStyle = Self.resolvedInterfaceStyle(
+            for: PixAPRuntime.shared.settings.themeMode
+        )
+        hc.view.backgroundColor = .pixapGroupedBackground
+        return hc
+    }()
     private let homeFeed = HomeFeedViewController()
     let rankingFeed = RankingViewController()
     let quickViewFeed = QuickViewViewController()
@@ -23,7 +30,6 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         return nav
     }()
     private var destinations: [UITab] = []
-    private var didCheckInitialOOBE = false
     private var didCheckStartupUpdate = false
     private var navObservers: [NSObjectProtocol] = []
     #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
@@ -107,82 +113,34 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
         runSimulatorDemoPreviewIfNeeded()
         #endif
-        if !didCheckInitialOOBE {
-            didCheckInitialOOBE = true
-            let runtime = PixAPRuntime.shared
-            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
-            let hasDemoPreview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil
-            #else
-            let hasDemoPreview = false
-            #endif
-            if !runtime.isDemoMode && !hasDemoPreview && !runtime.settings.guideCompleted {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    self?.presentNativeOOBE()
-                }
-            }
-        }
+        // 用户决策：首次启动 OOBE 由 SceneDelegate 直接作为根控制器展示，壳层不再在首页出现后延迟弹出 OOBE。
         checkForStartupUpdateIfNeeded()
     }
 
-    // 用户决策：启动时静默拉取最新 Release 对比版本，发现更新且未被用户跳过时弹窗提供「前往 GitHub 下载 / 跳过此版本 / 稍后」。
+    // 用户决策：按偏好设置频率（默认距离上次检查满 6 小时）启动静默检查更新，有更新时在「更多」界面漫画/小说卡片下方展示更新长卡片，不再打断式弹窗。
     func checkForStartupUpdateIfNeeded() {
         guard !didCheckStartupUpdate else { return }
         didCheckStartupUpdate = true
-        let runtime = PixAPRuntime.shared
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
-        let hasDemoPreview = ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] != nil
-        #else
-        let hasDemoPreview = false
-        #endif
-        guard !runtime.isDemoMode, !hasDemoPreview, runtime.settings.guideCompleted else { return }
-        guard let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-              !currentVersion.isEmpty else { return }
-
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self, self.view.window != nil else { return }
-            guard let info = try? await UpdateClient.check(currentVersion: currentVersion) else { return }
-            guard info.hasUpdate else { return }
-            guard runtime.settings.ignoreUpdateVersion != info.version else { return }
-            self.moreModel.hasNewVersion = true
-            self.moreModel.latestReleaseURL = info.htmlURL
-            self.presentStartupUpdateAlert(info: info)
-        }
-    }
-
-    private func presentStartupUpdateAlert(info: ReleaseUpdateInfo) {
-        let presenter = topMostPresenter()
-        guard !(presenter is UIAlertController) else { return }
-        let notes = info.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preview: String
-        if notes.isEmpty {
-            preview = "PixAP \(info.tagName) 已发布，可前往 GitHub 下载最新安装包。"
-        } else if notes.count > 260 {
-            preview = String(notes.prefix(260)) + "…"
-        } else {
-            preview = notes
-        }
-        let alert = UIAlertController(
-            title: "发现新版本 \(info.tagName)",
-            message: preview,
-            preferredStyle: .alert
-        )
-        let downloadAction = UIAlertAction(title: "前往 GitHub 下载", style: .default) { _ in
-            if let url = URL(string: info.htmlURL) {
-                UIApplication.shared.open(url)
-            }
-        }
-        alert.addAction(downloadAction)
-        alert.addAction(UIAlertAction(title: "跳过此版本", style: .default) { [weak self] _ in
-            PixAPRuntime.shared.settings.ignoreUpdateVersion = info.version
-            self?.moreModel.hasNewVersion = false
-        })
-        alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
-        alert.preferredAction = downloadAction
-        presenter.present(alert, animated: true)
+        UpdateManager.shared.checkOnAppLaunchIfNeeded(isColdLaunch: true)
     }
 
     // MARK: - Settings & Account Sync
+
+    private static func resolvedInterfaceStyle(for themeMode: Int) -> UIUserInterfaceStyle {
+        switch themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return .unspecified
+        }
+    }
+
+    private func syncMoreTabAppearance(style: UIUserInterfaceStyle? = nil) {
+        let resolved = style ?? Self.resolvedInterfaceStyle(for: PixAPRuntime.shared.settings.themeMode)
+        if more.overrideUserInterfaceStyle != resolved {
+            more.overrideUserInterfaceStyle = resolved
+        }
+        more.view.backgroundColor = .pixapGroupedBackground
+    }
 
     func applySettingsFromCore() {
         let settings = PixAPRuntime.shared.settings
@@ -199,12 +157,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             alpha: 1
         )
 
-        let appearance: UIUserInterfaceStyle
-        switch settings.themeMode {
-        case 1: appearance = .light
-        case 2: appearance = .dark
-        default: appearance = .unspecified
-        }
+        let appearance = Self.resolvedInterfaceStyle(for: settings.themeMode)
+        overrideUserInterfaceStyle = appearance
+        syncMoreTabAppearance(style: appearance)
         view.window?.overrideUserInterfaceStyle = appearance
     }
 
@@ -255,66 +210,73 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         switch route {
         case .userProfile(let userId, let name, let avatarPath, let avatarUrl, let isFollowed):
             guard userId > 0 else { return }
-            let profileVC = UserProfileViewController(
-                userId: userId,
-                initialName: name,
-                initialAvatarPath: avatarPath,
-                initialAvatarUrl: avatarUrl,
-                initialFollowed: isFollowed
-            )
-            let nav = UINavigationController(rootViewController: profileVC)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .overFullScreen
-            nav.modalPresentationCapturesStatusBarAppearance = true
-            nav.enableSystemEdgeSwipeBack()
-            topMostPresenter().present(nav, animated: true)
+            presentWhenReady { presenter in
+                let profileVC = UserProfileViewController(
+                    userId: userId,
+                    initialName: name,
+                    initialAvatarPath: avatarPath,
+                    initialAvatarUrl: avatarUrl,
+                    initialFollowed: isFollowed
+                )
+                let nav = UINavigationController(rootViewController: profileVC)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .overFullScreen
+                nav.modalPresentationCapturesStatusBarAppearance = true
+                nav.enableSystemEdgeSwipeBack()
+                presenter.present(nav, animated: true)
+            }
 
         case .artwork(let artworkId, let title, let authorName, let authorId):
             guard artworkId > 0 else { return }
-            let card = ArtworkCardItem(
-                id: artworkId,
-                title: title ?? "",
-                authorName: authorName ?? "",
-                authorId: authorId ?? 0,
-                imagePath: nil,
-                imageUrl: nil,
-                width: 800,
-                height: 1000,
-                pageCount: 1,
-                isBookmarked: false,
-                isAI: false,
-                isUgoira: false,
-                isMuted: false,
-                isNsfw: false,
-                tags: []
-            )
-            let nsfwMode = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
-            let pager = ArtworkPagerViewController(
-                items: [card],
-                initialIndex: 0,
-                nsfwMode: nsfwMode,
-                zoomSource: nil
-            )
-            pager.modalPresentationStyle = .fullScreen
-            topMostPresenter().present(pager, animated: true)
+            presentWhenReady { presenter in
+                let card = ArtworkCardItem(
+                    id: artworkId,
+                    title: title ?? "",
+                    authorName: authorName ?? "",
+                    authorId: authorId ?? 0,
+                    imagePath: nil,
+                    imageUrl: nil,
+                    width: 800,
+                    height: 1000,
+                    pageCount: 1,
+                    isBookmarked: false,
+                    isAI: false,
+                    isUgoira: false,
+                    isMuted: false,
+                    isNsfw: false,
+                    tags: []
+                )
+                let nsfwMode = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+                let pager = ArtworkPagerViewController(
+                    items: [card],
+                    initialIndex: 0,
+                    nsfwMode: nsfwMode,
+                    zoomSource: nil
+                )
+                pager.modalPresentationStyle = .fullScreen
+                presenter.present(pager, animated: true)
+            }
 
         case .searchResult(let word):
             guard !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            let fromSearchTab = (selectedTab === destinations[3]) && (presentedViewController == nil)
-            presentSearchResult(word: word, fromSearchTab: fromSearchTab)
+            presentSearchResult(word: word)
 
         case .spotlight(let item):
-            let reader = SpotlightArticleViewController(spotlight: item)
-            reader.modalPresentationStyle = .fullScreen
-            topMostPresenter().present(reader, animated: true)
+            presentWhenReady { presenter in
+                let reader = SpotlightArticleViewController(spotlight: item)
+                reader.modalPresentationStyle = .fullScreen
+                presenter.present(reader, animated: true)
+            }
 
         case .mangaFeed:
-            let vc = NativeMangaFeedViewController()
-            let nav = UINavigationController(rootViewController: vc)
-            nav.setNavigationBarHidden(true, animated: false)
-            nav.modalPresentationStyle = .fullScreen
-            nav.enableSystemEdgeSwipeBack()
-            topMostPresenter().present(nav, animated: true)
+            presentWhenReady { presenter in
+                let vc = NativeMangaFeedViewController()
+                let nav = UINavigationController(rootViewController: vc)
+                nav.setNavigationBarHidden(true, animated: false)
+                nav.modalPresentationStyle = .fullScreen
+                nav.enableSystemEdgeSwipeBack()
+                presenter.present(nav, animated: true)
+            }
 
         case .jobs:
             moreModel.selected = "jobs"
@@ -361,22 +323,26 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     // MARK: - Presenters
 
-    private func presentSearchResult(word: String, fromSearchTab: Bool) {
-        let vc = SearchResultViewController(word: word)
-        if fromSearchTab {
-            vc.onEditQuery = { [weak self] currentWord in
-                guard let self else { return }
-                self.selectedTab = self.destinations[3]
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                    self?.searchFeed.activateSearch(prefill: currentWord)
+    private func presentSearchResult(word: String) {
+        presentWhenReady { [weak self] presenter in
+            guard let self else { return }
+            let fromSearchTab = (self.selectedTab === self.destinations[3]) && (presenter === self)
+            let vc = SearchResultViewController(word: word)
+            if fromSearchTab {
+                vc.onEditQuery = { [weak self] currentWord in
+                    guard let self else { return }
+                    self.selectedTab = self.destinations[3]
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                        self?.searchFeed.activateSearch(prefill: currentWord)
+                    }
                 }
             }
+            let nav = UINavigationController(rootViewController: vc)
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.modalPresentationStyle = .fullScreen
+            nav.enableSystemEdgeSwipeBack()
+            presenter.present(nav, animated: true)
         }
-        let nav = UINavigationController(rootViewController: vc)
-        nav.setNavigationBarHidden(true, animated: false)
-        nav.modalPresentationStyle = .fullScreen
-        nav.enableSystemEdgeSwipeBack()
-        topMostPresenter().present(nav, animated: true)
     }
 
     func presentNativeLogin() {
@@ -414,10 +380,18 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             }
             return
         }
-        if presenter.isBeingDismissed || presenter.isBeingPresented {
-            guard attempt < 20 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.presentWhenReady(attempt: attempt + 1, action)
+        if presenter.isBeingDismissed || presenter.isBeingPresented || presenter.transitionCoordinator != nil {
+            guard attempt < 25 else { return }
+            if let coordinator = presenter.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.presentWhenReady(attempt: attempt + 1, action)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.presentWhenReady(attempt: attempt + 1, action)
+                }
             }
             return
         }
@@ -488,6 +462,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     func select(_ index: Int) {
         guard destinations.indices.contains(index) else { return }
         let tab = destinations[index]
+        if index == 4 {
+            syncMoreTabAppearance()
+        }
         if selectedTab === tab {
             handleReselect(index: index)
         } else {
@@ -509,6 +486,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
         guard let index = destinations.firstIndex(of: tab) else { return false }
         PixAPHaptics.selection()
+        if index == 4 {
+            syncMoreTabAppearance()
+        }
         if selectedTab === tab {
             handleReselect(index: index)
         }
@@ -516,7 +496,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
-        // Pure-Swift tab views stay mounted natively; no Dart synchronization needed.
+        if destinations.indices.contains(4), selectedTab === destinations[4] {
+            syncMoreTabAppearance()
+        }
     }
 
     // MARK: - macOS Menu Bar & Hardware Keyboard Commands
@@ -569,12 +551,16 @@ extension UINavigationController {
     ///    controller (and `allowModalRootEdgeDismiss == true`): installs a left-edge interactive
     ///    horizontal slide-to-dismiss transition with live underlying-screen parallax.
     ///    Never interferes with `.pageSheet` / `.formSheet` modals, `.zoom` transitions, or root tabs.
-    func enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: Bool = true) {
+    func enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: Bool? = nil) {
         let coordinator: PixAPEdgeSwipeBackCoordinator
         if let existing = objc_getAssociatedObject(self, &PixAPEdgeSwipeBackKeys.coordinator) as? PixAPEdgeSwipeBackCoordinator {
             coordinator = existing
+            if let allowModalRootEdgeDismiss {
+                coordinator.allowModalRootEdgeDismiss = allowModalRootEdgeDismiss
+            }
         } else {
-            coordinator = PixAPEdgeSwipeBackCoordinator(host: self, allowModalRootEdgeDismiss: allowModalRootEdgeDismiss)
+            let resolvedAllow = allowModalRootEdgeDismiss ?? true
+            coordinator = PixAPEdgeSwipeBackCoordinator(host: self, allowModalRootEdgeDismiss: resolvedAllow)
             objc_setAssociatedObject(
                 self,
                 &PixAPEdgeSwipeBackKeys.coordinator,
@@ -582,7 +568,6 @@ extension UINavigationController {
                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC
             )
         }
-        coordinator.allowModalRootEdgeDismiss = allowModalRootEdgeDismiss
         coordinator.attach(to: self)
     }
 }
@@ -643,12 +628,11 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
         return gesture
     }()
 
-    private var activeInteraction: UIPercentDrivenInteractiveTransition?
-    private var didStartInteractiveTransition = false
+    private var activeTransition: PixAPInteractiveSlideDismissController?
     private weak var savedTransitioningDelegate: UIViewControllerTransitioningDelegate?
 
     var isInteracting: Bool {
-        activeInteraction != nil
+        activeTransition != nil
             || modalEdgePan.state == .began
             || modalEdgePan.state == .changed
     }
@@ -680,7 +664,7 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
             && nav.presentedViewController == nil
             && !nav.isBeingDismissed
             && !nav.isBeingPresented
-            && activeInteraction == nil
+            && activeTransition == nil
     }
 
     private func canBeginModalEdgeDismiss(for host: UIViewController) -> Bool {
@@ -690,14 +674,16 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
         } else {
             guard host.navigationController == nil else { return false }
         }
-        guard host.presentingViewController != nil,
+        guard let presenter = host.presentingViewController,
+              !presenter.isBeingDismissed,
+              presenter.transitionCoordinator == nil,
               host.presentedViewController == nil,
               host.transitionCoordinator == nil,
               !host.isBeingDismissed,
               !host.isBeingPresented,
               host.preferredTransition == nil,
               host.transitioningDelegate == nil || host.transitioningDelegate === self,
-              activeInteraction == nil else {
+              activeTransition == nil else {
             return false
         }
         return host.modalPresentationStyle == .fullScreen
@@ -706,7 +692,7 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
 
     // MARK: - UIGestureRecognizerDelegate
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let host = hostViewController else { return false }
         if let nav = host as? UINavigationController,
            gestureRecognizer === nav.interactivePopGestureRecognizer {
@@ -714,6 +700,24 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
         }
         if gestureRecognizer === modalEdgePan {
             return canBeginModalEdgeDismiss(for: host)
+        }
+        return true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let host = hostViewController else { return false }
+        if let nav = host as? UINavigationController,
+           gestureRecognizer === nav.interactivePopGestureRecognizer {
+            return shouldBeginNavigationPop(for: nav)
+        }
+        if gestureRecognizer === modalEdgePan {
+            guard canBeginModalEdgeDismiss(for: host) else { return false }
+            let referenceView = host.view.window ?? host.view.superview ?? host.view!
+            let vel = modalEdgePan.velocity(in: referenceView)
+            if abs(vel.x) > 1 || abs(vel.y) > 1 {
+                guard vel.x >= -15, abs(vel.x) >= abs(vel.y) * 0.55 else { return false }
+            }
+            return true
         }
         return true
     }
@@ -749,38 +753,33 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
         let translation = pan.translation(in: referenceView)
         let velocity = pan.velocity(in: referenceView)
         let dx = max(0, translation.x)
-        let progress = min(max(0, dx / width), 0.999)
+        let progress = min(max(0, dx / width), 1.0)
 
         switch pan.state {
         case .began:
             guard canBeginModalEdgeDismiss(for: host) else { return }
-            let interaction = UIPercentDrivenInteractiveTransition()
-            interaction.completionCurve = .easeOut
-            activeInteraction = interaction
-            didStartInteractiveTransition = false
+            let controller = PixAPInteractiveSlideDismissController(initialProgress: progress) { [weak self, weak host] in
+                guard let self else { return }
+                self.restoreTransitioningDelegate(on: host ?? self.hostViewController)
+                self.activeTransition = nil
+            }
+            activeTransition = controller
             savedTransitioningDelegate = host.transitioningDelegate
             host.transitioningDelegate = self
             host.dismiss(animated: true)
+            // Defensive guard: if UIKit declined to begin a dismissal transition at all
+            // (for example due to a concurrent presentation state), unwind cleanly.
+            if host.transitionCoordinator == nil && !controller.hasStartedTransition {
+                controller.abortUnstarted()
+            }
 
         case .changed:
-            activeInteraction?.update(progress)
+            activeTransition?.update(progress: progress)
 
         case .ended, .cancelled, .failed:
-            guard let interaction = activeInteraction else { return }
-            if !didStartInteractiveTransition {
-                restoreTransitioningDelegate(on: host)
-                activeInteraction = nil
-                return
-            }
+            guard let controller = activeTransition else { return }
             let shouldFinish = pan.state == .ended && (dx > width * 0.28 || velocity.x > 650)
-            if shouldFinish {
-                let speed = velocity.x > 650 ? min(2.2, max(1.1, velocity.x / 520)) : 1.15
-                interaction.completionSpeed = speed
-                interaction.finish()
-            } else {
-                interaction.completionSpeed = max(0.7, min(1.0, 1.0 - progress * 0.25))
-                interaction.cancel()
-            }
+            controller.finishOrCancel(shouldFinish: shouldFinish, velocityX: velocity.x)
 
         default:
             break
@@ -798,50 +797,184 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
     // MARK: - UIViewControllerTransitioningDelegate
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        guard activeInteraction != nil else { return nil }
-        didStartInteractiveTransition = true
-        return PixAPHorizontalSlideDismissAnimator { [weak self, weak dismissed] in
-            guard let self else { return }
-            self.restoreTransitioningDelegate(on: dismissed ?? self.hostViewController)
-            self.activeInteraction = nil
-            self.didStartInteractiveTransition = false
-        }
+        activeTransition
     }
 
     func interactionControllerForDismissal(
         using animator: UIViewControllerAnimatedTransitioning
     ) -> UIViewControllerInteractiveTransitioning? {
-        guard let interaction = activeInteraction else { return nil }
-        didStartInteractiveTransition = true
-        return interaction
+        guard let controller = activeTransition, animator === controller else { return nil }
+        return controller
     }
 }
 
-private final class PixAPHorizontalSlideDismissAnimator: NSObject, UIViewControllerAnimatedTransitioning {
-    private let onFinished: () -> Void
+/// Property-animator-driven interactive horizontal slide-to-dismiss controller.
+///
+/// Unlike legacy `UIPercentDrivenInteractiveTransition` + `UIView.animate`, this never pauses
+/// `containerView.layer.speed = 0`, handles same-tick `.began -> .ended/.cancelled` races
+/// before `startInteractiveTransition(_:)`, guards zero-distance completion, and guarantees
+/// `transitionContext.completeTransition(_:)` executes exactly once so modal edge swipe-back
+/// can never freeze the window.
+@MainActor
+private final class PixAPInteractiveSlideDismissController: NSObject,
+    UIViewControllerAnimatedTransitioning,
+    UIViewControllerInteractiveTransitioning
+{
+    private struct SavedShadow {
+        let masksToBounds: Bool
+        let color: CGColor?
+        let opacity: Float
+        let radius: CGFloat
+        let offset: CGSize
+        let path: CGPath?
+    }
 
-    init(onFinished: @escaping () -> Void) {
-        self.onFinished = onFinished
+    private let onCompleted: () -> Void
+    private var transitionContext: UIViewControllerContextTransitioning?
+    private weak var fromView: UIView?
+    private weak var toView: UIView?
+    private var dimmingView: UIView?
+    private var didInsertToView = false
+    private var savedShadow: SavedShadow?
+    private var containerWidth: CGFloat = 1
+    private var currentProgress: CGFloat
+    private var isOverFullScreen = false
+
+    private(set) var hasStartedTransition = false
+    private var isFinishing = false
+    private var didComplete = false
+    private var pendingDecision: (shouldFinish: Bool, velocityX: CGFloat)?
+    private var unstartedWatchdog: DispatchWorkItem?
+    private var settleAnimator: UIViewPropertyAnimator?
+
+    var wantsInteractiveStart: Bool { true }
+
+    init(initialProgress: CGFloat, onCompleted: @escaping () -> Void) {
+        self.currentProgress = min(max(0, initialProgress), 1.0)
+        self.onCompleted = onCompleted
+        super.init()
+    }
+
+    deinit {
+        unstartedWatchdog?.cancel()
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
-        0.30
+        0.28
     }
 
+    // MARK: - Interactive Transition Lifecycle
+
+    func startInteractiveTransition(_ transitionContext: UIViewControllerContextTransitioning) {
+        unstartedWatchdog?.cancel()
+        unstartedWatchdog = nil
+        hasStartedTransition = true
+        self.transitionContext = transitionContext
+
+        guard prepareHierarchy(using: transitionContext) else {
+            finalize(completed: false)
+            return
+        }
+
+        applyVisualState(progress: currentProgress)
+        if currentProgress > 0 {
+            transitionContext.updateInteractiveTransition(currentProgress)
+        }
+
+        // If the gesture already ended/cancelled before UIKit entered `startInteractiveTransition`,
+        // settle immediately so the transition can never remain stranded in an interactive state.
+        if let pending = pendingDecision {
+            pendingDecision = nil
+            settleInteraction(shouldFinish: pending.shouldFinish, velocityX: pending.velocityX)
+        }
+    }
+
+    func update(progress: CGFloat) {
+        guard !isFinishing, !didComplete else { return }
+        let clamped = min(max(0, progress), 1.0)
+        currentProgress = clamped
+        guard let context = transitionContext else { return }
+        applyVisualState(progress: clamped)
+        context.updateInteractiveTransition(clamped)
+    }
+
+    func finishOrCancel(shouldFinish: Bool, velocityX: CGFloat) {
+        guard !isFinishing, !didComplete else { return }
+        guard transitionContext != nil else {
+            pendingDecision = (shouldFinish, velocityX)
+            scheduleUnstartedWatchdog()
+            return
+        }
+        settleInteraction(shouldFinish: shouldFinish, velocityX: velocityX)
+    }
+
+    func abortUnstarted() {
+        guard !hasStartedTransition, !didComplete else { return }
+        unstartedWatchdog?.cancel()
+        unstartedWatchdog = nil
+        didComplete = true
+        onCompleted()
+    }
+
+    private func scheduleUnstartedWatchdog() {
+        unstartedWatchdog?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.abortUnstarted()
+        }
+        unstartedWatchdog = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    // MARK: - Non-Interactive Fallback
+
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        unstartedWatchdog?.cancel()
+        unstartedWatchdog = nil
+        hasStartedTransition = true
+        self.transitionContext = transitionContext
+
+        guard prepareHierarchy(using: transitionContext) else {
+            finalize(completed: false)
+            return
+        }
+        applyVisualState(progress: 0)
+        let timing = UICubicTimingParameters(
+            controlPoint1: CGPoint(x: 0.22, y: 1.0),
+            controlPoint2: CGPoint(x: 0.36, y: 1.0)
+        )
+        let animator = UIViewPropertyAnimator(
+            duration: transitionDuration(using: transitionContext),
+            timingParameters: timing
+        )
+        animator.addAnimations { [weak self] in
+            self?.applyVisualState(progress: 1.0)
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self else { return }
+            let completed = !(self.transitionContext?.transitionWasCancelled ?? false)
+            self.finalize(completed: completed)
+        }
+        settleAnimator = animator
+        animator.startAnimation()
+    }
+
+    // MARK: - Visual Setup & Settlement
+
+    private func prepareHierarchy(using transitionContext: UIViewControllerContextTransitioning) -> Bool {
         guard let fromVC = transitionContext.viewController(forKey: .from),
               let fromView = transitionContext.view(forKey: .from) ?? fromVC.view else {
-            onFinished()
-            transitionContext.completeTransition(false)
-            return
+            return false
         }
 
         let container = transitionContext.containerView
         let width = max(1, container.bounds.width)
         let toVC = transitionContext.viewController(forKey: .to)
         let toView = transitionContext.view(forKey: .to)
-        let isOverFullScreen = (toView == nil)
-        let didInsertToView: Bool
+
+        self.fromView = fromView
+        self.toView = toView
+        self.containerWidth = width
+        self.isOverFullScreen = (toView == nil)
 
         if let toView {
             let targetFrame: CGRect
@@ -851,6 +984,7 @@ private final class PixAPHorizontalSlideDismissAnimator: NSObject, UIViewControl
             } else {
                 targetFrame = container.bounds
             }
+            toView.transform = .identity
             toView.frame = targetFrame
             if toView.superview !== container {
                 container.insertSubview(toView, belowSubview: fromView)
@@ -858,24 +992,25 @@ private final class PixAPHorizontalSlideDismissAnimator: NSObject, UIViewControl
             } else {
                 didInsertToView = false
             }
-            toView.layoutIfNeeded()
-            toView.transform = CGAffineTransform(translationX: -width * 0.25, y: 0)
         } else {
             didInsertToView = false
         }
 
-        let dimmingView = UIView(frame: container.bounds)
-        dimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dimmingView.backgroundColor = UIColor.black.withAlphaComponent(isOverFullScreen ? 0.26 : 0.22)
-        dimmingView.isUserInteractionEnabled = false
-        container.insertSubview(dimmingView, belowSubview: fromView)
+        let dim = UIView(frame: container.bounds)
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = UIColor.black.withAlphaComponent(isOverFullScreen ? 0.26 : 0.22)
+        dim.isUserInteractionEnabled = false
+        container.insertSubview(dim, belowSubview: fromView)
+        dimmingView = dim
 
-        let savedMasksToBounds = fromView.layer.masksToBounds
-        let savedShadowColor = fromView.layer.shadowColor
-        let savedShadowOpacity = fromView.layer.shadowOpacity
-        let savedShadowRadius = fromView.layer.shadowRadius
-        let savedShadowOffset = fromView.layer.shadowOffset
-        let savedShadowPath = fromView.layer.shadowPath
+        savedShadow = SavedShadow(
+            masksToBounds: fromView.layer.masksToBounds,
+            color: fromView.layer.shadowColor,
+            opacity: fromView.layer.shadowOpacity,
+            radius: fromView.layer.shadowRadius,
+            offset: fromView.layer.shadowOffset,
+            path: fromView.layer.shadowPath
+        )
 
         fromView.layer.masksToBounds = false
         fromView.layer.shadowColor = UIColor.black.cgColor
@@ -883,42 +1018,91 @@ private final class PixAPHorizontalSlideDismissAnimator: NSObject, UIViewControl
         fromView.layer.shadowRadius = 18
         fromView.layer.shadowOffset = CGSize(width: -4, height: 0)
         fromView.layer.shadowPath = UIBezierPath(rect: fromView.bounds).cgPath
+        return true
+    }
 
-        let duration = transitionDuration(using: transitionContext)
-        UIView.animate(
-            withDuration: duration,
-            delay: 0,
-            options: [.curveLinear],
-            animations: {
-                fromView.transform = CGAffineTransform(translationX: width, y: 0)
-                toView?.transform = .identity
-                dimmingView.alpha = 0
-            },
-            completion: { _ in
-                let cancelled = transitionContext.transitionWasCancelled
-                dimmingView.removeFromSuperview()
+    private func applyVisualState(progress: CGFloat) {
+        let p = min(max(0, progress), 1.0)
+        fromView?.transform = CGAffineTransform(translationX: containerWidth * p, y: 0)
+        toView?.transform = CGAffineTransform(translationX: -containerWidth * 0.25 * (1 - p), y: 0)
+        dimmingView?.alpha = 1 - p
+    }
 
-                fromView.layer.masksToBounds = savedMasksToBounds
-                fromView.layer.shadowColor = savedShadowColor
-                fromView.layer.shadowOpacity = savedShadowOpacity
-                fromView.layer.shadowRadius = savedShadowRadius
-                fromView.layer.shadowOffset = savedShadowOffset
-                fromView.layer.shadowPath = savedShadowPath
+    private func settleInteraction(shouldFinish: Bool, velocityX: CGFloat) {
+        guard !isFinishing, !didComplete, let context = transitionContext else { return }
+        isFinishing = true
 
-                toView?.transform = .identity
-                if cancelled {
-                    fromView.transform = .identity
-                    if didInsertToView {
-                        toView?.removeFromSuperview()
-                    }
-                }
+        if shouldFinish {
+            context.finishInteractiveTransition()
+        } else {
+            context.cancelInteractiveTransition()
+        }
 
-                self.onFinished()
-                transitionContext.completeTransition(!cancelled)
-                if !cancelled {
-                    fromView.transform = .identity
-                }
-            }
+        let targetProgress: CGFloat = shouldFinish ? 1.0 : 0.0
+        let remaining = abs(targetProgress - currentProgress)
+        if remaining < 0.002 || UIAccessibility.isReduceMotionEnabled {
+            applyVisualState(progress: targetProgress)
+            finalize(completed: shouldFinish)
+            return
+        }
+
+        let remainingPoints = remaining * containerWidth
+        let duration: TimeInterval
+        if shouldFinish && velocityX > 650 {
+            duration = min(0.24, max(0.12, TimeInterval(remainingPoints / max(velocityX, 900))))
+        } else {
+            duration = min(0.28, max(0.15, TimeInterval(remaining) * 0.30))
+        }
+
+        let timing = UICubicTimingParameters(
+            controlPoint1: CGPoint(x: 0.22, y: 1.0),
+            controlPoint2: CGPoint(x: 0.36, y: 1.0)
         )
+        let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+        animator.addAnimations { [weak self] in
+            self?.applyVisualState(progress: targetProgress)
+        }
+        animator.addCompletion { [weak self] _ in
+            self?.finalize(completed: shouldFinish)
+        }
+        settleAnimator = animator
+        animator.startAnimation()
+    }
+
+    private func finalize(completed: Bool) {
+        guard !didComplete else { return }
+        didComplete = true
+        unstartedWatchdog?.cancel()
+        unstartedWatchdog = nil
+        settleAnimator = nil
+
+        dimmingView?.removeFromSuperview()
+        dimmingView = nil
+
+        if let fromView, let saved = savedShadow {
+            fromView.layer.masksToBounds = saved.masksToBounds
+            fromView.layer.shadowColor = saved.color
+            fromView.layer.shadowOpacity = saved.opacity
+            fromView.layer.shadowRadius = saved.radius
+            fromView.layer.shadowOffset = saved.offset
+            fromView.layer.shadowPath = saved.path
+        }
+        savedShadow = nil
+
+        toView?.transform = .identity
+        if !completed {
+            fromView?.transform = .identity
+            if didInsertToView {
+                toView?.removeFromSuperview()
+            }
+        }
+
+        let context = transitionContext
+        transitionContext = nil
+        onCompleted()
+        context?.completeTransition(completed)
+        if completed {
+            fromView?.transform = .identity
+        }
     }
 }
