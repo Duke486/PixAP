@@ -56,6 +56,7 @@ final class RankingViewController: UIViewController,
     private var fetchGeneration = 0
     private var editModesTitle = "重选榜单"
     private var loadMoreArmed = true
+    private var lastSyncedBoundsSize: CGSize = .zero
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
     var onRequestLogin: (() -> Void)?
@@ -108,6 +109,7 @@ final class RankingViewController: UIViewController,
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
         view.accessibilityIdentifier = "ranking-feed"
+        config = liveDisplayConfig()
         buildCollectionView()
         buildStatusViews()
         buildHeaderBar()
@@ -186,7 +188,7 @@ final class RankingViewController: UIViewController,
                 if !category.requiresFeedRefetch { return }
             }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = liveDisplayConfig()
                 waterfallLayout.defaultColumns = max(1, config.columns)
                 waterfallLayout.invalidateLayout()
                 if isPixAPActivelyVisible {
@@ -232,13 +234,34 @@ final class RankingViewController: UIViewController,
 
     private var cachedInitialPayload: FeedPayload?
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let currentSize = view.bounds.size
+        if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
+            lastSyncedBoundsSize = currentSize
+            let live = liveDisplayConfig()
+            if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
+                config = live
+                waterfallLayout.defaultColumns = max(1, live.columns)
+                waterfallLayout.invalidateLayout()
+            }
+        }
+    }
+
+    private func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : view.window?.bounds.size
+        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
+    }
+
     private func restoreSnapshotIfAvailable() {
         guard let payload = NativeFeedDiskCache.load(FeedPayload.self, slot: "ranking"),
               !payload.artworks.isEmpty else {
             return
         }
         items = payload.artworks
-        config = payload.config
+        config = liveDisplayConfig()
         hasContent = true
         cachedInitialPayload = payload
     }
@@ -555,15 +578,10 @@ final class RankingViewController: UIViewController,
         let hadPrevious = !oldIDs.isEmpty
 
         items = payload.artworks
-        config = payload.config
-        if let keys = payload.allModeKeys, let labels = payload.allModeTitles, keys.count == labels.count {
-            allModeKeys = keys
-            allModeTitles = labels
-        }
-        if let active = payload.activeModeKeys, !active.isEmpty {
-            activeModeKeys = active
-        }
-        editModesTitle = payload.editModesMenuTitle
+        // Always derive display columns and localized header chrome live from current settings
+        // so stale disk snapshots from another language/orientation never poison `rank_reselect` or columns.
+        config = liveDisplayConfig()
+        syncModeCatalogFromSettings()
         loadMoreArmed = true
 
         guard isViewLoaded else {
@@ -576,16 +594,16 @@ final class RankingViewController: UIViewController,
         }
 
         headerBar.configure(
-            titles: payload.titles,
-            selectedIndex: payload.selectedIndex,
-            dateMenuTitle: payload.dateMenuTitle,
-            editModesMenuTitle: payload.editModesMenuTitle
+            titles: activeTitles,
+            selectedIndex: selectedModeIndex,
+            dateMenuTitle: currentDateMenuTitle,
+            editModesMenuTitle: editModesTitle
         )
 
         let newIDs = items.map(\.id)
         let isAppend = hadPrevious && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
 
-        waterfallLayout.defaultColumns = max(1, payload.config.columns)
+        waterfallLayout.defaultColumns = max(1, config.columns)
         collectionView.collectionViewLayout.invalidateLayout()
         if !fromCache && hadPrevious && !isAppend && newIDs != oldIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
             UIView.transition(
@@ -812,7 +830,11 @@ final class RankingViewController: UIViewController,
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        max(1, config.columns)
+        let cvSize = collectionView.bounds.size
+        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
+            ? cvSize
+            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
+        return max(1, NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize).columns)
     }
 
     private func presentWhenMenuCleared(_ vc: UIViewController, attemptsLeft: Int = 18) {
@@ -843,12 +865,14 @@ final class RankingViewController: UIViewController,
             modeTitles: allModeTitles,
             selectedKeys: Set(activeModeKeys)
         ) { [weak self] chosen in
-            guard let self, !chosen.isEmpty else { return }
-            self.activeModeKeys = chosen
-            if !self.activeModeKeys.indices.contains(self.selectedModeIndex) {
+            guard let self else { return }
+            // 用户决策：排行「重选」允许一个都不选，确认后恢复初始默认全部榜单状态。
+            let resolved = chosen.isEmpty ? self.allModeKeys : chosen
+            self.activeModeKeys = resolved
+            if chosen.isEmpty || !self.activeModeKeys.indices.contains(self.selectedModeIndex) {
                 self.selectedModeIndex = 0
             }
-            PixAPRuntime.shared.settings.rankingModeList = chosen
+            PixAPRuntime.shared.settings.rankingModeList = resolved
             self.refreshHeaderChrome()
             self.fetchRanking(reset: true)
         }
@@ -867,6 +891,7 @@ private final class RankModeSelectionController: UIViewController {
     private let onSave: ([String]) -> Void
 
     private var pillButtons: [UIButton] = []
+    private let saveBtn = UIButton(type: .system)
 
     init(
         title: String,
@@ -922,9 +947,12 @@ private final class RankModeSelectionController: UIViewController {
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
         let cancelBtn = UIButton(type: .system)
-        cancelBtn.setTitle(PixAPL10n.text("cancel", language: lang, fallback: "取消"), for: .normal)
-        cancelBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        cancelBtn.setTitleColor(.secondaryLabel, for: .normal)
+        var cancelCfg = UIButton.Configuration.glass()
+        cancelCfg.cornerStyle = .capsule
+        cancelCfg.title = PixAPL10n.text("cancel", language: lang, fallback: "取消")
+        cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        cancelBtn.configuration = cancelCfg
+        cancelBtn.applyLiquidGlassButtonStyle()
         cancelBtn.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
         cancelBtn.translatesAutoresizingMaskIntoConstraints = false
 
@@ -934,16 +962,9 @@ private final class RankModeSelectionController: UIViewController {
         titleLbl.textColor = .label
         titleLbl.translatesAutoresizingMaskIntoConstraints = false
 
-        let saveBtn = UIButton(type: .system)
-        var saveCfg = UIButton.Configuration.prominentGlass()
-        saveCfg.cornerStyle = .capsule
-        saveCfg.baseBackgroundColor = .systemBlue
-        saveCfg.baseForegroundColor = .white
-        saveCfg.title = PixAPL10n.text("done", language: lang, fallback: "完成")
-        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-        saveBtn.configuration = saveCfg
         saveBtn.addTarget(self, action: #selector(handleSave), for: .touchUpInside)
         saveBtn.translatesAutoresizingMaskIntoConstraints = false
+        refreshSaveButtonTitle()
 
         topRow.addSubview(cancelBtn)
         topRow.addSubview(titleLbl)
@@ -1005,14 +1026,27 @@ private final class RankModeSelectionController: UIViewController {
         ])
     }
 
+    private func refreshSaveButtonTitle() {
+        let lang = PixAPRuntime.shared.settings.language
+        var saveCfg = UIButton.Configuration.prominentGlass()
+        saveCfg.cornerStyle = .capsule
+        saveCfg.title = selected.isEmpty
+            ? PixAPL10n.text("reset", language: lang, fallback: "重置")
+            : PixAPL10n.text("done", language: lang, fallback: "完成")
+        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+        saveBtn.configuration = saveCfg
+        saveBtn.applyLiquidGlassButtonStyle()
+    }
+
     private func refreshPillStyles() {
         for btn in pillButtons {
             let key = modeKeys[btn.tag]
             let isOn = selected.contains(key)
-            var cfg = UIButton.Configuration.filled()
+            var cfg = isOn ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
             cfg.cornerStyle = .capsule
-            cfg.baseBackgroundColor = isOn ? .systemBlue : UIColor.secondarySystemFill.withAlphaComponent(0.85)
-            cfg.baseForegroundColor = isOn ? .white : .label
+            if !isOn {
+                cfg.baseForegroundColor = .label
+            }
             cfg.title = modeTitles[btn.tag]
             cfg.titleLineBreakMode = .byTruncatingTail
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
@@ -1022,13 +1056,15 @@ private final class RankModeSelectionController: UIViewController {
                 return out
             }
             btn.configuration = cfg
+            btn.applyLiquidGlassButtonStyle()
         }
+        refreshSaveButtonTitle()
     }
 
     @objc private func toggleMode(_ sender: UIButton) {
         let key = modeKeys[sender.tag]
+        // 用户决策：排行重选允许全部取消选中（选 0 项确认后恢复初始默认全部榜单）。
         if selected.contains(key) {
-            guard selected.count > 1 else { return }
             selected.remove(key)
         } else {
             selected.insert(key)

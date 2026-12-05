@@ -45,6 +45,10 @@ public final class PixAPRuntime: Sendable {
     public let novelHistoryStore: NovelHistoryStore
     public let novelViewerStore: NovelViewerStore
     public let novelBookmarkStore: NovelLocalBookmarkStore
+    public let browsingStatsStore: BrowsingStatsStore
+    /// Physically isolated mock statistics database used only when Debug Menu's
+    /// "Temporarily replace with rich mock statistics" toggle is active (never touches real user stats).
+    public let mockBrowsingStatsStore: BrowsingStatsStore
 
     public let hoster: HosterStore
     public let network: PixivNetworkEngine
@@ -96,6 +100,11 @@ public final class PixAPRuntime: Sendable {
         self.novelHistoryStore = NovelHistoryStore(locations: locations)
         self.novelViewerStore = NovelViewerStore(locations: locations)
         self.novelBookmarkStore = NovelLocalBookmarkStore(locations: locations)
+        self.browsingStatsStore = BrowsingStatsStore(locations: locations)
+        let mockStatsPath = locations.cachesDirectory
+            .appendingPathComponent("browsing_stats_debug_mock.db")
+            .path
+        self.mockBrowsingStatsStore = BrowsingStatsStore(path: mockStatsPath)
 
         self.hoster = HosterStore(settings: settings)
         self.network = PixivNetworkEngine(settings: settings, hoster: hoster)
@@ -124,6 +133,8 @@ public final class PixAPRuntime: Sendable {
         try? muteStore.reload()
         if settings.isDemoMode {
             muteStore.seedDemoSamplesIfNeeded(settings: settings)
+            browsingStatsStore.seedDemoStatsIfNeeded()
+            browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
         } else {
             Task.detached(priority: .utility) { [hoster, network] in
                 await hoster.refreshImageHostsIfNeeded(using: network)
@@ -145,6 +156,13 @@ public final class PixAPRuntime: Sendable {
         novelHistoryStore.close()
         novelViewerStore.close()
         novelBookmarkStore.close()
+        browsingStatsStore.close()
+        mockBrowsingStatsStore.close()
+    }
+
+    /// Store presented by the Statistics UI (transparently switches to isolated mock DB when Debug toggle is ON).
+    public var activeStatsDisplayStore: BrowsingStatsStore {
+        settings.debugMockBrowsingStatsEnabled ? mockBrowsingStatsStore : browsingStatsStore
     }
 
     // MARK: - High-Level Actions Used Across All Native Screens
@@ -216,6 +234,51 @@ public final class PixAPRuntime: Sendable {
         )
         Task.detached(priority: .utility) { [historyStore] in
             _ = try? historyStore.insert(record)
+        }
+    }
+
+    // MARK: - Local Browsing Statistics Recording (Strictly Opt-In, Per-Account Isolated)
+
+    public func currentStatsAccountKey() async -> String {
+        let userId = await auth.activeAccount()?.userId
+        return BrowsingStatsAccountScope.key(forUserId: userId)
+    }
+
+    public func recordStatsArtworkView(illust: PixivIllust, viewedAt: Date = Date()) {
+        guard settings.browsingStatsEnabled else { return }
+        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
+            let userId = await auth.activeAccount()?.userId
+            let key = BrowsingStatsAccountScope.key(forUserId: userId)
+            if (try? browsingStatsStore.recordArtworkView(accountKey: key, illust: illust, viewedAt: viewedAt)) == true {
+                NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+            }
+        }
+    }
+
+    public func recordStatsNovelView(novel: PixivNovel, viewedAt: Date = Date()) {
+        guard settings.browsingStatsEnabled else { return }
+        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
+            let userId = await auth.activeAccount()?.userId
+            let key = BrowsingStatsAccountScope.key(forUserId: userId)
+            if (try? browsingStatsStore.recordNovelView(accountKey: key, novel: novel, viewedAt: viewedAt)) == true {
+                NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+            }
+        }
+    }
+
+    public func recordStatsUsageSession(startedAt: Date, endedAt: Date, accountKeyOverride: String? = nil) {
+        guard settings.browsingStatsEnabled else { return }
+        guard endedAt.timeIntervalSince(startedAt) >= Double(BrowsingStatsStore.minSessionSeconds) else { return }
+        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
+            let key: String
+            if let override = accountKeyOverride {
+                key = override
+            } else {
+                let userId = await auth.activeAccount()?.userId
+                key = BrowsingStatsAccountScope.key(forUserId: userId)
+            }
+            try? browsingStatsStore.recordUsageSession(accountKey: key, startedAt: startedAt, endedAt: endedAt)
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
         }
     }
 

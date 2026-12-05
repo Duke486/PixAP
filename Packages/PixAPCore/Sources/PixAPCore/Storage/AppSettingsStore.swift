@@ -23,6 +23,7 @@ public extension Notification.Name {
     static let pixapSettingsDidChange = Notification.Name("com.duke486.pixap.settingsDidChange")
     static let pixapAccountDidChange = Notification.Name("com.duke486.pixap.accountDidChange")
     static let pixapMuteDidChange = Notification.Name("com.duke486.pixap.muteDidChange")
+    static let pixapBrowsingStatsDidChange = Notification.Name("com.duke486.pixap.browsingStatsDidChange")
     static let pixapDemoModeRestartRequested = Notification.Name("com.duke486.pixap.demoModeRestartRequested")
 }
 
@@ -280,6 +281,10 @@ public final class AppSettingsStore: @unchecked Sendable {
                 if let val = defaults.object(forKey: "flutter." + name) {
                     defaults.set(val, forKey: "pixap.demo." + name)
                 }
+            }
+            // 用户决策：演示模式下自动同步启用无害本地演示统计，不影响真实模式的统计开关状态。
+            if defaults.object(forKey: "pixap.demo.browsing_stats_enabled") == nil {
+                defaults.set(true, forKey: "pixap.demo.browsing_stats_enabled")
             }
         }
         defaults.set(enabled, forKey: demoEnabledKey)
@@ -581,6 +586,30 @@ public final class AppSettingsStore: @unchecked Sendable {
         set {
             guard newValue != padMode else { return }
             defaults.set(newValue, forKey: k("pad_mode"))
+            notifyChange(.layout)
+        }
+    }
+
+    // 用户决策：iPad 横屏始终双栏，竖屏状态作品布局提供单栏 / 双栏选项，默认双栏。
+    public var padPortraitTwoColumn: Bool {
+        get {
+            let key = k("pad_portrait_two_column")
+            if defaults.object(forKey: key) == nil { return true }
+            return defaults.bool(forKey: key)
+        }
+        set {
+            guard newValue != padPortraitTwoColumn else { return }
+            defaults.set(newValue, forKey: k("pad_portrait_two_column"))
+            notifyChange(.layout)
+        }
+    }
+
+    // 用户决策：iPhone 竖屏始终单栏，通过「允许横屏浏览」开关控制是否允许横屏（开启后横屏为双栏）。
+    public var allowPhoneLandscape: Bool {
+        get { defaults.bool(forKey: k("allow_phone_landscape")) }
+        set {
+            guard newValue != allowPhoneLandscape else { return }
+            defaults.set(newValue, forKey: k("allow_phone_landscape"))
             notifyChange(.layout)
         }
     }
@@ -1041,6 +1070,84 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    // 用户决策：OOBE 采用按页独立记录完成状态的可扩展机制，未来每新增 OOBE 页统一沿用；
+    // 老版本升级用户若已完成基础 OOBE（`guideCompleted == true`），自动视为已完成语言与网络页，
+    // 启动时仅自动补跑全部尚未完成的新增 OOBE 页。
+    public var completedOOBESteps: Set<OOBEStep> {
+        get {
+            if let rawList = defaults.stringArray(forKey: k("oobe_completed_steps")) {
+                return Set(rawList.compactMap(OOBEStep.init(rawValue:)))
+            }
+            if guideCompleted {
+                return Set(OOBEStep.legacyBasicSteps)
+            }
+            return []
+        }
+        set {
+            let ordered = OOBEStep.allCases.filter { newValue.contains($0) }.map(\.rawValue)
+            defaults.set(ordered, forKey: k("oobe_completed_steps"))
+            if Set(OOBEStep.legacyBasicSteps).isSubset(of: newValue) {
+                defaults.set(false, forKey: k("guide_enable"))
+            }
+            notifyChange()
+        }
+    }
+
+    public var pendingOOBESteps: [OOBEStep] {
+        let completed = completedOOBESteps
+        return OOBEStep.allCases.filter { !completed.contains($0) }
+    }
+
+    public func markOOBEStepsCompleted(_ steps: [OOBEStep]) {
+        guard !steps.isEmpty else { return }
+        var current = completedOOBESteps
+        current.formUnion(steps)
+        completedOOBESteps = current
+    }
+
+    // 用户决策：调试菜单支持忘记指定 OOBE 页完成记录（如统计 OOBE），下次冷启动立即补跑该页。
+    public func forgetOOBEStep(_ step: OOBEStep) {
+        var current = completedOOBESteps
+        current.remove(step)
+        completedOOBESteps = current
+    }
+
+    // 用户决策：纯本地浏览统计默认关闭，可在 OOBE 最后一页或「统计」页随时开启/暂停。
+    public var browsingStatsEnabled: Bool {
+        get { defaults.bool(forKey: k("browsing_stats_enabled")) }
+        set {
+            guard newValue != browsingStatsEnabled else { return }
+            defaults.set(newValue, forKey: k("browsing_stats_enabled"))
+            notifyChange()
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
+        }
+    }
+
+    // 用户决策：调试菜单提供开关「暂时替换为虚假丰富的统计数据」，仅切换至隔离模拟库，绝不污染真实统计数据。
+    public var debugMockBrowsingStatsEnabled: Bool {
+        get { defaults.bool(forKey: k("debug_mock_browsing_stats")) }
+        set {
+            guard newValue != debugMockBrowsingStatsEnabled else { return }
+            defaults.set(newValue, forKey: k("debug_mock_browsing_stats"))
+            notifyChange()
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
+        }
+    }
+
+    // 用户决策：统计页与海报默认开启「隐藏限制级内容（R-18）」，防止隐私暴露。
+    public var browsingStatsHideR18: Bool {
+        get {
+            guard defaults.object(forKey: k("browsing_stats_hide_r18")) != nil else { return true }
+            return defaults.bool(forKey: k("browsing_stats_hide_r18"))
+        }
+        set {
+            guard newValue != browsingStatsHideR18 else { return }
+            defaults.set(newValue, forKey: k("browsing_stats_hide_r18"))
+            notifyChange()
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
+        }
+    }
+
     public var widgetIllustType: String {
         get { lock.withLock { defaults.string(forKey: k("widget_illust_type")) ?? "recom" } }
         set {
@@ -1264,10 +1371,49 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     // MARK: - Complete Settings Backup Export / Import (Replaces Legacy Tag-Only Export)
-    // 用户决策：完整设置备份导出/导入覆盖所有偏好与收藏标签，因此移除旧版单独标签导出入口。
+    // 用户决策：完整设置备份导出/导入覆盖所有偏好与收藏标签，导出时弹窗允许勾选一并导出插画浏览历史、小说浏览历史与统计数据；
+    // 完整导入自动适配完整备份（v1/v2/v3）、旧版标签备份以及任意单项数据备份。
+
+    public struct FullBackupExportOptions: Equatable, Sendable {
+        public var includeIllustHistory: Bool
+        public var includeNovelHistory: Bool
+        public var includeBrowsingStats: Bool
+
+        public init(
+            includeIllustHistory: Bool = false,
+            includeNovelHistory: Bool = false,
+            includeBrowsingStats: Bool = false
+        ) {
+            self.includeIllustHistory = includeIllustHistory
+            self.includeNovelHistory = includeNovelHistory
+            self.includeBrowsingStats = includeBrowsingStats
+        }
+    }
+
+    public struct FullBackupImportSummary: Equatable, Sendable {
+        public var importedSettings: Bool
+        public var importedLegacyTagsOnly: Bool
+        public var importedIllustHistory: Bool
+        public var importedNovelHistory: Bool
+        public var importedBrowsingStats: Bool
+
+        public init(
+            importedSettings: Bool = false,
+            importedLegacyTagsOnly: Bool = false,
+            importedIllustHistory: Bool = false,
+            importedNovelHistory: Bool = false,
+            importedBrowsingStats: Bool = false
+        ) {
+            self.importedSettings = importedSettings
+            self.importedLegacyTagsOnly = importedLegacyTagsOnly
+            self.importedIllustHistory = importedIllustHistory
+            self.importedNovelHistory = importedNovelHistory
+            self.importedBrowsingStats = importedBrowsingStats
+        }
+    }
 
     public struct FullSettingsBackupPayload: Codable, Equatable, Sendable {
-        public var schemaVersion: Int = 2
+        public var schemaVersion: Int = 3
         public var exportedAt: Date = Date()
         public var languageNum: Int
         public var welcomePageType: String
@@ -1284,6 +1430,8 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var themeMode: Int
         public var seedColorARGB: Int
         public var padMode: Int
+        public var padPortraitTwoColumn: Bool?
+        public var allowPhoneLandscape: Bool?
         public var networkMode: String
         public var oauthNetworkMode: String
         public var rawPictureSource: String
@@ -1324,16 +1472,40 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var novelParagraphSpacing: Double?
         public var novelImmersiveStatusBar: Bool?
         public var updateCheckFrequency: String?
+        public var browsingStatsEnabled: Bool?
+        public var browsingStatsHideR18: Bool?
+        public var completedOOBESteps: [String]?
         public var muteDataBase64: String?
         public var tagHistoryJSONBase64: String?
+        public var illustHistoryJSONBase64: String?
+        public var novelHistoryJSONBase64: String?
+        public var browsingStatsJSONBase64: String?
     }
 
     public func exportFullBackupJSON(
         muteStore: MuteStore? = nil,
-        tagHistoryStore: TagHistoryStore? = nil
+        tagHistoryStore: TagHistoryStore? = nil,
+        illustHistoryStore: IllustHistoryStore? = nil,
+        novelHistoryStore: NovelHistoryStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil,
+        options: FullBackupExportOptions = FullBackupExportOptions()
     ) throws -> Data {
         let muteBase64 = try muteStore.map { try $0.exportJSON().base64EncodedString() }
         let tagHistBase64 = try tagHistoryStore.map { try $0.exportJSON().base64EncodedString() }
+        let illustHistBase64: String? = options.includeIllustHistory
+            ? try illustHistoryStore.map { try $0.exportJSON().base64EncodedString() }
+            : nil
+        let novelHistBase64: String? = options.includeNovelHistory
+            ? try novelHistoryStore.map { try $0.exportJSON().base64EncodedString() }
+            : nil
+        let statsBase64: String? = options.includeBrowsingStats
+            ? try browsingStatsStore.map { try $0.exportJSON().base64EncodedString() }
+            : nil
+
+        let completedStepRaw = OOBEStep.allCases
+            .filter { completedOOBESteps.contains($0) }
+            .map(\.rawValue)
+
         let payload = FullSettingsBackupPayload(
             languageNum: languageNum,
             welcomePageType: welcomePageType,
@@ -1350,6 +1522,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             themeMode: themeMode,
             seedColorARGB: seedColorARGB,
             padMode: padMode,
+            padPortraitTwoColumn: padPortraitTwoColumn,
+            allowPhoneLandscape: allowPhoneLandscape,
             networkMode: networkMode.rawValue,
             oauthNetworkMode: oauthNetworkMode.rawValue,
             rawPictureSource: rawPictureSource,
@@ -1390,8 +1564,14 @@ public final class AppSettingsStore: @unchecked Sendable {
             novelParagraphSpacing: novelParagraphSpacing,
             novelImmersiveStatusBar: novelImmersiveStatusBar,
             updateCheckFrequency: updateCheckFrequency.rawValue,
+            browsingStatsEnabled: browsingStatsEnabled,
+            browsingStatsHideR18: browsingStatsHideR18,
+            completedOOBESteps: completedStepRaw.isEmpty ? nil : completedStepRaw,
             muteDataBase64: muteBase64,
-            tagHistoryJSONBase64: tagHistBase64
+            tagHistoryJSONBase64: tagHistBase64,
+            illustHistoryJSONBase64: illustHistBase64,
+            novelHistoryJSONBase64: novelHistBase64,
+            browsingStatsJSONBase64: statsBase64
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1399,15 +1579,24 @@ public final class AppSettingsStore: @unchecked Sendable {
         return try enc.encode(payload)
     }
 
-    /// Imports either the new `FullSettingsBackupPayload` OR legacy `ExportTagHistoryPayload` seamlessly.
+    /// Imports `FullSettingsBackupPayload` (v1/v2/v3 with optional histories & stats), standalone
+    /// `BrowsingStatsExportPayload`, standalone illust/novel history JSON arrays, OR legacy
+    /// `ExportTagHistoryPayload` seamlessly.
+    @discardableResult
     public func importFullBackupJSON(
         _ data: Data,
         muteStore: MuteStore? = nil,
-        tagHistoryStore: TagHistoryStore? = nil
-    ) throws {
+        tagHistoryStore: TagHistoryStore? = nil,
+        illustHistoryStore: IllustHistoryStore? = nil,
+        novelHistoryStore: NovelHistoryStore? = nil,
+        browsingStatsStore: BrowsingStatsStore? = nil
+    ) throws -> FullBackupImportSummary {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
+
+        // 1. Full settings backup payload (v1 / v2 / v3)
         if let full = try? dec.decode(FullSettingsBackupPayload.self, from: data) {
+            var summary = FullBackupImportSummary(importedSettings: true)
             languageNum = full.languageNum
             welcomePageType = full.welcomePageType
             zoomQuality = full.zoomQuality
@@ -1423,6 +1612,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             themeMode = full.themeMode
             seedColorARGB = full.seedColorARGB
             padMode = full.padMode
+            if let padPortrait = full.padPortraitTwoColumn { padPortraitTwoColumn = padPortrait }
+            if let phoneLandscape = full.allowPhoneLandscape { allowPhoneLandscape = phoneLandscape }
             if let nm = NetworkMode(rawValue: full.networkMode) { networkMode = nm }
             if let om = NetworkMode(rawValue: full.oauthNetworkMode) { oauthNetworkMode = om }
             rawPictureSource = full.rawPictureSource
@@ -1465,6 +1656,18 @@ public final class AppSettingsStore: @unchecked Sendable {
             if let freqRaw = full.updateCheckFrequency, let freq = UpdateCheckFrequency(rawValue: freqRaw) {
                 updateCheckFrequency = freq
             }
+            if let statsEnabled = full.browsingStatsEnabled {
+                browsingStatsEnabled = statsEnabled
+            }
+            if let hideR18 = full.browsingStatsHideR18 {
+                browsingStatsHideR18 = hideR18
+            }
+            if let stepRaws = full.completedOOBESteps {
+                let importedSteps = stepRaws.compactMap(OOBEStep.init(rawValue:))
+                if !importedSteps.isEmpty {
+                    markOOBEStepsCompleted(importedSteps)
+                }
+            }
             if let muteB64 = full.muteDataBase64, let muteData = Data(base64Encoded: muteB64) {
                 try muteStore?.importJSON(muteData)
                 NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
@@ -1472,10 +1675,74 @@ public final class AppSettingsStore: @unchecked Sendable {
             if let tagB64 = full.tagHistoryJSONBase64, let tagData = Data(base64Encoded: tagB64) {
                 _ = try tagHistoryStore?.importJSON(tagData)
             }
+            if let illustB64 = full.illustHistoryJSONBase64, let illustData = Data(base64Encoded: illustB64) {
+                if let illustHistoryStore {
+                    try illustHistoryStore.importJSON(illustData)
+                    summary.importedIllustHistory = true
+                }
+            }
+            if let novelB64 = full.novelHistoryJSONBase64, let novelData = Data(base64Encoded: novelB64) {
+                if let novelHistoryStore {
+                    try novelHistoryStore.importJSON(novelData)
+                    summary.importedNovelHistory = true
+                }
+            }
+            if let statsB64 = full.browsingStatsJSONBase64, let statsData = Data(base64Encoded: statsB64) {
+                if let browsingStatsStore {
+                    try browsingStatsStore.importJSON(statsData)
+                    summary.importedBrowsingStats = true
+                    NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
+                }
+            }
             notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader])
-            return
+            return summary
         }
-        // Fallback: legacy tag-only JSON backup remains importable so old backups never break.
-        try importBookTagsJSON(data)
+
+        // 2. Standalone browsing statistics backup payload
+        if let statsPayload = try? dec.decode(BrowsingStatsExportPayload.self, from: data),
+           statsPayload.backupFormat == BrowsingStatsExportPayload.formatIdentifier,
+           let browsingStatsStore {
+            try browsingStatsStore.importJSON(data)
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
+            return FullBackupImportSummary(importedBrowsingStats: true)
+        }
+
+        // 3. Standalone illust / novel browsing history JSON arrays
+        if let rawArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+           let first = rawArray.first {
+            if first["illust_id"] != nil, let illustHistoryStore {
+                try illustHistoryStore.importJSON(data)
+                return FullBackupImportSummary(importedIllustHistory: true)
+            }
+            if first["novel_id"] != nil, let novelHistoryStore {
+                try novelHistoryStore.importJSON(data)
+                return FullBackupImportSummary(importedNovelHistory: true)
+            }
+        }
+
+        // 4. Fallback: legacy tag-only JSON backup remains importable so old backups never break.
+        if let legacy = try? JSONDecoder().decode(ExportTagHistoryPayload.self, from: data),
+           (legacy.bookTags != nil || legacy.tagHisotry != nil) {
+            try importBookTagsJSON(data)
+            return FullBackupImportSummary(importedLegacyTagsOnly: true)
+        }
+
+        throw NSError(
+            domain: "PixAPCore.AppSettingsStore",
+            code: 422,
+            userInfo: [NSLocalizedDescriptionKey: "Unrecognized backup file format"]
+        )
     }
+}
+
+// 用户决策：按页记录每个 OOBE 页的完成状态，未来每新增 OOBE 页统一注册到此枚举。
+public enum OOBEStep: String, CaseIterable, Codable, Sendable, Identifiable {
+    case language = "language"
+    case network = "network"
+    case browsingStats = "browsing_stats"
+
+    public var id: String { rawValue }
+
+    /// 旧版本在引入分步记录前已包含的基础步骤（兼容旧版 `guide_enable == false` 升级迁移）。
+    public static let legacyBasicSteps: [OOBEStep] = [.language, .network]
 }

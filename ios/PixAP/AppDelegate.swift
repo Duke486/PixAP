@@ -25,6 +25,32 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return config
     }
 
+    // 用户决策：iPhone 竖屏始终单栏，默认锁定竖屏；开启「允许横屏浏览」开关后允许横屏（横屏时作品详情页为双栏）。
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return PixAPRuntime.shared.settings.allowPhoneLandscape ? .allButUpsideDown : .portrait
+        }
+        return .all
+    }
+
+    @MainActor
+    static func refreshSupportedInterfaceOrientations(forcePortraitIfLocked: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            if forcePortraitIfLocked {
+                let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: .portrait)
+                windowScene.requestGeometryUpdate(prefs) { _ in }
+            }
+        }
+    }
+
     // MARK: - Native macOS & iPad Hardware Keyboard Menu Bar
 
     override func buildMenu(with builder: UIMenuBuilder) {

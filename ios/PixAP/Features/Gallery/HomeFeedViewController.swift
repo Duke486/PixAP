@@ -90,6 +90,7 @@ final class HomeFeedViewController: UIViewController,
     private var isWaitingForLoadMore = false
     private var isFetching = false
     private var didApplyInitialOffset = false
+    private var lastSyncedBoundsSize: CGSize = .zero
 
     /// Extra leading inset used by the iPad floating glass rail. The content
     /// avoids it while the grouped background still reaches the screen edge.
@@ -144,6 +145,8 @@ final class HomeFeedViewController: UIViewController,
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
         additionalSafeAreaInsets.left = railInset
+        // 用户决策：首页启动（含横屏与 OOBE 完成后）始终直接按当前方向与用户设置的列数排布，杜绝先按旧缓存列数再跳变。
+        config = liveDisplayConfig()
         configureCollectionView()
         configureStatusViews()
         applyContentInsets()
@@ -164,7 +167,7 @@ final class HomeFeedViewController: UIViewController,
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = liveDisplayConfig()
                 waterfallLayout.defaultColumns = max(1, config.columns)
                 waterfallLayout.invalidateLayout()
                 if isPixAPActivelyVisible {
@@ -231,6 +234,16 @@ final class HomeFeedViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let currentSize = view.bounds.size
+        if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
+            lastSyncedBoundsSize = currentSize
+            let live = liveDisplayConfig()
+            if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
+                config = live
+                waterfallLayout.defaultColumns = max(1, live.columns)
+                waterfallLayout.invalidateLayout()
+            }
+        }
         applyContentInsets()
 
         // With `.never` adjustment the scroll view keeps a zero offset until it
@@ -240,6 +253,13 @@ final class HomeFeedViewController: UIViewController,
         guard insets.top > 0 || insets.bottom > 0 else { return }
         didApplyInitialOffset = true
         collectionView.contentOffset = CGPoint(x: -insets.left, y: -insets.top)
+    }
+
+    private func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : view.window?.bounds.size
+        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
     // MARK: - Setup
@@ -577,13 +597,13 @@ final class HomeFeedViewController: UIViewController,
         spotlights = payload.spotlights ?? []
         users = payload.users ?? []
         artworks = payload.artworks ?? []
-        if let newConfig = payload.config {
-            config = newConfig
-        }
+        // Always derive column count & display flags from live user settings + live viewport geometry
+        // (never allow a stale portrait/old-language disk cache snapshot to override current columns or language).
+        config = liveDisplayConfig()
         let lang = PixAPRuntime.shared.settings.language
-        spotlightTitle = payload.spotlightTitle ?? PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
-        moreTitle = payload.moreTitle ?? PixAPL10n.text("more", language: lang, fallback: "更多")
-        recommendTitle = payload.recommendTitle ?? PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
+        spotlightTitle = PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
+        moreTitle = PixAPL10n.text("more", language: lang, fallback: "更多")
+        recommendTitle = PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
 
         waterfallLayout.defaultColumns = max(1, config.columns)
         waterfallLayout.columnSpacing = isPad ? 14 : 10
@@ -928,7 +948,17 @@ final class HomeFeedViewController: UIViewController,
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
         guard let feedSection = FeedSection(rawValue: section) else { return 0 }
-        return feedSection == .highlights ? 1 : 0
+        if feedSection == .highlights { return 1 }
+        // 用户决策：每次瀑布流布局直接基于实时容器宽高计算列数，确保横屏启动与 OOBE 结束后第 1 帧即为目标列数。
+        let cvSize = collectionView.bounds.size
+        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
+            ? cvSize
+            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
+        let liveCols = max(1, NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize).columns)
+        if config.columns != liveCols {
+            config = NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize)
+        }
+        return liveCols
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, spansFullWidthInSection section: Int) -> Bool {

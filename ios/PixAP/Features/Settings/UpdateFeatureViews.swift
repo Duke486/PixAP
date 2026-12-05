@@ -662,41 +662,43 @@ struct UpdateDetailSheetView: View {
 
     private var bottomActionBar: some View {
         VStack(spacing: 0) {
-            Divider().opacity(0.4)
+            Divider().opacity(0.35)
             HStack(spacing: 12) {
                 Button {
                     onIgnoreVersion()
                 } label: {
                     Text(l10n("ignore_this_version", "忽略此版本"))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-                        .contentShape(Capsule())
+                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("settings-update-detail-ignore")
 
+                // 用户决策：凡是打开浏览器的行/按钮均使用右上角开口外链箭头矢量图标 PixAPExternalLinkIcon。
                 Button {
                     onDownload()
                 } label: {
-                    Text(l10n("go_to_download", "前往下载"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color.accentColor, in: Capsule())
-                        .contentShape(Capsule())
+                    HStack(spacing: 6) {
+                        Text(l10n("go_to_download", "前往下载"))
+                            .font(.subheadline.weight(.semibold))
+                        PixAPExternalLinkIcon(size: 14, lineWidth: 1.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("settings-update-detail-download")
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 12)
         }
-        .background(Color.pixapGroupedBackground)
+        .background(.ultraThinMaterial)
     }
 }
 
@@ -1095,6 +1097,47 @@ struct AboutDebugMenuSheetView: View {
                     .buttonStyle(.plain)
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-debug-reset-jump-guide")
+                }
+
+                // 用户决策：调试菜单提供「暂时替换为虚假丰富的统计数据」（隔离临时模拟库，绝不污染真实数据）
+                // 与「忘记统计 OOBE（下次启动生效）」。
+                Section(header: Text(model.l10n("stats_title", fallback: "统计"))) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { model.settings.debugMockBrowsingStatsEnabled },
+                            set: { enabled in
+                                model.triggerHaptic()
+                                model.settings.debugMockBrowsingStatsEnabled = enabled
+                                model.bumpRevision()
+                            }
+                        )
+                    ) {
+                        SettingsRowLabel(
+                            title: model.l10n("debug_mock_browsing_stats", fallback: "暂时替换为虚假丰富的统计数据"),
+                            symbol: "chart.bar.xaxis"
+                        )
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-debug-mock-stats")
+
+                    Button {
+                        model.settings.forgetOOBEStep(.browsingStats)
+                        model.bumpRevision()
+                        PixAPHaptics.notification(.success)
+                        NativeHUD.showSuccess(
+                            model.l10n("debug_forget_stats_oobe_done", fallback: "已忘记统计 OOBE，下次启动生效")
+                        )
+                    } label: {
+                        SettingsRowLabel(
+                            title: model.l10n("debug_forget_stats_oobe", fallback: "忘记统计 OOBE（下次启动生效）"),
+                            symbol: "arrow.counterclockwise"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-debug-forget-stats-oobe")
                 }
             }
             .listStyle(.insetGrouped)

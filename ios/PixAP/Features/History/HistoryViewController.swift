@@ -25,7 +25,8 @@ final class HistoryViewController: UIViewController,
     private var collectionView: UICollectionView!
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = UITextField()
-    private let lockContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    // 用户决策：历史记录锁定界面移除背景卡片，极简呈现图标、单行提示与液态玻璃解锁按钮。
+    private let lockStack = UIStackView()
     private var didApplyInitialOffset = false
 
     private var groups: [HistoryGroup] = []
@@ -36,8 +37,7 @@ final class HistoryViewController: UIViewController,
     // Requirement #13: ALWAYS start locked (fail-closed) until Face ID / biometric auth succeeds!
     private var isUnlocked: Bool = false
     private var isAuthenticating: Bool = false
-    private let lockTitleLabel = UILabel()
-    private let lockSubtitleLabel = UILabel()
+    private let lockHintLabel = UILabel()
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -269,55 +269,41 @@ final class HistoryViewController: UIViewController,
     }
 
     private func buildBiometricLockCard() {
-        lockContainer.cornerConfiguration = .corners(radius: 26)
-        lockContainer.isHidden = false
-        lockContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(lockContainer)
+        let lang = PixAPRuntime.shared.settings.language
+        lockStack.axis = .vertical
+        lockStack.alignment = .center
+        lockStack.spacing = 14
+        lockStack.isHidden = false
+        lockStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(systemName: "lock.fill"))
+        icon.tintColor = .secondaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 36, weight: .medium)
 
-        let icon = UIImageView(image: UIImage(systemName: "faceid"))
-        icon.tintColor = .systemBlue
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .medium)
-
-        lockTitleLabel.text = "浏览历史受 Face ID 保护"
-        lockTitleLabel.font = .preferredFont(forTextStyle: .headline)
-        lockTitleLabel.textColor = .label
-        lockTitleLabel.textAlignment = .center
-        lockTitleLabel.numberOfLines = 0
-
-        lockSubtitleLabel.text = "请完成面容 ID 或设备认证以查看浏览记录"
-        lockSubtitleLabel.font = .preferredFont(forTextStyle: .footnote)
-        lockSubtitleLabel.textColor = .secondaryLabel
-        lockSubtitleLabel.textAlignment = .center
-        lockSubtitleLabel.numberOfLines = 0
+        lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+        lockHintLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        lockHintLabel.textColor = .secondaryLabel
+        lockHintLabel.textAlignment = .center
+        lockHintLabel.numberOfLines = 0
 
         let btn = UIButton(type: .system)
         var cfg = UIButton.Configuration.prominentGlass()
         cfg.cornerStyle = .capsule
-        cfg.baseBackgroundColor = .systemBlue
-        cfg.baseForegroundColor = .white
-        cfg.title = "使用 Face ID 解锁"
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 22, bottom: 10, trailing: 22)
+        cfg.title = PixAPL10n.text("lock_minimal_unlock", language: lang, fallback: "解锁")
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 28, bottom: 10, trailing: 28)
         btn.configuration = cfg
+        btn.applyLiquidGlassButtonStyle()
         btn.addTarget(self, action: #selector(authenticateBiometrics), for: .touchUpInside)
 
-        [icon, lockTitleLabel, lockSubtitleLabel, btn].forEach { stack.addArrangedSubview($0) }
-        lockContainer.contentView.addSubview(stack)
+        [icon, lockHintLabel, btn].forEach { lockStack.addArrangedSubview($0) }
+        lockStack.setCustomSpacing(18, after: lockHintLabel)
+        view.addSubview(lockStack)
 
         NSLayoutConstraint.activate([
-            lockContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            lockContainer.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            lockContainer.widthAnchor.constraint(equalToConstant: 300),
-
-            stack.topAnchor.constraint(equalTo: lockContainer.contentView.topAnchor, constant: 26),
-            stack.leadingAnchor.constraint(equalTo: lockContainer.contentView.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: lockContainer.contentView.trailingAnchor, constant: -22),
-            stack.bottomAnchor.constraint(equalTo: lockContainer.contentView.bottomAnchor, constant: -26),
+            lockStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            lockStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            lockStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 32),
+            lockStack.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -32),
         ])
     }
 
@@ -326,7 +312,9 @@ final class HistoryViewController: UIViewController,
         collectionView.isHidden = true
         searchCapsule.isHidden = true
         searchField.resignFirstResponder()
-        lockContainer.isHidden = false
+        let lang = PixAPRuntime.shared.settings.language
+        lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+        lockStack.isHidden = false
         contentUnavailableConfiguration = nil
         if clearData {
             groups = []
@@ -337,11 +325,19 @@ final class HistoryViewController: UIViewController,
 
     @objc private func authenticateBiometrics() {
         guard !isUnlocked, !isAuthenticating else { return }
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        if PixAPRuntime.shared.isDemoMode,
+           ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "history_locked" {
+            return
+        }
+        #endif
         isAuthenticating = true
 
         let ctx = LAContext()
         var bioError: NSError?
         var ownerError: NSError?
+        let lang = PixAPRuntime.shared.settings.language
+        let failHint = PixAPL10n.text("lock_minimal_failed", language: lang, fallback: "验证未通过，请重试")
 
         // Requirement #13: Strictly enforce Face ID / Biometrics (fail-closed!).
         // Never bypass authentication when biometry fails, is cancelled, or is unavailable.
@@ -349,7 +345,7 @@ final class HistoryViewController: UIViewController,
             ctx.localizedFallbackTitle = ""
             ctx.evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "使用 Face ID 解锁浏览历史记录"
+                localizedReason: PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
             ) { [weak self] ok, _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -357,14 +353,14 @@ final class HistoryViewController: UIViewController,
                     if ok {
                         self.unlockAndLoad()
                     } else {
-                        self.lockSubtitleLabel.text = "验证未通过，请点击下方按钮重试 Face ID"
+                        self.lockHintLabel.text = failHint
                     }
                 }
             }
         } else if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerError) {
             ctx.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: "验证设备身份以解锁浏览历史记录"
+                localizedReason: PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
             ) { [weak self] ok, _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -372,7 +368,7 @@ final class HistoryViewController: UIViewController,
                     if ok {
                         self.unlockAndLoad()
                     } else {
-                        self.lockSubtitleLabel.text = "身份验证未通过，无法查看浏览记录"
+                        self.lockHintLabel.text = failHint
                     }
                 }
             }
@@ -385,13 +381,13 @@ final class HistoryViewController: UIViewController,
                 return
             }
             #endif
-            lockSubtitleLabel.text = "设备未启用 Face ID 或锁屏密码，为保护隐私已锁定历史记录"
+            lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
         }
     }
 
     private func unlockAndLoad() {
         isUnlocked = true
-        lockContainer.isHidden = true
+        lockStack.isHidden = true
         searchCapsule.isHidden = false
         collectionView.isHidden = false
         fetchHistory(word: searchQuery)

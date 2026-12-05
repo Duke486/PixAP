@@ -158,6 +158,16 @@
 		B10500032700000500000001 /* NovelReaderSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000500000001 /* NovelReaderSettingsView.swift */; };
 		B10500022700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */; };
 		B10500032700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */; };
+		B10900022700000100000001 /* StatsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000100000001 /* StatsViewModel.swift */; };
+		B10900032700000100000001 /* StatsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000100000001 /* StatsViewModel.swift */; };
+		B10900022700000200000001 /* StatsChartCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000200000001 /* StatsChartCards.swift */; };
+		B10900032700000200000001 /* StatsChartCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000200000001 /* StatsChartCards.swift */; };
+		B10900022700000300000001 /* StatsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000300000001 /* StatsRootView.swift */; };
+		B10900032700000300000001 /* StatsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000300000001 /* StatsRootView.swift */; };
+		B10900022700000400000001 /* StatsReplayStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000400000001 /* StatsReplayStoryView.swift */; };
+		B10900032700000400000001 /* StatsReplayStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000400000001 /* StatsReplayStoryView.swift */; };
+		B10900022700000500000001 /* StatsPosterStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000500000001 /* StatsPosterStudioView.swift */; };
+		B10900032700000500000001 /* StatsPosterStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000500000001 /* StatsPosterStudioView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -270,6 +280,11 @@
 		B10500012700000400000001 /* NovelPageTurnEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelPageTurnEngine.swift; path = Features/Novel/NovelPageTurnEngine.swift; sourceTree = "<group>"; };
 		B10500012700000500000001 /* NovelReaderSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelReaderSettingsView.swift; path = Features/Novel/NovelReaderSettingsView.swift; sourceTree = "<group>"; };
 		B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelReaderAuxiliaryViews.swift; path = Features/Novel/NovelReaderAuxiliaryViews.swift; sourceTree = "<group>"; };
+		B10900012700000100000001 /* StatsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsViewModel.swift; path = Features/Stats/StatsViewModel.swift; sourceTree = "<group>"; };
+		B10900012700000200000001 /* StatsChartCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsChartCards.swift; path = Features/Stats/StatsChartCards.swift; sourceTree = "<group>"; };
+		B10900012700000300000001 /* StatsRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsRootView.swift; path = Features/Stats/StatsRootView.swift; sourceTree = "<group>"; };
+		B10900012700000400000001 /* StatsReplayStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsReplayStoryView.swift; path = Features/Stats/StatsReplayStoryView.swift; sourceTree = "<group>"; };
+		B10900012700000500000001 /* StatsPosterStudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsPosterStudioView.swift; path = Features/Stats/StatsPosterStudioView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -409,6 +424,11 @@
 				B10500012700000400000001 /* NovelPageTurnEngine.swift */,
 				B10500012700000500000001 /* NovelReaderSettingsView.swift */,
 				B10500012700000600000001 /* NovelReaderAuxiliaryViews.swift */,
+				B10900012700000100000001 /* StatsViewModel.swift */,
+				B10900012700000200000001 /* StatsChartCards.swift */,
+				B10900012700000300000001 /* StatsRootView.swift */,
+				B10900012700000400000001 /* StatsReplayStoryView.swift */,
+				B10900012700000500000001 /* StatsPosterStudioView.swift */,
 			);
 			path = PixAP;
 			sourceTree = "<group>";
@@ -652,6 +672,11 @@
 				B10500022700000400000001 /* NovelPageTurnEngine.swift in Sources */,
 				B10500022700000500000001 /* NovelReaderSettingsView.swift in Sources */,
 				B10500022700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */,
+				B10900022700000100000001 /* StatsViewModel.swift in Sources */,
+				B10900022700000200000001 /* StatsChartCards.swift in Sources */,
+				B10900022700000300000001 /* StatsRootView.swift in Sources */,
+				B10900022700000400000001 /* StatsReplayStoryView.swift in Sources */,
+				B10900022700000500000001 /* StatsPosterStudioView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -735,6 +760,11 @@
 				B10500032700000400000001 /* NovelPageTurnEngine.swift in Sources */,
 				B10500032700000500000001 /* NovelReaderSettingsView.swift in Sources */,
 				B10500032700000600000001 /* NovelReaderAuxiliaryViews.swift in Sources */,
+				B10900032700000100000001 /* StatsViewModel.swift in Sources */,
+				B10900032700000200000001 /* StatsChartCards.swift in Sources */,
+				B10900032700000300000001 /* StatsRootView.swift in Sources */,
+				B10900032700000400000001 /* StatsReplayStoryView.swift in Sources */,
+				B10900032700000500000001 /* StatsPosterStudioView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -820,7 +850,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -829,7 +859,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -956,7 +986,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -965,7 +995,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -985,7 +1015,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -994,7 +1024,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1017,7 +1047,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1032,7 +1062,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
@@ -1060,7 +1090,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1075,7 +1105,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1100,7 +1130,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1115,7 +1145,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1136,7 +1166,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1147,7 +1177,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1174,7 +1204,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1185,7 +1215,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1210,7 +1240,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 563;
+				CURRENT_PROJECT_VERSION = 564;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1221,7 +1251,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.0;
+				MARKETING_VERSION = 2.3.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;

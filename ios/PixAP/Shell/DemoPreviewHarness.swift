@@ -21,7 +21,7 @@ extension PhoneTabShellController {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self else { return }
-            if ["home", "ranking", "quick", "search", "more", "quality", "theme", "shield", "data", "about", "translation"].contains(preview) {
+            if ["home", "ranking", "quick", "search", "more", "quality", "theme", "shield", "history", "history_locked", "stats", "stats_locked", "stats_paused", "stats_empty_off", "stats_replay", "stats_poster", "data", "about", "translation"].contains(preview) {
                 let targetIndex: Int
                 switch preview {
                 case "home": targetIndex = 0
@@ -30,7 +30,25 @@ extension PhoneTabShellController {
                 case "search": targetIndex = 3
                 default: targetIndex = 4
                 }
-                if targetIndex == 4 && preview != "more" {
+                if ["stats", "stats_locked", "stats_paused", "stats_empty_off", "stats_replay", "stats_poster"].contains(preview) {
+                    if preview == "stats_empty_off" {
+                        PixAPRuntime.shared.settings.debugMockBrowsingStatsEnabled = false
+                        PixAPRuntime.shared.settings.browsingStatsEnabled = false
+                        try? PixAPRuntime.shared.browsingStatsStore.clearAll()
+                    } else {
+                        PixAPRuntime.shared.browsingStatsStore.seedDemoStatsIfNeeded()
+                        if preview == "stats_paused" || ProcessInfo.processInfo.environment["PIXAP_DEMO_STATS_PAUSED"] == "1" {
+                            PixAPRuntime.shared.settings.browsingStatsEnabled = false
+                        } else {
+                            PixAPRuntime.shared.settings.browsingStatsEnabled = true
+                        }
+                    }
+                    self.moreModel.selected = SettingsDestination.stats.rawValue
+                    self.moreModel.path = [SettingsDestination.stats.rawValue]
+                } else if preview == "history" || preview == "history_locked" {
+                    self.moreModel.selected = SettingsDestination.history.rawValue
+                    self.moreModel.path = [SettingsDestination.history.rawValue]
+                } else if targetIndex == 4 && preview != "more" {
                     self.moreModel.selected = preview
                     self.moreModel.path = [preview]
                 }
