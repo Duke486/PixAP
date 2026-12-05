@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "repository": "Duke486/PixAP",
+  "branch": "main",
+  "basePath": "assets/demo-gallery",
+  "artworks": [
+    { "file": "art-01.jpg", "width": 848, "height": 1264, "title": "青空阳台的微风", "tags": ["初音ミク", "青空", "VOCALOID"], "fallbackIndex": 0 },
+    { "file": "art-02.jpg", "width": 896, "height": 1200, "title": "甜品店的小憩", "tags": ["オリジナル", "メイド", "女の子"], "fallbackIndex": 1 },
+    { "file": "art-03.jpg", "width": 1200, "height": 896, "title": "海边无人车站 · 17:30", "tags": ["風景", "夕焼け", "海辺"], "fallbackIndex": 2 },
+    { "file": "art-04.jpg", "width": 1024, "height": 1024, "title": "Pop☆Miku!", "tags": ["初音ミク", "VOCALOID", "ポップ"], "fallbackIndex": 3 },
+    { "file": "art-05.jpg", "width": 1200, "height": 896, "title": "雪初音 · 星夜回旋", "tags": ["雪ミク", "初音ミク", "冬"], "fallbackIndex": 4 },
+    { "file": "art-06.jpg", "width": 896, "height": 1200, "title": "古拱门下的魔法书", "tags": ["ファンタジー", "エルフ", "水彩"], "fallbackIndex": 5 },
+    { "file": "art-07.jpg", "width": 848, "height": 1264, "title": "红叶石阶与灵符", "tags": ["巫女", "紅葉", "和風"], "fallbackIndex": 6 },
+    { "file": "art-08.jpg", "width": 1360, "height": 759, "title": "夏日铁道天桥", "tags": ["初音ミク", "VOCALOID", "夏"], "fallbackIndex": 7 },
+    { "file": "art-09.jpg", "width": 759, "height": 1360, "title": "无重力春樱", "tags": ["オリジナル", "宇宙服", "桜"], "fallbackIndex": 8 },
+    { "file": "art-10.jpg", "width": 896, "height": 1200, "title": "窗边的哈密瓜苏打", "tags": ["オリジナル", "猫耳", "喫茶店"], "fallbackIndex": 9 },
+    { "file": "art-11.jpg", "width": 848, "height": 1264, "title": "古书店的薰衣草", "tags": ["オリジナル", "女の子", "日常"], "fallbackIndex": 10 },
+    { "file": "art-12.jpg", "width": 1024, "height": 1024, "title": "薄荷色街拍", "tags": ["オリジナル", "テックウェア", "女の子"], "fallbackIndex": 11 },
+    { "file": "art-13.jpg", "width": 896, "height": 1200, "title": "雨后紫阳花小径", "tags": ["オリジナル", "浴衣", "紫陽花"], "fallbackIndex": 12 },
+    { "file": "art-14.jpg", "width": 1200, "height": 896, "title": "盛夏防波堤", "tags": ["オリジナル", "セーラー服", "海辺"], "fallbackIndex": 13 },
+    { "file": "art-15.jpg", "width": 759, "height": 1360, "title": "摘星见习魔女", "tags": ["オリジナル", "魔女", "星空"], "fallbackIndex": 14 },
+    { "file": "art-16.jpg", "width": 1024, "height": 1024, "title": "午后对镜自拍", "tags": ["オリジナル", "日常", "女の子"], "fallbackIndex": 15 },
+    { "file": "art-17.jpg", "width": 896, "height": 1200, "title": "水畔萤火与铁塔", "tags": ["風景", "星空", "蛍"], "fallbackIndex": 16 },
+    { "file": "art-18.jpg", "width": 848, "height": 1264, "title": "盛满晚霞与星海的高脚杯", "tags": ["オリジナル", "夕焼け", "星空"], "fallbackIndex": 17 },
+    { "file": "art-19.jpg", "width": 1360, "height": 759, "title": "雨后黄昏海滨坡道", "tags": ["風景", "夕焼け", "海辺"], "fallbackIndex": 18 },
+    { "file": "art-20.jpg", "width": 1024, "height": 1024, "title": "夏云水镜", "tags": ["風景", "入道雲", "夏休み"], "fallbackIndex": 19 }
+  ],
+  "avatars": [
+    { "file": "avatar-01.jpg", "width": 512, "height": 512, "fallbackIndex": 32 },
+    { "file": "avatar-02.jpg", "width": 512, "height": 512, "fallbackIndex": 33 },
+    { "file": "avatar-03.jpg", "width": 512, "height": 512, "fallbackIndex": 34 },
+    { "file": "avatar-04.jpg", "width": 512, "height": 512, "fallbackIndex": 35 },
+    { "file": "avatar-05.jpg", "width": 512, "height": 512, "fallbackIndex": 32 },
+    { "file": "avatar-06.jpg", "width": 512, "height": 512, "fallbackIndex": 33 }
+  ]
+}

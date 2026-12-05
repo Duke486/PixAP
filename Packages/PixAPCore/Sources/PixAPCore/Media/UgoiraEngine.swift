@@ -156,24 +156,42 @@ public actor UgoiraEngine {
     private let settings: AppSettingsStore
     private let api: PixivAPIClient
     private let network: PixivNetworkEngine
+    private let imagePipeline: PixAPImagePipeline?
     private var inFlight: [Int: Task<[UgoiraFrameAsset], Error>] = [:]
 
     public init(
         locations: StorageLocations,
         settings: AppSettingsStore,
         api: PixivAPIClient,
-        network: PixivNetworkEngine
+        network: PixivNetworkEngine,
+        imagePipeline: PixAPImagePipeline? = nil
     ) {
         self.locations = locations
         self.settings = settings
         self.api = api
         self.network = network
+        self.imagePipeline = imagePipeline
     }
 
     public func loadFrames(illustId: Int) async throws -> [UgoiraFrameAsset] {
         if settings.isDemoMode {
             let demoFrames = await api.demo.ugoiraDemoFrames()
-            return demoFrames.map { UgoiraFrameAsset(path: $0.path, delayMs: $0.delayMs) }
+            var resolved: [UgoiraFrameAsset] = []
+            resolved.reserveCapacity(demoFrames.count)
+            for frame in demoFrames {
+                if DemoGalleryCatalog.item(forRemoteURL: frame.path) != nil {
+                    if let imagePipeline, let local = try? await imagePipeline.fetchImageFileURL(for: frame.path) {
+                        resolved.append(UgoiraFrameAsset(path: local.path, delayMs: frame.delayMs))
+                        continue
+                    }
+                    if let fallback = DemoGalleryCatalog.fallbackBundledURL(for: frame.path) {
+                        resolved.append(UgoiraFrameAsset(path: fallback.path, delayMs: frame.delayMs))
+                        continue
+                    }
+                }
+                resolved.append(UgoiraFrameAsset(path: frame.path, delayMs: frame.delayMs))
+            }
+            return resolved
         }
 
         let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)

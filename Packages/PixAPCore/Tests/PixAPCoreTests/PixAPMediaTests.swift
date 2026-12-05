@@ -119,6 +119,121 @@ final class PixAPMediaTests: XCTestCase {
         store.close()
     }
 
+    func testDemoGalleryCatalogShuffledCyclicOrderAndExactDimensions() async {
+        XCTAssertEqual(DemoGalleryCatalog.artworks.count, 20)
+        XCTAssertEqual(DemoGalleryCatalog.avatars.count, 6)
+        XCTAssertEqual(Set(DemoGalleryCatalog.artworks.map(\.file)).count, 20)
+        XCTAssertEqual(Set(DemoGalleryCatalog.avatars.map(\.file)).count, 6)
+
+        for item in DemoGalleryCatalog.artworks + DemoGalleryCatalog.avatars {
+            XCTAssertEqual(item.candidateURLs.count, 2)
+            XCTAssertTrue(item.candidateURLs[0].absoluteString.hasPrefix(DemoGalleryCatalog.rawBaseURL))
+            XCTAssertTrue(item.candidateURLs[1].absoluteString.hasPrefix(DemoGalleryCatalog.jsDelivrBaseURL))
+            XCTAssertEqual(DemoGalleryCatalog.item(forRemoteURL: item.primaryURLString), item)
+            XCTAssertEqual(DemoGalleryCatalog.item(forRemoteURL: item.fallbackCDNURLString), item)
+            XCTAssertNotNil(DemoGalleryCatalog.fallbackBundledURL(for: item.primaryURLString))
+        }
+
+        // Verify a single DemoCatalog session shuffles all 20 artworks and cycles cleanly with exact dimensions
+        let demo = DemoCatalog()
+        let seq = await demo.currentArtworkSequence()
+        XCTAssertEqual(seq.count, 20)
+        XCTAssertEqual(Set(seq.map(\.file)), Set(DemoGalleryCatalog.artworks.map(\.file)))
+
+        var firstCycleURLs: [String] = []
+        for id in 1...20 {
+            let ill = await demo.buildIllust(id: id)
+            let expected = seq[id - 1]
+            XCTAssertEqual(ill.imageUrls.medium, expected.primaryURLString)
+            XCTAssertEqual(ill.width, expected.width)
+            XCTAssertEqual(ill.height, expected.height)
+            firstCycleURLs.append(ill.imageUrls.medium)
+        }
+        XCTAssertEqual(Set(firstCycleURLs).count, 20, "First 20 demo illusts must cycle through all 20 unique artworks")
+
+        let wrapped = await demo.buildIllust(id: 21)
+        XCTAssertEqual(wrapped.imageUrls.medium, seq[0].primaryURLString, "ID 21 must wrap back to slot 0")
+    }
+
+    func testDemoGalleryMultiChannelFallback7DayCacheAndOfflinePlaceholder() async throws {
+        let suite = "com.duke486.pixap.democache.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        final class ClockBox: @unchecked Sendable {
+            var now = Date(timeIntervalSince1970: 1_800_000_000)
+        }
+        final class FetchRecorder: @unchecked Sendable {
+            var requestedURLs: [String] = []
+            var handler: (URL) throws -> (Data, Int) = { _ in (Data(), 500) }
+        }
+
+        let clock = ClockBox()
+        let recorder = FetchRecorder()
+        let fakeJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xAA, 0xBB])
+        let refreshedJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x02, 0xCC, 0xDD])
+
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: true, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+        let hoster = HosterStore(settings: settings)
+        let net = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let pipeline = PixAPImagePipeline(
+            locations: locations,
+            settings: settings,
+            network: net,
+            demoGalleryFetcher: { url in
+                recorder.requestedURLs.append(url.absoluteString)
+                return try recorder.handler(url)
+            },
+            nowProvider: { clock.now }
+        )
+
+        let art1 = DemoGalleryCatalog.artworks[0]
+        // 1. Primary GitHub Raw returns HTML error page -> must reject and automatically fall back to jsDelivr CDN
+        recorder.handler = { url in
+            if url.absoluteString.contains("raw.githubusercontent.com") {
+                return (Data("<html>rate limited</html>".utf8), 200)
+            }
+            return (fakeJPEG, 200)
+        }
+        let fetchedURL = try await pipeline.fetchImageFileURL(for: art1.primaryURLString)
+        XCTAssertEqual(fetchedURL.path, pipeline.demoGalleryCacheURL(for: art1).path)
+        XCTAssertEqual(try Data(contentsOf: fetchedURL), fakeJPEG)
+        XCTAssertEqual(recorder.requestedURLs.count, 2)
+        XCTAssertTrue(recorder.requestedURLs[0].contains("raw.githubusercontent.com"))
+        XCTAssertTrue(recorder.requestedURLs[1].contains("cdn.jsdelivr.net"))
+
+        // 2. Within 7 days -> immediate disk cache hit with ZERO extra network requests
+        clock.now = clock.now.addingTimeInterval(6 * 24 * 60 * 60)
+        XCTAssertNotNil(pipeline.cachedFileURLIfPresent(for: art1.primaryURLString))
+        let cachedAgain = try await pipeline.fetchImageFileURL(for: art1.primaryURLString)
+        XCTAssertEqual(cachedAgain, fetchedURL)
+        XCTAssertEqual(recorder.requestedURLs.count, 2)
+
+        // 3. Past 7-day TTL -> cache expires and refreshes from primary GitHub Raw
+        clock.now = clock.now.addingTimeInterval(2 * 24 * 60 * 60) // total 8 days
+        XCTAssertNil(pipeline.cachedFileURLIfPresent(for: art1.primaryURLString))
+        recorder.handler = { _ in (refreshedJPEG, 200) }
+        let refreshedURL = try await pipeline.fetchImageFileURL(for: art1.primaryURLString)
+        XCTAssertEqual(try Data(contentsOf: refreshedURL), refreshedJPEG)
+        XCTAssertEqual(recorder.requestedURLs.count, 3)
+
+        // 4. Offline on uncached art-02 -> falls back to bundled placeholder WITHOUT writing placeholder into demoGalleryCacheDirectory
+        let art2 = DemoGalleryCatalog.artworks[1]
+        recorder.handler = { _ in throw URLError(.notConnectedToInternet) }
+        let offlineURL = try await pipeline.fetchImageFileURL(for: art2.primaryURLString)
+        XCTAssertEqual(offlineURL.path, DemoAssetBundle.urlForIndex(art2.fallbackIndex)?.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pipeline.demoGalleryCacheURL(for: art2).path))
+
+        // 5. clearCache() in DemoMode clears cached demo gallery files
+        let sizeBeforeClear = await pipeline.cacheSizeBytes()
+        XCTAssertGreaterThan(sizeBeforeClear, 0)
+        await pipeline.clearCache()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pipeline.demoGalleryCacheURL(for: art1).path))
+        let sizeAfterClear = await pipeline.cacheSizeBytes()
+        XCTAssertEqual(sizeAfterClear, 0)
+    }
+
     private static func makeStoredZip(entries: [(String, Data)]) -> Data {
         var localArea = Data()
         var centralDir = Data()

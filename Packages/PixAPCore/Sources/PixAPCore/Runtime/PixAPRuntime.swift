@@ -119,7 +119,13 @@ public final class PixAPRuntime: Sendable {
             network: network,
             imagePipeline: imagePipeline
         )
-        self.ugoira = UgoiraEngine(locations: locations, settings: settings, api: api, network: network)
+        self.ugoira = UgoiraEngine(
+            locations: locations,
+            settings: settings,
+            api: api,
+            network: network,
+            imagePipeline: imagePipeline
+        )
         self.widgetPublisher = WidgetTimelinePublisher(
             glanceStore: glanceStore,
             settings: settings,
@@ -135,6 +141,9 @@ public final class PixAPRuntime: Sendable {
             muteStore.seedDemoSamplesIfNeeded(settings: settings)
             browsingStatsStore.seedDemoStatsIfNeeded()
             browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
+            Task.detached(priority: .background) { [imagePipeline] in
+                await imagePipeline.pruneDemoGalleryCacheIfNeeded()
+            }
         } else {
             Task.detached(priority: .utility) { [hoster, network] in
                 await hoster.refreshImageHostsIfNeeded(using: network)

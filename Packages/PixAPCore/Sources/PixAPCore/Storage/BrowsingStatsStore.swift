@@ -1062,14 +1062,14 @@ public final class BrowsingStatsStore: Sendable {
         }
 
         let demoAuthors: [(id: Int, name: String, avatar: String, weight: Int)] = [
-            (1, "晴川", "assets/demo/landscape-32.png", 6),
-            (2, "小舟", "assets/demo/landscape-33.png", 5),
-            (3, "山野手记", "assets/demo/landscape-34.png", 4),
-            (4, "林间来信", "assets/demo/landscape-35.png", 4),
-            (5, "海盐", "assets/demo/landscape-32.png", 3),
-            (6, "谷雨", "assets/demo/landscape-33.png", 3),
-            (7, "白岸", "assets/demo/landscape-34.png", 2),
-            (8, "晚风", "assets/demo/landscape-35.png", 2),
+            (1, "晴川", DemoGalleryCatalog.avatars[0].primaryURLString, 6),
+            (2, "小舟", DemoGalleryCatalog.avatars[1].primaryURLString, 5),
+            (3, "山野手记", DemoGalleryCatalog.avatars[2].primaryURLString, 4),
+            (4, "林间来信", DemoGalleryCatalog.avatars[3].primaryURLString, 4),
+            (5, "海盐", DemoGalleryCatalog.avatars[4].primaryURLString, 3),
+            (6, "谷雨", DemoGalleryCatalog.avatars[5].primaryURLString, 3),
+            (7, "白岸", DemoGalleryCatalog.avatars[0].primaryURLString, 2),
+            (8, "晚风", DemoGalleryCatalog.avatars[1].primaryURLString, 2),
         ]
         let weightedAuthors: [(id: Int, name: String, avatar: String)] = demoAuthors.flatMap { a in
             Array(repeating: (a.id, a.name, a.avatar), count: a.weight)
@@ -1304,7 +1304,7 @@ public final class BrowsingStatsStore: Sendable {
                     .int(5),
                     .int(4),
                     .text("林间来信"),
-                    .text("assets/demo/landscape-35.png"),
+                    .text(DemoGalleryCatalog.avatars[3].primaryURLString),
                     .bool(false),
                     .bool(false),
                     .int(1),
