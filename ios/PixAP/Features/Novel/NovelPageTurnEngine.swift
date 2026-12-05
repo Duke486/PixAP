@@ -6,13 +6,14 @@ import UIKit
 // 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），并精细调校动效质感与速率。
 
 enum NovelPageTurnTiming {
-    /// Tap-triggered Cover / Slide curve: brisk peel-off with velvety zero-overshoot settle (260ms, no long spring tail).
-    static let tapSlideCurve: Animation = .timingCurve(0.20, 0.95, 0.32, 1.0, duration: 0.26)
+    /// Tap-triggered Cover / Slide curve: brisk peel-off with velvety zero-overshoot settle (240ms, no long spring tail).
+    static let tapSlideCurve: Animation = .timingCurve(0.20, 0.94, 0.32, 1.0, duration: 0.24)
 
-    /// Tap-triggered asymmetric Fade curve (210ms, Apple Books Fast Fade feel).
-    static let tapFadeCurve: Animation = .timingCurve(0.25, 0.10, 0.25, 1.0, duration: 0.21)
+    /// Tap-triggered asymmetric Fade curve (200ms, Apple Books Fast Fade feel).
+    static let tapFadeCurve: Animation = .timingCurve(0.25, 0.10, 0.25, 1.0, duration: 0.20)
 
     /// Velocity-preserving commit curve after interactive horizontal drag release.
+    // 用户决策：iPad/大屏端左右滑动翻页需按人手滑动跨度归一化速度，杜绝宽屏下拖拽松手翻页动画过慢。
     static func releaseCommitAnimation(
         style: NovelPageTurnStyle,
         remainingProgress: CGFloat,
@@ -22,21 +23,25 @@ enum NovelPageTurnTiming {
         let rem = min(max(remainingProgress, 0), 1)
         switch style {
         case .fade:
-            let duration = Double(min(max(rem * 0.21, 0.08), 0.21))
+            let duration = Double(min(max(rem * 0.19, 0.07), 0.19))
             return .timingCurve(0.25, 0.10, 0.25, 1.0, duration: duration)
         case .cover, .slide, .curl, .none:
             let w = max(pageWidth, 1)
-            let remainingPts = rem * w
-            let speed = max(abs(velocityX) * 0.92, w * 3.1)
-            let duration = Double(min(max(remainingPts / speed, 0.11), 0.26))
-            return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
+            let isWideViewport = w > 500
+            let gestureSpan = min(w, 460)
+            let baseProgressPerSec: CGFloat = isWideViewport ? 5.6 : 3.9
+            let velocityProgressPerSec = (abs(velocityX) / max(gestureSpan, 1)) * (isWideViewport ? 1.35 : 1.05)
+            let progressPerSec = max(velocityProgressPerSec, baseProgressPerSec)
+            let maxDuration: CGFloat = isWideViewport ? 0.19 : 0.23
+            let duration = Double(min(max(rem / progressPerSec, 0.08), maxDuration))
+            return .timingCurve(0.18, 0.88, 0.30, 1.0, duration: duration)
         }
     }
 
     /// Crisp magnetic settle back to resting page when a drag is cancelled.
     static func snapBackAnimation(currentProgress: CGFloat) -> Animation {
-        let duration = Double(min(max(abs(currentProgress) * 0.24, 0.14), 0.24))
-        return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
+        let duration = Double(min(max(abs(currentProgress) * 0.20, 0.10), 0.19))
+        return .timingCurve(0.20, 0.90, 0.32, 1.0, duration: duration)
     }
 
     /// Smooth asymptotic rubber-band resistance at first / last page boundaries.
@@ -56,8 +61,9 @@ enum NovelPageTurnTiming {
         canGoPrev: Bool
     ) -> Int {
         let w = max(pageWidth, 1)
-        let commitDistance = min(w * 0.20, 110)
-        let flickVelocity: CGFloat = 380
+        let isWideViewport = w > 500
+        let commitDistance = isWideViewport ? min(w * 0.14, 88) : min(w * 0.20, 108)
+        let flickVelocity: CGFloat = isWideViewport ? 280 : 360
 
         if canGoNext && ((dx < -commitDistance && velocityX <= 260) || (velocityX < -flickVelocity && dx < -10)) {
             return 1

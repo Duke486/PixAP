@@ -1456,4 +1456,367 @@ final class PixAPStorageTests: XCTestCase {
         let invalidRedirectURL = URL(string: "https://github.com/Duke486/PixAP/releases")!
         XCTAssertThrowsError(try UpdateClient.parseReleaseRedirectURL(invalidRedirectURL, currentVersion: "2.5.1"))
     }
+
+    func testBrowsingStatsRecordingDedupAccountIsolationAndNoiseFiltering() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false)
+        let store = BrowsingStatsStore(locations: locations)
+        defer { store.close() }
+
+        let acctA = BrowsingStatsAccountScope.key(forUserId: "100")
+        let acctB = BrowsingStatsAccountScope.key(forUserId: "200")
+        let guest = BrowsingStatsAccountScope.key(forUserId: nil)
+        XCTAssertEqual(guest, "guest")
+
+        let t0 = cal.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 23, minute: 45))!
+        let t10Min = t0.addingTimeInterval(10 * 60)
+        let t40Min = t0.addingTimeInterval(40 * 60) // Next day 00:25!
+
+        let recorded1 = try store.recordView(
+            accountKey: acctA,
+            contentType: .illust,
+            workId: 5001,
+            authorId: 10,
+            authorName: "ArtistA",
+            authorAvatarUrl: "",
+            isR18: false,
+            isAI: false,
+            pageCount: 1,
+            textLength: 0,
+            tags: [
+                StatsTagInput(name: "青空", translatedName: "晴空"),
+                StatsTagInput(name: "10000users入り", translatedName: nil),
+                StatsTagInput(name: "5000Users入り", translatedName: nil),
+            ],
+            viewedAt: t0,
+            calendar: cal
+        )
+        XCTAssertTrue(recorded1)
+
+        // Same work within 30 minutes is deduplicated.
+        let recordedDup = try store.recordView(
+            accountKey: acctA,
+            contentType: .illust,
+            workId: 5001,
+            authorId: 10,
+            authorName: "ArtistA",
+            authorAvatarUrl: "",
+            isR18: false,
+            isAI: false,
+            pageCount: 1,
+            textLength: 0,
+            tags: [StatsTagInput(name: "青空", translatedName: "晴空")],
+            viewedAt: t10Min,
+            calendar: cal
+        )
+        XCTAssertFalse(recordedDup)
+
+        // After 30 minutes it records again (and increments totalViews while keeping uniqueWorks = 1).
+        let recordedLater = try store.recordView(
+            accountKey: acctA,
+            contentType: .illust,
+            workId: 5001,
+            authorId: 10,
+            authorName: "ArtistA",
+            authorAvatarUrl: "",
+            isR18: false,
+            isAI: false,
+            pageCount: 1,
+            textLength: 0,
+            tags: [StatsTagInput(name: "青空", translatedName: "晴空")],
+            viewedAt: t40Min,
+            calendar: cal
+        )
+        XCTAssertTrue(recordedLater)
+
+        // Record an R-18 event for acctA and an ordinary event for acctB.
+        _ = try store.recordView(
+            accountKey: acctA,
+            contentType: .manga,
+            workId: 5002,
+            authorId: 11,
+            authorName: "ArtistR",
+            authorAvatarUrl: "",
+            isR18: true,
+            isAI: true,
+            pageCount: 6,
+            textLength: 0,
+            tags: [
+                StatsTagInput(name: "R-18", translatedName: "R-18"),
+                StatsTagInput(name: "SecretTag", translatedName: "SecretTag"),
+            ],
+            viewedAt: t40Min,
+            calendar: cal
+        )
+        _ = try store.recordView(
+            accountKey: acctB,
+            contentType: .novel,
+            workId: 9001,
+            authorId: 22,
+            authorName: "NovelistB",
+            authorAvatarUrl: "",
+            isR18: false,
+            isAI: false,
+            pageCount: 1,
+            textLength: 12_500,
+            tags: [StatsTagInput(name: "森林", translatedName: "森林")],
+            viewedAt: t0,
+            calendar: cal
+        )
+
+        // Cross-midnight session: 23:45 -> 00:20 (35 minutes = 900s in hour 23 + 1200s in hour 0 next day).
+        try store.recordUsageSession(
+            accountKey: acctA,
+            startedAt: t0,
+            endedAt: t0.addingTimeInterval(35 * 60),
+            calendar: cal
+        )
+
+        let snapHidden = try store.buildSnapshot(accountKey: acctA, scope: .month, anchorDate: t0, hideR18: true, calendar: cal)
+        XCTAssertEqual(snapHidden.totalUniqueWorks, 1)
+        XCTAssertEqual(snapHidden.totalViews, 2)
+        XCTAssertEqual(snapHidden.totalUsageSeconds, 2100)
+        XCTAssertEqual(snapHidden.activeDays, 2)
+        XCTAssertEqual(snapHidden.longestStreakDays, 2)
+        XCTAssertEqual(snapHidden.hourlyActivity[23].usageSeconds, 900)
+        XCTAssertEqual(snapHidden.hourlyActivity[0].usageSeconds, 1200)
+        XCTAssertEqual(snapHidden.topTags.map(\.name), ["青空"]) // users入り filtered out, R-18 hidden!
+
+        let snapShown = try store.buildSnapshot(accountKey: acctA, scope: .month, anchorDate: t0, hideR18: false, calendar: cal)
+        XCTAssertEqual(snapShown.totalUniqueWorks, 2)
+        XCTAssertEqual(snapShown.totalViews, 3)
+        XCTAssertEqual(snapShown.aiBreakdown.aiCount, 1)
+        XCTAssertEqual(snapShown.aiBreakdown.handDrawnCount, 2)
+        XCTAssertTrue(snapShown.topTags.contains { $0.name == "SecretTag" })
+
+        // Custom hidden tag hides only for acctA
+        try store.hideTag(accountKey: acctA, tagName: "青空")
+        let snapAfterHide = try store.buildSnapshot(accountKey: acctA, scope: .month, anchorDate: t0, hideR18: true, calendar: cal)
+        XCTAssertTrue(snapAfterHide.topTags.isEmpty)
+        try store.unhideTag(accountKey: acctA, tagName: "青空")
+        let snapAfterRestore = try store.buildSnapshot(accountKey: acctA, scope: .month, anchorDate: t0, hideR18: true, calendar: cal)
+        XCTAssertEqual(snapAfterRestore.topTags.map(\.name), ["青空"])
+
+        // Per-account isolation & selective clear
+        let snapB = try store.buildSnapshot(accountKey: acctB, scope: .month, anchorDate: t0, hideR18: true, calendar: cal)
+        XCTAssertEqual(snapB.contentBreakdown.novelCount, 1)
+        XCTAssertEqual(snapB.contentBreakdown.novelWordsRead, 12_500)
+
+        try store.clearAccount(acctA)
+        XCTAssertFalse(try store.hasAnyData(accountKey: acctA))
+        XCTAssertTrue(try store.hasAnyData(accountKey: acctB))
+
+        try store.clearAll()
+        XCTAssertFalse(try store.hasAnyData(accountKey: acctB))
+    }
+
+    func testBrowsingStatsMonthlyEvolutionExportAndIdempotentImport() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false)
+        let store = BrowsingStatsStore(locations: locations)
+        defer { store.close() }
+
+        let acct = BrowsingStatsAccountScope.key(forUserId: "777")
+        let mar = cal.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 22, minute: 0))!
+        let jul = cal.date(from: DateComponents(year: 2026, month: 7, day: 10, hour: 22, minute: 0))!
+        let nov = cal.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 23, minute: 0))!
+
+        for (idx, pair) in [(mar, "桜"), (jul, "海辺"), (nov, "星空")].enumerated() {
+            _ = try store.recordView(
+                accountKey: acct,
+                contentType: idx == 1 ? .ugoira : .illust,
+                workId: 8000 + idx,
+                authorId: 50,
+                authorName: "Painter",
+                authorAvatarUrl: "",
+                isR18: false,
+                isAI: false,
+                pageCount: 1,
+                textLength: 0,
+                tags: [StatsTagInput(name: pair.1, translatedName: pair.1)],
+                viewedAt: pair.0,
+                calendar: cal
+            )
+            try store.recordUsageSession(accountKey: acct, startedAt: pair.0, endedAt: pair.0.addingTimeInterval(600), calendar: cal)
+        }
+
+        let yearSnap = try store.buildSnapshot(accountKey: acct, scope: .year, anchorDate: nov, hideR18: true, calendar: cal)
+        XCTAssertEqual(yearSnap.monthlyTopTags.map(\.topTagName), ["桜", "海辺", "星空"])
+        XCTAssertEqual(yearSnap.chronotype, .nightOwl)
+        XCTAssertEqual(yearSnap.contentBreakdown.ugoiraCount, 1)
+
+        let exported = try store.exportJSON()
+        // Importing twice must stay strictly idempotent.
+        try store.importJSON(exported)
+        try store.importJSON(exported)
+        let afterDupImport = try store.buildSnapshot(accountKey: acct, scope: .year, anchorDate: nov, hideR18: true, calendar: cal)
+        XCTAssertEqual(afterDupImport.totalViews, 3)
+        XCTAssertEqual(afterDupImport.totalUsageSeconds, 1800)
+
+        // Clear then import into empty DB restores everything cleanly.
+        try store.clearAll()
+        XCTAssertFalse(try store.hasAnyData(accountKey: acct))
+        try store.importJSON(exported)
+        let restored = try store.buildSnapshot(accountKey: acct, scope: .year, anchorDate: nov, hideR18: true, calendar: cal)
+        XCTAssertEqual(restored.totalViews, 3)
+        XCTAssertEqual(restored.monthlyTopTags.map(\.topTagName), ["桜", "海辺", "星空"])
+    }
+
+    func testExtensiblePerStepOOBEUpgradeMigration() {
+        // 1) Fresh install: all OOBE steps pending, stats disabled by default, hideR18 enabled by default.
+        let fresh = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        XCTAssertFalse(fresh.browsingStatsEnabled)
+        XCTAssertTrue(fresh.browsingStatsHideR18)
+        XCTAssertEqual(fresh.pendingOOBESteps, [.language, .network, .browsingStats])
+
+        // 2) Legacy upgrade user (`flutter.guide_enable == false`, no `oobe_completed_steps` yet):
+        //    only newly added `browsingStats` step should be pending!
+        testDefaults.set(false, forKey: "flutter.guide_enable")
+        testDefaults.removeObject(forKey: "flutter.oobe_completed_steps")
+        XCTAssertEqual(fresh.completedOOBESteps, Set([.language, .network]))
+        XCTAssertEqual(fresh.pendingOOBESteps, [.browsingStats])
+
+        // 3) Completing the missing step marks all steps complete.
+        fresh.markOOBEStepsCompleted([.browsingStats])
+        XCTAssertTrue(fresh.pendingOOBESteps.isEmpty)
+        XCTAssertTrue(fresh.guideCompleted)
+
+        // 4) Debug "forget stats OOBE" removes only `.browsingStats` while keeping language & network completed.
+        fresh.forgetOOBEStep(.browsingStats)
+        XCTAssertEqual(fresh.completedOOBESteps, Set([.language, .network]))
+        XCTAssertEqual(fresh.pendingOOBESteps, [.browsingStats])
+
+        // 5) DemoMode activates demo stats in `pixap.demo.*` without modifying real `flutter.*`.
+        AppSettingsStore.setDemoModeEnabled(true, defaults: testDefaults)
+        let demo = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: true)
+        XCTAssertTrue(demo.browsingStatsEnabled)
+        XCTAssertFalse(fresh.browsingStatsEnabled)
+
+        // 6) Debug mock stats toggle switches display store cleanly without touching real store.
+        let runtime = PixAPRuntime(
+            demoModeOverride: false,
+            defaults: testDefaults,
+            documentsDirectory: tempRoot.appendingPathComponent("mock_docs"),
+            appGroupDirectory: tempRoot.appendingPathComponent("mock_group"),
+            cachesDirectory: tempRoot.appendingPathComponent("mock_caches"),
+            credentialVault: InMemoryAccountCredentialVault()
+        )
+        defer { runtime.closeAllDatabases() }
+        XCTAssertFalse(runtime.settings.debugMockBrowsingStatsEnabled)
+        XCTAssertTrue(runtime.activeStatsDisplayStore === runtime.browsingStatsStore)
+        runtime.settings.debugMockBrowsingStatsEnabled = true
+        XCTAssertTrue(runtime.activeStatsDisplayStore === runtime.mockBrowsingStatsStore)
+        runtime.mockBrowsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: "user:999")
+        XCTAssertTrue((try? runtime.mockBrowsingStatsStore.hasAnyData(accountKey: "user:999")) == true)
+        XCTAssertFalse((try? runtime.browsingStatsStore.hasAnyData(accountKey: "user:999")) == true)
+        runtime.settings.debugMockBrowsingStatsEnabled = false
+        XCTAssertTrue(runtime.activeStatsDisplayStore === runtime.browsingStatsStore)
+    }
+
+    func testFullBackupMultiModeExportAndAdaptiveImport() throws {
+        let locationsA = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("src"), demoMode: false)
+        let locationsB = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("dst"), demoMode: false)
+        let suiteA = "pixap.test.backup.src.\(UUID().uuidString)"
+        let suiteB = "pixap.test.backup.dst.\(UUID().uuidString)"
+        let defA = UserDefaults(suiteName: suiteA)!
+        let defB = UserDefaults(suiteName: suiteB)!
+        defer {
+            defA.removePersistentDomain(forName: suiteA)
+            defB.removePersistentDomain(forName: suiteB)
+        }
+
+        let settingsA = AppSettingsStore(defaults: defA, appGroupDefaults: defA, isDemoMode: false)
+        settingsA.browsingStatsEnabled = true
+        settingsA.browsingStatsHideR18 = false
+        settingsA.bookTagList = ["青空"]
+        settingsA.markOOBEStepsCompleted(OOBEStep.allCases)
+
+        let muteA = MuteStore(locations: locationsA)
+        let tagsA = TagHistoryStore(locations: locationsA)
+        let illustA = IllustHistoryStore(locations: locationsA)
+        let novelA = NovelHistoryStore(locations: locationsA)
+        let statsA = BrowsingStatsStore(locations: locationsA)
+        defer {
+            muteA.close(); tagsA.close(); illustA.close(); novelA.close(); statsA.close()
+        }
+
+        _ = try illustA.insert(IllustHistoryRecord(illustId: 101, userId: 1, pictureUrl: "https://ex/1.jpg", title: "Ill1", userName: "U1", time: 1000))
+        _ = try novelA.insert(NovelHistoryRecord(novelId: 202, userId: 2, pictureUrl: "https://ex/n.jpg", title: "Nov1", userName: "U2", time: 2000))
+        _ = try statsA.recordView(
+            accountKey: "user:1",
+            contentType: .illust,
+            workId: 101,
+            authorId: 1,
+            authorName: "U1",
+            authorAvatarUrl: "",
+            isR18: false,
+            isAI: false,
+            pageCount: 1,
+            textLength: 0,
+            tags: [StatsTagInput(name: "風景", translatedName: "风景")],
+            viewedAt: Date(timeIntervalSince1970: 1_760_000_000)
+        )
+
+        // 1) Export full backup with ALL 3 optional items included -> import into clean destination.
+        let fullWithAll = try settingsA.exportFullBackupJSON(
+            muteStore: muteA,
+            tagHistoryStore: tagsA,
+            illustHistoryStore: illustA,
+            novelHistoryStore: novelA,
+            browsingStatsStore: statsA,
+            options: .init(includeIllustHistory: true, includeNovelHistory: true, includeBrowsingStats: true)
+        )
+
+        let settingsB = AppSettingsStore(defaults: defB, appGroupDefaults: defB, isDemoMode: false)
+        let muteB = MuteStore(locations: locationsB)
+        let tagsB = TagHistoryStore(locations: locationsB)
+        let illustB = IllustHistoryStore(locations: locationsB)
+        let novelB = NovelHistoryStore(locations: locationsB)
+        let statsB = BrowsingStatsStore(locations: locationsB)
+        defer {
+            muteB.close(); tagsB.close(); illustB.close(); novelB.close(); statsB.close()
+        }
+
+        let summaryAll = try settingsB.importFullBackupJSON(
+            fullWithAll,
+            muteStore: muteB,
+            tagHistoryStore: tagsB,
+            illustHistoryStore: illustB,
+            novelHistoryStore: novelB,
+            browsingStatsStore: statsB
+        )
+        XCTAssertTrue(summaryAll.importedSettings)
+        XCTAssertTrue(summaryAll.importedIllustHistory)
+        XCTAssertTrue(summaryAll.importedNovelHistory)
+        XCTAssertTrue(summaryAll.importedBrowsingStats)
+        XCTAssertTrue(settingsB.browsingStatsEnabled)
+        XCTAssertFalse(settingsB.browsingStatsHideR18)
+        XCTAssertEqual(try illustB.all().map(\.illustId), [101])
+        XCTAssertEqual(try novelB.all().map(\.novelId), [202])
+        XCTAssertTrue(try statsB.hasAnyData(accountKey: "user:1"))
+
+        // 2) Adaptive import of standalone JSON files directly through `importFullBackupJSON`.
+        try illustB.deleteAll()
+        try novelB.deleteAll()
+        try statsB.clearAll()
+
+        let standaloneStats = try statsA.exportJSON()
+        let sumStats = try settingsB.importFullBackupJSON(standaloneStats, browsingStatsStore: statsB)
+        XCTAssertTrue(sumStats.importedBrowsingStats)
+        XCTAssertFalse(sumStats.importedSettings)
+        XCTAssertTrue(try statsB.hasAnyData(accountKey: "user:1"))
+
+        let standaloneIllust = try illustA.exportJSON()
+        let sumIllust = try settingsB.importFullBackupJSON(standaloneIllust, illustHistoryStore: illustB)
+        XCTAssertTrue(sumIllust.importedIllustHistory)
+        XCTAssertEqual(try illustB.all().map(\.illustId), [101])
+
+        let standaloneNovel = try novelA.exportJSON()
+        let sumNovel = try settingsB.importFullBackupJSON(standaloneNovel, novelHistoryStore: novelB)
+        XCTAssertTrue(sumNovel.importedNovelHistory)
+        XCTAssertEqual(try novelB.all().map(\.novelId), [202])
+    }
 }

@@ -654,3 +654,53 @@ extension UIViewController {
         return true
     }
 }
+
+// MARK: - Open-Corner External Link Vector Icon
+
+// 用户决策：外链图标采用右上角开口圆角方框 + 斜向外射出的箭头（视觉尺度与线宽对齐系统 chevron.right，告别局促的封闭小方框）。
+struct PixAPExternalLinkIcon: View {
+    var size: CGFloat = 13.5
+    var lineWidth: CGFloat = 1.6
+
+    var body: some View {
+        PixAPExternalLinkShape()
+            .stroke(
+                style: StrokeStyle(
+                    lineWidth: lineWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct PixAPExternalLinkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height)
+        let ox = rect.midX - s * 0.5
+        let oy = rect.midY - s * 0.5
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+        let r = s * 0.17
+
+        var path = Path()
+        // Open-top-right rounded square frame
+        path.move(to: pt(0.50, 0.18))
+        path.addArc(tangent1End: pt(0.12, 0.18), tangent2End: pt(0.12, 0.52), radius: r)
+        path.addArc(tangent1End: pt(0.12, 0.88), tangent2End: pt(0.50, 0.88), radius: r)
+        path.addArc(tangent1End: pt(0.82, 0.88), tangent2End: pt(0.82, 0.50), radius: r)
+        path.addLine(to: pt(0.82, 0.50))
+
+        // Crisp diagonal arrow shooting outward through the open top-right corner
+        path.move(to: pt(0.46, 0.54))
+        path.addLine(to: pt(0.88, 0.12))
+
+        path.move(to: pt(0.58, 0.12))
+        path.addLine(to: pt(0.88, 0.12))
+        path.addLine(to: pt(0.88, 0.42))
+        return path
+    }
+}

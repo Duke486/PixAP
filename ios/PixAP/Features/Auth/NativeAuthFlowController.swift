@@ -6,30 +6,50 @@ import WebKit
 
 // MARK: - Native OOBE Controller (Language + Network Setup)
 
-final class NativeOOBEViewController: UIHostingController<NativeOOBEView> {
+final class NativeOOBEViewController: UIHostingController<NativeOOBEView>, UIAdaptivePresentationControllerDelegate {
     let model: NativeOOBEModel
 
+    // 用户决策：OOBE 采用 Apple 原生自下向上模态弹出（iPhone 全屏上升、iPad/Mac 居中弹窗+背景暗化），
+    // 非预览模式下严禁点击空白处或手势下滑关闭，未完成前无法使用 App。
     init(
+        steps: [OOBEStep]? = nil,
         dryRun: Bool = false,
-        isRootPresentation: Bool = false,
         onComplete: @escaping () -> Void
     ) {
-        let model = NativeOOBEModel(dryRun: dryRun, onComplete: onComplete)
+        let model = NativeOOBEModel(steps: steps, dryRun: dryRun, onComplete: onComplete)
         self.model = model
-        super.init(rootView: NativeOOBEView(model: model, isRootPresentation: isRootPresentation))
+        super.init(rootView: NativeOOBEView(model: model))
         view.backgroundColor = .pixapGroupedBackground
-        if !isRootPresentation {
-            modalPresentationStyle = UIDevice.current.isPadOrMac ? .formSheet : .fullScreen
-            if UIDevice.current.isPadOrMac {
-                preferredContentSize = CGSize(width: 540, height: 720)
-            }
-            isModalInPresentation = !dryRun
+        modalTransitionStyle = .coverVertical
+        if UIDevice.current.isPadOrMac {
+            modalPresentationStyle = .formSheet
+            preferredContentSize = CGSize(width: 560, height: 740)
+        } else {
+            modalPresentationStyle = .fullScreen
         }
+        isModalInPresentation = !dryRun
+        presentationController?.delegate = self
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        isModalInPresentation = !model.dryRun
+        presentationController?.delegate = self
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        isModalInPresentation = !model.dryRun
+        presentationController?.delegate = self
+    }
+
+    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        model.dryRun
     }
 
     @available(*, unavailable)
     required init?(coder aDecoder: NSCoder) {
-        fatalError("Use init(dryRun:isRootPresentation:onComplete:)")
+        fatalError("Use init(steps:dryRun:onComplete:)")
     }
 }
 
@@ -58,22 +78,42 @@ final class NativeOOBEModel: ObservableObject {
         .init(language: .ko),
     ]
 
+    // 用户决策：按页记录每个 OOBE 页是否已完成；老用户升级后仅自动补跑所有未完成页，未来新增 OOBE 页统一复用本步骤引擎。
+    let steps: [OOBEStep]
     @Published var step = 0
+    @Published var movingForward = true
     @Published var selectedLanguage: Int
     @Published var selectedNetworkMode: String
+    @Published var enableBrowsingStats = false
     @Published var isBusy = false
 
-    /// When `true`, OOBE runs in pure UI preview mode from the Debug Menu without mutating any persisted settings or `guideCompleted`.
+    /// When `true`, OOBE runs in pure UI preview mode from the Debug Menu without mutating any persisted settings or completed OOBE steps.
     let dryRun: Bool
     private let onComplete: () -> Void
 
-    init(dryRun: Bool = false, onComplete: @escaping () -> Void) {
+    init(steps: [OOBEStep]? = nil, dryRun: Bool = false, onComplete: @escaping () -> Void) {
         self.dryRun = dryRun
         self.onComplete = onComplete
         let settings = PixAPRuntime.shared.settings
+        if let steps, !steps.isEmpty {
+            self.steps = steps
+        } else if dryRun {
+            self.steps = OOBEStep.allCases
+        } else {
+            let pending = settings.pendingOOBESteps
+            self.steps = pending.isEmpty ? OOBEStep.allCases : pending
+        }
         self.selectedLanguage = settings.languageNum
         self.selectedNetworkMode = settings.networkMode.rawValue
+        self.enableBrowsingStats = false
     }
+
+    var currentStep: OOBEStep {
+        steps.indices.contains(step) ? steps[step] : (steps.last ?? .browsingStats)
+    }
+
+    var hasPreviousStep: Bool { step > 0 }
+    var isLastStep: Bool { step >= steps.count - 1 }
 
     // 用户决策：OOBE 界面选择语言后立即按所选语言实时刷新界面文案（含调试预览模式）。
     var currentLanguage: AppLanguage {
@@ -147,36 +187,73 @@ final class NativeOOBEModel: ObservableObject {
 
     func goBack() {
         guard !isBusy, step > 0 else { return }
+        movingForward = false
         withAnimation(.spring(duration: 0.32, bounce: 0.08)) {
-            step = 0
+            step = max(0, step - 1)
         }
+    }
+
+    // 用户决策：OOBE 浏览统计页默认关闭，底部提供「开启」或「以后」按钮明确选择。
+    func finishStatsStep(enable: Bool) {
+        guard !isBusy else { return }
+        PixAPHaptics.impact(.light)
+        enableBrowsingStats = enable
+        if !dryRun {
+            NativeCoreService.shared.setBrowsingStatsEnabled(enable)
+        }
+        advance()
     }
 
     func advance() {
         guard !isBusy else { return }
-        if step == 0 {
-            if !dryRun {
+        let activeStep = currentStep
+        if !dryRun {
+            switch activeStep {
+            case .language:
                 NativeCoreService.shared.setLanguage(index: selectedLanguage)
+            case .network:
+                break
+            case .browsingStats:
+                NativeCoreService.shared.setBrowsingStatsEnabled(enableBrowsingStats)
             }
+        }
+
+        if !isLastStep {
+            movingForward = true
             withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
-                step = 1
+                step += 1
             }
-        } else {
-            if dryRun {
-                onComplete()
-                return
-            }
-            isBusy = true
-            let chosenLanguage = selectedLanguage
-            let chosenMode = NetworkMode(rawValue: selectedNetworkMode) ?? .standard
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            return
+        }
+
+        if dryRun {
+            onComplete()
+            return
+        }
+
+        isBusy = true
+        let includesLanguage = steps.contains(.language)
+        let includesNetwork = steps.contains(.network)
+        let includesStats = steps.contains(.browsingStats)
+        let chosenLanguage = selectedLanguage
+        let chosenMode = NetworkMode(rawValue: selectedNetworkMode) ?? .standard
+        let chosenStats = enableBrowsingStats
+        let completedList = steps
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if includesLanguage {
                 NativeCoreService.shared.setLanguage(index: chosenLanguage)
-                await NativeCoreService.shared.setNetworkMode(chosenMode)
-                NativeCoreService.shared.completeOOBE()
-                self.isBusy = false
-                self.onComplete()
             }
+            if includesNetwork {
+                await NativeCoreService.shared.setNetworkMode(chosenMode)
+            }
+            if includesStats {
+                NativeCoreService.shared.setBrowsingStatsEnabled(chosenStats)
+            }
+            NativeCoreService.shared.completeOOBESteps(completedList)
+            self.isBusy = false
+            self.onComplete()
         }
     }
 
@@ -185,7 +262,8 @@ final class NativeOOBEModel: ObservableObject {
     }
 }
 
-// 用户决策：App 图标、README、OOBE 与登录界面全面统一采用 V4 精修版自适应亮暗色品牌图标。
+// 用户决策：App 图标、README、OOBE 欢迎页与登录界面统一采用 V4 精修版自适应亮暗色品牌图标；
+// OOBE 网络选择页与浏览统计页顶部大图标使用对应主题的功能图标，而非重复使用 App Logo。
 private struct PixAPBrandIconBadge: View {
     let size: CGFloat
 
@@ -205,191 +283,470 @@ private struct PixAPBrandIconBadge: View {
     }
 }
 
+struct OOBEStepIconBadge: View {
+    let symbol: String
+    let colors: [Color]
+    let size: CGFloat
+
+    var body: some View {
+        let radius = size * 0.225
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            LinearGradient(
+                colors: colors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            RadialGradient(
+                colors: [Color.white.opacity(0.32), .clear],
+                center: .topLeading,
+                startRadius: 2,
+                endRadius: size * 0.85
+            )
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1)
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
+        )
+        .shadow(color: (colors.first ?? .accentColor).opacity(0.28), radius: size * 0.18, y: size * 0.08)
+    }
+}
+
+// 用户决策：OOBE 所有步骤（语言 / 网络 / 浏览统计）统一采用一致的 Apple 液态玻璃风格、统一顶部液态玻璃返回与底部悬浮操作区、统一左右翻页转场。
 struct NativeOOBEView: View {
     @ObservedObject var model: NativeOOBEModel
-    let isRootPresentation: Bool
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showStatsPrivacyTip = false
 
-    private var isWideRoot: Bool {
-        isRootPresentation && horizontalSizeClass == .regular
+    private var stepTransition: AnyTransition {
+        if model.movingForward {
+            return .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+        } else {
+            return .asymmetric(
+                insertion: .move(edge: .leading).combined(with: .opacity),
+                removal: .move(edge: .trailing).combined(with: .opacity)
+            )
+        }
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.pixapGroupedBackground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    if model.step == 0 {
-                        languageStep
-                            .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
-                    } else {
-                        networkStep
-                            .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
-                    }
+        ZStack {
+            Color.pixapGroupedBackground.ignoresSafeArea()
 
-                    Divider()
-                    HStack {
-                        if model.step > 0 {
-                            Button {
-                                model.goBack()
-                            } label: {
-                                Text(model.l10n("oobe_previous_step", fallback: "上一步"))
-                            }
-                            .disabled(model.isBusy)
-                            .accessibilityIdentifier("oobe-back-button")
-                        }
-                        Spacer()
-                        Button {
-                            model.advance()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(
-                                    model.step == 0
-                                        ? model.l10n("oobe_next_step", fallback: "下一步")
-                                        : model.l10n("done", fallback: "完成")
-                                )
-                                .fontWeight(.semibold)
-                                Image(systemName: model.step == 0 ? "arrow.right" : "checkmark")
-                                    .font(.footnote.weight(.bold))
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .disabled(model.isBusy)
-                        .accessibilityIdentifier("oobe-advance-button")
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 14)
-                }
-                .frame(maxWidth: isWideRoot ? 580 : .infinity, maxHeight: .infinity)
-                .padding(.top, isWideRoot ? 28 : 0)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(model.dryRun ? .visible : .hidden, for: .navigationBar)
-            .toolbar {
-                if model.dryRun {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            model.closePreview()
-                        } label: {
-                            Text(model.l10n("close", fallback: "关闭"))
-                        }
-                        .accessibilityIdentifier("oobe-close-button")
+            VStack(spacing: 0) {
+                topNavigationChrome
+
+                Group {
+                    switch model.currentStep {
+                    case .language:
+                        languageStep
+                    case .network:
+                        networkStep
+                    case .browsingStats:
+                        browsingStatsStep
                     }
                 }
+                .id(model.currentStep)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(stepTransition)
+
+                bottomActionDock
             }
         }
         .environment(\.locale, Locale(identifier: model.currentLanguage.localeIdentifier))
     }
 
+    private var topNavigationChrome: some View {
+        ZStack {
+            if model.steps.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(0..<model.steps.count, id: \.self) { idx in
+                        Capsule(style: .continuous)
+                            .fill(idx == model.step ? Color.accentColor : Color.primary.opacity(0.16))
+                            .frame(width: idx == model.step ? 20 : 7, height: 6)
+                            .animation(.spring(duration: 0.30, bounce: 0.1), value: model.step)
+                    }
+                }
+            }
+
+            HStack {
+                if model.hasPreviousStep {
+                    Button {
+                        PixAPHaptics.impact(.light)
+                        model.goBack()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.footnote.weight(.semibold))
+                            Text(model.l10n("oobe_previous_step", fallback: "上一步"))
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("oobe-back-button")
+                }
+
+                Spacer()
+
+                if model.dryRun {
+                    Button {
+                        PixAPHaptics.impact(.light)
+                        model.closePreview()
+                    } label: {
+                        Text(model.l10n("close", fallback: "关闭"))
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("oobe-close-button")
+                }
+            }
+        }
+        .frame(minHeight: 40)
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+    }
+
+    private var bottomActionDock: some View {
+        VStack(spacing: 10) {
+            if model.currentStep == .browsingStats {
+                Button {
+                    model.finishStatsStep(enable: true)
+                } label: {
+                    Text(model.l10n("oobe_stats_enable_button", fallback: "开启"))
+                        .font(.headline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .frame(maxWidth: 360)
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("oobe-stats-enable-button")
+
+                Button {
+                    model.finishStatsStep(enable: false)
+                } label: {
+                    Text(model.l10n("oobe_stats_later_button", fallback: "以后"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .frame(maxWidth: 360)
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("oobe-stats-later-button")
+            } else {
+                Button {
+                    PixAPHaptics.impact(.light)
+                    model.advance()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(
+                            model.isLastStep
+                                ? model.l10n("done", fallback: "完成")
+                                : model.l10n("oobe_next_step", fallback: "下一步")
+                        )
+                        .font(.headline.weight(.semibold))
+                        Image(systemName: model.isLastStep ? "checkmark" : "arrow.right")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .frame(maxWidth: 360)
+                .disabled(model.isBusy)
+                .accessibilityIdentifier("oobe-advance-button")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 22)
+    }
+
+    private func oobeCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return content()
+            .background(Color.pixapCardBackground, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                    lineWidth: 0.75
+                )
+            )
+    }
+
     private var languageStep: some View {
-        List {
-            Section {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 22) {
                 VStack(spacing: 12) {
-                    PixAPBrandIconBadge(size: 76)
+                    PixAPBrandIconBadge(size: 72)
                         .padding(.bottom, 2)
                     Text(model.l10n("oobe_language_title", fallback: "选择语言"))
-                        .font(.title2.weight(.bold))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .multilineTextAlignment(.center)
                     Text(model.l10n("oobe_language_subtitle", fallback: "选择后将立即应用于界面与翻译策略"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .listRowBackground(Color.clear)
-            }
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
 
-            Section {
-                ForEach(NativeOOBEModel.languages) { option in
-                    Button {
-                        model.selectLanguage(option.index)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(option.title)
-                                    .foregroundStyle(.primary)
-                                    .font(.body.weight(.medium))
-                                Text(model.languageSubtitle(for: option.language))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                oobeCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(NativeOOBEModel.languages.enumerated()), id: \.element.id) { idx, option in
+                            if idx > 0 {
+                                Divider().padding(.leading, 18).opacity(0.45)
                             }
-                            Spacer()
-                            if model.selectedLanguage == option.index {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.accentColor)
-                                    .font(.title3)
+                            Button {
+                                model.selectLanguage(option.index)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(option.title)
+                                            .foregroundStyle(.primary)
+                                            .font(.body.weight(.medium))
+                                        Text(model.languageSubtitle(for: option.language))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if model.selectedLanguage == option.index {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                            .font(.title3)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 13)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("oobe-language-option-\(option.index)")
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.pixapCardBackground)
-                    .accessibilityIdentifier("oobe-language-option-\(option.index)")
                 }
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 20)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 16)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color.pixapGroupedBackground)
     }
 
     private var networkStep: some View {
-        List {
-            Section {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 22) {
                 VStack(spacing: 12) {
-                    PixAPBrandIconBadge(size: 72)
-                        .padding(.bottom, 2)
+                    OOBEStepIconBadge(
+                        symbol: "network",
+                        colors: [
+                            Color(red: 0.14, green: 0.56, blue: 0.99),
+                            Color(red: 0.20, green: 0.76, blue: 0.96),
+                        ],
+                        size: 72
+                    )
+                    .padding(.bottom, 2)
                     Text(model.l10n("oobe_network_title", fallback: "网络连接方式"))
-                        .font(.title2.weight(.bold))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .multilineTextAlignment(.center)
                     Text(model.l10n("oobe_network_subtitle", fallback: "随时可以在「更多 → 偏好设置 → 网络」中调整"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .listRowBackground(Color.clear)
-            }
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
 
-            Section {
-                ForEach(model.networkOptions) { option in
-                    Button {
-                        model.selectNetworkMode(option.code)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: option.symbol)
-                                .font(.title3)
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(option.title)
-                                    .foregroundStyle(.primary)
-                                    .font(.body.weight(.medium))
-                                Text(option.detail)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                oobeCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(model.networkOptions.enumerated()), id: \.element.id) { idx, option in
+                            if idx > 0 {
+                                Divider().padding(.leading, 56).opacity(0.45)
                             }
-                            Spacer()
-                            if model.selectedNetworkMode == option.code {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.accentColor)
-                                    .font(.title3)
+                            Button {
+                                model.selectNetworkMode(option.code)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: option.symbol)
+                                        .font(.title3)
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(option.title)
+                                            .foregroundStyle(.primary)
+                                            .font(.body.weight(.medium))
+                                        Text(option.detail)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer()
+                                    if model.selectedNetworkMode == option.code {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                            .font(.title3)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("oobe-network-option-\(option.code)")
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.pixapCardBackground)
-                    .accessibilityIdentifier("oobe-network-option-\(option.code)")
                 }
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 20)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 16)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color.pixapGroupedBackground)
+    }
+
+    // 用户决策：OOBE 浏览统计页包含顶部统计图标、大字问句、带蓝色「安全无虞」与问号左对齐 Tip 的隐私说明、
+    // 适配深浅色的美观真实感统计局部预览图，以及底部液态玻璃「开启 / 以后」双按钮。
+    private var browsingStatsStep: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    OOBEStepIconBadge(
+                        symbol: "chart.bar.xaxis",
+                        colors: [
+                            Color(red: 0.34, green: 0.44, blue: 0.98),
+                            Color(red: 0.58, green: 0.36, blue: 0.96),
+                        ],
+                        size: 64
+                    )
+                    .padding(.bottom, 2)
+
+                    Text(model.l10n("oobe_stats_question_title", fallback: "要开启浏览统计吗？"))
+                        .font(.system(size: 29, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 3) {
+                        Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        Button {
+                            PixAPHaptics.impact(.light)
+                            showStatsPrivacyTip = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(model.l10n("oobe_stats_privacy_highlight", fallback: "安全无虞"))
+                                    .font(.subheadline.weight(.semibold))
+                                Image(systemName: "questionmark.circle")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("oobe-stats-privacy-tip-button")
+                        .popover(isPresented: $showStatsPrivacyTip, arrowEdge: .top) {
+                            OOBEStatsPrivacyTipView(language: model.currentLanguage)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                    }
+                }
+                .padding(.top, 10)
+                .padding(.horizontal, 20)
+
+                StatsOOBEPreviewGraphic(language: model.currentLanguage)
+                    .frame(maxWidth: 380)
+                    .padding(.horizontal, 20)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 16)
+        }
+        .accessibilityIdentifier("oobe-step-browsing-stats")
+    }
+}
+
+struct OOBEStatsPrivacyTipView: View {
+    let language: AppLanguage
+
+    private func l10n(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(l10n("oobe_stats_tip_title", "隐私安全说明"))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+
+            tipRow(
+                symbol: "internaldrive.fill",
+                tint: .blue,
+                title: l10n("oobe_stats_tip_local_title", "纯本地存储"),
+                detail: l10n("oobe_stats_tip_local_detail", "所有浏览轨迹与时长仅存于本机，绝不上传至任何服务器。")
+            )
+            tipRow(
+                symbol: "faceid",
+                tint: .green,
+                title: l10n("oobe_stats_tip_faceid_title", "面容 ID 保护"),
+                detail: l10n("oobe_stats_tip_faceid_detail", "每次进入「统计」页均需生物识别或设备密码验证。")
+            )
+            tipRow(
+                symbol: "checkmark.seal.fill",
+                tint: .purple,
+                title: l10n("oobe_stats_tip_oss_title", "源码公开可审查"),
+                detail: l10n("oobe_stats_tip_oss_detail", "应用代码完全开源透明，你也可随时暂停记录或清空全部数据。")
+            )
+        }
+        .multilineTextAlignment(.leading)
+        .padding(18)
+        .frame(width: 308, alignment: .leading)
+    }
+
+    private func tipRow(symbol: String, tint: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -588,21 +945,27 @@ struct NativeLoginView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 7)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(model.isBusy)
 
                     Button {
                         model.startOAuth(create: false, preferSystemSession: true)
                     } label: {
-                        Label("通过系统浏览器安全登录", systemImage: "safari")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                        HStack(spacing: 6) {
+                            Text("通过系统浏览器安全登录")
+                                .fontWeight(.medium)
+                            PixAPExternalLinkIcon(size: 14, lineWidth: 1.65)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(model.isBusy)
 
                     Button {
@@ -611,10 +974,11 @@ struct NativeLoginView: View {
                     } label: {
                         Label("使用 Refresh Token 登录", systemImage: "key.fill")
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, 6)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(model.isBusy)
 
                     if let error = model.errorMessage, !error.isEmpty {

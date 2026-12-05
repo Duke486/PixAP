@@ -575,17 +575,26 @@ final class NativeCoreService: Sendable {
     // MARK: - Feed Display Config & Model Mapping Helpers
 
     @MainActor
-    func currentDisplayConfig() -> FeedDisplayConfig {
+    func currentDisplayConfig(containerSize: CGSize? = nil) -> FeedDisplayConfig {
         let s = runtime.settings
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first(where: { $0.activationState == .foregroundActive })
-            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let activeWindowBounds = scene?.windows.first(where: \.isKeyWindow)?.bounds
-            ?? scene?.windows.first?.bounds
-        let bounds = activeWindowBounds ?? scene?.effectiveGeometry.coordinateSpace.bounds ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
-        let isLandscape = bounds.width > bounds.height
-        let cols = s.effectiveColumns(isLandscape: isLandscape, containerWidth: Double(bounds.width))
+        let resolvedSize: CGSize
+        if let containerSize, containerSize.width > 1, containerSize.height > 1 {
+            resolvedSize = containerSize
+        } else {
+            let scene = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let activeWindowBounds = scene?.windows.first(where: { $0.isKeyWindow && $0.bounds.width > 1 && $0.bounds.height > 1 })?.bounds
+                ?? scene?.windows.first(where: { $0.bounds.width > 1 && $0.bounds.height > 1 })?.bounds
+            let effectiveBounds = scene?.effectiveGeometry.coordinateSpace.bounds
+            let bounds = activeWindowBounds
+                ?? ((effectiveBounds?.width ?? 0) > 1 ? effectiveBounds : nil)
+                ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
+            resolvedSize = bounds.size
+        }
+        let isLandscape = resolvedSize.width > resolvedSize.height
+        let cols = s.effectiveColumns(isLandscape: isLandscape, containerWidth: Double(resolvedSize.width))
         return FeedDisplayConfig(
             columns: cols,
             pureImageMode: s.isTopMode,
@@ -1767,8 +1776,16 @@ final class NativeCoreService: Sendable {
         await runtime.network.invalidateConnections()
     }
 
+    func setBrowsingStatsEnabled(_ enabled: Bool) {
+        runtime.settings.browsingStatsEnabled = enabled
+    }
+
+    func completeOOBESteps(_ steps: [OOBEStep]) {
+        runtime.settings.markOOBEStepsCompleted(steps)
+    }
+
     func completeOOBE() {
-        runtime.settings.guideCompleted = true
+        runtime.settings.markOOBEStepsCompleted(OOBEStep.allCases)
     }
 
     func generateLoginURL(create: Bool) async -> (url: String, usesCompatibleConnection: Bool) {

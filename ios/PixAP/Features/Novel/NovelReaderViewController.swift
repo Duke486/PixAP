@@ -362,6 +362,23 @@ final class NovelReaderViewModel: ObservableObject {
         return ""
     }
 
+    // 用户决策：翻页模式按话缓存已译快照 + 单批次合并重排 + 前缀页锁死拼接，杜绝译文返回与话数来回切换时排版反复跳动。
+    private struct EpisodeTranslationSnapshot {
+        let advancedMode: Bool
+        let targetLanguage: Int
+        let translatedTitle: String?
+        let translatedSeriesTitle: String?
+        let translatedCaption: String?
+        let translatedTags: [String: String]
+        let translatedChapters: [Int: String]
+        let translatedBlocks: [Int: String]
+        let completedProseBlockIDs: Set<Int>
+    }
+
+    private static var episodeTranslationCache: [Int: EpisodeTranslationSnapshot] = [:]
+    private static var episodeTranslationCacheOrder: [Int] = []
+    private static let maxCachedEpisodeTranslations = 24
+
     // AI Translation (supports Standard streaming & Advanced Story-Bible "小本子" mode)
     @Published var showTranslation = false
     @Published var isTranslating = false
@@ -384,6 +401,10 @@ final class NovelReaderViewModel: ObservableObject {
     private var translationHandles: [TranslationHandle] = []
     private var lastTranslationAdvancedMode: Bool = false
     private var lastProseEmitTimeByBlock: [Int: CFAbsoluteTime] = [:]
+    private var pendingChangedBlockMinID: Int?
+    private var needsTitleHeaderRepagination = false
+    private var isPinnedToEpisodeEnd = false
+    private var translationCacheObserver: NSObjectProtocol?
 
     private static let scrollSettleDebounceNs: UInt64 = 320_000_000
     private static let progressSaveDebounceNs: UInt64 = 550_000_000
@@ -391,6 +412,7 @@ final class NovelReaderViewModel: ObservableObject {
     private static let lookBehindProseBlocks = 1
     private static let lookAheadProseBlocks = 2
     private static let maxWindowProseBlocks = 6
+    private static let pagedLookAheadWindowMaxBlocks = 8
 
     init(
         novelId: Int,
@@ -445,6 +467,16 @@ final class NovelReaderViewModel: ObservableObject {
             }
         }
 
+        self.translationCacheObserver = NotificationCenter.default.addObserver(
+            forName: .pixapTranslationCacheDidClear,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                NovelReaderViewModel.clearEpisodeTranslationCache()
+            }
+        }
+
         if let sample = ephemeralSample {
             hydrateLoadedContent(detailNovel: sample.novel, web: sample.webData)
         } else if let cached = NovelPreloadCache.shared.take(novelId: novelId) {
@@ -456,6 +488,9 @@ final class NovelReaderViewModel: ObservableObject {
     deinit {
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
+        }
+        if let translationCacheObserver {
+            NotificationCenter.default.removeObserver(translationCacheObserver)
         }
         seamlessTipTask?.cancel()
         jumpReturnDismissTask?.cancel()
@@ -742,8 +777,68 @@ final class NovelReaderViewModel: ObservableObject {
 
     /// Synchronizes visible block tracking cleanly in paged mode from the active spread
     /// without mutating `@Published` state inside nested `UIPageViewController` child `onAppear`/`onDisappear` callbacks.
+    private static func clearEpisodeTranslationCache() {
+        episodeTranslationCache.removeAll()
+        episodeTranslationCacheOrder.removeAll()
+    }
+
+    private func saveCurrentEpisodeTranslationSnapshot() {
+        guard novelId > 0 else { return }
+        let hasAny = translatedTitle != nil
+            || !translatedChapters.isEmpty
+            || !completedProseBlockIDs.isEmpty
+        guard hasAny else { return }
+
+        let settingsSnap = TranslationService.shared.settings.snapshot
+        let completedBlocks = translatedBlocks.filter { completedProseBlockIDs.contains($0.key) }
+        let entry = EpisodeTranslationSnapshot(
+            advancedMode: settingsSnap.novelAdvancedTranslationEnabled,
+            targetLanguage: settingsSnap.targetLanguage.rawValue,
+            translatedTitle: translatedTitle,
+            translatedSeriesTitle: translatedSeriesTitle,
+            translatedCaption: translatedCaption,
+            translatedTags: translatedTags,
+            translatedChapters: translatedChapters,
+            translatedBlocks: completedBlocks,
+            completedProseBlockIDs: completedProseBlockIDs
+        )
+        Self.episodeTranslationCache[novelId] = entry
+        Self.episodeTranslationCacheOrder.removeAll { $0 == novelId }
+        Self.episodeTranslationCacheOrder.append(novelId)
+        while Self.episodeTranslationCacheOrder.count > Self.maxCachedEpisodeTranslations {
+            let evicted = Self.episodeTranslationCacheOrder.removeFirst()
+            Self.episodeTranslationCache.removeValue(forKey: evicted)
+        }
+    }
+
+    private func restoreEpisodeTranslationSnapshotIfAvailable(for targetNovelId: Int) {
+        let settingsSnap = TranslationService.shared.settings.snapshot
+        if !userManuallyDisabledTranslation && TranslationService.shared.canTranslate {
+            lastTranslationAdvancedMode = settingsSnap.novelAdvancedTranslationEnabled
+            showTranslation = true
+        }
+        guard let cached = Self.episodeTranslationCache[targetNovelId],
+              cached.advancedMode == settingsSnap.novelAdvancedTranslationEnabled,
+              cached.targetLanguage == settingsSnap.targetLanguage.rawValue else {
+            return
+        }
+        translatedTitle = cached.translatedTitle
+        translatedSeriesTitle = cached.translatedSeriesTitle
+        translatedCaption = cached.translatedCaption
+        translatedTags = cached.translatedTags
+        translatedChapters = cached.translatedChapters
+        translatedBlocks = cached.translatedBlocks
+        completedProseBlockIDs = cached.completedProseBlockIDs
+        requestedChapterIDs = Set(cached.translatedChapters.keys)
+        translationContentRevision &+= 1
+    }
+
     func syncPagedVisibleBlocks() {
         guard isPagedMode, isReadingModeActive, !isLoading else { return }
+        if needsTitleHeaderRepagination, currentPageIndex == 0 {
+            needsTitleHeaderRepagination = false
+            rebuildRenderedPages(preservingPosition: true, force: true)
+        }
         var ids = Set<Int>()
         for page in [currentLeftPage, currentRightPage].compactMap({ $0 }) {
             for bid in page.sourceBlockIDs {
@@ -759,6 +854,19 @@ final class NovelReaderViewModel: ObservableObject {
         }
     }
 
+    private func nextSpreadPagesForLookahead() -> [NovelRenderedPage] {
+        guard isPagedMode, !renderedPages.isEmpty else { return [] }
+        let step = spreadPageStep
+        let aligned = isTwoColumnSpreadActive ? (currentPageIndex - (currentPageIndex % 2)) : currentPageIndex
+        let nextStart = aligned + step
+        guard nextStart < renderedPages.count else { return [] }
+        var result = [renderedPages[nextStart]]
+        if isTwoColumnSpreadActive, nextStart + 1 < renderedPages.count {
+            result.append(renderedPages[nextStart + 1])
+        }
+        return result
+    }
+
     private static func hasRichInlineSegments(_ segments: [NovelParsedSegment]) -> Bool {
         segments.contains { seg in
             switch seg {
@@ -772,7 +880,13 @@ final class NovelReaderViewModel: ObservableObject {
 
     // 用户决策：小说翻页模式必须按真实屏幕高度与字体排版精确分页（取消 Pixiv [newpage] 强制断页），段落按行精确跨页切分，单页铺满且无页内垂直滚动。
     // 用户决策：分页测量与绘制统一采用 CoreText（NovelCoreTextEngine），确保原文/译文/双语及窄视口均无截断省略号与半行裁剪。
-    func rebuildRenderedPages(preservingPosition: Bool, force: Bool = false) {
+    // 用户决策：后台译文返回时采用前缀页锁死拼接（anchorCurrentSpread），不重排当前视口之前的已分页内容，保持首行位置与双栏奇偶列稳定。
+    func rebuildRenderedPages(
+        preservingPosition: Bool,
+        force: Bool = false,
+        anchorCurrentSpread: Bool = false,
+        minDirtyBlockID: Int? = nil
+    ) {
         guard !allBlocks.isEmpty else {
             renderedPages = []
             currentPageIndex = 0
@@ -835,6 +949,51 @@ final class NovelReaderViewModel: ObservableObject {
         let usableHeight = metrics.usableHeight
         let sliceSpacing = metrics.sliceSpacing
 
+        // Prefix-locked splice boundary for live translation arrivals:
+        // keeps pages before the active spread (and the active spread itself when only lookahead pages changed)
+        // completely frozen so text on screen never shifts or flips left/right spread parity.
+        let alignedCurrentBeforeRebuild = twoCol ? (currentPageIndex - (currentPageIndex % 2)) : currentPageIndex
+        var prefixCount = 0
+        var startBlockArrayIdx = 0
+        var initialPixivPage = 1
+
+        if anchorCurrentSpread,
+           preservingPosition,
+           isPagedMode,
+           !isPinnedToEpisodeEnd,
+           !renderedPages.isEmpty {
+            let spreadStep = twoCol ? 2 : 1
+            var candidatePrefix = min(max(0, alignedCurrentBeforeRebuild), renderedPages.count - 1)
+            if let minDirty = minDirtyBlockID,
+               let dirtyPageIdx = renderedPages.firstIndex(where: { $0.sourceBlockIDs.contains(minDirty) }) {
+                let alignedDirty = twoCol ? (dirtyPageIdx - (dirtyPageIdx % 2)) : dirtyPageIdx
+                if alignedDirty > candidatePrefix {
+                    candidatePrefix = alignedDirty
+                }
+            }
+
+            // Ensure a clean block boundary (never split one block across frozen prefix & rebuilt suffix).
+            while candidatePrefix > 0 {
+                guard let firstBlock = renderedPages[candidatePrefix].firstSourceBlockID else {
+                    candidatePrefix = 0
+                    break
+                }
+                if renderedPages[candidatePrefix - 1].sourceBlockIDs.contains(firstBlock) {
+                    candidatePrefix = max(0, candidatePrefix - spreadStep)
+                } else {
+                    break
+                }
+            }
+
+            if candidatePrefix > 0,
+               let firstBlock = renderedPages[candidatePrefix].firstSourceBlockID,
+               let idxInAll = allBlocks.firstIndex(where: { $0.id == firstBlock }) {
+                prefixCount = candidatePrefix
+                startBlockArrayIdx = idxInAll
+                initialPixivPage = max(1, renderedPages[candidatePrefix - 1].maxPixivPageNumber)
+            }
+        }
+
         let bodyFont = NovelTypography.font(
             size: fontSize,
             family: fontFamily,
@@ -872,13 +1031,13 @@ final class NovelReaderViewModel: ObservableObject {
             return ceil(h)
         }()
 
-        var pages: [NovelRenderedPage] = []
+        var pages: [NovelRenderedPage] = prefixCount > 0 ? Array(renderedPages[0..<prefixCount]) : []
         var currentSlices: [NovelPageSlice] = []
-        var usedHeight: CGFloat = page0HeaderHeight
+        var usedHeight: CGFloat = prefixCount > 0 ? 0 : page0HeaderHeight
         var currentHasImage = false
-        var pixivPage = 1
-        var pageStartPixivPage = 1
-        var pageMaxPixivPage = 1
+        var pixivPage = initialPixivPage
+        var pageStartPixivPage = initialPixivPage
+        var pageMaxPixivPage = initialPixivPage
         var sliceSerial = 0
 
         func pageHasHeaderOrSlices() -> Bool {
@@ -993,7 +1152,21 @@ final class NovelReaderViewModel: ObservableObject {
 
                 if displayEnd > sliceStart {
                     let subRange = NSRange(location: sliceStart, length: displayEnd - sliceStart)
-                    let sliceAttr = fullAttr.attributedSubstring(from: subRange)
+                    let rawSub = fullAttr.attributedSubstring(from: subRange)
+                    let sliceAttr: NSAttributedString
+                    if isContinuation && firstLineIndent {
+                        let mutableSub = NSMutableAttributedString(attributedString: rawSub)
+                        let subNS = mutableSub.string as NSString
+                        let firstParaRange = subNS.paragraphRange(for: NSRange(location: 0, length: 0))
+                        if let existingPara = mutableSub.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+                           let copiedPara = existingPara.mutableCopy() as? NSMutableParagraphStyle {
+                            copiedPara.firstLineHeadIndent = 0
+                            mutableSub.addAttribute(.paragraphStyle, value: copiedPara, range: firstParaRange)
+                        }
+                        sliceAttr = mutableSub
+                    } else {
+                        sliceAttr = rawSub
+                    }
                     let sliceText = sliceAttr.string
                     if !sliceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         sliceSerial += 1
@@ -1171,6 +1344,20 @@ final class NovelReaderViewModel: ObservableObject {
                 pendingHeight = 0
             }
 
+            // 用户决策：双语翻页排版遇到当前页剩余空间不足以容纳整段时，必须在当前页剩余空间内按行精确拆分并平滑续接至下一页，严禁整段踢走留下大片空白。
+            func strippingFirstParagraphIndent(from attr: NSAttributedString, clearIndent: Bool) -> NSAttributedString {
+                guard clearIndent && firstLineIndent && attr.length > 0 else { return attr }
+                let mutable = NSMutableAttributedString(attributedString: attr)
+                let subNS = mutable.string as NSString
+                let firstParaRange = subNS.paragraphRange(for: NSRange(location: 0, length: 0))
+                if let existingPara = mutable.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+                   let copiedPara = existingPara.mutableCopy() as? NSMutableParagraphStyle {
+                    copiedPara.firstLineHeadIndent = 0
+                    mutable.addAttribute(.paragraphStyle, value: copiedPara, range: firstParaRange)
+                }
+                return mutable
+            }
+
             func splitOversizedPair(
                 pairIndex: Int,
                 tFullAttr: NSAttributedString,
@@ -1213,9 +1400,14 @@ final class NovelReaderViewModel: ObservableObject {
 
                     if hasT && hasO {
                         if (minT + 5 + minO) <= avail {
-                            // Fit translated slice first within balanced budget, leaving guaranteed room for original.
+                            // Measure remaining original height so shorter originals never starve translated lines.
+                            let remTSub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: tNS.length - tOffset))
+                            let remOSub = oFullAttr.attributedSubstring(from: NSRange(location: oOffset, length: oNS.length - oOffset))
+                            let remTH = NovelCoreTextEngine.measureHeight(attributed: remTSub, width: usableWidth)
+                            let remOH = NovelCoreTextEngine.measureHeight(attributed: remOSub, width: origMeasureWidth)
+                            let idealOReserve = min(remOH, max(minO, floor((avail - 5) * 0.44)))
                             let maxTBudget = max(minT, avail - 5 - minO)
-                            let tBudget = min(maxTBudget, max(minT, floor((avail - 5) * 0.56)))
+                            let tBudget = min(remTH, min(maxTBudget, max(minT, avail - 5 - idealOReserve)))
                             if let tFit = NovelCoreTextEngine.nextFittedSlice(
                                 framesetter: tFS,
                                 nsText: tNS,
@@ -1229,7 +1421,9 @@ final class NovelReaderViewModel: ObservableObject {
                                 var trimEnd = end
                                 while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
                                 if trimEnd > tOffset {
-                                    let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                    let rawSub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                    let isMidPara = tOffset > 0 && tNS.character(at: tOffset - 1) != 0x0A
+                                    let sub = strippingFirstParagraphIndent(from: rawSub, clearIndent: isMidPara)
                                     tSliceText = sub.string
                                     tSliceAttr = sub
                                     tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
@@ -1277,7 +1471,9 @@ final class NovelReaderViewModel: ObservableObject {
                                 var trimEnd = end
                                 while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
                                 if trimEnd > tOffset {
-                                    let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                    let rawSub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                    let isMidPara = tOffset > 0 && tNS.character(at: tOffset - 1) != 0x0A
+                                    let sub = strippingFirstParagraphIndent(from: rawSub, clearIndent: isMidPara)
                                     tSliceText = sub.string
                                     tSliceAttr = sub
                                     tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
@@ -1303,7 +1499,9 @@ final class NovelReaderViewModel: ObservableObject {
                             var trimEnd = end
                             while trimEnd > tOffset && tNS.character(at: trimEnd - 1) == 0x0A { trimEnd -= 1 }
                             if trimEnd > tOffset {
-                                let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                let rawSub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
+                                let isMidPara = tOffset > 0 && tNS.character(at: tOffset - 1) != 0x0A
+                                let sub = strippingFirstParagraphIndent(from: rawSub, clearIndent: isMidPara)
                                 tSliceText = sub.string
                                 tSliceAttr = sub
                                 tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
@@ -1413,20 +1611,49 @@ final class NovelReaderViewModel: ObservableObject {
                 let interPairGap: CGFloat = pendingPairs.isEmpty ? 0 : max(8, paraSpacing + 2)
                 let projectedHeight = usedHeight + (pendingPairs.isEmpty ? baseGap : (baseGap + pendingHeight)) + interPairGap + pairHeight
 
-                if projectedHeight > usableHeight && (!pendingPairs.isEmpty || pageHasHeaderOrSlices()) {
+                if projectedHeight > usableHeight {
+                    // Flush already-fitted pairs onto the current page first, WITHOUT abandoning remaining space.
                     flushPending()
-                    commitPage(allowTitleOnlyPage0: true)
-                }
 
-                let availAfterFlush = usableHeight - usedHeight - (currentSlices.isEmpty ? 0 : sliceSpacing)
-                if currentSlices.isEmpty && pendingPairs.isEmpty && pairHeight > availAfterFlush {
-                    splitOversizedPair(
-                        pairIndex: idx,
-                        tFullAttr: tAttr,
-                        oFullAttr: oAttr,
-                        showOrig: showOrig
-                    )
-                    continue
+                    let topGapAfterFlush: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
+                    let availAfterFlush = usableHeight - usedHeight - topGapAfterFlush
+
+                    if pairHeight > availAfterFlush {
+                        let tNS = tAttr.string as NSString
+                        let oNS = (showOrig ? oAttr.string : "") as NSString
+                        let tFS = CTFramesetterCreateWithAttributedString(tAttr)
+                        let minT = tNS.length > 0
+                            ? NovelCoreTextEngine.firstLineMinHeight(framesetter: tFS, totalLength: tNS.length, offset: 0, width: usableWidth, fallbackFont: bodyFont)
+                            : 0
+                        let minO: CGFloat = (showOrig && oNS.length > 0)
+                            ? NovelCoreTextEngine.firstLineMinHeight(framesetter: CTFramesetterCreateWithAttributedString(oAttr), totalLength: oNS.length, offset: 0, width: origMeasureWidth, fallbackFont: origFont)
+                            : 0
+                        let minRequired = minT + (showOrig && minO > 0 ? (5 + minO) : 0)
+
+                        if !pageHasHeaderOrSlices() || availAfterFlush >= minRequired {
+                            // Split cleanly across the remaining space of the current page instead of kicking the entire paragraph off-screen.
+                            splitOversizedPair(
+                                pairIndex: idx,
+                                tFullAttr: tAttr,
+                                oFullAttr: oAttr,
+                                showOrig: showOrig
+                            )
+                            continue
+                        } else {
+                            // Fewer than one bilingual line left on this page: advance cleanly to the next page.
+                            commitPage(allowTitleOnlyPage0: true)
+                            let freshAvail = usableHeight - usedHeight
+                            if pairHeight > freshAvail {
+                                splitOversizedPair(
+                                    pairIndex: idx,
+                                    tFullAttr: tAttr,
+                                    oFullAttr: oAttr,
+                                    showOrig: showOrig
+                                )
+                                continue
+                            }
+                        }
+                    }
                 }
 
                 if pendingPairs.isEmpty {
@@ -1452,7 +1679,7 @@ final class NovelReaderViewModel: ObservableObject {
             flushPending()
         }
 
-        for block in allBlocks {
+        for block in allBlocks[startBlockArrayIdx...] {
             switch block {
             case let .pageBreak(_, pageNum):
                 // Never force a screen page break on Pixiv `[newpage]` — track Pixiv page silently for cloud bookmarks.
@@ -1473,11 +1700,11 @@ final class NovelReaderViewModel: ObservableObject {
                 // Accent capsule bar (2.5pt + 6pt VStack spacing) + top padding (10pt) + 2pt safety
                 chHeight += 8.5 + 10 + 2
 
-                // Only break before a chapter heading if the current page already used > 60% of its vertical height
+                // Only break before a chapter heading if the current page already used > 78% of its vertical height
                 // OR there isn't room for the heading + at least 2–3 lines of body below it (preventing orphan headings).
                 let minFollowingBody = bodyLinePitch * 2.5 + sliceSpacing
                 let topGap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
-                if pageHasHeaderOrSlices() && (usedHeight > usableHeight * 0.60 || (usedHeight + topGap + chHeight + minFollowingBody) > usableHeight) {
+                if pageHasHeaderOrSlices() && (usedHeight > usableHeight * 0.78 || (usedHeight + topGap + chHeight + minFollowingBody) > usableHeight) {
                     commitPage(allowTitleOnlyPage0: true)
                 }
                 sliceSerial += 1
@@ -1493,8 +1720,10 @@ final class NovelReaderViewModel: ObservableObject {
                 )
 
             case let .prose(id, segments, plainText):
+                let isMidStreamIncomplete = activeProseBlockIDs.contains(id) && !completedProseBlockIDs.contains(id)
                 let trimmedTranslation: String? = {
                     guard showTranslation,
+                          !isMidStreamIncomplete,
                           let raw = translatedBlocks[id]?.trimmingCharacters(in: .whitespacesAndNewlines),
                           !raw.isEmpty else { return nil }
                     return raw
@@ -1593,7 +1822,16 @@ final class NovelReaderViewModel: ObservableObject {
         }
         renderedPages = pages
 
-        if let anchor = anchorBlockID {
+        if anchorCurrentSpread && isPinnedToEpisodeEnd && !pages.isEmpty {
+            let lastIdx = pages.count - 1
+            currentPageIndex = twoCol ? (lastIdx - (lastIdx % 2)) : lastIdx
+            if let firstBlockID = currentLeftPage?.firstSourceBlockID {
+                lastVisibleBlockID = firstBlockID
+            }
+        } else if anchorCurrentSpread && prefixCount >= alignedCurrentBeforeRebuild {
+            let clamped = min(max(0, alignedCurrentBeforeRebuild), pages.count - 1)
+            currentPageIndex = twoCol ? (clamped - (clamped % 2)) : clamped
+        } else if let anchor = anchorBlockID {
             // Prefer exact block + closest slice offset <= anchorRelativeOffset so repaginating mid-block never jumps backward.
             var matchedIdx: Int?
             if anchorRelativeOffset > 0.01 {
@@ -1624,14 +1862,54 @@ final class NovelReaderViewModel: ObservableObject {
         paginationRevision &+= 1
     }
 
-    private func scheduleTranslationRepagination() {
+    private func scheduleTranslationRepagination(
+        changedBlockID: Int? = nil,
+        coalesceWhileStreaming: Bool = false
+    ) {
         guard isPagedMode, showTranslation else { return }
+        if let changedBlockID {
+            if let existing = pendingChangedBlockMinID {
+                pendingChangedBlockMinID = min(existing, changedBlockID)
+            } else {
+                pendingChangedBlockMinID = changedBlockID
+            }
+        }
+        // If a batch is actively streaming multiple blocks on this page, coalesce into a single calm settle
+        // once `onAllFinished` runs (with a 1.35s safety ceiling so long batches still feel responsive).
+        if coalesceWhileStreaming && activeProseHandle != nil {
+            guard translationRepaginateTask == nil else { return }
+            translationRepaginateTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_350_000_000)
+                guard !Task.isCancelled, let self, self.isPagedMode, self.showTranslation else { return }
+                self.translationRepaginateTask = nil
+                self.applyCoalescedTranslationRepagination()
+            }
+            return
+        }
         translationRepaginateTask?.cancel()
         translationRepaginateTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 110_000_000)
             guard !Task.isCancelled, let self, self.isPagedMode, self.showTranslation else { return }
-            self.rebuildRenderedPages(preservingPosition: true)
+            self.translationRepaginateTask = nil
+            self.applyCoalescedTranslationRepagination()
         }
+    }
+
+    private func applyCoalescedTranslationRepagination() {
+        let minDirty = pendingChangedBlockMinID
+        pendingChangedBlockMinID = nil
+        // Ignore stale upstream callbacks strictly before the active spread while reading forward.
+        if !isPinnedToEpisodeEnd,
+           let minDirty,
+           let firstVisible = currentLeftPage?.firstSourceBlockID,
+           minDirty < firstVisible {
+            return
+        }
+        rebuildRenderedPages(
+            preservingPosition: true,
+            anchorCurrentSpread: true,
+            minDirtyBlockID: minDirty
+        )
     }
 
     func load(force: Bool = false) async {
@@ -1707,6 +1985,10 @@ final class NovelReaderViewModel: ObservableObject {
         self.activeScrollEpisodeID = detailNovel.id
         self.lastNotifiedScrollEpisodeOrdinal = 0
         self.visibleBlockIDs.removeAll()
+        self.pendingChangedBlockMinID = nil
+        self.needsTitleHeaderRepagination = false
+        self.isPinnedToEpisodeEnd = landingAtEnd
+        self.restoreEpisodeTranslationSnapshotIfAvailable(for: detailNovel.id)
 
         let segments = NovelMarkupParser.parseSegments(from: web)
         self.chapters = NovelMarkupParser.extractChapters(from: segments)
@@ -1787,6 +2069,7 @@ final class NovelReaderViewModel: ObservableObject {
                 time: Int64(Date().timeIntervalSince1970 * 1000)
             )
             _ = try? PixAPRuntime.shared.novelHistoryStore.insert(historyRecord)
+            PixAPRuntime.shared.recordStatsNovelView(novel: detailNovel)
 
             // Reset sliding retention timer for this novel's (or series') Story Bible cache on every open
             TranslationService.shared.touchNovelMemory(
@@ -1798,9 +2081,10 @@ final class NovelReaderViewModel: ObservableObject {
         }
         // Auto-start AI translation when opening the novel detail page if enabled in Settings.
         if !userManuallyDisabledTranslation && TranslationService.shared.canTranslate {
+            let wasShowing = showTranslation
             lastTranslationAdvancedMode = TranslationService.shared.settings.novelAdvancedTranslationEnabled
             showTranslation = true
-            if isBilingualMode && isPagedMode {
+            if !wasShowing && isBilingualMode && isPagedMode {
                 rebuildRenderedPages(preservingPosition: true)
             }
             scheduleViewportTranslation(immediate: true)
@@ -2144,6 +2428,7 @@ final class NovelReaderViewModel: ObservableObject {
     @discardableResult
     func goToPreviousPage() -> Bool {
         guard isPagedMode, currentPageIndex > 0 else { return false }
+        isPinnedToEpisodeEnd = false
         let step = spreadPageStep
         let target = max(0, currentPageIndex - step)
         currentPageIndex = isTwoColumnSpreadActive ? (target - (target % 2)) : target
@@ -2160,6 +2445,7 @@ final class NovelReaderViewModel: ObservableObject {
     func goToNextPage() -> Bool {
         let step = spreadPageStep
         guard isPagedMode, currentPageIndex + step < totalPages else { return false }
+        isPinnedToEpisodeEnd = false
         let target = min(totalPages - 1, currentPageIndex + step)
         currentPageIndex = isTwoColumnSpreadActive ? (target - (target % 2)) : target
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
@@ -2177,6 +2463,7 @@ final class NovelReaderViewModel: ObservableObject {
         let clamped = min(max(0, index), renderedPages.count - 1)
         let aligned = isTwoColumnSpreadActive ? (clamped - (clamped % 2)) : clamped
         guard aligned != currentPageIndex else { return }
+        isPinnedToEpisodeEnd = false
         currentPageIndex = aligned
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
             lastVisibleBlockID = firstBlockID
@@ -2216,8 +2503,9 @@ final class NovelReaderViewModel: ObservableObject {
         isSwitchingEpisode = true
         defer { isSwitchingEpisode = false }
 
-        // Save progress and cache the departing episode so flipping back is instantaneous (0ms).
+        // Save progress, translation memory, and preload cache so flipping back is instantaneous (0ms) with zero repagination jump.
         saveLocalReadingProgress()
+        saveCurrentEpisodeTranslationSnapshot()
         if let currentNovel = novel, let currentWeb = webData, !isEphemeralPreview {
             NovelPreloadCache.shared.store(novelId: novelId, novel: currentNovel, webData: currentWeb)
         }
@@ -2349,6 +2637,7 @@ final class NovelReaderViewModel: ObservableObject {
             time: Int64(Date().timeIntervalSince1970 * 1000)
         )
         _ = try? PixAPRuntime.shared.novelHistoryStore.insert(historyRecord)
+        PixAPRuntime.shared.recordStatsNovelView(novel: episodeNovel)
     }
 
     // 用户决策：上下滚动模式下自动在两话间插入醒目分隔卡片并无缝追加下一话，支持无缝上下滚。
@@ -2949,6 +3238,7 @@ final class NovelReaderViewModel: ObservableObject {
 
     func jumpToRenderedPageIndex(_ index: Int) {
         guard !renderedPages.isEmpty else { return }
+        isPinnedToEpisodeEnd = false
         let clamped = min(max(0, index), renderedPages.count - 1)
         currentPageIndex = isTwoColumnSpreadActive ? (clamped - (clamped % 2)) : clamped
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
@@ -3261,23 +3551,30 @@ final class NovelReaderViewModel: ObservableObject {
         // 1) Header metadata (title, series title, caption, missing tag translations) — once per novel
         if !requestedHeaderTranslation {
             requestedHeaderTranslation = true
-            if let title = novel?.title, !title.isEmpty {
+            if translatedTitle == nil, let title = novel?.title, !title.isEmpty {
                 let h = TranslationService.shared.translate(text: title, priority: .critical, context: ctx) { [weak self] res in
                     if case let .translated(out, _) = res {
-                        self?.translatedTitle = out
-                        self?.translationContentRevision &+= 1
-                        self?.scheduleTranslationRepagination()
+                        guard let self else { return }
+                        self.translatedTitle = out
+                        self.translationContentRevision &+= 1
+                        self.saveCurrentEpisodeTranslationSnapshot()
+                        if self.isPagedMode && self.currentPageIndex > 0 {
+                            // Never repaginate from Page 0 while reading a later page — defer until returning to Page 0.
+                            self.needsTitleHeaderRepagination = true
+                        } else {
+                            self.scheduleTranslationRepagination(changedBlockID: nil, coalesceWhileStreaming: true)
+                        }
                     }
                 }
                 translationHandles.append(h)
             }
-            if let stitle = novel?.series.title, !stitle.isEmpty {
+            if translatedSeriesTitle == nil, let stitle = novel?.series.title, !stitle.isEmpty {
                 let h = TranslationService.shared.translate(text: stitle, priority: .high, context: ctx) { [weak self] res in
                     if case let .translated(out, _) = res { self?.translatedSeriesTitle = out }
                 }
                 translationHandles.append(h)
             }
-            if let caption = novel?.caption, !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if translatedCaption == nil, let caption = novel?.caption, !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let plainCaption = caption
                     .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
                     .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
@@ -3291,7 +3588,7 @@ final class NovelReaderViewModel: ObservableObject {
             }
             for tag in novel?.tags ?? [] {
                 let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                guard official.isEmpty else { continue }
+                guard official.isEmpty, translatedTags[tag.name] == nil else { continue }
                 let tagName = tag.name
                 let h = TranslationService.shared.translate(text: tagName, priority: .high, context: ctx) { [weak self] res in
                     if case let .translated(out, _) = res, !out.isEmpty {
@@ -3321,9 +3618,11 @@ final class NovelReaderViewModel: ObservableObject {
                 requestedChapterIDs.insert(id)
                 let h = TranslationService.shared.translate(text: title, priority: .high, context: ctx) { [weak self] res in
                     if case let .translated(out, _) = res, !out.isEmpty {
-                        self?.translatedChapters[id] = out
-                        self?.translationContentRevision &+= 1
-                        self?.scheduleTranslationRepagination()
+                        guard let self else { return }
+                        self.translatedChapters[id] = out
+                        self.translationContentRevision &+= 1
+                        self.saveCurrentEpisodeTranslationSnapshot()
+                        self.scheduleTranslationRepagination(changedBlockID: id, coalesceWhileStreaming: true)
                     }
                 }
                 translationHandles.append(h)
@@ -3331,18 +3630,43 @@ final class NovelReaderViewModel: ObservableObject {
         }
 
         // 3) Body prose blocks strictly bounded to the settled viewport window
-        let allDisplayedProse: [(id: Int, text: String)] = displayedBlocks.compactMap { block in
-            if case let .prose(id, _, plain) = block, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return (id, plain)
+        //    In paged mode: prioritize current spread first; once current spread is 100% translated,
+        //    silently pre-translate the immediately following spread without shifting the current screen.
+        let candidateProse: [(id: Int, text: String)] = {
+            let currentDisplayedProse: [(id: Int, text: String)] = displayedBlocks.compactMap { block in
+                if case let .prose(id, _, plain) = block, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return (id, plain)
+                }
+                return nil
             }
-            return nil
-        }
-        let windowSlice = targetProseWindow(from: allDisplayedProse)
-        let candidateProse = windowSlice.filter {
-            !completedProseBlockIDs.contains($0.id)
-                && !retranslatingBlockIDs.contains($0.id)
-                && !failedProseTranslationIDs.contains($0.id)
-        }
+            let currentWindow = targetProseWindow(from: currentDisplayedProse)
+            let currentRemaining = currentWindow.filter {
+                !completedProseBlockIDs.contains($0.id)
+                    && !retranslatingBlockIDs.contains($0.id)
+                    && !failedProseTranslationIDs.contains($0.id)
+            }
+            if !currentRemaining.isEmpty || !isPagedMode {
+                return currentRemaining
+            }
+            var seen = Set<Int>()
+            var lookaheadProse: [(id: Int, text: String)] = []
+            for page in nextSpreadPagesForLookahead() {
+                for blockID in page.sourceBlockIDs where seen.insert(blockID).inserted {
+                    guard !completedProseBlockIDs.contains(blockID),
+                          !retranslatingBlockIDs.contains(blockID),
+                          !failedProseTranslationIDs.contains(blockID),
+                          case let .prose(id, _, plain) = blocksByID[blockID],
+                          !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        continue
+                    }
+                    lookaheadProse.append((id: id, text: plain))
+                    if lookaheadProse.count >= Self.pagedLookAheadWindowMaxBlocks {
+                        return lookaheadProse
+                    }
+                }
+            }
+            return lookaheadProse
+        }()
 
         guard !candidateProse.isEmpty else {
             if activeProseHandle == nil || activeProseBlockIDs.isSubset(of: completedProseBlockIDs) {
@@ -3383,7 +3707,7 @@ final class NovelReaderViewModel: ObservableObject {
                     self.failedProseTranslationIDs.remove(blockID)
                     completedInBatch.insert(blockID)
                     self.translationContentRevision &+= 1
-                    self.scheduleTranslationRepagination()
+                    self.scheduleTranslationRepagination(changedBlockID: blockID, coalesceWhileStreaming: true)
                 } else {
                     let prev = self.lastProseEmitTimeByBlock[blockID] ?? 0
                     if now - prev >= Self.proseStreamEmitIntervalSec {
@@ -3402,26 +3726,20 @@ final class NovelReaderViewModel: ObservableObject {
                 self.activeProseHandle = nil
                 self.activeProseBlockIDs.removeAll()
                 self.isTranslating = false
-                self.scheduleTranslationRepagination()
-                // Only fill remaining untranslated blocks asynchronously and only if progress was made (prevents synchronous stack overflow).
+                if !completedInBatch.isEmpty {
+                    self.saveCurrentEpisodeTranslationSnapshot()
+                    self.scheduleTranslationRepagination(
+                        changedBlockID: completedInBatch.min(),
+                        coalesceWhileStreaming: false
+                    )
+                }
+                // Only fill remaining untranslated blocks (or 1-spread lookahead in paged mode) asynchronously.
                 guard !completedInBatch.isEmpty, self.showTranslation, self.scrollDebounceTask == nil else { return }
                 Task { @MainActor [weak self] in
-                    guard let self, self.proseTranslationGeneration == generation,
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    guard !Task.isCancelled, let self, self.proseTranslationGeneration == generation,
                           self.showTranslation, self.scrollDebounceTask == nil else { return }
-                    let latestProse: [(id: Int, text: String)] = self.displayedBlocks.compactMap { block in
-                        if case let .prose(id, _, plain) = block, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            return (id, plain)
-                        }
-                        return nil
-                    }
-                    let remaining = self.targetProseWindow(from: latestProse).filter {
-                        !self.completedProseBlockIDs.contains($0.id)
-                            && !self.retranslatingBlockIDs.contains($0.id)
-                            && !self.failedProseTranslationIDs.contains($0.id)
-                    }
-                    if !remaining.isEmpty {
-                        self.translateVisibleContentIfNeeded()
-                    }
+                    self.translateVisibleContentIfNeeded()
                 }
             }
         )
@@ -4075,10 +4393,8 @@ private struct NovelReaderRootView: View {
     @State private var chromeHidden = false
     @State private var pageTurnFeedback: String?
     @State private var pageTurnFeedbackTask: Task<Void, Never>?
-    @State private var pageTurnProgress: CGFloat = 0 // -1 (to next) ... 0 (rest) ... +1 (to prev)
-    @State private var isDraggingPage = false
-    @State private var inFlightTurnDirection: Int = 0
-    @State private var pageTurnAnimationToken: UInt64 = 0
+    @State private var stageTurnRequest = NovelCurlTurnRequest()
+    @State private var stageResetToken: UInt64 = 0
     @State private var curlTurnRequest = NovelCurlTurnRequest()
     @State private var isScrubbingProgress = false
     @State private var scrubFraction: Double = 0
@@ -4132,99 +4448,22 @@ private struct NovelReaderRootView: View {
         #endif
     }
 
-    private func flushInFlightPageTurnIfNeeded() {
-        guard inFlightTurnDirection != 0 else { return }
-        let dir = inFlightTurnDirection
-        inFlightTurnDirection = 0
-        pageTurnAnimationToken &+= 1
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            if dir > 0 {
-                if viewModel.goToNextPage() { showPageTurnHUD() }
-            } else {
-                if viewModel.goToPreviousPage() { showPageTurnHUD() }
-            }
-            pageTurnProgress = 0
-        }
-    }
-
     private func resetPageTurnDragState() {
-        inFlightTurnDirection = 0
-        isDraggingPage = false
-        pageTurnAnimationToken &+= 1
-        pageTurnProgress = 0
+        stageResetToken &+= 1
     }
 
     private func performAnimatedPageTurn(
         direction: Int,
-        pageWidth: CGFloat,
-        velocityX: CGFloat = 0,
-        fromDrag: Bool = false
+        pageWidth _: CGFloat,
+        velocityX _: CGFloat = 0,
+        fromDrag _: Bool = false
     ) {
         guard direction != 0 else { return }
         if viewModel.pageTurnStyle == .curl {
             curlTurnRequest = NovelCurlTurnRequest(token: curlTurnRequest.token &+ 1, direction: direction)
             return
         }
-
-        flushInFlightPageTurnIfNeeded()
-        let canMove = direction > 0 ? viewModel.canGoToNextPage : viewModel.canGoToPreviousPage
-        guard canMove else {
-            let canSeamless = direction > 0 ? (viewModel.nextViewableEpisode != nil) : (viewModel.prevViewableEpisode != nil)
-            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                pageTurnProgress = 0
-            }
-            if canSeamless {
-                Task { await viewModel.switchEpisodeSeamlessly(direction: direction) }
-            }
-            return
-        }
-
-        if viewModel.pageTurnStyle == .none {
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if direction > 0 {
-                    if viewModel.goToNextPage() { showPageTurnHUD() }
-                } else {
-                    if viewModel.goToPreviousPage() { showPageTurnHUD() }
-                }
-                pageTurnProgress = 0
-            }
-            return
-        }
-
-        pageTurnAnimationToken &+= 1
-        let token = pageTurnAnimationToken
-        inFlightTurnDirection = direction
-        let target: CGFloat = direction > 0 ? -1.0 : 1.0
-        let remaining = max(0, 1.0 - abs(pageTurnProgress))
-        let animation: Animation = fromDrag
-            ? NovelPageTurnTiming.releaseCommitAnimation(
-                style: viewModel.pageTurnStyle,
-                remainingProgress: remaining,
-                pageWidth: pageWidth,
-                velocityX: velocityX
-            )
-            : (viewModel.pageTurnStyle == .fade ? NovelPageTurnTiming.tapFadeCurve : NovelPageTurnTiming.tapSlideCurve)
-
-        withAnimation(animation) {
-            pageTurnProgress = target
-        } completion: {
-            guard pageTurnAnimationToken == token else { return }
-            inFlightTurnDirection = 0
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if direction > 0 {
-                    if viewModel.goToNextPage() { showPageTurnHUD() }
-                } else {
-                    if viewModel.goToPreviousPage() { showPageTurnHUD() }
-                }
-                pageTurnProgress = 0
-            }
-        }
+        stageTurnRequest = NovelCurlTurnRequest(token: stageTurnRequest.token &+ 1, direction: direction)
     }
 
     private func animateToNextPage(pageWidth: CGFloat) {
@@ -5237,9 +5476,8 @@ private struct NovelReaderRootView: View {
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
         } else {
-            // Isolated lightweight SwiftUI stage for Cover / Slide / Fade / None — prevents giant
-            // inlined @ViewBuilder type trees from overflowing iOS's 1 MB main-thread stack on real devices
-            // while reusing the exact same full-bleed CoreText snapshot page view proven in Curl mode.
+            // Isolated lightweight SwiftUI stage for Cover / Slide / Fade / None — owns drag & animation
+            // progress locally so 120Hz interactive swipes on iPad never re-evaluate NovelReaderRootView.body.
             NovelReaderNonCurlStageView(
                 size: size,
                 pageWidth: pageWidth,
@@ -5254,25 +5492,20 @@ private struct NovelReaderRootView: View {
                 canNext: canNext,
                 hasPrevEpisode: viewModel.prevViewableEpisode != nil,
                 hasNextEpisode: viewModel.nextViewableEpisode != nil,
-                pageTurnProgress: $pageTurnProgress,
-                isDraggingPage: $isDraggingPage,
-                inFlightTurnDirection: $inFlightTurnDirection,
+                turnRequest: stageTurnRequest,
+                resetToken: stageResetToken,
                 makeSlotView: makeSlotSnapshotView,
-                onTapPrevious: { animateToPreviousPage(pageWidth: pageWidth) },
-                onTapNext: { animateToNextPage(pageWidth: pageWidth) },
+                onCommitTurn: { direction in
+                    if direction > 0 {
+                        if viewModel.goToNextPage() { showPageTurnHUD() }
+                    } else if direction < 0 {
+                        if viewModel.goToPreviousPage() { showPageTurnHUD() }
+                    }
+                },
                 onToggleChrome: {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         chromeHidden.toggle()
                     }
-                },
-                onFlushInFlightTurn: { flushInFlightPageTurnIfNeeded() },
-                onPerformAnimatedTurn: { direction, velocityX in
-                    performAnimatedPageTurn(
-                        direction: direction,
-                        pageWidth: pageWidth,
-                        velocityX: velocityX,
-                        fromDrag: true
-                    )
                 },
                 onSwitchEpisode: { dir in
                     Task { await viewModel.switchEpisodeSeamlessly(direction: dir) }
@@ -6454,8 +6687,8 @@ private struct NovelReaderBookSpreadView: View {
 }
 
 /// Isolated SwiftUI stage for Cover, Slide, Fade, and None page-turn animations.
-/// Uses a single 3-slot spread stack (`prev`, `current`, `next`) so the SwiftUI return type stays tiny
-/// (< 2 KB on iOS's 1 MB main-thread stack) instead of multiplying huge `@ViewBuilder` branches across styles.
+/// Owns `pageTurnProgress` locally (so 120Hz interactive swipes on iPad never trigger root view re-evaluation)
+/// and uses a single 3-slot GPU-composited spread stack (`prev`, `current`, `next`).
 private struct NovelReaderNonCurlStageView: View {
     let size: CGSize
     let pageWidth: CGFloat
@@ -6470,22 +6703,21 @@ private struct NovelReaderNonCurlStageView: View {
     let canNext: Bool
     let hasPrevEpisode: Bool
     let hasNextEpisode: Bool
-
-    @Binding var pageTurnProgress: CGFloat
-    @Binding var isDraggingPage: Bool
-    @Binding var inFlightTurnDirection: Int
+    let turnRequest: NovelCurlTurnRequest
+    let resetToken: UInt64
 
     let makeSlotView: (Int, Bool) -> NovelReaderCurlPageSnapshotView
-    let onTapPrevious: () -> Void
-    let onTapNext: () -> Void
+    let onCommitTurn: (_ direction: Int) -> Void
     let onToggleChrome: () -> Void
-    let onFlushInFlightTurn: () -> Void
-    let onPerformAnimatedTurn: (_ direction: Int, _ velocityX: CGFloat) -> Void
     let onSwitchEpisode: (_ direction: Int) -> Void
 
+    @State private var pageTurnProgress: CGFloat = 0 // -1 (to next) ... 0 (rest) ... +1 (to prev)
+    @State private var isDraggingPage = false
+    @State private var inFlightTurnDirection: Int = 0
+    @State private var pageTurnAnimationToken: UInt64 = 0
     @GestureState private var isPageDragGestureActive = false
 
-    private func spreadView(startIndex: Int, isLive: Bool) -> NovelReaderBookSpreadView {
+    private func spreadView(startIndex: Int, isLive: Bool) -> some View {
         NovelReaderBookSpreadView(
             spreadStartIndex: startIndex,
             isTwoColumn: isTwoColumn,
@@ -6493,6 +6725,88 @@ private struct NovelReaderNonCurlStageView: View {
             isLive: isLive,
             makeSlotView: makeSlotView
         )
+        .compositingGroup()
+    }
+
+    private func flushInFlightTurnIfNeeded() {
+        guard inFlightTurnDirection != 0 else { return }
+        let dir = inFlightTurnDirection
+        inFlightTurnDirection = 0
+        pageTurnAnimationToken &+= 1
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            onCommitTurn(dir)
+            pageTurnProgress = 0
+        }
+    }
+
+    private func resetLocalDragState() {
+        inFlightTurnDirection = 0
+        isDraggingPage = false
+        pageTurnAnimationToken &+= 1
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            pageTurnProgress = 0
+        }
+    }
+
+    private func performLocalAnimatedTurn(
+        direction: Int,
+        velocityX: CGFloat = 0,
+        fromDrag: Bool = false
+    ) {
+        guard direction != 0 else { return }
+        flushInFlightTurnIfNeeded()
+        let canMove = direction > 0 ? canNext : canPrev
+        guard canMove else {
+            let canSeamless = direction > 0 ? hasNextEpisode : hasPrevEpisode
+            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
+                pageTurnProgress = 0
+            }
+            if canSeamless {
+                onSwitchEpisode(direction)
+            }
+            return
+        }
+
+        if pageTurnStyle == .none {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                onCommitTurn(direction)
+                pageTurnProgress = 0
+            }
+            return
+        }
+
+        pageTurnAnimationToken &+= 1
+        let token = pageTurnAnimationToken
+        inFlightTurnDirection = direction
+        let target: CGFloat = direction > 0 ? -1.0 : 1.0
+        let remaining = max(0, 1.0 - abs(pageTurnProgress))
+        let animation: Animation = fromDrag
+            ? NovelPageTurnTiming.releaseCommitAnimation(
+                style: pageTurnStyle,
+                remainingProgress: remaining,
+                pageWidth: pageWidth,
+                velocityX: velocityX
+            )
+            : (pageTurnStyle == .fade ? NovelPageTurnTiming.tapFadeCurve : NovelPageTurnTiming.tapSlideCurve)
+
+        withAnimation(animation) {
+            pageTurnProgress = target
+        } completion: {
+            guard pageTurnAnimationToken == token else { return }
+            inFlightTurnDirection = 0
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                onCommitTurn(direction)
+                pageTurnProgress = 0
+            }
+        }
     }
 
     private var stageContent: some View {
@@ -6628,9 +6942,9 @@ private struct NovelReaderNonCurlStageView: View {
             .onTapGesture { location in
                 let ratio = location.x / pageWidth
                 if ratio < 0.24 {
-                    onTapPrevious()
+                    performLocalAnimatedTurn(direction: -1, fromDrag: false)
                 } else if ratio > 0.76 {
-                    onTapNext()
+                    performLocalAnimatedTurn(direction: 1, fromDrag: false)
                 } else {
                     onToggleChrome()
                 }
@@ -6643,7 +6957,7 @@ private struct NovelReaderNonCurlStageView: View {
                     .onChanged { value in
                         guard value.startLocation.x >= 28 else { return }
                         if inFlightTurnDirection != 0 {
-                            onFlushInFlightTurn()
+                            flushInFlightTurnIfNeeded()
                         }
                         let dx = value.translation.width
                         let dy = value.translation.height
@@ -6656,9 +6970,12 @@ private struct NovelReaderNonCurlStageView: View {
                         } else if pageTurnStyle == .none {
                             pageTurnProgress = 0
                         } else if pageTurnStyle == .fade {
-                            pageTurnProgress = max(-1, min(1, dx / (pageWidth * 0.50)))
+                            let fadeSpan = min(pageWidth * 0.50, 260)
+                            pageTurnProgress = max(-1, min(1, dx / max(fadeSpan, 1)))
                         } else {
-                            pageTurnProgress = max(-1, min(1, dx / pageWidth))
+                            // Gently boost wide-screen (iPad/Mac) horizontal drag responsiveness so thumb swipes feel effortless.
+                            let dragScale: CGFloat = pageWidth > 500 ? 1.35 : 1.0
+                            pageTurnProgress = max(-1, min(1, (dx * dragScale) / max(pageWidth, 1)))
                         }
                     }
                     .onEnded { value in
@@ -6674,19 +6991,26 @@ private struct NovelReaderNonCurlStageView: View {
                             canGoPrev: canPrev
                         )
                         if decision != 0 {
-                            onPerformAnimatedTurn(decision, vx)
+                            performLocalAnimatedTurn(direction: decision, velocityX: vx, fromDrag: true)
                         } else {
                             withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
                                 pageTurnProgress = 0
                             }
-                            if !canNext && hasNextEpisode && (dx < -54 || vx < -380) {
+                            if !canNext && hasNextEpisode && (dx < -54 || vx < -320) {
                                 onSwitchEpisode(1)
-                            } else if !canPrev && hasPrevEpisode && (dx > 54 || vx > 380) {
+                            } else if !canPrev && hasPrevEpisode && (dx > 54 || vx > 320) {
                                 onSwitchEpisode(-1)
                             }
                         }
                     }
             )
+            .onChange(of: turnRequest) { _, req in
+                guard req.direction != 0 else { return }
+                performLocalAnimatedTurn(direction: req.direction, fromDrag: false)
+            }
+            .onChange(of: resetToken) { _, _ in
+                resetLocalDragState()
+            }
             .onChange(of: isPageDragGestureActive) { _, active in
                 if !active && isDraggingPage {
                     isDraggingPage = false

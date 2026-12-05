@@ -13,8 +13,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var isAuthenticatingAppLock = false
     private var demoObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
+    private var accountObserver: NSObjectProtocol?
     private var pendingLaunchURLs: [URL] = []
     private var isShowingRootOOBE = false
+    private var statsSessionStartedAt: Date?
+    private var statsSessionAccountKey: String?
 
     deinit {
         if let demoObserver {
@@ -22,6 +25,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
+        }
+        if let accountObserver {
+            NotificationCenter.default.removeObserver(accountObserver)
         }
     }
 
@@ -68,12 +74,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             let enabled = (note.object as? Bool) ?? AppSettingsStore.isDemoModeEnabled()
             MainActor.assumeIsolated {
                 guard let self, let win = self.window else { return }
+                self.endStatsSessionIfActive()
                 NovelPresenter.shared.dismissIfPresented()
                 PixAPRuntime.resetShared(demoMode: enabled)
                 UpdateManager.shared.resetForRuntimeSwitch()
                 MacFinderSaveManager.shared.syncDownloadManagerHook()
                 self.dismissAppLockOverlay(animated: false)
                 self.installInitialRoot(in: win, animated: true)
+            }
+        }
+
+        accountObserver = NotificationCenter.default.addObserver(
+            forName: .pixapAccountDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.endStatsSessionIfActive()
+                self.beginStatsSessionIfEligible()
             }
         }
 
@@ -95,6 +114,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 if !PixAPRuntime.shared.settings.appLockEnabled {
                     self.dismissAppLockOverlay(animated: true)
                 }
+                if PixAPRuntime.shared.settings.browsingStatsEnabled {
+                    self.beginStatsSessionIfEligible()
+                } else {
+                    self.endStatsSessionIfActive()
+                }
             }
         }
 
@@ -110,6 +134,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    // 用户决策：按页记录每个 OOBE 页完成状态，升级后若存在未完成的新增 OOBE 页，启动时立即展示未完成页。
     private func shouldLaunchDirectlyIntoOOBE() -> Bool {
         let runtime = PixAPRuntime.shared
         #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
@@ -117,47 +142,96 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             if runtime.isDemoMode {
                 return preview == "oobe_root"
             }
-            return !runtime.settings.guideCompleted
+            return !runtime.settings.pendingOOBESteps.isEmpty
         }
         #endif
-        return !runtime.isDemoMode && !runtime.settings.guideCompleted
+        return !runtime.isDemoMode && !runtime.settings.pendingOOBESteps.isEmpty
     }
 
     private func installInitialRoot(in window: UIWindow, animated: Bool) {
-        if shouldLaunchDirectlyIntoOOBE() {
-            installRootOOBE(in: window, animated: animated)
-        } else {
-            installRootShell(in: window, animated: animated)
-        }
-    }
-
-    // 用户决策：首次启动未完成 OOBE 时直接以 OOBE 作为根视图进入，完成后再切换至主界面壳层，避免先展示首页再弹出 OOBE。
-    private func installRootOOBE(in window: UIWindow, animated: Bool) {
-        isShowingRootOOBE = true
-        let oobe = NativeOOBEViewController(dryRun: false, isRootPresentation: true) { [weak self, weak window] in
-            guard let self, let window else { return }
-            self.isShowingRootOOBE = false
-            self.installRootShell(in: window, animated: true)
-            self.flushPendingLaunchURLsIfNeeded()
-        }
-        applyWindowAppearance(to: window)
-        setRootViewController(oobe, in: window, animated: animated)
-
-        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
-        if PixAPRuntime.shared.isDemoMode,
-           ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
-            applySimulatorOOBEDemoScript(to: oobe)
-        }
-        #endif
-    }
-
-    private func installRootShell(in window: UIWindow, animated: Bool) {
-        isShowingRootOOBE = false
+        let needsOOBE = shouldLaunchDirectlyIntoOOBE()
+        isShowingRootOOBE = needsOOBE
         let shell: UIViewController = UIDevice.current.isPadOrMac
             ? PadRailShellController()
             : PhoneTabShellController()
         applyWindowAppearance(to: window)
         setRootViewController(shell, in: window, animated: animated)
+        if needsOOBE {
+            presentMandatoryOOBEModal(from: shell)
+        } else {
+            beginStatsSessionIfEligible()
+        }
+    }
+
+    // 用户决策：OOBE 采用 Apple 原生自下向上模态弹出（iPhone 全屏上升、iPad/Mac 居中弹窗+背景暗化），
+    // 非预览模式下点击空白处与手势下滑均不可关闭，未完成前无法使用 App。
+    private func presentMandatoryOOBEModal(from shell: UIViewController) {
+        isShowingRootOOBE = true
+        let steps: [OOBEStep]
+        #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+        if PixAPRuntime.shared.isDemoMode,
+           ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
+            let env = ProcessInfo.processInfo.environment
+            if env["PIXAP_DEMO_OOBE_UPGRADE_ONLY"] == "1" || env["PIXAP_DEMO_OOBE_MODE"] == "upgrade" {
+                steps = [.browsingStats]
+            } else {
+                steps = OOBEStep.allCases
+            }
+        } else {
+            let pending = PixAPRuntime.shared.settings.pendingOOBESteps
+            steps = pending.isEmpty ? OOBEStep.allCases : pending
+        }
+        #else
+        let pending = PixAPRuntime.shared.settings.pendingOOBESteps
+        steps = pending.isEmpty ? OOBEStep.allCases : pending
+        #endif
+
+        let oobe = NativeOOBEViewController(steps: steps, dryRun: false) { [weak self, weak shell] in
+            guard let self else { return }
+            self.isShowingRootOOBE = false
+            shell?.dismiss(animated: true) { [weak self] in
+                guard let self else { return }
+                self.beginStatsSessionIfEligible()
+                self.flushPendingLaunchURLsIfNeeded()
+            }
+        }
+
+        // Wait until `shell`'s view is attached to a live key window before presenting,
+        // preventing UIKit from silently dropping `present(_:animated:)` during cold launch.
+        // Hold `oobe` strongly across retries until UIKit actually presents it.
+        attemptPresentMandatoryOOBEModal(oobe, from: shell, attempt: 0)
+    }
+
+    private func attemptPresentMandatoryOOBEModal(
+        _ oobe: NativeOOBEViewController,
+        from shell: UIViewController,
+        attempt: Int
+    ) {
+        guard isShowingRootOOBE else { return }
+        guard attempt < 25 else { return }
+
+        let delay: TimeInterval = attempt == 0 ? 0.12 : 0.12
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak shell] in
+            guard let self, self.isShowingRootOOBE, let shell else { return }
+            if oobe.presentingViewController != nil {
+                return
+            }
+            guard shell.viewIfLoaded?.window != nil,
+                  shell.presentedViewController == nil,
+                  !shell.isBeingPresented,
+                  !shell.isBeingDismissed else {
+                self.attemptPresentMandatoryOOBEModal(oobe, from: shell, attempt: attempt + 1)
+                return
+            }
+            shell.present(oobe, animated: true)
+
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            if PixAPRuntime.shared.isDemoMode,
+               ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "oobe_root" {
+                self.applySimulatorOOBEDemoScript(to: oobe)
+            }
+            #endif
+        }
     }
 
     private func applyWindowAppearance(to window: UIWindow) {
@@ -215,18 +289,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 controller?.model.selectLanguage(selectLang)
             }
         }
-        if targetStep == 1 || autoComplete {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak controller] in
-                if controller?.model.step == 0 {
-                    controller?.model.advance()
+        if let targetStep, targetStep >= 1 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak controller] in
+                guard let controller else { return }
+                while controller.model.step < min(targetStep, controller.model.steps.count - 1) {
+                    controller.model.advance()
                 }
             }
         }
         if autoComplete {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak controller] in
-                if controller?.model.step == 1 {
-                    controller?.model.advance()
+                guard let controller else { return }
+                while !controller.model.isLastStep {
+                    controller.model.advance()
                 }
+                controller.model.advance()
             }
         }
     }
@@ -253,6 +330,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        endStatsSessionIfActive()
         let s = PixAPRuntime.shared.settings
         guard (s.nsfwAppSwitcherMask || s.appLockEnabled),
               let windowScene = scene as? UIWindowScene, privacyCovers.isEmpty else { return }
@@ -266,6 +344,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        endStatsSessionIfActive()
         lastBackgroundedAt = Date()
         Task(priority: .utility) {
             await TranslationCacheStore.shared.flushPendingAccessTouchesNow()
@@ -291,12 +370,48 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if PixAPRuntime.shared.settings.appLockEnabled && !isAppUnlockedForCurrentLaunch,
            let win = window {
             presentAppLockOverlay(in: win, autoTriggerBiometrics: true)
+        } else {
+            beginStatsSessionIfEligible()
         }
+    }
+
+    // MARK: - Foreground Usage Duration Tracking (Pure Local, Opt-In)
+
+    private func beginStatsSessionIfEligible() {
+        guard PixAPRuntime.shared.settings.browsingStatsEnabled,
+              !isShowingRootOOBE,
+              appLockOverlay == nil,
+              statsSessionStartedAt == nil else {
+            return
+        }
+        guard window?.windowScene?.activationState == .foregroundActive || window != nil else {
+            return
+        }
+        let start = Date()
+        statsSessionStartedAt = start
+        Task { @MainActor [weak self] in
+            let key = await PixAPRuntime.shared.currentStatsAccountKey()
+            guard let self, self.statsSessionStartedAt == start else { return }
+            self.statsSessionAccountKey = key
+        }
+    }
+
+    private func endStatsSessionIfActive() {
+        guard let start = statsSessionStartedAt else { return }
+        let accountKey = statsSessionAccountKey
+        statsSessionStartedAt = nil
+        statsSessionAccountKey = nil
+        PixAPRuntime.shared.recordStatsUsageSession(
+            startedAt: start,
+            endedAt: Date(),
+            accountKeyOverride: accountKey
+        )
     }
 
     // MARK: - Global App Lock Overlay
 
     private func presentAppLockOverlay(in win: UIWindow, autoTriggerBiometrics: Bool) {
+        endStatsSessionIfActive()
         if let existing = appLockOverlay {
             win.bringSubviewToFront(existing)
         } else {
@@ -317,6 +432,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         isAppUnlockedForCurrentLaunch = true
         guard let overlay = appLockOverlay else { return }
         appLockOverlay = nil
+        beginStatsSessionIfEligible()
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.24, animations: {
                 overlay.alpha = 0

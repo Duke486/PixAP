@@ -6,6 +6,7 @@ enum SettingsDestination: String, Hashable {
     case quality
     case theme
     case shield
+    case stats
     case data
     case network
     case tags
@@ -17,10 +18,11 @@ enum SettingsDestination: String, Hashable {
     case novelReader
 }
 
-// 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
+// 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据；下方独立数据备份涵盖插画浏览历史、小说浏览历史与统计数据三类。
 enum DataBackupKind: String, CaseIterable, Identifiable {
     case illustHistory = "data_2"
     case novelHistory = "data_3"
+    case browsingStats = "data_4"
 
     var id: String { rawValue }
 
@@ -28,6 +30,15 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
         switch self {
         case .illustHistory: return "illust_history"
         case .novelHistory: return "novel_history"
+        case .browsingStats: return "browsing_stats_data"
+        }
+    }
+
+    var fallbackTitle: String {
+        switch self {
+        case .illustHistory: return "插画浏览历史"
+        case .novelHistory: return "小说浏览历史"
+        case .browsingStats: return "统计数据"
         }
     }
 
@@ -35,6 +46,7 @@ enum DataBackupKind: String, CaseIterable, Identifiable {
         switch self {
         case .illustHistory: return "photo.on.rectangle"
         case .novelHistory: return "book"
+        case .browsingStats: return "chart.xyaxis.line"
         }
     }
 }
@@ -564,6 +576,9 @@ final class MoreSettingsModel: ObservableObject {
             case .novelHistory:
                 data = try runtime.novelHistoryStore.exportJSON()
                 fileName = "novelpersist.json"
+            case .browsingStats:
+                data = try runtime.browsingStatsStore.exportJSON()
+                fileName = "browsing_stats.json"
             }
             presenter.shareExportedData(data, fileName: fileName)
         } catch {
@@ -580,6 +595,9 @@ final class MoreSettingsModel: ObservableObject {
                     try self.runtime.historyStore.importJSON(data)
                 case .novelHistory:
                     try self.runtime.novelHistoryStore.importJSON(data)
+                case .browsingStats:
+                    try self.runtime.browsingStatsStore.importJSON(data)
+                    NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
                 }
                 NativeHUD.showSuccess(self.l10n("import_title"))
                 self.bumpRevision()
@@ -589,13 +607,17 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
-    // 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
-    func exportSettingsBackup() {
+    // 用户决策：完整设置备份导出时允许弹窗勾选附带插画历史、小说历史与统计数据；完整导入自动适配全部备份格式。
+    func exportSettingsBackup(options: AppSettingsStore.FullBackupExportOptions = .init()) {
         do {
             let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             let data = try runtime.settings.exportFullBackupJSON(
                 muteStore: runtime.muteStore,
-                tagHistoryStore: runtime.tagHistoryStore
+                tagHistoryStore: runtime.tagHistoryStore,
+                illustHistoryStore: runtime.historyStore,
+                novelHistoryStore: runtime.novelHistoryStore,
+                browsingStatsStore: runtime.browsingStatsStore,
+                options: options
             )
             presenter.shareExportedData(data, fileName: "pixap_full_backup_\(iso).json")
         } catch {
@@ -607,13 +629,30 @@ final class MoreSettingsModel: ObservableObject {
         presenter.pickJSONFile { [weak self] data in
             guard let self else { return }
             do {
-                try self.runtime.settings.importFullBackupJSON(
+                let summary = try self.runtime.settings.importFullBackupJSON(
                     data,
                     muteStore: self.runtime.muteStore,
-                    tagHistoryStore: self.runtime.tagHistoryStore
+                    tagHistoryStore: self.runtime.tagHistoryStore,
+                    illustHistoryStore: self.runtime.historyStore,
+                    novelHistoryStore: self.runtime.novelHistoryStore,
+                    browsingStatsStore: self.runtime.browsingStatsStore
                 )
-                PixAPNavigationBus.postRefreshShellAppearance()
-                NativeHUD.showSuccess(self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份"))
+                if summary.importedSettings {
+                    PixAPNavigationBus.postRefreshShellAppearance()
+                }
+                let toast: String
+                if summary.importedSettings {
+                    toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
+                } else if summary.importedBrowsingStats {
+                    toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
+                } else if summary.importedIllustHistory {
+                    toast = self.l10n("illust_history_imported", fallback: "已导入插画浏览历史")
+                } else if summary.importedNovelHistory {
+                    toast = self.l10n("novel_history_imported", fallback: "已导入小说浏览历史")
+                } else {
+                    toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
+                }
+                NativeHUD.showSuccess(toast)
                 self.bumpRevision()
             } catch {
                 NativeHUD.showError(error.localizedDescription)
@@ -921,20 +960,28 @@ struct MoreRootView: View {
     private func navigation(wide: Bool) -> some View {
         if wide {
             let inset = model.railInset
-            ZStack {
-                Color.pixapGroupedBackground.ignoresSafeArea()
-                NavigationSplitView {
-                    MoreMenuListView(model: model, split: true)
-                        .navigationSplitViewColumnWidth(min: 300, ideal: 344, max: 396)
-                        .toolbar(removing: .sidebarToggle)
-                } detail: {
-                    NavigationStack {
-                        destinationView(model.selected ?? SettingsDestination.quality.rawValue)
-                            .navigationDestination(for: String.self) { destinationView($0) }
+            // 用户决策：iPad 横屏分栏下适当加宽「更多」一级栏宽度，保持双卡片与设置条目舒展耐看。
+            GeometryReader { geo in
+                let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
+                ZStack {
+                    Color.pixapGroupedBackground.ignoresSafeArea()
+                    NavigationSplitView {
+                        MoreMenuListView(model: model, split: true)
+                            .navigationSplitViewColumnWidth(
+                                min: isLandscapeWide ? 364 : 308,
+                                ideal: isLandscapeWide ? 416 : 352,
+                                max: isLandscapeWide ? 468 : 404
+                            )
+                            .toolbar(removing: .sidebarToggle)
+                    } detail: {
+                        NavigationStack {
+                            destinationView(model.selected ?? SettingsDestination.quality.rawValue)
+                                .navigationDestination(for: String.self) { destinationView($0) }
+                        }
+                        .id(model.selected ?? SettingsDestination.quality.rawValue)
                     }
-                    .id(model.selected ?? SettingsDestination.quality.rawValue)
+                    .padding(.leading, inset)
                 }
-                .padding(.leading, inset)
             }
         } else {
             ZStack {
@@ -956,6 +1003,8 @@ struct MoreRootView: View {
             ThemeSettingsView(model: model)
         case .shield:
             ShieldSettingsView(model: model)
+        case .stats:
+            StatsRootView(model: model)
         case .data:
             AppDataSettingsView(model: model)
         case .network:
@@ -1091,6 +1140,10 @@ struct MoreMenuListView: View {
             }
 
             Section(header: Text(model.l10n("data_and_about", fallback: "数据与关于"))) {
+                // 用户决策：「统计」置于「更多 → 数据与关于」中「应用数据」正上方。
+                destinationRow(.stats, title: model.l10n("stats_title", fallback: "统计"), symbol: "chart.xyaxis.line")
+                    .accessibilityIdentifier("settings-more-stats")
+
                 destinationRow(.data, title: model.l10n("app_data"), symbol: "folder")
                     .accessibilityIdentifier("settings-more-data")
 

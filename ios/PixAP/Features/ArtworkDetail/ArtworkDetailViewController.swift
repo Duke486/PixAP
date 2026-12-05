@@ -190,6 +190,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var scrollLockedForMultiPageGuide = false
     private var scrollUnlockSafetyWorkItem: DispatchWorkItem?
     private var isViewCurrentlyVisible = false
+    private var statsRecordedArtworkID: Int?
     private var pendingMultiPageGuideRecheckAfterModal = false
 
     /// Fired whenever the multi-page spotlight coach mark is shown (`true`) or dismissed/torn down (`false`),
@@ -395,6 +396,37 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         presentMultiPageJumpGuideIfNeeded()
         checkRelatedFillAndPagination()
         triggerDetailTranslationsIfNeeded()
+        recordBrowsingStatsIfVisible()
+    }
+
+    /// Records a local browsing statistic only after the user actually views this artwork on screen
+    /// (preventing neighbor prefetch in `ArtworkPagerViewController` from inflating counts).
+    private func recordBrowsingStatsIfVisible() {
+        guard isViewCurrentlyVisible,
+              PixAPRuntime.shared.settings.browsingStatsEnabled,
+              statsRecordedArtworkID != artworkID else {
+            return
+        }
+        let targetId = artworkID
+        Task { @MainActor [weak self] in
+            guard let self,
+                  self.isViewCurrentlyVisible,
+                  self.artworkID == targetId,
+                  self.statsRecordedArtworkID != targetId,
+                  PixAPRuntime.shared.settings.browsingStatsEnabled else {
+                return
+            }
+            guard let cached = await PixAPRuntime.shared.api.cachedIllust(id: targetId) else {
+                return
+            }
+            guard self.isViewCurrentlyVisible,
+                  self.artworkID == targetId,
+                  self.statsRecordedArtworkID != targetId else {
+                return
+            }
+            self.statsRecordedArtworkID = targetId
+            PixAPRuntime.shared.recordStatsArtworkView(illust: cached)
+        }
     }
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
@@ -540,28 +572,31 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         return UIDevice.current.isPadOrMac ? CGSize(width: 1024, height: 1366) : CGSize(width: 390, height: 844)
     }
 
-    // 用户决策：iPad 竖屏查看作品详情时，相关推荐固定展示三列（窄分屏窗口 < 600pt 保持两列以避免卡片过窄）。
+    // 用户决策：
+    // - iPad 横屏（双栏）：相关推荐 3 列；
+    // - iPad 竖屏双栏：相关推荐 2 列；
+    // - iPad 竖屏单栏：相关推荐 3 列（窄分屏窗口 < 600pt 保持 2 列）；
+    // - iPhone：始终 2 列。
     private func resolvedRelatedColumns(for size: CGSize, twoColumn: Bool) -> Int {
-        if twoColumn { return 3 }
-        if UIDevice.current.isPadOrMac && size.width >= 600 { return 3 }
-        return 2
+        guard UIDevice.current.isPadOrMac else { return 2 }
+        let isLandscape = size.width > size.height
+        if twoColumn {
+            return isLandscape ? 3 : 2
+        }
+        return size.width >= 600 ? 3 : 2
     }
 
     private func updateResponsiveLayout(force: Bool) {
         let size = resolvedContainerSize()
         let isLandscape = size.width > size.height
-        let padMode = PixAPRuntime.shared.settings.padMode
+        let settings = PixAPRuntime.shared.settings
         let shouldTwoColumn: Bool
-        switch padMode {
-        case 1:
-            // V:V — always single-column
-            shouldTwoColumn = false
-        case 2:
-            // H:H — always two-column on iPad/Mac width >= 680pt
-            shouldTwoColumn = UIDevice.current.isPadOrMac && size.width >= 680
-        default:
-            // V:H — portrait single-column / landscape two-column
-            shouldTwoColumn = isLandscape && size.width >= 680
+        if UIDevice.current.isPadOrMac {
+            // 用户决策：iPad 始终横屏双栏；竖屏状态由「竖屏状态作品布局」决定（默认双栏）。
+            shouldTwoColumn = (isLandscape || settings.padPortraitTwoColumn) && size.width >= 680
+        } else {
+            // 用户决策：iPhone 竖屏始终单栏；开启「允许横屏浏览」后横屏为双栏。
+            shouldTwoColumn = isLandscape && settings.allowPhoneLandscape
         }
         let targetCols = resolvedRelatedColumns(for: size, twoColumn: shouldTwoColumn)
         let changed = shouldTwoColumn != isTwoColumnActive
@@ -1791,6 +1826,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self.renderMediaPages()
             }
             self.renderDetails()
+            self.recordBrowsingStatsIfVisible()
             self.view.layoutIfNeeded()
             self.updateJumpButtonState(animated: false)
             self.presentMultiPageJumpGuideIfNeeded()

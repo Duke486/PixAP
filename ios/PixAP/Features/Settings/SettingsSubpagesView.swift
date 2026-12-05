@@ -195,15 +195,45 @@ struct QualitySettingsView: View {
                     )
                 )
 
-                qualityPicker(
-                    id: "pad_mode",
-                    title: model.l10n("layout_mode"),
-                    options: ["V:H", "V:V", "H:H"],
-                    selection: Binding(
-                        get: { s.padMode },
-                        set: { s.padMode = $0; model.bumpRevision() }
+                if isPhone {
+                    // 用户决策：iPhone 竖屏始终单栏，通过「允许横屏浏览」开关控制横屏（开启后允许横屏且横屏双栏）。
+                    settingsToggle(
+                        id: "allow_phone_landscape",
+                        title: model.l10n("allow_landscape_browsing"),
+                        get: { s.allowPhoneLandscape },
+                        set: { enabled in
+                            model.triggerHaptic()
+                            s.allowPhoneLandscape = enabled
+                            model.bumpRevision()
+                            AppDelegate.refreshSupportedInterfaceOrientations(forcePortraitIfLocked: !enabled)
+                        }
                     )
-                )
+                } else {
+                    // 用户决策：iPad 始终横屏双栏；竖屏状态作品布局提供单栏 / 双栏选项（带小字说明），默认双栏。
+                    Picker(
+                        selection: Binding(
+                            get: { s.padPortraitTwoColumn },
+                            set: { s.padPortraitTwoColumn = $0; model.bumpRevision() }
+                        )
+                    ) {
+                        VStack(alignment: .leading) {
+                            Text(model.l10n("portrait_layout_single"))
+                            Text(model.l10n("portrait_layout_single_desc"))
+                        }
+                        .tag(false)
+
+                        VStack(alignment: .leading) {
+                            Text(model.l10n("portrait_layout_double"))
+                            Text(model.l10n("portrait_layout_double_desc"))
+                        }
+                        .tag(true)
+                    } label: {
+                        SettingsRowLabel(title: model.l10n("portrait_artwork_layout"))
+                    }
+                    .pickerStyle(.menu)
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-quality-pad_portrait_layout")
+                }
 
                 qualityPicker(
                     id: "cross_portrait",
@@ -946,12 +976,14 @@ struct ShieldSettingsView: View {
 
 struct AppDataSettingsView: View {
     @ObservedObject var model: MoreSettingsModel
+    @State private var showFullExportSheet = false
 
     var body: some View {
         let _ = model.settingsRevision
 
         List {
-            // 用户决策：完整设置备份已覆盖全部偏好设置、收藏标签与屏蔽数据，移除被覆盖的旧版单独导出入口。
+            // 用户决策：完整设置备份点击导出时弹窗允许勾选一并导出插画浏览历史、小说浏览历史与统计数据，
+            // 完整导入自动适配完整备份与各项独立数据格式；统计数据导出入口仅置于本页。
             Section {
                 HStack(spacing: 8) {
                     SettingsRowLabel(
@@ -971,7 +1003,8 @@ struct AppDataSettingsView: View {
                     .controlSize(.small)
 
                     Button {
-                        model.exportSettingsBackup()
+                        model.triggerHaptic()
+                        showFullExportSheet = true
                     } label: {
                         Text(model.l10n("export"))
                             .font(.footnote)
@@ -979,6 +1012,7 @@ struct AppDataSettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityIdentifier("settings-data-full-export")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -987,13 +1021,16 @@ struct AppDataSettingsView: View {
             } header: {
                 Text(model.l10n("settings_and_data_backup", fallback: "设置与数据备份"))
             } footer: {
-                Text(model.l10n("backup_legacy_compatible_hint", fallback: "兼容旧版备份文件"))
+                Text(model.l10n("backup_multi_format_hint", fallback: "支持完整备份、单项记录与旧版备份导入"))
             }
 
-            Section(header: Text(model.l10n("browsing_history_backup", fallback: "浏览历史备份"))) {
+            Section(header: Text(model.l10n("records_and_stats_backup", fallback: "记录与统计备份"))) {
                 ForEach(DataBackupKind.allCases) { kind in
                     HStack(spacing: 8) {
-                        SettingsRowLabel(title: model.l10n(kind.l10nKey), symbol: kind.symbol)
+                        SettingsRowLabel(
+                            title: model.l10n(kind.l10nKey, fallback: kind.fallbackTitle),
+                            symbol: kind.symbol
+                        )
                         Spacer(minLength: 8)
                         Button {
                             model.importBackup(kind)
@@ -1049,11 +1086,105 @@ struct AppDataSettingsView: View {
         .task {
             model.refreshCacheSize()
         }
+        .sheet(isPresented: $showFullExportSheet) {
+            FullBackupExportOptionsSheet(model: model) { options in
+                showFullExportSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                    model.exportSettingsBackup(options: options)
+                }
+            }
+            .preferredColorScheme(model.preferredColorScheme)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
         .settingsSubpageStyle(
             title: model.l10n("app_data"),
             pageKey: "data",
             preferredColorScheme: model.preferredColorScheme
         )
+    }
+}
+
+private struct FullBackupExportOptionsSheet: View {
+    @ObservedObject var model: MoreSettingsModel
+    let onConfirmExport: (AppSettingsStore.FullBackupExportOptions) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var includeIllustHistory = true
+    @State private var includeNovelHistory = true
+    @State private var includeBrowsingStats = true
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(header: Text(model.l10n("backup_export_included_base", fallback: "基础内容"))) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.l10n("full_settings_backup", fallback: "完整设置与数据备份"))
+                                .font(.body.weight(.medium))
+                            Text(model.l10n("full_settings_backup_detail", fallback: "偏好、标签、屏蔽与搜索历史"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                }
+
+                Section(header: Text(model.l10n("backup_export_optional_items", fallback: "同时打包以下数据"))) {
+                    Toggle(isOn: $includeIllustHistory) {
+                        SettingsRowLabel(
+                            title: model.l10n("illust_history", fallback: "插画浏览历史"),
+                            symbol: DataBackupKind.illustHistory.symbol
+                        )
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+
+                    Toggle(isOn: $includeNovelHistory) {
+                        SettingsRowLabel(
+                            title: model.l10n("novel_history", fallback: "小说浏览历史"),
+                            symbol: DataBackupKind.novelHistory.symbol
+                        )
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+
+                    Toggle(isOn: $includeBrowsingStats) {
+                        SettingsRowLabel(
+                            title: model.l10n("browsing_stats_data", fallback: "统计数据"),
+                            symbol: DataBackupKind.browsingStats.symbol
+                        )
+                    }
+                    .listRowBackground(Color.pixapCardBackground)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .navigationTitle(model.l10n("backup_export_sheet_title", fallback: "选择导出内容"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(model.l10n("cancel")) {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(model.l10n("export")) {
+                        model.triggerHaptic()
+                        onConfirmExport(
+                            AppSettingsStore.FullBackupExportOptions(
+                                includeIllustHistory: includeIllustHistory,
+                                includeNovelHistory: includeNovelHistory,
+                                includeBrowsingStats: includeBrowsingStats
+                            )
+                        )
+                    }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("settings-data-full-export-confirm")
+                }
+            }
+        }
     }
 }
 
@@ -1366,7 +1497,8 @@ struct AboutSettingsView: View {
             }
 
             Section(header: Text(model.l10n("about_project_section", fallback: "项目与支持"))) {
-                aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right") {
+                // 用户决策：更多、偏好设置、关于等界面中，凡是会打开浏览器的行与按钮一律使用右上角开口外链矢量图标 PixAPExternalLinkIcon，而非 >。
+                aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right", isExternalLink: true) {
                     model.openRepo()
                 }
 
@@ -1396,7 +1528,8 @@ struct AboutSettingsView: View {
                     id: "upstream",
                     title: "PixEz Flutter",
                     detail: model.l10n("about_credit_pixez_flutter", fallback: "Perol_Notsfsssf · 上游项目基线"),
-                    symbol: "shippingbox"
+                    symbol: "shippingbox",
+                    isExternalLink: true
                 ) {
                     model.openUpstream()
                 }
@@ -1405,7 +1538,8 @@ struct AboutSettingsView: View {
                     id: "pixiv-swiftui",
                     title: "Pixiv-SwiftUI",
                     detail: model.l10n("about_credit_pixiv_swiftui", fallback: "Eslzzyl · 功能与原生体验参考"),
-                    symbol: "sparkles.rectangle.stack"
+                    symbol: "sparkles.rectangle.stack",
+                    isExternalLink: true
                 ) {
                     model.openURL("https://github.com/Eslzzyl/Pixiv-SwiftUI")
                 }
@@ -1414,7 +1548,8 @@ struct AboutSettingsView: View {
                     id: "hanairo",
                     title: "Hanairo",
                     detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 界面与交互参考"),
-                    symbol: "drop.halffull"
+                    symbol: "drop.halffull",
+                    isExternalLink: true
                 ) {
                     model.openURL("https://github.com/youshen2/Hanairo")
                 }
@@ -1423,7 +1558,8 @@ struct AboutSettingsView: View {
                     id: "linuxdo",
                     title: model.l10n("about_credit_linuxdo", fallback: "LINUX DO 社区"),
                     detail: "linux.do",
-                    symbol: "person.3"
+                    symbol: "person.3",
+                    isExternalLink: true
                 ) {
                     model.openURL("https://linux.do/")
                 }
@@ -1482,7 +1618,7 @@ struct AboutSettingsView: View {
                 }
             )
             .preferredColorScheme(model.preferredColorScheme)
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.fraction(0.72), .large])
             .presentationDragIndicator(.visible)
         }
         .settingsSubpageStyle(
@@ -1566,15 +1702,21 @@ struct AboutSettingsView: View {
         title: String,
         detail: String? = nil,
         symbol: String,
+        isExternalLink: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack {
                 SettingsRowLabel(title: title, detail: detail, symbol: symbol)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                if isExternalLink {
+                    PixAPExternalLinkIcon(size: 13.5, lineWidth: 1.55)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1867,12 +2009,11 @@ private struct LicenseDetailDocumentView: View {
                             model.openURL(entry.urlString)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "safari")
-                                    .font(.caption.weight(.semibold))
                                 Text(
                                     model.l10n("about_licenses_view_online", fallback: "在线查看原文")
                                 )
                                 .font(.caption.weight(.semibold))
+                                PixAPExternalLinkIcon(size: 12, lineWidth: 1.55)
                             }
                             .foregroundStyle(Color.accentColor)
                             .padding(.top, 2)
