@@ -1,0 +1,70 @@
+name: Publish SideStore source
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/sidestore.yml
+      - scripts/generate_sidestore_source.py
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sidestore-source
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Generate source from the latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # Resolve the current release even on reruns of older events.
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          release_tag=$(jq -er .tag_name "$RUNNER_TEMP/release.json")
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'PixAP-iOS.ipa' \
+            --output "$RUNNER_TEMP/PixAP-iOS.ipa" -- "$release_tag"
+          python3 scripts/generate_sidestore_source.py \
+            "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/PixAP-iOS.ipa" \
+            "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH" > "$RUNNER_TEMP/sidestore.json"
+
+      - name: Publish to the sidestore branch
+        run: |
+          set -euo pipefail
+          publish_dir="$RUNNER_TEMP/sidestore"
+          published_ref=$(git ls-remote --heads origin refs/heads/sidestore)
+          if [[ -n $published_ref ]]; then
+            git fetch --depth=1 origin refs/heads/sidestore
+            git worktree add --detach "$publish_dir" FETCH_HEAD
+          else
+            git worktree add --orphan -b sidestore "$publish_dir"
+          fi
+
+          cp "$RUNNER_TEMP/sidestore.json" "$publish_dir/sidestore.json"
+          cd "$publish_dir"
+          git add sidestore.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'Update SideStore source'
+            git push origin HEAD:refs/heads/sidestore
+          fi
+
+          source_url=$(jq -er .sourceURL sidestore.json)
+          {
+            printf '[SideStore source URL](%s)\n\n' "$source_url"
+            printf 'Add on a device with SideStore installed\n\n`sidestore://source?url=%s`\n' "$source_url"
+          } >> "$GITHUB_STEP_SUMMARY"

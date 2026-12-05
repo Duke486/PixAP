@@ -188,6 +188,8 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
 | **iPhone / iPad** | **iOS / iPadOS 27** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`（未签名安装包），使用自己的签名工具安装 |
 | **Mac** | **macOS 27** 及以上 | 在 Xcode 中直接编译运行 `PixAPMac` 目标（或下载 Releases 提供的安装包） |
 
+如果已在 iPhone 或 iPad 上安装 SideStore，请复制 [PixAP 源地址](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)，在 SideStore 的 **浏览 → 源 → +** 中添加，即可安装 PixAP 并接收稳定版更新。
+
 <details>
 <summary><b>🛠️ 开发者：从源码编译（仅需 Xcode）</b></summary>
 
