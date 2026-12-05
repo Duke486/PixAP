@@ -188,6 +188,8 @@ Swift で一から作り上げた Apple 専用アプリ。毎日の作品チェ�
 | **iPhone / iPad** | **iOS / iPadOS 27** 以降 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) から未署名パッケージ `PixAP-iOS.ipa` をダウンロードし、署名ツールでインストール |
 | **Mac** | **macOS 27** 以降 | Xcode で `PixAPMac` スキームをビルド（または Releases の macOS 版を利用） |
 
+iPhone または iPad で SideStore をお使いの場合は、[PixAP のソース URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json) を **Browse → Sources → +** から追加すると、PixAP のインストールと安定版へのアップデートができます。
+
 <details>
 <summary><b>🛠️ 開発者向け：ソースからビルド（Xcode のみ）</b></summary>
 
