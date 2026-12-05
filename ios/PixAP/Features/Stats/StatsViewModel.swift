@@ -95,7 +95,16 @@ struct StatsLocalAuthorAvatarView: View {
         if let localPath = DemoAssetBundle.filePath(for: avatarUrl) {
             return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil, maxPixelDimension: size * 3)
         }
-        return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: nil, url: avatarUrl, maxPixelDimension: size * 3)
+        if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: nil, url: avatarUrl, maxPixelDimension: size * 3) {
+            return cached
+        }
+        if let cachedFile = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: avatarUrl) {
+            return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: cachedFile.path, url: nil, maxPixelDimension: size * 3)
+        }
+        if let fallback = DemoGalleryCatalog.fallbackBundledURL(for: avatarUrl) {
+            return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: fallback.path, url: nil, maxPixelDimension: size * 3)
+        }
+        return nil
     }
 
     private var monogram: String {

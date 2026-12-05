@@ -198,6 +198,10 @@ enum AccountAvatarLoader {
                 return persistAvatarFile(from: cached, userId: account.userId, imageURL: img) ?? cached.path
             }
             if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: img) {
+                if DemoGalleryCatalog.item(forRemoteURL: img) != nil,
+                   !downloaded.path.hasPrefix(runtime.locations.demoGalleryCacheDirectory.path) {
+                    return downloaded.path
+                }
                 return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: img) ?? downloaded.path
             }
         }

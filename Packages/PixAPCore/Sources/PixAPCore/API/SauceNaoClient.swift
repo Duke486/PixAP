@@ -928,7 +928,7 @@ public enum SauceNaoClient {
                 similarity: nil,
                 title: "夕暮れの海辺スケッチ（站外示例）",
                 subtitle: "@demo_sketch · X / Twitter",
-                thumbnailURL: "assets/demo/landscape-7.png",
+                thumbnailURL: DemoGalleryCatalog.artworks[6].primaryURLString,
                 externalURL: "https://ascii2d.net",
                 pixivIllustId: nil,
                 illust: nil
@@ -943,7 +943,7 @@ public enum SauceNaoClient {
                     similarityValue: 96.2,
                     title: "星降る山の小さな天文台",
                     subtitle: "第 4 集 · 08:21 - 08:24",
-                    thumbnailURL: "assets/demo/landscape-1.png",
+                    thumbnailURL: DemoGalleryCatalog.artworks[0].primaryURLString,
                     externalURL: "https://anilist.co",
                     pixivIllustId: nil,
                     illust: nil
@@ -954,7 +954,7 @@ public enum SauceNaoClient {
                     similarityValue: 89.4,
                     title: "潮風の喫茶店と夏の記録",
                     subtitle: "第 11 集 · 14:05 - 14:08",
-                    thumbnailURL: "assets/demo/landscape-5.png",
+                    thumbnailURL: DemoGalleryCatalog.artworks[4].primaryURLString,
                     externalURL: "https://anilist.co",
                     pixivIllustId: nil,
                     illust: nil

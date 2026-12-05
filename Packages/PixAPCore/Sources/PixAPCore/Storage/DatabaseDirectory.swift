@@ -52,6 +52,13 @@ public struct StorageLocations: Sendable, Equatable {
         return cachesDirectory.appendingPathComponent(folder, isDirectory: true)
     }
 
+    /// Dedicated 7-day disk cache directory for remote-hosted DemoMode anime illustrations and avatars
+    /// (`assets/demo-gallery/`), physically isolated from real users' `PixAPImageCache`.
+    // 用户决策：演示模式图片独立磁盘缓存 7 天，避免打进 IPA 体积，同时与真实用户图片缓存物理隔离。
+    public var demoGalleryCacheDirectory: URL {
+        cachesDirectory.appendingPathComponent("PixAPDemoGalleryCache", isDirectory: true)
+    }
+
     /// Persistent directory for logged-in account avatars (stored outside `imageCacheDirectory`
     /// so clearing image cache or LRU eviction never wipes More / account switcher avatars).
     // 用户决策：已登录账号头像独立持久化缓存，避免清理图片缓存或弱网时变灰，并供多账号切换器直接展示。

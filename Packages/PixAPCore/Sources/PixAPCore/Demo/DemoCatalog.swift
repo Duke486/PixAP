@@ -121,29 +121,57 @@ public actor DemoCatalog {
     private var commentsByNovel: [Int: [PixivComment]] = [:]
     private var nextCommentId = 90_000
 
-    public init() {}
+    // 用户决策：每次开启演示模式或冷启动时，将 20 张二次元演示插画与 6 张二次元画师头像各洗牌一次，全应用各榜单与瀑布流按该随机序列循环取图，且作品宽高与实际图片比例精确对齐。
+    private var shuffledArtworks: [DemoGalleryItem]
+    private var shuffledAvatars: [DemoGalleryItem]
 
-    // MARK: - Deterministic Helpers
-
-    private static func photoPath(_ id: Int) -> String {
-        DemoAssetBundle.canonicalAssetPath(index: ((id % 32) + 32) % 32)
+    public init(
+        shuffledArtworks: [DemoGalleryItem]? = nil,
+        shuffledAvatars: [DemoGalleryItem]? = nil
+    ) {
+        self.shuffledArtworks = (shuffledArtworks?.isEmpty == false)
+            ? shuffledArtworks!
+            : DemoGalleryCatalog.artworks.shuffled()
+        self.shuffledAvatars = (shuffledAvatars?.isEmpty == false)
+            ? shuffledAvatars!
+            : DemoGalleryCatalog.avatars.shuffled()
     }
 
-    private static func avatarPath(_ userId: Int) -> String {
-        DemoAssetBundle.canonicalAssetPath(index: 32 + (((userId - 1) % 4) + 4) % 4)
+    public func reshuffle() {
+        shuffledArtworks = DemoGalleryCatalog.artworks.shuffled()
+        shuffledAvatars = DemoGalleryCatalog.avatars.shuffled()
     }
 
-    private static func illustSize(_ id: Int) -> (Int, Int) {
-        switch id % 8 {
-        case 0: return (1200, 720)
-        case 1: return (800, 1160)
-        case 2: return (900, 900)
-        case 3: return (800, 2600)
-        case 4: return (1200, 800)
-        case 5: return (960, 1200)
-        case 6: return (1080, 1080)
-        default: return (1000, 700)
-        }
+    public func currentArtworkSequence() -> [DemoGalleryItem] {
+        shuffledArtworks
+    }
+
+    public func currentAvatarSequence() -> [DemoGalleryItem] {
+        shuffledAvatars
+    }
+
+    // MARK: - Session-Shuffled Gallery Helpers
+
+    private func artwork(for slot: Int) -> DemoGalleryItem {
+        let count = shuffledArtworks.count
+        guard count > 0 else { return DemoGalleryCatalog.artworks[0] }
+        let idx = ((slot % count) + count) % count
+        return shuffledArtworks[idx]
+    }
+
+    private func avatar(for userId: Int) -> DemoGalleryItem {
+        let count = shuffledAvatars.count
+        guard count > 0 else { return DemoGalleryCatalog.avatars[0] }
+        let idx = (((userId - 1) % count) + count) % count
+        return shuffledAvatars[idx]
+    }
+
+    private func photoURL(_ id: Int) -> String {
+        artwork(for: id - 1).primaryURLString
+    }
+
+    private func avatarURL(_ userId: Int) -> String {
+        avatar(for: userId).primaryURLString
     }
 
     private static func stableSeed(_ key: String) -> Int {
@@ -156,7 +184,7 @@ public actor DemoCatalog {
 
     private func buildUser(id: Int) -> PixivUser {
         let idx = (((id - 1) % Self.names.count) + Self.names.count) % Self.names.count
-        let av = Self.avatarPath(id)
+        let av = avatarURL(id)
         return PixivUser(
             id: id,
             name: Self.names[idx],
@@ -171,8 +199,9 @@ public actor DemoCatalog {
         let clampedId = max(1, id)
         let authorId = ((clampedId - 1) % Self.names.count) + 1
         let user = buildUser(id: authorId)
-        let (w, h) = Self.illustSize(clampedId)
-        let imgPath = Self.photoPath(clampedId)
+        let art = artwork(for: clampedId - 1)
+        let (w, h) = (art.width, art.height)
+        let imgPath = art.primaryURLString
         let multiPage = (clampedId % 5 == 0)
         let pageCount = multiPage ? (clampedId % 10 == 0 ? 4 : 3) : 1
         let isOfficialAI = !multiPage && (clampedId % 7 == 0)
@@ -183,23 +212,35 @@ public actor DemoCatalog {
         let title: String
         if clampedId % 6 == 4 {
             title = Self.longTitles[(clampedId / 6) % Self.longTitles.count]
+        } else if !art.title.isEmpty {
+            let cycle = (clampedId - 1) / max(1, shuffledArtworks.count)
+            title = cycle == 0 ? art.title : "\(art.title) · \(cycle + 1)"
         } else {
             title = "\(Self.subjects[(clampedId - 1) % Self.subjects.count]) · \(clampedId)"
         }
 
         let metaPages: [PixivMetaPage] = multiPage ? (0..<pageCount).map { pageIdx in
-            let p = Self.photoPath(clampedId + pageIdx)
+            let p = photoURL(clampedId + pageIdx)
             return PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p, medium: p, large: p, original: p))
         } : []
 
         let foreign1 = Self.foreignTags[(clampedId - 1) % Self.foreignTags.count]
         let foreign2 = Self.foreignTags[(clampedId + 3) % Self.foreignTags.count]
         let theme = Self.themes[(clampedId - 1) % Self.themes.count]
-        var tags: [PixivTag] = [
-            PixivTag(name: foreign1, translatedName: nil),
-            PixivTag(name: foreign2, translatedName: nil),
-            PixivTag(name: theme, translatedName: "插画"),
-        ]
+        var tags: [PixivTag] = []
+        var seenTags = Set<String>()
+        for artTag in art.tags where seenTags.insert(artTag).inserted {
+            tags.append(PixivTag(name: artTag, translatedName: nil))
+        }
+        if seenTags.insert(foreign1).inserted {
+            tags.append(PixivTag(name: foreign1, translatedName: nil))
+        }
+        if seenTags.insert(foreign2).inserted {
+            tags.append(PixivTag(name: foreign2, translatedName: nil))
+        }
+        if seenTags.insert(theme).inserted {
+            tags.append(PixivTag(name: theme, translatedName: "插画"))
+        }
         if isOfficialAI && clampedId % 14 == 0 {
             tags.append(PixivTag(name: "AIイラスト", translatedName: "AI插画"))
         } else if isTagOnlyAI {
@@ -315,10 +356,10 @@ public actor DemoCatalog {
 
     public func ugoiraDemoFrames() -> [(path: String, delayMs: Int)] {
         [
-            (DemoAssetBundle.canonicalAssetPath(index: 1), 420),
-            (DemoAssetBundle.canonicalAssetPath(index: 2), 420),
-            (DemoAssetBundle.canonicalAssetPath(index: 3), 420),
-            (DemoAssetBundle.canonicalAssetPath(index: 4), 420),
+            (photoURL(1), 420),
+            (photoURL(2), 420),
+            (photoURL(3), 420),
+            (photoURL(4), 420),
         ]
     }
 
@@ -334,7 +375,7 @@ public actor DemoCatalog {
 
     public func userDetail(userId: Int) -> PixivUserDetailResponse {
         let user = buildUser(id: userId)
-        let banner = Self.photoPath(userId + 10)
+        let banner = photoURL(userId + 10)
         let profile = PixivUserProfile(
             webpage: "https://example.invalid/studio\(userId)",
             region: "Tokyo",
@@ -507,7 +548,7 @@ public actor DemoCatalog {
                 id: 1,
                 title: "小心大灰狼！ - 小红帽插画特辑 -",
                 pureTitle: "小红帽插画特辑",
-                thumbnail: Self.photoPath(1),
+                thumbnail: photoURL(1),
                 articleUrl: "https://www.pixivision.net/zh/a/1",
                 publishDate: "2026-12-01",
                 category: "spotlight",
@@ -517,7 +558,7 @@ public actor DemoCatalog {
                 id: 12176,
                 title: "【Artist's Spotlight】画师晴川专访：用光影定格海风与午后",
                 pureTitle: "画师晴川专访",
-                thumbnail: Self.photoPath(9),
+                thumbnail: photoURL(9),
                 articleUrl: "https://www.pixivision.net/zh/a/12176",
                 publishDate: "2026-11-30",
                 category: "inspiration",
@@ -527,7 +568,7 @@ public actor DemoCatalog {
                 id: 12231,
                 title: "「担心冷门题材没人看？」保持热爱与节奏的创作随笔",
                 pureTitle: "创作者咨询专栏",
-                thumbnail: Self.photoPath(14),
+                thumbnail: photoURL(14),
                 articleUrl: "https://www.pixivision.net/zh/a/12231",
                 publishDate: "2026-11-29",
                 category: "inspiration",
@@ -537,7 +578,7 @@ public actor DemoCatalog {
                 id: 12259,
                 title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！",
                 pureTitle: "11月百科浏览排行榜",
-                thumbnail: Self.photoPath(16),
+                thumbnail: photoURL(16),
                 articleUrl: "https://www.pixivision.net/zh/a/12259",
                 publishDate: "2026-11-29",
                 category: "inspiration",
@@ -547,7 +588,7 @@ public actor DemoCatalog {
                 id: 11634,
                 title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -",
                 pureTitle: "汉化漫画作品特辑",
-                thumbnail: Self.photoPath(3),
+                thumbnail: photoURL(3),
                 articleUrl: "https://www.pixivision.net/zh/a/11634",
                 publishDate: "2026-11-28",
                 category: "spotlight",
@@ -557,7 +598,7 @@ public actor DemoCatalog {
                 id: 9567,
                 title: "竟然这么简单！？ - 只需五步的水彩绘画教程特辑 -",
                 pureTitle: "五步水彩教程",
-                thumbnail: Self.photoPath(7),
+                thumbnail: photoURL(7),
                 articleUrl: "https://www.pixivision.net/zh/a/9567",
                 publishDate: "2026-11-27",
                 category: "tutorial",
@@ -567,7 +608,7 @@ public actor DemoCatalog {
                 id: 9502,
                 title: "上色小讲座！ - 透明水彩创作过程特辑 -",
                 pureTitle: "透明水彩创作过程",
-                thumbnail: Self.photoPath(11),
+                thumbnail: photoURL(11),
                 articleUrl: "https://www.pixivision.net/zh/a/9502",
                 publishDate: "2026-11-26",
                 category: "tutorial",
@@ -577,7 +618,7 @@ public actor DemoCatalog {
                 id: 9599,
                 title: "为故事增添花样 - 花元素小说封面素材特辑 -",
                 pureTitle: "花元素封面素材",
-                thumbnail: Self.photoPath(13),
+                thumbnail: photoURL(13),
                 articleUrl: "https://www.pixivision.net/zh/a/9599",
                 publishDate: "2026-11-25",
                 category: "tutorial",
@@ -587,7 +628,7 @@ public actor DemoCatalog {
                 id: 539,
                 title: "【小说封面】清晨星海封面作家特辑",
                 pureTitle: "小说封面作家特辑",
-                thumbnail: Self.photoPath(15),
+                thumbnail: photoURL(15),
                 articleUrl: "https://www.pixivision.net/zh/a/539",
                 publishDate: "2026-11-24",
                 category: "spotlight",
@@ -597,7 +638,7 @@ public actor DemoCatalog {
                 id: 12288,
                 title: "2026 年度治愈系风景插画特辑合集",
                 pureTitle: "治愈系风景特辑合集",
-                thumbnail: Self.photoPath(5),
+                thumbnail: photoURL(5),
                 articleUrl: "https://www.pixivision.net/zh/a/12288",
                 publishDate: "2026-11-23",
                 category: "spotlight",
@@ -609,7 +650,7 @@ public actor DemoCatalog {
                 id: idx,
                 title: "\(Self.subjects[(idx - 1) % Self.subjects.count]) - 插画特辑 -",
                 pureTitle: Self.subjects[(idx - 1) % Self.subjects.count],
-                thumbnail: Self.photoPath(idx),
+                thumbnail: photoURL(idx),
                 articleUrl: "https://www.pixivision.net/zh/a/\(idx)",
                 publishDate: "2026-11-\(String(format: "%02d", max(1, 22 - idx)))",
                 category: "spotlight",
@@ -625,7 +666,7 @@ public actor DemoCatalog {
             return PixivWatchlistMangaSeries(
                 id: sid,
                 title: "四季手记 · 第\(sid)卷",
-                url: Self.photoPath(sid + 4),
+                url: photoURL(sid + 4),
                 maskText: nil,
                 publishedContentCount: 8,
                 lastPublishedContentTimestamp: "2026-04-18",
@@ -669,7 +710,7 @@ public actor DemoCatalog {
                     id: 3,
                     name: "山野手记_超长用户名测试防重叠折行展示用昵称",
                     account: "studio3",
-                    profileImageUrls: PixivProfileImageUrls(medium: Self.avatarPath(3))
+                    profileImageUrls: PixivProfileImageUrls(medium: avatarURL(3))
                 ),
                 hasReplies: false
             ),
@@ -865,7 +906,7 @@ public actor DemoCatalog {
         let idx = (safeId - 101) % Self.novelTitles.count
         let authorId = (idx % Self.names.count) + 1
         let seriesId = 201 + (idx % 3)
-        let cover = Self.photoPath(safeId)
+        let cover = photoURL(safeId)
         let title = "\(Self.novelTitles[idx]) · 第\((safeId - 101) / 3 + 1)话"
         var tags = [
             PixivTag(name: Self.novelTagsPool[idx % Self.novelTagsPool.count], translatedName: "原创"),
@@ -932,7 +973,7 @@ public actor DemoCatalog {
 
     public func novelTrendTags() -> [PixivNovelTrendTag] {
         Self.novelTagsPool.enumerated().map { idx, name in
-            PixivNovelTrendTag(tag: name, translatedName: "小说", coverURL: Self.photoPath(idx + 5))
+            PixivNovelTrendTag(tag: name, translatedName: "小说", coverURL: photoURL(idx + 5))
         }
     }
 
@@ -963,10 +1004,10 @@ public actor DemoCatalog {
     public func novelWebData(id: Int) -> PixivNovelWebResponse {
         let novel = buildNovel(id: id)
         let prevLink: PixivNovelNavLink? = id > 101
-            ? PixivNovelNavLink(id: id - 1, viewable: true, contentOrder: "1", title: buildNovel(id: id - 1).title, coverUrl: Self.photoPath(id - 1))
+            ? PixivNovelNavLink(id: id - 1, viewable: true, contentOrder: "1", title: buildNovel(id: id - 1).title, coverUrl: photoURL(id - 1))
             : nil
         let nextLink: PixivNovelNavLink? = id < 118
-            ? PixivNovelNavLink(id: id + 1, viewable: true, contentOrder: "3", title: buildNovel(id: id + 1).title, coverUrl: Self.photoPath(id + 1))
+            ? PixivNovelNavLink(id: id + 1, viewable: true, contentOrder: "3", title: buildNovel(id: id + 1).title, coverUrl: photoURL(id + 1))
             : nil
         let bodyText = """
         [chapter:第一章 · 午後の海辺にて]
@@ -1008,12 +1049,12 @@ public actor DemoCatalog {
             images: [
                 "demo1": PixivNovelUploadedImage(
                     novelImageId: "demo1",
-                    urls: PixivNovelUploadedImageURLs(x1200: Self.photoPath(id + 3), original: Self.photoPath(id + 3))
+                    urls: PixivNovelUploadedImageURLs(x1200: photoURL(id + 3), original: photoURL(id + 3))
                 )
             ],
             illusts: [
                 "2": PixivNovelEmbeddedIllustContainer(
-                    illust: .init(images: PixivNovelEmbeddedIllustImages(medium: Self.photoPath(2), original: Self.photoPath(2)))
+                    illust: .init(images: PixivNovelEmbeddedIllustImages(medium: photoURL(2), original: photoURL(2)))
                 )
             ],
             aiType: novel.novelAIType,
