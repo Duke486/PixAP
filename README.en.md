@@ -13,24 +13,23 @@
 
 <h1>PixAP</h1>
 
-<p><strong>A pure-Swift native Pixiv client crafted for iPhone, iPad, and Mac</strong></p>
+<p><strong>A native Pixiv client designed for iPhone, iPad, and Mac</strong></p>
 
 <p>
-  Pure Swift 6 Architecture &nbsp;·&nbsp; Zero Cross-Platform Runtime &nbsp;·&nbsp; Native Liquid Glass &nbsp;·&nbsp; Apple Books–Grade Novel Reader &nbsp;·&nbsp; Offline &amp; AI Translation
+  Smooth Apple-Native Feel &nbsp;·&nbsp; Illustrations, Manga, Ugoira &amp; Novels &nbsp;·&nbsp; Offline &amp; AI Translation &nbsp;·&nbsp; Privacy Filters &amp; Local Stats
 </p>
 
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
-  <img src="https://img.shields.io/badge/Design-Liquid%20Glass-38BDF8?style=flat-square" alt="Liquid Glass" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square" alt="GNU GPL v3" /></a>
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
 </p>
 
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><b>Download Latest</b></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
-  <a href="#highlights">Highlights</a>
+  <a href="#why-pixap">Why PixAP</a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="#feature-tour">Feature Tour</a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
@@ -44,44 +43,44 @@
 </div>
 
 <p align="center">
-  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP Native Liquid Glass Home and Gallery" width="100%" />
+  <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP Home and Gallery" width="100%" />
 </p>
 
 ---
 
-## Highlights
+## Why PixAP
 
-PixAP 2.3 has been completely rebuilt from Flutter / Dart / Rust into a **100% pure Swift 6 native codebase** (SwiftUI + UIKit + CoreText + Apple Translation), fine-tuned for Apple-platform fluidity, optics, and tactile craft:
+Built natively in Swift for Apple devices, PixAP focuses on making everyday browsing, reading, and discovering art fast, comfortable, and effortless:
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>✨ Single-Layer Native Liquid Glass</h3>
-      Floating iPhone capsule navigation, iPad left glass rail, optical single-layer segmented pills, and universal system edge swipe-back across every screen — with true OLED black Dark Mode.
+      <h3>✨ Feels Right at Home</h3>
+      Native Liquid Glass design, true black Dark Mode, and familiar gestures across iPhone, iPad, and Mac.
     </td>
     <td width="50%" valign="top">
-      <h3>⚡ 120Hz Scrolling &amp; 100-Page Manga Stability</h3>
-      ImageIO on-demand downsampling, sliding-window bitmap recycling for long manga, and instant cold-start disk snapshots keep memory lean across hundreds of artworks.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🎨 Dynamic Palette Detail &amp; Fullscreen Ugoira</h3>
-      Artwork-derived ambient color cards, 3-step double-tap zoom (Cover → Zoom → Fit), real byte-level download progress, automatic fullscreen Ugoira playback, and optional RTL manga swiping.
-    </td>
-    <td width="50%" valign="top">
-      <h3>📖 Apple Books–Grade Novel Reader</h3>
-      5 full-bleed page-turn animations (3D Curl, Cover, Slide, Fade, None), pixel-identical CoreText pagination, single/two-column &amp; bilingual view, in-text search, local multi-bookmarks, seamless series transitions, and a live settings preview.
+      <h3>⚡ Fast and Light</h3>
+      Opens straight into your feeds without blank waiting screens, and stays smooth even through hundreds of HD artworks or long manga.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🌐 Apple Offline × Custom AI Translation</h3>
-      Ready out of the box with Apple on-device offline language packs, or pair your own AI model with automatic offline fallback, token analytics, and persistent cross-model caching.
+      <h3>🎨 Immersive Viewing &amp; Ugoira</h3>
+      Detail cards softly match each artwork's colors, with step-by-step double-tap zoom, smooth Ugoira playback, and optional right-to-left manga paging.
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Compact Two-Row Search, 3-State AI Filter &amp; Reverse Search</h3>
-      Inline accent-tinted domain dropdown, horizontally scrollable filter pills with multi-signal AI filtering (All / Human-Only / AI-Only) &amp; <code>users入り</code>, instant Pixiv URL jump, plus triple-engine reverse image search.
+      <h3>📖 Thoughtful Novel Reader</h3>
+      Page curl, cover, slide, and fade animations, bilingual reading, in-text search, bookmarks, and seamless chapter transitions.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌐 Free Offline + Custom AI Translation</h3>
+      Translate titles, tags, comments, and full novels for free with Apple offline language packs, or plug in your own AI model.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔒 Privacy Controls &amp; Local Stats</h3>
+      Blur, replace, or hide sensitive and AI artworks independently, lock the app with Face ID, and explore on-device browsing recaps and posters.
     </td>
   </tr>
 </table>
@@ -90,114 +89,114 @@ PixAP 2.3 has been completely rebuilt from Flutter / Dart / Rust into a **100% p
 
 ## Feature Tour
 
-### Dynamic Palette Artwork Detail & Liquid Glass Comments
+### Artworks, Ugoira & Comments
 
 <p align="center">
-  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="Dynamic Palette Artwork Detail and Liquid Glass Comments" width="100%" />
+  <img src="docs/posters/v2-02-artwork-detail.jpg" alt="Artwork Detail and Comments" width="100%" />
 </p>
 
-- **Ambient Palette & Priority Loading**: Automatically extracts dominant artwork colors to tint metadata cards and tags; prioritizes loading the active page first before lightly prefetching neighbors; includes a one-time spotlight guide for jumping straight to captions on multi-page (>3) works and 3-column related feeds on iPad portrait.
-- **Immersive Viewer & Ugoira**: 3-step double-tap zoom (fill screen → deep zoom → reset fit), real byte-level progress bar, interactive `1x` swipe-to-dismiss, and quick long-press actions. Ugoira cards carry crisp `GIF` badges with automatic fullscreen playback and scrubbing; manga viewers support optional right-swipe RTL paging.
-- **Full Paginated Comments**: Displays accurate total comment counts in a translucent Liquid Glass sheet with auto-translation, official Pixiv stickers, and threaded replies.
+- **Color-Matched Details**: Cards and tags softly adapt to the artwork's palette, with priority loading for the page you're looking at.
+- **Smooth Fullscreen Viewing**: Double-tap to zoom in stages (fill screen → close-up → fit), see real download progress, watch Ugoira animations automatically with a scrubber, and switch on right-swipe paging for manga.
+- **Full Comments**: Read threaded replies, official stickers, and automatic translations in a clean translucent sheet.
 
 ---
 
-### Smart Search, 3-State AI Filtering & Triple-Engine Reverse Search
+### Search, Filters & Reverse Image Search
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Smart Search, Autocomplete and 3-State AI Filter" width="100%" />
+  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Search and Filters" width="100%" />
 </p>
 
-- **Two-Row Header & Multi-Signal AI Filter**: An inline accent-colored domain dropdown (`Illust / Manga / Novel / Artist`) sits right inside the search bar; horizontally scrollable Liquid Glass filter pills include a compact **3-state AI filter** (`All (incl. AI)` / `Human Only` / `AI Only`, combining official AI flags, tools, and low-false-positive tags), plus sort, min bookmarks, `users入り`, and date range. Scrolling down hides the header cleanly and reveals a floating circular glass back-to-top button.
-- **Live Autocomplete & Link Jump**: Real-time tag suggestions as you type; paste any Pixiv or Pixivision URL (even inside shared text) to open the artwork, artist, novel, series, or spotlight immediately.
-- **Triple-Engine Reverse Image Search**: Search from Photos, Camera, Files, Clipboard, or long-press any full-screen artwork with one-tap switching between **SauceNAO** (optional personal API Key), **Ascii2D**, and **Trace.moe**.
+- **Effortless Filtering**: Switch between Illustrations, Manga, Novels, and Artists right inside the search bar, and filter by AI status (All / Human-Only / AI-Only), popularity, or date range.
+- **Live Suggestions & Direct Links**: Get instant tag suggestions as you type, or paste any Pixiv / Pixivision link to jump straight to that page.
+- **Three Reverse Search Engines**: Search from Photos, Camera, Clipboard, or by long-pressing any artwork using **SauceNAO**, **Ascii2D**, or **Trace.moe**.
 
 ---
 
-### Pixivision Spotlights & Artist Interviews
+### Spotlights & Rankings
 
 <p align="center">
-  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision Spotlights and Artist Interviews" width="100%" />
+  <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision Spotlights and Interviews" width="100%" />
 </p>
 
-- **Magazine-Style Native Reading**: Browse curated Pixivision illustration features, deep-dive artist interviews, columns, and manga highlights with seamless bilingual translation.
-- **Tap-Through Discovery**: Tap any featured artwork inside an article to jump straight to its detail page, alongside full multi-category Rankings and calendar date-picking.
+- **Magazine-Style Spotlights**: Read Pixivision features and artist interviews in a clean native layout with built-in translation and one-tap links to every featured artwork.
+- **Customizable Rankings**: Pick your favorite ranking categories and browse past dates with the calendar picker.
 
 ---
 
-### Apple Books–Grade Novel Reader
+### Novel Reader
 
 <p align="center">
-  <img src="docs/posters/v2-05-novel-reader.jpg" alt="Apple Books-Grade Novel Reader" width="100%" />
+  <img src="docs/posters/v2-05-novel-reader.jpg" alt="Novel Reader" width="100%" />
 </p>
 
-- **5 Full-Bleed Page-Turn Styles & Unified CoreText Engine**: Choose from **3D Page Curl, Cover, Slide, Asymmetric Fade, or None** across the full edge-to-edge screen. Measurement and rendering share one CoreText engine to eliminate ellipsis truncation and clipped half-lines, with paragraph spacing, justified alignment, single/two-column spreads, and a customizable immersive status bar (chapter, progress, clock, battery).
-- **In-Text Search, Local Multi-Bookmarks & Bilingual Mode**: Full-text search across original and translated text with a floating *Return to Previous Spot* capsule; SQLite-backed local multi-bookmarks with excerpts and swipe-to-delete; side-by-side bilingual paragraphs with long-press retranslation and copy actions.
-- **Paper Themes, Seamless Series & Live Preferences Preview**: 5 reading themes and 5 downloadable official Chinese fonts; seamless episode switching across page boundaries plus visual episode divider cards in scroll mode; a synced Preferences reading view with a live *Alice in Wonderland* preview viewport.
+- **Comfortable Reading, Your Way**: Choose from 3D page curl, cover, slide, or fade transitions, with single/two-column layouts, 5 paper themes, official fonts, and spacing controls.
+- **Built for Long Series**: Read with side-by-side bilingual text, search inside chapters, save multiple bookmarks, and move seamlessly into the next episode.
+- **Live Settings Preview**: Preview typography, theme, and page-turn changes live right inside Preferences.
 
 ---
 
-### Dual-Engine Translation: Apple Offline × Custom AI
+### Offline & AI Translation
 
 <p align="center">
-  <img src="docs/posters/v2-06-translation.jpg" alt="Apple Offline Translation and Custom AI Settings" width="100%" />
+  <img src="docs/posters/v2-06-translation.jpg" alt="Offline and Custom AI Translation" width="100%" />
 </p>
 
-- **Zero-Friction Apple Offline Packs**: Download system offline language packs once to translate titles, captions, tags, comments, and full novels completely on-device.
-- **Custom AI with Automatic Fallback**: Bring any compatible AI endpoint and API key (stored securely in Keychain). Custom AI takes priority and falls back smoothly to Apple offline translation if a request fails or is refused.
-- **Context Memory & Usage Dashboard**: Optional novel context memory keeps character names and terms consistent across chapters, paired with real-time token analytics and persistent local caching.
+- **Works Out of the Box**: Download Apple's system offline language packs once to translate captions, tags, comments, and novels on-device at zero cost.
+- **Optional Custom AI**: Connect your own compatible AI model (API keys stay in your device Keychain) with optional novel context memory—and automatic fallback to offline translation if anything fails.
 
 ---
 
-### QuickView Gallery & Artist Profiles
+### Bookmarks, Feeds & Artist Profiles
 
 <p align="center">
-  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="QuickView Gallery and Artist Profile" width="100%" />
+  <img src="docs/posters/v2-07-quickview-artist.jpg" alt="QuickView and Artist Profile" width="100%" />
 </p>
 
-- **Direct Public / Private Capsules & Auto-Hide**: Switch Public and Private bookmarks, activity, or following feeds in a single tap via a single-layer Liquid Glass capsule hydrated instantly from local disk snapshots; on iPhone, the filter bar auto-hides while scrolling down and reappears on a slight upward scroll or at top (kept permanently visible on iPad/Mac).
-- **3-Preview Artist Cards & Single-Layer 4-Tab Profiles**: Followed artists showcase 3 seamless `1:1` previews above a clean circular avatar bar; artist profiles feature a single-layer 4-tab Liquid Glass switcher (`Illust / Manga / Novel / Bookmarks`), a native modal Bio/Stats/Links sheet with AI translation, and a floating bottom bookmark filter bar.
+- **One-Tap Public / Private Switch**: Switch between public and private bookmarks or follows in a single tap, with instant cached startup.
+- **Clean Artist Profiles**: Followed artists show three-artwork preview cards; profiles unify Illustrations, Manga, Novels, and Bookmarks alongside a full Bio & Links sheet.
 
 ---
 
-### Starfield Particle Mask & Four-Dimension Content Filtering
+### Content Filtering & Privacy
 
 <p align="center">
-  <img src="docs/posters/v2-08-content-privacy.jpg" alt="Starfield Particle Mask and Four-Dimension Content Filtering" width="100%" />
+  <img src="docs/posters/v2-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
 </p>
 
-- **Independent Four-Dimension Controls**: Configure **R-18 / R-18G / Spoilers / AI-Generated** independently as *Show*, *Starfield Particle Mask*, *Replace Image*, or *Hide* for comfortable browsing anywhere.
-- **Blocklists & App Privacy Lock**: Custom regex tag muting, artist/artwork/comment blocking, official Pixiv mute sync, Face ID / Passcode app lock, and App Switcher privacy blur.
+- **Browse Comfortably Anywhere**: Independently choose to show, starfield-blur, replace, or hide **R-18**, **R-18G**, **Spoiler**, and **AI-Generated** works.
+- **Mutes & App Lock**: Mute tags, artists, artworks, or comments, sync your official Pixiv mute list, and protect the app with Face ID / Passcode and an App Switcher privacy mask.
 
 ---
 
-### Redesigned More, Split Preferences & Full Backup
+### More, Local Stats & Backups
 
 <p align="center">
-  <img src="docs/posters/v2-09-more-preferences.jpg" alt="Redesigned More Page and Split Preferences" width="100%" />
+  <img src="docs/posters/v2-09-more-preferences.jpg" alt="More Page and Preferences" width="100%" />
 </p>
 
-- **Clean Information Architecture & Account Polish**: Prominent side-by-side Manga and Novel cards sit at the top of *More*; logged-in account avatars are cached persistently outside the image cache and stay synced with your profile; iPad presents native split preferences, and first-launch OOBE switches language live.
-- **Smart Update Banner, Full Backup & 5 Languages**: Configurable update check intervals (default 6h) with rate-limit-resilient fallbacks, an unobtrusive *More* update banner, Markdown release-note sheet, and an offline native Open Source Licenses viewer in *About*; one-file full backup export/import and complete 5-language localization.
+- **Tailored for Every Screen**: Quick cards for Manga and Novels at the top of *More*, native split view on iPad, and optional landscape browsing on iPhone.
+- **Private On-Device Statistics**: Off by default; when enabled, tracks your trends, peak hours, favorite tags, and top artists purely on your device (never uploaded, protected by Face ID), complete with Replay stories and shareable posters.
+- **Easy Updates & Backups**: Check for updates in-app, back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
 
 ---
 
 ## Installation
 
-| Platform | Requirement | Download & Setup |
+| Device | Requirement | How to Install |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 27** or later | Download `PixAP-iOS.ipa` (universal unsigned) from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and sign with your preferred tool |
-| **Mac** | **macOS 27** or later | Download the macOS build from Releases, or build the `PixAPMac` (Mac Catalyst) scheme directly in Xcode |
+| **iPhone / iPad** | **iOS / iPadOS 27** or later | Download `PixAP-iOS.ipa` (unsigned) from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool |
+| **Mac** | **macOS 27** or later | Build the `PixAPMac` scheme in Xcode (or download a macOS build from Releases when available) |
 
 <details>
-<summary><b>🛠️ Build from Source (Pure Swift 6 — No Flutter, Dart, or Rust required)</b></summary>
+<summary><b>🛠️ For Developers: Build from Source (Xcode only)</b></summary>
 
 <br />
 
-Only Xcode with the iOS 27 / macOS 27 SDK is required:
+Requires Xcode with the iOS 27 / macOS 27 SDK (no Flutter, Dart, or Rust needed):
 
 ```sh
-# 1. Run core package unit tests
+# 1. Run core unit tests
 swift test --package-path Packages/PixAPCore
 
 # 2. Build for iPhone / iPad
@@ -220,18 +219,18 @@ See [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for
 ## Credits & License
 
 > [!NOTE]
-> **Artwork & Screenshot Notice**: Illustrations, manga, novel titles, and creator names shown in posters and screenshots are for UI demonstration purposes only. All copyrights belong to their respective creators. If you would like any content removed, please open a [GitHub Issue](https://github.com/Duke486/PixAP/issues) and we will address it promptly.
+> **Artwork & Screenshot Notice**: Illustrations, manga, novel titles, and creator names shown in screenshots are for demonstration only. All copyrights belong to their respective creators. If you would like any content removed, please open a [GitHub Issue](https://github.com/Duke486/PixAP/issues) and we will remove it promptly.
 
-[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) was created by [Perol_Notsfsssf](https://github.com/Notsfsssf). PixAP was rewritten in pure Swift and is independently maintained by [Duke486](https://github.com/Duke486) based on its feature baseline (historical reference [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is licensed under [GNU GPL v3](LICENSE).
+PixAP is an independent pure-Swift rewrite maintained by [Duke486](https://github.com/Duke486), inspired by the feature baseline of [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) by [Perol_Notsfsssf](https://github.com/Notsfsssf) (historical reference [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is open-sourced under [GNU GPL v3](LICENSE).
 
-### Acknowledgements & Inspiration
+### Acknowledgements
 
-- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** ([Perol_Notsfsssf](https://github.com/Notsfsssf)): Upstream feature baseline and product origin.
-- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** ([Eslzzyl](https://github.com/Eslzzyl)): Inspiration for multi-dimensional content filtering and Apple-native browsing ergonomics.
-- **[Hanairo](https://github.com/youshen2/Hanairo)** ([youshen2](https://github.com/youshen2)): Valuable inspiration for Liquid Glass aesthetics, Keychain credential storage, and native interaction patterns.
-- **[LINUX DO Community](https://linux.do/)**: Thank you for real-device testing, suggestions, and community support.
+- **[PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)** ([Perol_Notsfsssf](https://github.com/Notsfsssf)): Feature baseline and product origin.
+- **[Pixiv-SwiftUI](https://github.com/Eslzzyl/Pixiv-SwiftUI)** ([Eslzzyl](https://github.com/Eslzzyl)): Inspiration for content filtering and Apple-native ergonomics.
+- **[Hanairo](https://github.com/youshen2/Hanairo)** ([youshen2](https://github.com/youshen2)): Inspiration for Liquid Glass visuals and native interactions.
+- **[LINUX DO Community](https://linux.do/)**: Thank you for testing, feedback, and support.
 
-> Acknowledgements to Pixiv-SwiftUI and Hanairo refer solely to product ideas and user-experience inspiration. PixAP contains zero copied, translated, or derived source code from either project; all features are implemented cleanly from scratch on PixAP's own architecture.
+> Acknowledgements to Pixiv-SwiftUI and Hanairo refer solely to product ideas and UX inspiration. PixAP contains no copied or derived source code from either project; all features are independently implemented.
 
 <details>
 <summary><b>👥 Upstream Authors & Contributors (PixEz Flutter)</b></summary>
