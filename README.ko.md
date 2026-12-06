@@ -188,6 +188,8 @@ Apple 기기를 위해 순수 Swift로 다듬은 앱입니다. 매일 작품을 
 | **iPhone / iPad** | **iOS / iPadOS 27** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치 |
 | **Mac** | **macOS 27** 이상 | Xcode에서 `PixAPMac` 스킴을 직접 빌드하거나 Releases의 macOS 빌드를 이용 |
 
+iPhone 또는 iPad에서 SideStore를 사용 중이라면 [PixAP 소스 URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)을 복사해 **Browse → Sources → +**에서 추가하세요. PixAP을 설치하고 안정 버전 업데이트를 받을 수 있습니다.
+
 <details>
 <summary><b>🛠️ 개발자용: 소스에서 직접 빌드 (Xcode만 필요)</b></summary>
 
