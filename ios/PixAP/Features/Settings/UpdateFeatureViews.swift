@@ -2,6 +2,73 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
+// MARK: - Sideload Updater Detection (SideStore / AltStore / Feather)
+
+// 用户决策：应用内「检查更新」弹窗通过 canOpenURL 自动检测本机已安装的自签工具（SideStore / AltStore / Feather）；
+// 检测到时优先提供「在 XX 中更新」主按钮并在下方附轻巧「前往下载」文字链接，未检测到时保留「前往下载」主按钮并补充「复制源地址」。
+enum SideloadUpdaterApp: String, CaseIterable, Equatable {
+    case sideStore = "sidestore"
+    case altStore = "altstore"
+    case feather = "feather"
+
+    static let sourceURLString = "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json"
+
+    var displayName: String {
+        switch self {
+        case .sideStore: return "SideStore"
+        case .altStore: return "AltStore"
+        case .feather: return "Feather"
+        }
+    }
+
+    var scheme: String { rawValue }
+
+    var updateURLString: String {
+        switch self {
+        case .sideStore:
+            return "sidestore://source?url=\(Self.sourceURLString)"
+        case .altStore:
+            return "altstore://source?url=\(Self.sourceURLString)"
+        case .feather:
+            return "feather://source/\(Self.sourceURLString)"
+        }
+    }
+
+    static var supportsSideloadDetection: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        return !ProcessInfo.processInfo.isiOSAppOnMac
+        #endif
+    }
+
+    @MainActor
+    static func detectInstalled() -> SideloadUpdaterApp? {
+        #if targetEnvironment(simulator) || DEBUG
+        if let override = ProcessInfo.processInfo.environment["PIXAP_DEMO_SIDELOAD_TOOL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           !override.isEmpty {
+            if override == "none" {
+                return nil
+            }
+            if let matched = SideloadUpdaterApp(rawValue: override) {
+                return matched
+            }
+        }
+        #endif
+        guard supportsSideloadDetection else { return nil }
+        let app = UIApplication.shared
+        for candidate in allCases {
+            if let probeURL = URL(string: "\(candidate.scheme)://"),
+               app.canOpenURL(probeURL) {
+                return candidate
+            }
+        }
+        return nil
+    }
+}
+
 // MARK: - Unified Update Check Manager
 
 enum AboutUpdateStatus: Equatable {
@@ -357,18 +424,22 @@ final class UpdateManager: ObservableObject {
         detailSheetInfo = nil
     }
 
-    // 用户决策：点击更新详情页「前往下载」时先关闭详情弹窗，待弹窗完全收起且宿主控制器就绪后再打开下载网页，避免网页随弹窗收起一并被关闭。
-    func beginDownload(for info: ReleaseUpdateInfo) -> DownloadDispatchAction {
+    // 用户决策：点击更新详情页「在自签工具中更新」或「前往下载」时先关闭详情弹窗，待弹窗完全收起且宿主控制器就绪后再打开目标链接/App，避免跳转随弹窗收起一并被关闭。
+    func beginExternalOpen(urlString: String) -> DownloadDispatchAction {
         if pendingDownloadURL != nil {
             return .alreadyQueued
         }
         PixAPHaptics.impact(.light)
         if detailSheetInfo != nil {
-            pendingDownloadURL = info.htmlURL
+            pendingDownloadURL = urlString
             detailSheetInfo = nil
             return .deferredUntilSheetDismiss
         }
         return .openImmediately
+    }
+
+    func beginDownload(for info: ReleaseUpdateInfo) -> DownloadDispatchAction {
+        beginExternalOpen(urlString: info.htmlURL)
     }
 
     func consumePendingDownloadURL() -> String? {
@@ -380,6 +451,14 @@ final class UpdateManager: ObservableObject {
         if beginDownload(for: info) == .openImmediately {
             presenter.openExternalURL(info.htmlURL)
         }
+    }
+
+    func copySideStoreSourceURL() {
+        PixAPHaptics.impact(.light)
+        UIPasteboard.general.string = SideloadUpdaterApp.sourceURLString
+        NativeHUD.showSuccess(
+            PixAPL10n.text("source_url_copied", language: settings.language, fallback: "已复制订阅源地址")
+        )
     }
 
     func setDebugSimulateUpdate(_ enabled: Bool) {
@@ -534,8 +613,12 @@ struct UpdateDetailSheetView: View {
     let currentVersion: String
     let language: AppLanguage
     let l10n: (String, String?) -> String
+    let detectedSideloadApp: SideloadUpdaterApp?
+    let showCopySourceAction: Bool
     let onIgnoreVersion: () -> Void
+    let onUpdateInSideloadApp: (SideloadUpdaterApp) -> Void
     let onDownload: () -> Void
+    let onCopySourceURL: () -> Void
     let onClose: () -> Void
     var preferredColorScheme: ColorScheme? = nil
 
@@ -660,43 +743,107 @@ struct UpdateDetailSheetView: View {
         }
     }
 
+    // 用户决策：检测到 SideStore / AltStore / Feather 时主按钮优先提供「在 XX 中更新」并在下方附轻巧「前往下载」文字链接；
+    // 未检测到时保留「前往下载」主按钮并在下方补充「复制源地址」。
     private var bottomActionBar: some View {
         VStack(spacing: 0) {
             Divider().opacity(0.35)
-            HStack(spacing: 12) {
-                Button {
-                    onIgnoreVersion()
-                } label: {
-                    Text(l10n("ignore_this_version", "忽略此版本"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .accessibilityIdentifier("settings-update-detail-ignore")
-
-                // 用户决策：凡是打开浏览器的行/按钮均使用右上角开口外链箭头矢量图标 PixAPExternalLinkIcon。
-                Button {
-                    onDownload()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(l10n("go_to_download", "前往下载"))
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Button {
+                        onIgnoreVersion()
+                    } label: {
+                        Text(l10n("ignore_this_version", "忽略此版本"))
                             .font(.subheadline.weight(.semibold))
-                        PixAPExternalLinkIcon(size: 14, lineWidth: 1.7)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("settings-update-detail-ignore")
+
+                    if let sideloadApp = detectedSideloadApp {
+                        Button {
+                            onUpdateInSideloadApp(sideloadApp)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(
+                                    String(
+                                        format: l10n("update_in_sideload_tool_format", "在 %@ 中更新"),
+                                        sideloadApp.displayName
+                                    )
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                PixAPExternalLinkIcon(size: 14, lineWidth: 1.7)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("settings-update-detail-sideload")
+                    } else {
+                        // 用户决策：凡是打开浏览器的行/按钮均使用右上角开口外链箭头矢量图标 PixAPExternalLinkIcon。
+                        Button {
+                            onDownload()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(l10n("go_to_download", "前往下载"))
+                                    .font(.subheadline.weight(.semibold))
+                                PixAPExternalLinkIcon(size: 14, lineWidth: 1.7)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("settings-update-detail-download")
+                    }
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .accessibilityIdentifier("settings-update-detail-download")
+
+                if detectedSideloadApp != nil {
+                    Button {
+                        onDownload()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(l10n("go_to_download", "前往下载"))
+                                .font(.footnote.weight(.medium))
+                            PixAPExternalLinkIcon(size: 11, lineWidth: 1.5)
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings-update-detail-download-link")
+                } else if showCopySourceAction {
+                    Button {
+                        onCopySourceURL()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(l10n("copy_source_url", "复制源地址"))
+                                .font(.footnote.weight(.medium))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings-update-detail-copy-source")
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
-            .padding(.bottom, 12)
+            .padding(.bottom, 10)
         }
         .background(.ultraThinMaterial)
     }

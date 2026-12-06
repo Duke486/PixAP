@@ -672,58 +672,53 @@ public enum UpdateClient {
         switch language {
         case .enUS:
             notes = """
-            ## What's New in \(tag)
+            ## Simulated Update Preview (\(tag))
 
-            ### Highlights
-            - **Smart Update Checks**: Configurable check frequency (`Every Launch`, `Every 6 Hours`, `Daily`, `Weekly`, `Never`) with an unobtrusive card in **More**.
-            - **Refined Release Notes**: Full *Markdown* formatting with headings, lists, and direct download actions.
-            - **Performance & Polish**: Smoother scrolling on iPhone, iPad, and Mac.
+            ### Formatting Sample
+            - **Sample Item 1**: Placeholder text used to verify *emphasis*, **bold**, and `inline code` layout.
+            - **Sample Item 2**: Not an actual release note — generated locally for debug UI inspection only.
 
-            > Note: This is a simulated update entry for interface preview.
+            > Debug preview only. Real updates will display the official GitHub Release notes here.
             """
         case .zhTW:
             notes = """
-            ## \(tag) 更新亮點
+            ## 模擬更新預覽（\(tag)）
 
-            ### 新增功能
-            - **智慧檢查更新**：支援自訂檢查頻率（`每次啟動`、`六小時`、`一天`、`一週`、`永不`），並在「更多」頁面展示更新卡片。
-            - **更新詳情檢視**：支援標題、清單、**粗體**與`行內程式碼`等常見 Markdown 排版。
-            - **體驗最佳化**：進一步提升 iPhone、iPad 與 Mac 介面流暢度。
+            ### 排版範例
+            - **範例項目一**：用於確認標題、清單、**粗體**與`行內程式碼`的顯示效果。
+            - **範例項目二**：此處僅為本地產生的測試佔位文字，並非實際版本更新紀錄。
 
-            > 此為模擬更新資訊，用於介面除錯與預覽。
+            > 僅供除錯介面預覽使用；正式檢查到新版本時，這裡會顯示真實的發行說明。
             """
         case .ja:
             notes = """
-            ## \(tag) の新機能
+            ## テスト用アップデート表示（\(tag)）
 
-            ### 主な変更点
-            - **スマートアップデート確認**：起動時の確認頻度（`起動ごと`、`6時間ごと`、`1日ごと`、`1週間ごと`、`しない`）を設定可能になりました。
-            - **リリースノート表示**：見出し・箇条書き・**太字**・`コード` などの簡易 Markdown 表示に対応。
-            - **パフォーマンス改善**：iPhone・iPad・Mac での動作をより滑らかに最適化。
+            ### 表示サンプル
+            - **サンプル項目 1**：見出し・箇条書き・**太字**・`インラインコード` の表示確認用テキストです。
+            - **サンプル項目 2**：実際の変更内容ではなく、デバッグ表示専用のダミー文言です。
 
-            > これは UI 確認用のシミュレーション表示です。
+            > これは UI 確認用のダミー表示です。実際の更新時には公式リリースノートが表示されます。
             """
         case .ko:
             notes = """
-            ## \(tag) 주요 변경 사항
+            ## 모의 업데이트 미리보기 (\(tag))
 
-            ### 새로운 기능
-            - **스마트 업데이트 확인**: 환경설정에서 확인 주기(`매 실행 시`, `6시간마다`, `매일`, `매주`, `안 함`)를 선택할 수 있습니다.
-            - **업데이트 상세 보기**: 제목, 목록, **굵게**, `인라인 코드` 등 간단한 Markdown 렌더링을 지원합니다.
-            - **성능 및 안정성 개선**: iPhone, iPad, Mac 환경에서 더 부드러운 탐색 경험 제공.
+            ### 서식 테스트 예시
+            - **예시 항목 1**: 제목, 목록, **굵게**, `인라인 코드` 표시를 확인하기 위한 테스트 문구입니다.
+            - **예시 항목 2**: 실제 변경 사항이 아닌 디버그 미리보기 전용 임시 텍스트입니다.
 
-            > 인터페이스 미리보기용 모의 업데이트 안내입니다.
+            > 디버그 화면 확인용 예시입니다. 실제 업데이트 시 공식 릴리스 노트가 표시됩니다.
             """
         case .zhCN:
             notes = """
-            ## \(tag) 更新亮点
+            ## 模拟更新预览（\(tag)）
 
-            ### 新增功能
-            - **定时检查更新**：默认按启动间隔 **6 小时**静默检查，可在偏好设置自由切换为`每次启动`、`六小时`、`一天`、`一周`或`永不`。
-            - **更新卡片与详情**：在「更多」页面直观呈现新版本提示，详情弹窗支持标题、列表、**加粗**与`行内代码`等常见 Markdown 格式。
-            - **体验优化**：进一步打磨 iPhone、iPad 与 Mac 端的液态玻璃交互细节。
+            ### 排版测试示例
+            - **示例条目一**：用于检查标题、列表、**加粗**与`行内代码`的排版效果。
+            - **示例条目二**：此处仅为本地生成的调试占位文字，不代表实际版本的更新内容。
 
-            > 此为调试模式下生成的模拟更新内容，方便预览卡片与详情弹窗效果。
+            > 仅供调试预览使用；实际检测到新版本时，此处会展示正式的发行说明。
             """
         }
         return ReleaseUpdateInfo(

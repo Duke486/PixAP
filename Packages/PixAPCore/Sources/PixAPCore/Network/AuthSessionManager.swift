@@ -19,6 +19,7 @@ public enum PixivProtocolConstants {
     public static func clientTimeAndHash(date: Date = Date()) -> (time: String, hash: String) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
         let time = formatter.string(from: date)
         let digest = Insecure.MD5.hash(data: Data((time + hashSalt).utf8))
@@ -359,10 +360,16 @@ public actor AuthSessionManager {
                 body: Data(bodyString.utf8),
                 timeout: 25
             )
-            let policy = await network.policyForPixivHost(PixivHosts.oauth, mode: settings.oauthNetworkMode)
+            let mode = settings.networkMode
+            let policy = await network.policyForPixivHost(PixivHosts.oauth, mode: mode)
             let resp = try await network.send(req, policy: policy)
             guard (200..<300).contains(resp.statusCode) else {
-                let msg = Self.extractOAuthError(from: resp.data) ?? "OAuth failed (HTTP \(resp.statusCode))"
+                let msg = Self.formatOAuthFailureMessage(
+                    statusCode: resp.statusCode,
+                    data: resp.data,
+                    serverHeader: resp.header("server"),
+                    networkMode: mode
+                )
                 throw AuthError.oauthFailed(msg)
             }
             data = resp.data
@@ -411,6 +418,24 @@ public actor AuthSessionManager {
             xRestrict: xRestrict,
             isMailAuthorized: isMailAuth
         )
+    }
+
+    // 用户决策：遇到非 JSON 的 HTTP 403 时，在错误提示中附带当前网络模式与响应 Server 信息，便于区分代理节点风控与直连异常。
+    public static func formatOAuthFailureMessage(
+        statusCode: Int,
+        data: Data,
+        serverHeader: String?,
+        networkMode: NetworkMode
+    ) -> String {
+        if let extracted = extractOAuthError(from: data) {
+            return extracted
+        }
+        if statusCode == 403 {
+            let trimmedServer = serverHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let serverLabel = trimmedServer.isEmpty ? "unknown" : trimmedServer
+            return "OAuth failed (HTTP 403, mode: \(networkMode.rawValue), server: \(serverLabel))"
+        }
+        return "OAuth failed (HTTP \(statusCode))"
     }
 
     private static func extractOAuthError(from data: Data) -> String? {

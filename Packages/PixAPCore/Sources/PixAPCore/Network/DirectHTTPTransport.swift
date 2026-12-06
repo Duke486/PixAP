@@ -464,15 +464,28 @@ enum HTTP11WireCodec {
     }
 }
 
-// MARK: - AliDNS ECH Config Bootstrap Provider
+// MARK: - AliDNS + Cloudflare DoH ECH Config Bootstrap Provider
 
+public struct ECHBootstrapResult: Sendable {
+    public let configs: [ECHConfig]
+    public let ipv4Hints: [String]
+    public let ttl: Int
+
+    public init(configs: [ECHConfig], ipv4Hints: [String], ttl: Int) {
+        self.configs = configs
+        self.ipv4Hints = ipv4Hints
+        self.ttl = ttl
+    }
+}
+
+// 用户决策：AliDnsECHConfigProvider 动态解析 HTTPS 记录中的 ipv4hint（硬编码 IP 仅作兜底），并增加 Cloudflare DoH（104.16.248.249）作为 ECH 配置拉取备用源。
 public actor AliDnsECHConfigProvider {
-    private struct CachedConfig {
-        let configs: [ECHConfig]
+    private struct CachedBootstrap {
+        let result: ECHBootstrapResult
         let expiresAt: Date
     }
 
-    private var cached: CachedConfig?
+    private var cached: CachedBootstrap?
     private let session: URLSession
 
     public init() {
@@ -484,9 +497,42 @@ public actor AliDnsECHConfigProvider {
     }
 
     public func fetchConfigs(forceRefresh: Bool = false) async throws -> [ECHConfig] {
+        try await fetchBootstrap(forceRefresh: forceRefresh).configs
+    }
+
+    public func fetchBootstrap(forceRefresh: Bool = false) async throws -> ECHBootstrapResult {
         if !forceRefresh, let cached, cached.expiresAt > Date() {
-            return cached.configs
+            return cached.result
         }
+
+        var errors: [String] = []
+
+        do {
+            let result = try await fetchFromAliDns()
+            cached = CachedBootstrap(
+                result: result,
+                expiresAt: Date().addingTimeInterval(max(30, TimeInterval(result.ttl)))
+            )
+            return result
+        } catch {
+            errors.append("AliDNS: \(error.localizedDescription)")
+        }
+
+        do {
+            let result = try await fetchFromCloudflareDoH()
+            cached = CachedBootstrap(
+                result: result,
+                expiresAt: Date().addingTimeInterval(max(30, TimeInterval(result.ttl)))
+            )
+            return result
+        } catch {
+            errors.append("CloudflareDoH: \(error.localizedDescription)")
+        }
+
+        throw PixAPTransportError.echBootstrapFailed(errors.joined(separator: "; "))
+    }
+
+    private func fetchFromAliDns() async throws -> ECHBootstrapResult {
         guard let url = URL(string: PixivHosts.echAliDnsEndpoint) else {
             throw PixAPTransportError.echBootstrapFailed("Invalid AliDNS URL")
         }
@@ -496,45 +542,213 @@ public actor AliDnsECHConfigProvider {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.echBootstrapFailed("AliDNS HTTP error")
         }
-        let parsed = try Self.parseAliDnsResponse(data)
-        cached = CachedConfig(
-            configs: parsed.configs,
-            expiresAt: Date().addingTimeInterval(max(30, TimeInterval(parsed.ttl)))
+        return try Self.parseDNSJSONResponse(data)
+    }
+
+    private func fetchFromCloudflareDoH() async throws -> ECHBootstrapResult {
+        guard let url = URL(string: "https://\(PixivHosts.cloudflareDohHost)/dns-query?name=\(PixivHosts.echBootstrapHost)&type=HTTPS") else {
+            throw PixAPTransportError.echBootstrapFailed("Invalid Cloudflare DoH URL")
+        }
+        let req = PixAPHTTPRequest(
+            method: "GET",
+            url: url,
+            headers: [
+                "Host": PixivHosts.cloudflareDohHost,
+                "Accept": "application/dns-json",
+                "Connection": "close",
+            ],
+            timeout: 10
         )
-        return parsed.configs
+        let serialized = HTTP11WireCodec.serializeRequest(req)
+        var lastError: Error = PixAPTransportError.echBootstrapFailed("No Cloudflare DoH IPs available")
+
+        for dohIP in PixivHosts.cloudflareDohIPs {
+            do {
+                let stream = try await CompatTLSStream.connect(
+                    targetIP: dohIP,
+                    port: 443,
+                    verifyHostname: PixivHosts.cloudflareDohHost,
+                    timeoutSeconds: 10
+                )
+                defer { stream.close() }
+                try await stream.write(serialized)
+                let (resp, _) = try await HTTP11WireCodec.readResponse(from: stream, method: req.method)
+                guard (200..<300).contains(resp.statusCode) else {
+                    lastError = PixAPTransportError.echBootstrapFailed("Cloudflare DoH HTTP \(resp.statusCode)")
+                    continue
+                }
+                return try Self.parseDNSJSONResponse(resp.data)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    public static func resolveTargetIPs(
+        ipv4Hints: [String],
+        fallback: [String] = PixivHosts.echCloudflareIPs
+    ) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for ip in ipv4Hints + fallback {
+            let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard HosterStore.isValidIPv4(trimmed), seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
     }
 
     public static func parseAliDnsResponse(_ data: Data) throws -> (configs: [ECHConfig], ttl: Int) {
+        let parsed = try parseDNSJSONResponse(data)
+        return (parsed.configs, parsed.ttl)
+    }
+
+    public static func parseDNSJSONResponse(_ data: Data) throws -> ECHBootstrapResult {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw PixAPTransportError.echBootstrapFailed("AliDNS response is not a JSON object")
+            throw PixAPTransportError.echBootstrapFailed("DNS response is not a JSON object")
         }
         guard let status = json["Status"] as? Int, status == 0 else {
-            throw PixAPTransportError.echBootstrapFailed("AliDNS status != 0")
+            throw PixAPTransportError.echBootstrapFailed("DNS status != 0")
         }
         guard let answers = json["Answer"] as? [[String: Any]] else {
-            throw PixAPTransportError.echBootstrapFailed("AliDNS response missing Answer")
+            throw PixAPTransportError.echBootstrapFailed("DNS response missing Answer")
         }
         for answer in answers {
             guard let ttl = answer["TTL"] as? Int,
-                  let record = answer["data"] as? String,
-                  let echBase64 = extractSvcParam(from: record, key: "ech"),
-                  let echBytes = Data(base64Encoded: echBase64) else {
+                  let record = answer["data"] as? String else {
                 continue
             }
-            let configs = try ECHConfig.parseList(echBytes)
-            if !configs.isEmpty {
-                return (configs, ttl)
+            // 1) RFC 3597 wire format returned by Cloudflare DoH for HTTPS (type 65): `\# <len> <hex...>`
+            if let wire = parseRFC3597HTTPSRecord(record), !wire.configs.isEmpty {
+                return ECHBootstrapResult(configs: wire.configs, ipv4Hints: wire.ipv4Hints, ttl: ttl)
+            }
+            // 2) Presentation format returned by AliDNS / DoH: `1 . alpn="h2" ipv4hint="..." ech="..."`
+            if let echBase64 = extractSvcParam(from: record, key: "ech"),
+               let echBytes = Data(base64Encoded: echBase64) {
+                let configs = try ECHConfig.parseList(echBytes)
+                if !configs.isEmpty {
+                    let hints = extractIPv4Hints(from: record)
+                    return ECHBootstrapResult(configs: configs, ipv4Hints: hints, ttl: ttl)
+                }
             }
         }
-        throw PixAPTransportError.echBootstrapFailed("No ECH config found in AliDNS Answer")
+        throw PixAPTransportError.echBootstrapFailed("No ECH config found in DNS Answer")
     }
 
     static func extractSvcParam(from data: String, key: String) -> String? {
-        let needle = "\(key)=\""
-        guard let startRange = data.range(of: needle) else { return nil }
-        let tail = data[startRange.upperBound...]
-        guard let endIdx = tail.firstIndex(of: "\"") else { return nil }
-        return String(tail[..<endIdx])
+        let quotedNeedle = "\(key)=\""
+        if let startRange = data.range(of: quotedNeedle) {
+            let tail = data[startRange.upperBound...]
+            guard let endIdx = tail.firstIndex(of: "\"") else { return nil }
+            return String(tail[..<endIdx])
+        }
+        let bareNeedle = "\(key)="
+        if let startRange = data.range(of: bareNeedle) {
+            let tail = data[startRange.upperBound...]
+            let endIdx = tail.firstIndex(where: { $0.isWhitespace }) ?? tail.endIndex
+            let value = String(tail[..<endIdx])
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    static func extractIPv4Hints(from record: String) -> [String] {
+        guard let raw = extractSvcParam(from: record, key: "ipv4hint") else { return [] }
+        var out: [String] = []
+        var seen = Set<String>()
+        for part in raw.split(separator: ",") {
+            let ip = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if HosterStore.isValidIPv4(ip), seen.insert(ip).inserted {
+                out.append(ip)
+            }
+        }
+        return out
+    }
+
+    /// Parses RFC 3597 generic RDATA (`\# <length> <hex bytes>`) for SVCB/HTTPS records (RFC 9460),
+    /// extracting SvcParamKey 5 (`ech`) and SvcParamKey 4 (`ipv4hint`).
+    static func parseRFC3597HTTPSRecord(_ record: String) -> (configs: [ECHConfig], ipv4Hints: [String])? {
+        let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("\\#") else { return nil }
+        let tokens = trimmed.split(whereSeparator: { $0.isWhitespace })
+        guard tokens.count >= 3, let declaredLength = Int(tokens[1]), declaredLength > 0 else {
+            return nil
+        }
+        let hexString = tokens.dropFirst(2).joined()
+        guard hexString.count == declaredLength * 2, let rdata = decodeHex(hexString) else {
+            return nil
+        }
+
+        // SvcPriority (2 bytes) + TargetName (DNS wire labels terminated by 0x00)
+        guard rdata.count >= 3 else { return nil }
+        var idx = 2
+        while idx < rdata.count {
+            let labelLen = Int(rdata[idx])
+            idx += 1
+            if labelLen == 0 {
+                break
+            }
+            if (labelLen & 0xC0) != 0 || idx + labelLen > rdata.count {
+                return nil
+            }
+            idx += labelLen
+        }
+
+        var configs: [ECHConfig] = []
+        var ipv4Hints: [String] = []
+        var seenIPs = Set<String>()
+
+        while idx + 4 <= rdata.count {
+            let key = (UInt16(rdata[idx]) << 8) | UInt16(rdata[idx + 1])
+            let valLen = Int((UInt16(rdata[idx + 2]) << 8) | UInt16(rdata[idx + 3]))
+            idx += 4
+            guard idx + valLen <= rdata.count else { break }
+            let val = rdata.subdata(in: idx..<(idx + valLen))
+            idx += valLen
+
+            if key == 4, valLen >= 4, valLen % 4 == 0 {
+                var offset = 0
+                while offset + 4 <= valLen {
+                    let ip = "\(val[offset]).\(val[offset + 1]).\(val[offset + 2]).\(val[offset + 3])"
+                    if seenIPs.insert(ip).inserted {
+                        ipv4Hints.append(ip)
+                    }
+                    offset += 4
+                }
+            } else if key == 5, !val.isEmpty {
+                if let parsed = try? ECHConfig.parseList(val), !parsed.isEmpty {
+                    configs = parsed
+                }
+            }
+        }
+
+        return configs.isEmpty ? nil : (configs, ipv4Hints)
+    }
+
+    private static func decodeHex(_ hex: String) -> Data? {
+        let chars = Array(hex.utf8)
+        guard chars.count % 2 == 0 else { return nil }
+        var data = Data()
+        data.reserveCapacity(chars.count / 2)
+        var i = 0
+        while i < chars.count {
+            guard let hi = hexNibble(chars[i]), let lo = hexNibble(chars[i + 1]) else {
+                return nil
+            }
+            data.append((hi << 4) | lo)
+            i += 2
+        }
+        return data
+    }
+
+    private static func hexNibble(_ ascii: UInt8) -> UInt8? {
+        switch ascii {
+        case 48...57: return ascii - 48
+        case 65...70: return ascii - 55
+        case 97...102: return ascii - 87
+        default: return nil
+        }
     }
 }
 
@@ -739,11 +953,6 @@ public actor PixivNetworkEngine {
             let ip = await hoster.resolvedIP(for: host)
             if let ip { return .compat(targetIP: ip, verifyHostname: nil) }
             return .standard
-        case .compat:
-            if let ip = await hoster.resolvedIP(for: host) {
-                return .compat(targetIP: ip, verifyHostname: nil)
-            }
-            return .standard
         }
     }
 
@@ -796,21 +1005,25 @@ public actor PixivNetworkEngine {
                 onProgress: onProgress
             )
         case .ech(let innerHost, let targetIPs):
-            let configs = try await echProvider.fetchConfigs()
-            let keyTarget = targetIPs.first ?? "104.18.10.118"
+            let bootstrap = try await echProvider.fetchBootstrap()
+            let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
+                ipv4Hints: bootstrap.ipv4Hints,
+                fallback: targetIPs
+            )
+            let keyTarget = resolvedIPs.first ?? "104.18.10.118"
             return try await sendPooledDirect(
                 request,
                 poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget),
                 connect: {
                     let port = UInt16(request.url.port ?? 443)
                     var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
-                    for ip in targetIPs {
+                    for ip in resolvedIPs {
                         do {
                             return try await TLS13ECHConnection.connect(
                                 targetIP: ip,
                                 port: port,
                                 innerHost: innerHost,
-                                echConfigs: configs,
+                                echConfigs: bootstrap.configs,
                                 alpn: ["http/1.1"],
                                 timeoutSeconds: min(request.timeout, 15)
                             )

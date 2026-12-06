@@ -139,24 +139,19 @@ final class NativeOOBEModel: ObservableObject {
         }
     }
 
+    // 用户决策：OOBE 保留网络连接方式页并收敛为「直接连接（推荐）」与「免代理连接（ECH）（实验性功能）」两档，默认选中直接连接。
     var networkOptions: [NetworkOption] {
         [
             .init(
                 code: NetworkMode.standard.rawValue,
-                title: l10n("oobe_network_standard_title", fallback: "标准连接"),
-                detail: l10n("oobe_network_standard_detail", fallback: "直接通过系统网络或代理访问 Pixiv"),
+                title: l10n("oobe_network_standard_title", fallback: "直接连接"),
+                detail: l10n("oobe_network_standard_detail", fallback: "推荐"),
                 symbol: "network"
             ),
             .init(
-                code: NetworkMode.compat.rawValue,
-                title: l10n("oobe_network_compat_title", fallback: "兼容直连"),
-                detail: l10n("oobe_network_compat_detail", fallback: "启用内置兼容连接方式，适合直连受限环境"),
-                symbol: "bolt.shield"
-            ),
-            .init(
                 code: NetworkMode.ech.rawValue,
-                title: l10n("oobe_network_ech_title", fallback: "ECH 增强连接"),
-                detail: l10n("oobe_network_ech_detail", fallback: "使用加密客户端问候（ECH）建立直连"),
+                title: l10n("oobe_network_ech_title", fallback: "免代理连接（ECH）"),
+                detail: l10n("oobe_network_ech_detail", fallback: "实验性功能"),
                 symbol: "lock.shield"
             ),
         ]

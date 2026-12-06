@@ -5,7 +5,7 @@ import Foundation
 /// with SNI-less TLS + strict `SecTrust` validation for `1dot1dot1dot1.cloudflare-dns.com`).
 public actor HosterStore {
     private static let dohQueryHosts = [PixivHosts.image, PixivHosts.imageStatic]
-    private static let persistedHosts = [PixivHosts.image, PixivHosts.imageStatic, PixivHosts.appApi, PixivHosts.oauth]
+    private static let persistedHosts = [PixivHosts.image, PixivHosts.imageStatic]
 
     private let settings: AppSettingsStore
     private var ipMap: [String: String]

@@ -28,17 +28,23 @@ final class PixAPNetworkTests: XCTestCase {
         // Standard mode NEVER rewrites
         XCTAssertEqual(PixivImageSource.resolve(orig, pictureSource: "i.pixiv.re", networkMode: .standard), orig)
 
-        // Compat / ECH rewrite i.pximg.net only
+        // ECH rewrites i.pximg.net only
         XCTAssertEqual(
             PixivImageSource.resolve(orig, pictureSource: "i.pixiv.re", networkMode: .ech).absoluteString,
             "https://i.pixiv.re/img-master/img/2026/01/01/12345_p0.jpg"
         )
         XCTAssertEqual(
-            PixivImageSource.resolve(orig, pictureSource: "https://cdn.example.com:8443/pixiv", networkMode: .compat).absoluteString,
+            PixivImageSource.resolve(orig, pictureSource: "https://cdn.example.com:8443/pixiv", networkMode: .ech).absoluteString,
             "https://cdn.example.com:8443/pixiv/img-master/img/2026/01/01/12345_p0.jpg"
         )
         // s.pximg.net is NEVER rewritten
-        XCTAssertEqual(PixivImageSource.resolve(stat, pictureSource: "i.pixiv.re", networkMode: .compat), stat)
+        XCTAssertEqual(PixivImageSource.resolve(stat, pictureSource: "i.pixiv.re", networkMode: .ech), stat)
+
+        // Legacy API/OAuth direct IPs must stay removed; image hosts remain for ECH direct fallback
+        XCTAssertNil(PixivHosts.defaultCompatibleIPs[PixivHosts.appApi])
+        XCTAssertNil(PixivHosts.defaultCompatibleIPs[PixivHosts.oauth])
+        XCTAssertNotNil(PixivHosts.defaultCompatibleIPs[PixivHosts.image])
+        XCTAssertNotNil(PixivHosts.defaultCompatibleIPs[PixivHosts.imageStatic])
     }
 
     func testPKCEAndClientHashFormat() {
@@ -52,6 +58,31 @@ final class PixAPNetworkTests: XCTestCase {
         XCTAssertTrue(time.hasSuffix("+00:00"))
         XCTAssertEqual(hash.count, 32)
         XCTAssertEqual(hash, hash.lowercased())
+
+        // Verify UTC timezone is explicitly enforced regardless of host local timezone
+        let (epochTime, _) = PixivProtocolConstants.clientTimeAndHash(date: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(epochTime, "1970-01-01T00:00:00+00:00")
+
+        // Verify non-JSON HTTP 403 diagnostic message includes active network mode & response Server header
+        let html403 = Data("<html><body>403 Forbidden</body></html>".utf8)
+        let diag403 = AuthSessionManager.formatOAuthFailureMessage(
+            statusCode: 403,
+            data: html403,
+            serverHeader: "cloudflare",
+            networkMode: .standard
+        )
+        XCTAssertTrue(diag403.contains("403"))
+        XCTAssertTrue(diag403.contains("mode: standard"))
+        XCTAssertTrue(diag403.contains("server: cloudflare"))
+
+        let json403 = Data("{\"errors\":{\"system\":{\"message\":\"Invalid grant\"}}}".utf8)
+        let extracted = AuthSessionManager.formatOAuthFailureMessage(
+            statusCode: 403,
+            data: json403,
+            serverHeader: "cloudflare",
+            networkMode: .ech
+        )
+        XCTAssertEqual(extracted, "Invalid grant")
     }
 
     func testSingleFlightTokenRefreshCoalescing() async throws {
@@ -137,8 +168,35 @@ final class PixAPNetworkTests: XCTestCase {
         configList.append(singleConfig)
 
         let aliJson = """
-        {"Status":0,"Answer":[{"TTL":300,"data":"1 . alpn=\\"h2\\" ech=\\"\(configList.base64EncodedString())\\""}]}
+        {"Status":0,"Answer":[{"TTL":300,"data":"1 . alpn=\\"h2\\" ipv4hint=\\"104.18.99.1,104.18.99.2\\" ech=\\"\(configList.base64EncodedString())\\""}]}
         """
+        let bootstrap = try AliDnsECHConfigProvider.parseDNSJSONResponse(Data(aliJson.utf8))
+        XCTAssertEqual(bootstrap.ttl, 300)
+        XCTAssertEqual(bootstrap.configs.count, 1)
+        XCTAssertEqual(bootstrap.ipv4Hints, ["104.18.99.1", "104.18.99.2"])
+        let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
+            ipv4Hints: bootstrap.ipv4Hints,
+            fallback: ["104.18.99.2", "104.18.10.118"]
+        )
+        XCTAssertEqual(resolvedIPs, ["104.18.99.1", "104.18.99.2", "104.18.10.118"])
+
+        // Verify Cloudflare DoH RFC 3597 wire-format HTTPS record parsing (`\# <len> <hex>`)
+        var wireRData = Data([0x00, 0x01, 0x00]) // priority = 1, target = "."
+        // SvcParamKey 4 (ipv4hint): 104.18.77.1
+        wireRData.append(contentsOf: [0x00, 0x04, 0x00, 0x04, 104, 18, 77, 1])
+        // SvcParamKey 5 (ech): configList
+        wireRData.append(contentsOf: [0x00, 0x05, UInt8((configList.count >> 8) & 0xFF), UInt8(configList.count & 0xFF)])
+        wireRData.append(configList)
+        let wireHex = wireRData.map { String(format: "%02x", $0) }.joined()
+        let cfDohJson = """
+        {"Status":0,"Answer":[{"TTL":180,"type":65,"data":"\\\\# \(wireRData.count) \(wireHex)"}]}
+        """
+        let cfParsed = try AliDnsECHConfigProvider.parseDNSJSONResponse(Data(cfDohJson.utf8))
+        XCTAssertEqual(cfParsed.ttl, 180)
+        XCTAssertEqual(cfParsed.ipv4Hints, ["104.18.77.1"])
+        XCTAssertEqual(cfParsed.configs.count, 1)
+        XCTAssertEqual(cfParsed.configs[0].configId, 42)
+
         let parsed = try AliDnsECHConfigProvider.parseAliDnsResponse(Data(aliJson.utf8))
         XCTAssertEqual(parsed.ttl, 300)
         XCTAssertEqual(parsed.configs.count, 1)

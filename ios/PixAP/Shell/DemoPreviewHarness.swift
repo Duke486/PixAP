@@ -348,10 +348,17 @@ extension PhoneTabShellController {
                 self.select(4)
             } else if preview == "debug_oobe" {
                 self.moreModel.presentOOBEPreviewWithoutMutatingData()
-                if let selectLang = ProcessInfo.processInfo.environment["PIXAP_DEMO_OOBE_SELECT_LANG"].flatMap(Int.init) {
+                let selectLang = ProcessInfo.processInfo.environment["PIXAP_DEMO_OOBE_SELECT_LANG"].flatMap(Int.init)
+                let targetStep = ProcessInfo.processInfo.environment["PIXAP_DEMO_OOBE_STEP"].flatMap(Int.init)
+                if selectLang != nil || targetStep != nil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                         if let oobe = AppRootCoordinator.visibleViewController() as? NativeOOBEViewController {
-                            oobe.model.selectLanguage(selectLang)
+                            if let selectLang {
+                                oobe.model.selectLanguage(selectLang)
+                            }
+                            if let targetStep, oobe.model.steps.indices.contains(targetStep) {
+                                oobe.model.step = targetStep
+                            }
                         }
                     }
                 }

@@ -68,6 +68,8 @@ private extension View {
 
 struct QualitySettingsView: View {
     @ObservedObject var model: MoreSettingsModel
+    @State private var showCustomHostPrompt = false
+    @State private var customHostInput = ""
 
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
@@ -82,13 +84,66 @@ struct QualitySettingsView: View {
 
         List {
             Section(header: Text(model.l10n("general", fallback: "通用"))) {
-                NavigationLink(value: SettingsDestination.network.rawValue) {
+                // 用户决策：网络设置不再单独起二级页，直接在「偏好设置 → 通用」通过下拉菜单在「直接连接（推荐）」与「免代理连接（ECH）（实验性功能）」之间切换；
+                // 选中 ECH 时同区展开图片站点下拉选择（支持默认、i.pixiv.re 与自定义域名）。
+                Picker(
+                    selection: Binding(
+                        get: { s.networkMode },
+                        set: { newValue in
+                            model.triggerHaptic()
+                            model.setNetworkMode(newValue)
+                        }
+                    )
+                ) {
+                    VStack {
+                        Text(model.l10n("network_mode_standard", fallback: "直接连接"))
+                        Text(model.l10n("network_mode_standard_subtitle", fallback: "推荐"))
+                    }
+                    .tag(NetworkMode.standard)
+
+                    VStack {
+                        Text(model.l10n("network_mode_ech", fallback: "免代理连接（ECH）"))
+                        Text(model.l10n("network_mode_ech_subtitle", fallback: "实验性功能"))
+                    }
+                    .tag(NetworkMode.ech)
+                } label: {
                     SettingsRowLabel(title: model.l10n("network"), symbol: "network")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
                 }
+                .pickerStyle(.menu)
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-network")
+
+                if s.networkMode.allowsImageSource {
+                    let picSource = s.rawPictureSource
+                    let isCustomHost = picSource != AppSettingsStore.defaultImageHost && picSource != AppSettingsStore.mirrorImageHost
+                    let hostSelection = isCustomHost ? "__custom__" : picSource
+                    Picker(
+                        selection: Binding(
+                            get: { hostSelection },
+                            set: { newValue in
+                                model.triggerHaptic()
+                                if newValue == "__custom__" {
+                                    customHostInput = isCustomHost ? picSource : ""
+                                    showCustomHostPrompt = true
+                                } else {
+                                    model.setPictureSource(newValue)
+                                }
+                            }
+                        )
+                    ) {
+                        Text("\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))")
+                            .tag(AppSettingsStore.defaultImageHost)
+                        Text(AppSettingsStore.mirrorImageHost)
+                            .tag(AppSettingsStore.mirrorImageHost)
+                        Text(isCustomHost ? "\(model.l10n("custom_host")) (\(picSource))" : model.l10n("custom_host"))
+                            .tag("__custom__")
+                    } label: {
+                        SettingsRowLabel(title: model.l10n("image_site"), symbol: "photo.on.rectangle.angled")
+                    }
+                    .pickerStyle(.menu)
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-quality-image_site")
+                }
 
                 // 用户决策：主题设置收口于「偏好设置 → 通用」网络下方；语言选项使用文A图标（translate）。
                 NavigationLink(value: SettingsDestination.theme.rawValue) {
@@ -496,6 +551,17 @@ struct QualitySettingsView: View {
                     }
                 }
             }
+        }
+        .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
+            TextField(AppSettingsStore.defaultImageHost, text: $customHostInput)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button(model.l10n("ok")) {
+                model.setPictureSource(customHostInput)
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        } message: {
+            Text(AppSettingsStore.defaultImageHost)
         }
         .settingsSubpageStyle(
             title: model.l10n("quality_setting"),
@@ -1185,155 +1251,6 @@ private struct FullBackupExportOptionsSheet: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Network Settings
-
-struct NetworkSettingsView: View {
-    @ObservedObject var model: MoreSettingsModel
-    @State private var showCustomHostPrompt = false
-    @State private var customHostInput = ""
-
-    var body: some View {
-        let _ = model.settingsRevision
-        let s = model.settings
-        let oauthMode = s.oauthNetworkMode
-        let apiMode = s.networkMode
-        let picSource = s.rawPictureSource
-
-        List {
-            Section(header: Text(model.l10n("network_mode_oauth"))) {
-                checkRow(
-                    id: "oauth_standard",
-                    title: model.l10n("network_mode_standard"),
-                    checked: oauthMode == .standard
-                ) {
-                    model.setOAuthNetworkMode(.standard)
-                }
-                checkRow(
-                    id: "oauth_compat",
-                    title: model.l10n("network_mode_compat"),
-                    checked: oauthMode == .compat
-                ) {
-                    model.setOAuthNetworkMode(.compat)
-                }
-                checkRow(
-                    id: "oauth_ech",
-                    title: model.l10n("network_mode_ech"),
-                    checked: oauthMode == .ech
-                ) {
-                    model.setOAuthNetworkMode(.ech)
-                }
-            }
-
-            Section(header: Text(model.l10n("network_mode_api_service"))) {
-                checkRow(
-                    id: "api_standard",
-                    title: model.l10n("network_mode_standard"),
-                    checked: apiMode == .standard
-                ) {
-                    model.setAPINetworkMode(.standard)
-                }
-                checkRow(
-                    id: "api_compat",
-                    title: model.l10n("network_mode_compat"),
-                    checked: apiMode == .compat
-                ) {
-                    model.setAPINetworkMode(.compat)
-                }
-                checkRow(
-                    id: "api_ech",
-                    title: model.l10n("network_mode_ech"),
-                    checked: apiMode == .ech
-                ) {
-                    model.setAPINetworkMode(.ech)
-                }
-            }
-
-            if apiMode.allowsImageSource {
-                let isCustom = picSource != AppSettingsStore.defaultImageHost && picSource != AppSettingsStore.mirrorImageHost
-                Section(header: Text(model.l10n("image_site"))) {
-                    checkRow(
-                        id: "host_default",
-                        title: "\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))",
-                        checked: picSource == AppSettingsStore.defaultImageHost
-                    ) {
-                        model.setPictureSource(AppSettingsStore.defaultImageHost)
-                    }
-                    checkRow(
-                        id: "host_cat",
-                        title: AppSettingsStore.mirrorImageHost,
-                        checked: picSource == AppSettingsStore.mirrorImageHost
-                    ) {
-                        model.setPictureSource(AppSettingsStore.mirrorImageHost)
-                    }
-                    Button {
-                        customHostInput = isCustom ? picSource : ""
-                        showCustomHostPrompt = true
-                    } label: {
-                        HStack {
-                            SettingsRowLabel(
-                                title: model.l10n("custom_host"),
-                                detail: isCustom ? picSource : nil,
-                                symbol: "plus"
-                            )
-                            Spacer()
-                            if isCustom {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.accentColor)
-                                    .fontWeight(.semibold)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .settingsRowBackground()
-                    .accessibilityIdentifier("settings-network-host_custom")
-                }
-            }
-        }
-        .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
-            TextField(AppSettingsStore.defaultImageHost, text: $customHostInput)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button(model.l10n("ok")) {
-                model.setPictureSource(customHostInput)
-            }
-            Button(model.l10n("cancel"), role: .cancel) {}
-        } message: {
-            Text(AppSettingsStore.defaultImageHost)
-        }
-        .settingsSubpageStyle(
-            title: model.l10n("network"),
-            pageKey: "network",
-            preferredColorScheme: model.preferredColorScheme
-        )
-    }
-
-    private func checkRow(
-        id: String,
-        title: String,
-        checked: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack {
-                SettingsRowLabel(title: title)
-                Spacer()
-                if checked {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.accentColor)
-                        .fontWeight(.semibold)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsRowBackground()
-        .accessibilityIdentifier("settings-network-\(id)")
     }
 }
 

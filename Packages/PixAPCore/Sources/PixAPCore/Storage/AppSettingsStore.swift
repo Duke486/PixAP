@@ -56,15 +56,15 @@ public struct AppSettingsChangeCategory: OptionSet, Sendable {
     }
 }
 
+// 用户决策：Pixiv 登录与 API 已全面迁至 Cloudflare，移除失效的兼容直连（compat），仅保留「直接连接」与实验性「免代理连接（ECH）」。
 public enum NetworkMode: String, Codable, CaseIterable, Sendable {
     case standard = "standard"
-    case compat = "compat"
     case ech = "ech"
 
-    public static let selectableValues: [NetworkMode] = [.standard, .compat, .ech]
+    public static let selectableValues: [NetworkMode] = [.standard, .ech]
 
-    public var usesCompatibleConnection: Bool { self != .standard }
-    public var allowsImageSource: Bool { self != .standard }
+    public var usesCompatibleConnection: Bool { self == .ech }
+    public var allowsImageSource: Bool { self == .ech }
 }
 
 public enum NsfwDisplayMode: String, Codable, CaseIterable, Sendable {
@@ -295,27 +295,39 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func runMigrationsIfNeeded() {
         lock.withLock {
-            // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni`
+            // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni` / removed `compat`
+            // 用户决策：老版本持久化为 compat 的用户升级后自动切换为 standard（直接连接），并将 OAuth 与 API 网络模式统一为同一配置。
             let apiKey = k("network_mode_app_api_pixiv_net")
             let oauthKey = k("network_mode_oauth_secure_pixiv_net")
-            if defaults.string(forKey: apiKey) == nil || defaults.string(forKey: oauthKey) == nil {
-                let legacyMode = defaults.string(forKey: k("network_mode"))
-                let migrated: NetworkMode
-                if let legacyMode, let parsed = NetworkMode(rawValue: legacyMode) {
-                    migrated = parsed
-                } else if defaults.object(forKey: k("disable_bypass_sni")) != nil {
-                    let disabled = defaults.bool(forKey: k("disable_bypass_sni"))
-                    migrated = disabled ? .standard : .ech
-                } else {
-                    migrated = .standard
-                }
-                if defaults.string(forKey: apiKey) == nil {
-                    defaults.set(migrated.rawValue, forKey: apiKey)
-                }
-                if defaults.string(forKey: oauthKey) == nil {
-                    defaults.set(migrated.rawValue, forKey: oauthKey)
-                }
+            let existingAPI = defaults.string(forKey: apiKey)
+            let existingOAuth = defaults.string(forKey: oauthKey)
+            let legacyMode = defaults.string(forKey: k("network_mode"))
+            let hasLegacyDisableBypass = defaults.object(forKey: k("disable_bypass_sni")) != nil
+
+            let resolvedMode: NetworkMode
+            if let existingAPI {
+                resolvedMode = NetworkMode(rawValue: existingAPI) ?? .standard
+            } else if let legacyMode {
+                resolvedMode = NetworkMode(rawValue: legacyMode) ?? .standard
+            } else if hasLegacyDisableBypass {
+                let disabled = defaults.bool(forKey: k("disable_bypass_sni"))
+                resolvedMode = disabled ? .standard : .ech
+            } else if let existingOAuth {
+                resolvedMode = NetworkMode(rawValue: existingOAuth) ?? .standard
+            } else {
+                resolvedMode = .standard
+            }
+
+            if existingAPI != resolvedMode.rawValue {
+                defaults.set(resolvedMode.rawValue, forKey: apiKey)
+            }
+            if existingOAuth != resolvedMode.rawValue {
+                defaults.set(resolvedMode.rawValue, forKey: oauthKey)
+            }
+            if legacyMode != nil {
                 defaults.removeObject(forKey: k("network_mode"))
+            }
+            if hasLegacyDisableBypass {
                 defaults.removeObject(forKey: k("disable_bypass_sni"))
             }
 
@@ -616,22 +628,24 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     // MARK: - Network Settings
 
+    // 用户决策：OAuth 与 API 网络模式统一合并为一套选择，写入时同步持久化两键，避免用户误配导致登录 403。
     public var networkMode: NetworkMode {
         get { NetworkMode(rawValue: defaults.string(forKey: k("network_mode_app_api_pixiv_net")) ?? "") ?? .standard }
         set {
-            guard newValue != networkMode else { return }
-            defaults.set(newValue.rawValue, forKey: k("network_mode_app_api_pixiv_net"))
+            let apiKey = k("network_mode_app_api_pixiv_net")
+            let oauthKey = k("network_mode_oauth_secure_pixiv_net")
+            let alreadySynced = defaults.string(forKey: apiKey) == newValue.rawValue
+                && defaults.string(forKey: oauthKey) == newValue.rawValue
+            guard !alreadySynced else { return }
+            defaults.set(newValue.rawValue, forKey: apiKey)
+            defaults.set(newValue.rawValue, forKey: oauthKey)
             notifyChange(.network)
         }
     }
 
     public var oauthNetworkMode: NetworkMode {
-        get { NetworkMode(rawValue: defaults.string(forKey: k("network_mode_oauth_secure_pixiv_net")) ?? "") ?? .standard }
-        set {
-            guard newValue != oauthNetworkMode else { return }
-            defaults.set(newValue.rawValue, forKey: k("network_mode_oauth_secure_pixiv_net"))
-            notifyChange(.network)
-        }
+        get { networkMode }
+        set { networkMode = newValue }
     }
 
     public var rawPictureSource: String {
@@ -1070,9 +1084,9 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    // 用户决策：OOBE 采用按页独立记录完成状态的可扩展机制，未来每新增 OOBE 页统一沿用；
-    // 老版本升级用户若已完成基础 OOBE（`guideCompleted == true`），自动视为已完成语言与网络页，
-    // 启动时仅自动补跑全部尚未完成的新增 OOBE 页。
+    // 用户决策：OOBE 采用按页独立记录完成状态的可扩展机制，未来每新增或升级 OOBE 页统一沿用；
+    // 本次精简网络模式后，新版网络页使用 `"network_v2"` 独立记录，所有未完成新版网络选择的老用户升级后均须补跑一次；
+    // 若同时未完成统计 OOBE 页，则按「语言 → 网络 → 统计」顺序依次补跑全部未完成页。
     public var completedOOBESteps: Set<OOBEStep> {
         get {
             if let rawList = defaults.stringArray(forKey: k("oobe_completed_steps")) {
@@ -1614,8 +1628,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             padMode = full.padMode
             if let padPortrait = full.padPortraitTwoColumn { padPortraitTwoColumn = padPortrait }
             if let phoneLandscape = full.allowPhoneLandscape { allowPhoneLandscape = phoneLandscape }
-            if let nm = NetworkMode(rawValue: full.networkMode) { networkMode = nm }
-            if let om = NetworkMode(rawValue: full.oauthNetworkMode) { oauthNetworkMode = om }
+            // 用户决策：导入旧版备份时，遗留 compat 自动归一化为 standard，且 OAuth 与 API 模式保持统一。
+            networkMode = NetworkMode(rawValue: full.networkMode) ?? .standard
             rawPictureSource = full.rawPictureSource
             nsfwAppSwitcherMask = full.nsfwAppSwitcherMask
             if let r = ContentFilterRule(rawValue: full.r18FilterRule) { r18FilterRule = r }
@@ -1735,14 +1749,16 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 }
 
-// 用户决策：按页记录每个 OOBE 页的完成状态，未来每新增 OOBE 页统一注册到此枚举。
+// 用户决策：按页记录每个 OOBE 页的完成状态，未来每新增或升级 OOBE 页统一注册到此枚举。
+// 本次网络模式精简后，新版网络 OOBE 页视为拓展页（rawValue `"network_v2"`），所有未完成新版网络选择的老用户升级后均会补跑一次；
+// 若同时未完成统计 OOBE，则严格按本枚举声明顺序（语言 → 网络 → 统计）依次补跑。
 public enum OOBEStep: String, CaseIterable, Codable, Sendable, Identifiable {
     case language = "language"
-    case network = "network"
+    case network = "network_v2"
     case browsingStats = "browsing_stats"
 
     public var id: String { rawValue }
 
-    /// 旧版本在引入分步记录前已包含的基础步骤（兼容旧版 `guide_enable == false` 升级迁移）。
-    public static let legacyBasicSteps: [OOBEStep] = [.language, .network]
+    /// 旧版本在引入分步记录前已包含的基础步骤（兼容旧版 `guide_enable == false` 升级迁移：仅视为已完成语言页，新版网络与统计页按顺序补跑）。
+    public static let legacyBasicSteps: [OOBEStep] = [.language]
 }

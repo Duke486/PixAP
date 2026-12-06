@@ -341,10 +341,11 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(activeAcc?.refreshToken, "legacy-refresh")
         XCTAssertEqual(activeAcc?.name, "LegacyArtist")
 
-        // Verify migrated settings + preserved DB data
+        // Verify migrated settings + preserved DB data (legacy `compat` auto-migrates to `standard`)
         XCTAssertTrue(liveRuntime.settings.guideCompleted)
         XCTAssertEqual(liveRuntime.settings.welcomeTabIndex, 1)
-        XCTAssertEqual(liveRuntime.settings.networkMode, .compat)
+        XCTAssertEqual(liveRuntime.settings.networkMode, .standard)
+        XCTAssertEqual(liveRuntime.settings.oauthNetworkMode, .standard)
         XCTAssertEqual(liveRuntime.settings.bookTagList, ["星辰", "海洋"])
         XCTAssertEqual(try liveRuntime.tagHistoryStore.all(type: 0).map(\.name), ["風景"])
         XCTAssertEqual(try liveRuntime.historyStore.all().map(\.illustId), [88888])
@@ -387,7 +388,17 @@ final class PixAPStorageTests: XCTestCase {
         let verifiedKeys = [
             "home",
             "about_origin",
-            "network_mode_compat",
+            "network_mode_standard",
+            "network_mode_standard_subtitle",
+            "network_mode_ech",
+            "network_mode_ech_subtitle",
+            "oobe_network_standard_title",
+            "oobe_network_standard_detail",
+            "oobe_network_ech_title",
+            "oobe_network_ech_detail",
+            "update_in_sideload_tool_format",
+            "copy_source_url",
+            "source_url_copied",
             "more",
             "menu_navigate",
             "menu_focus_search",
@@ -515,8 +526,6 @@ final class PixAPStorageTests: XCTestCase {
             "oobe_network_subtitle",
             "oobe_network_standard_title",
             "oobe_network_standard_detail",
-            "oobe_network_compat_title",
-            "oobe_network_compat_detail",
             "oobe_network_ech_title",
             "oobe_network_ech_detail",
             "oobe_next_step",
@@ -538,11 +547,17 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.text("home", language: .ja), "ホーム")
         XCTAssertEqual(PixAPL10n.text("home", language: .ko), "홈")
 
-        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .enUS), "Bypass SNI and use DoH")
-        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .zhCN), "绕过SNI并使用DoH")
-        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .zhTW), "略過SNI並使用DoH")
-        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .ja), "SNIを回避してDoHを使用")
-        XCTAssertEqual(PixAPL10n.text("network_mode_compat", language: .ko), "SNI 우회 및 DoH 사용")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .enUS), "Direct Connection")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhCN), "直接连接")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhTW), "直接連線")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ja), "直接接続")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ko), "직접 연결")
+
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .enUS), "Proxy-free Connection (ECH)")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhCN), "免代理连接（ECH）")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhTW), "免代理連線（ECH）")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ja), "プロキシ不要接続（ECH）")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ko), "프록시 없는 연결 (ECH)")
 
         XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .enUS), "Navigate")
         XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .zhCN), "导航")
@@ -843,7 +858,7 @@ final class PixAPStorageTests: XCTestCase {
         // Language / network / content filter changes DO require feed refetch, and must NOT double-post `.pixapMuteDidChange`
         settingsCategories.removeAll()
         settings.language = .ja
-        settings.networkMode = .compat
+        settings.networkMode = .ech
         settings.r18FilterRule = .hide
         XCTAssertEqual(settingsCategories.count, 3)
         XCTAssertTrue(settingsCategories.allSatisfy { $0.requiresFeedRefetch })
@@ -883,7 +898,7 @@ final class PixAPStorageTests: XCTestCase {
         srcSettings.crossCount = 3
         srcSettings.hCrossCount = 5
         srcSettings.networkMode = .ech
-        srcSettings.oauthNetworkMode = .compat
+        XCTAssertEqual(srcSettings.oauthNetworkMode, .ech)
         srcSettings.r18FilterRule = .hide
         srcSettings.r18gFilterRule = .replace
         srcSettings.spoilerFilterRule = .mask
@@ -922,7 +937,7 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(dstSettings.crossCount, 3)
         XCTAssertEqual(dstSettings.hCrossCount, 5)
         XCTAssertEqual(dstSettings.networkMode, .ech)
-        XCTAssertEqual(dstSettings.oauthNetworkMode, .compat)
+        XCTAssertEqual(dstSettings.oauthNetworkMode, .ech)
         XCTAssertEqual(dstSettings.r18FilterRule, .hide)
         XCTAssertEqual(dstSettings.r18gFilterRule, .replace)
         XCTAssertEqual(dstSettings.spoilerFilterRule, .mask)
@@ -1673,16 +1688,32 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(fresh.pendingOOBESteps, [.language, .network, .browsingStats])
 
         // 2) Legacy upgrade user (`flutter.guide_enable == false`, no `oobe_completed_steps` yet):
-        //    only newly added `browsingStats` step should be pending!
+        //    both the upgraded `network_v2` step and `browsingStats` step must be pending in order!
         testDefaults.set(false, forKey: "flutter.guide_enable")
         testDefaults.removeObject(forKey: "flutter.oobe_completed_steps")
-        XCTAssertEqual(fresh.completedOOBESteps, Set([.language, .network]))
-        XCTAssertEqual(fresh.pendingOOBESteps, [.browsingStats])
+        XCTAssertEqual(fresh.completedOOBESteps, Set([.language]))
+        XCTAssertEqual(fresh.pendingOOBESteps, [.network, .browsingStats])
 
-        // 3) Completing the missing step marks all steps complete.
-        fresh.markOOBEStepsCompleted([.browsingStats])
+        // 2b) v2.3.2 upgrade user who completed legacy `["language", "network", "browsing_stats"]`:
+        //     only the upgraded `network_v2` step should be pending!
+        testDefaults.set(["language", "network", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        XCTAssertEqual(fresh.completedOOBESteps, Set([.language, .browsingStats]))
+        XCTAssertEqual(fresh.pendingOOBESteps, [.network])
+
+        // 2c) v2.3.2 upgrade user who completed legacy `["language", "network"]` without stats:
+        //     both `network_v2` and `browsingStats` must be pending in exact order!
+        testDefaults.set(["language", "network"], forKey: "flutter.oobe_completed_steps")
+        XCTAssertEqual(fresh.completedOOBESteps, Set([.language]))
+        XCTAssertEqual(fresh.pendingOOBESteps, [.network, .browsingStats])
+
+        // 3) Completing the missing steps marks all steps complete (persisting `network_v2`).
+        fresh.markOOBEStepsCompleted([.network, .browsingStats])
         XCTAssertTrue(fresh.pendingOOBESteps.isEmpty)
         XCTAssertTrue(fresh.guideCompleted)
+        XCTAssertEqual(
+            testDefaults.stringArray(forKey: "flutter.oobe_completed_steps"),
+            ["language", "network_v2", "browsing_stats"]
+        )
 
         // 4) Debug "forget stats OOBE" removes only `.browsingStats` while keeping language & network completed.
         fresh.forgetOOBEStep(.browsingStats)
@@ -1818,5 +1849,44 @@ final class PixAPStorageTests: XCTestCase {
         let sumNovel = try settingsB.importFullBackupJSON(standaloneNovel, novelHistoryStore: novelB)
         XCTAssertTrue(sumNovel.importedNovelHistory)
         XCTAssertEqual(try novelB.all().map(\.novelId), [202])
+    }
+
+    func testLegacyCompatMigrationAndUnifiedOAuthAPI() throws {
+        // 1) Legacy persisted `compat` in both API and OAuth keys -> must migrate to `.standard`
+        let suite1 = "com.duke486.pixap.compat.mig1.\(UUID().uuidString)"
+        let defaults1 = UserDefaults(suiteName: suite1)!
+        defer { defaults1.removePersistentDomain(forName: suite1) }
+        defaults1.set("compat", forKey: "flutter.network_mode_app_api_pixiv_net")
+        defaults1.set("compat", forKey: "flutter.network_mode_oauth_secure_pixiv_net")
+
+        let s1 = AppSettingsStore(defaults: defaults1, appGroupDefaults: defaults1, isDemoMode: false)
+        XCTAssertEqual(s1.networkMode, .standard)
+        XCTAssertEqual(s1.oauthNetworkMode, .standard)
+        XCTAssertEqual(defaults1.string(forKey: "flutter.network_mode_app_api_pixiv_net"), "standard")
+        XCTAssertEqual(defaults1.string(forKey: "flutter.network_mode_oauth_secure_pixiv_net"), "standard")
+
+        // 2) Legacy mismatched API=`ech`, OAuth=`compat` -> must unify both to `.ech`
+        let suite2 = "com.duke486.pixap.compat.mig2.\(UUID().uuidString)"
+        let defaults2 = UserDefaults(suiteName: suite2)!
+        defer { defaults2.removePersistentDomain(forName: suite2) }
+        defaults2.set("ech", forKey: "flutter.network_mode_app_api_pixiv_net")
+        defaults2.set("compat", forKey: "flutter.network_mode_oauth_secure_pixiv_net")
+
+        let s2 = AppSettingsStore(defaults: defaults2, appGroupDefaults: defaults2, isDemoMode: false)
+        XCTAssertEqual(s2.networkMode, .ech)
+        XCTAssertEqual(s2.oauthNetworkMode, .ech)
+        XCTAssertEqual(defaults2.string(forKey: "flutter.network_mode_oauth_secure_pixiv_net"), "ech")
+
+        // 3) Importing a legacy backup containing `"compat"` normalizes to `.standard`
+        var exported = try s2.exportFullBackupJSON()
+        var jsonStr = try XCTUnwrap(String(data: exported, encoding: .utf8))
+        jsonStr = jsonStr.replacingOccurrences(of: "\"networkMode\" : \"ech\"", with: "\"networkMode\" : \"compat\"")
+        jsonStr = jsonStr.replacingOccurrences(of: "\"oauthNetworkMode\" : \"ech\"", with: "\"oauthNetworkMode\" : \"compat\"")
+        exported = Data(jsonStr.utf8)
+
+        let summary = try s2.importFullBackupJSON(exported)
+        XCTAssertTrue(summary.importedSettings)
+        XCTAssertEqual(s2.networkMode, .standard)
+        XCTAssertEqual(s2.oauthNetworkMode, .standard)
     }
 }

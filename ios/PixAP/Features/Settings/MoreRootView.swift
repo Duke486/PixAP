@@ -8,7 +8,6 @@ enum SettingsDestination: String, Hashable {
     case shield
     case stats
     case data
-    case network
     case tags
     case about
     case history
@@ -538,12 +537,8 @@ final class MoreSettingsModel: ObservableObject {
 
     // MARK: - Network Actions
 
-    func setOAuthNetworkMode(_ mode: NetworkMode) {
-        runtime.settings.oauthNetworkMode = mode
-        refreshNetworkHosts()
-    }
-
-    func setAPINetworkMode(_ mode: NetworkMode) {
+    // 用户决策：OAuth 与 API 网络模式统一合并为一套选择，避免用户误配导致登录 403。
+    func setNetworkMode(_ mode: NetworkMode) {
         runtime.settings.networkMode = mode
         refreshNetworkHosts()
     }
@@ -712,10 +707,17 @@ final class MoreSettingsModel: ObservableObject {
         }
     }
 
-    // 用户决策：点击更新详情页「前往下载」先关闭弹窗，待弹窗完全收起且宿主控制器无转场时再打开下载网页，避免网页随弹窗收起一并被关闭。
+    // 用户决策：点击更新详情页「在自签工具中更新」或「前往下载」均先关闭弹窗，待弹窗完全收起且宿主控制器无转场时再跳转目标链接/App，避免跳转随弹窗收起一并被关闭。
     func openUpdateDownload(_ info: ReleaseUpdateInfo) {
         if UpdateManager.shared.beginDownload(for: info) == .openImmediately {
             openExternalURLWhenReady(info.htmlURL)
+        }
+    }
+
+    func openUpdateInSideloadApp(_ app: SideloadUpdaterApp) {
+        let urlString = app.updateURLString
+        if UpdateManager.shared.beginExternalOpen(urlString: urlString) == .openImmediately {
+            openExternalURLWhenReady(urlString)
         }
     }
 
@@ -938,8 +940,12 @@ struct MoreRootView: View {
                 currentVersion: updateManager.currentVersion,
                 language: model.settings.language,
                 l10n: { key, fallback in model.l10n(key, fallback: fallback) },
+                detectedSideloadApp: SideloadUpdaterApp.detectInstalled(),
+                showCopySourceAction: SideloadUpdaterApp.supportsSideloadDetection,
                 onIgnoreVersion: { updateManager.ignoreVersion(info) },
+                onUpdateInSideloadApp: { app in model.openUpdateInSideloadApp(app) },
                 onDownload: { model.openUpdateDownload(info) },
+                onCopySourceURL: { updateManager.copySideStoreSourceURL() },
                 onClose: { updateManager.dismissDetails() },
                 preferredColorScheme: preferredScheme
             )
@@ -1007,8 +1013,6 @@ struct MoreRootView: View {
             StatsRootView(model: model)
         case .data:
             AppDataSettingsView(model: model)
-        case .network:
-            NetworkSettingsView(model: model)
         case .tags:
             FavoriteTagsSettingsView(model: model)
         case .about:

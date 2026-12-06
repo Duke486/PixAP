@@ -7651,70 +7651,36 @@
         }
       }
     },
-    "network_mode_compat": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bypass SNI and use DoH"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "绕过SNI并使用DoH"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "略過SNI並使用DoH"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SNIを回避してDoHを使用"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SNI 우회 및 DoH 사용"
-          }
-        }
-      }
-    },
     "network_mode_ech": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use ECH"
+            "value": "Proxy-free Connection (ECH)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用ECH"
+            "value": "免代理连接（ECH）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用ECH"
+            "value": "免代理連線（ECH）"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECHを使用"
+            "value": "プロキシ不要接続（ECH）"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECH 사용"
+            "value": "프록시 없는 연결 (ECH)"
           }
         }
       }
@@ -7758,7 +7724,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Direct connection"
+            "value": "Direct Connection"
           }
         },
         "zh-Hans": {
@@ -20061,104 +20027,36 @@
         }
       }
     },
-    "oobe_network_compat_detail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use built-in compatible direct connection for restricted networks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "启用内置兼容连接方式，适合直连受限环境"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "啟用內建相容連線方式，適合直連受限環境"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直接接続が制限された環境向けの互換接続方式を使用します"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "직접 연결이 제한된 환경에 적합한 내장 호환 연결을 사용합니다"
-          }
-        }
-      }
-    },
-    "oobe_network_compat_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compatible Direct"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "兼容直连"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相容直連"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "互換ダイレクト接続"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "호환 직접 연결"
-          }
-        }
-      }
-    },
     "oobe_network_ech_detail": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Establish a direct connection using Encrypted Client Hello (ECH)"
+            "value": "Experimental"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用加密客户端问候（ECH）建立直连"
+            "value": "实验性功能"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用加密用戶端問候（ECH）建立直連"
+            "value": "實驗性功能"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Encrypted Client Hello（ECH）を使用して直接接続します"
+            "value": "実験的機能"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Encrypted Client Hello(ECH)를 사용하여 직접 연결합니다"
+            "value": "실험적 기능"
           }
         }
       }
@@ -20168,31 +20066,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enhanced ECH Connection"
+            "value": "Proxy-free Connection (ECH)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECH 增强连接"
+            "value": "免代理连接（ECH）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECH 增強連線"
+            "value": "免代理連線（ECH）"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECH 拡張接続"
+            "value": "プロキシ不要接続（ECH）"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "ECH 강화 연결"
+            "value": "프록시 없는 연결 (ECH)"
           }
         }
       }
@@ -20202,31 +20100,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to Pixiv directly via your system network or proxy"
+            "value": "Recommended"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "直接通过系统网络或代理访问 Pixiv"
+            "value": "推荐"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "直接透過系統網路或代理存取 Pixiv"
+            "value": "推薦"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "システムのネットワークまたはプロキシ経由で Pixiv に接続します"
+            "value": "おすすめ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "시스템 네트워크 또는 프록시를 통해 Pixiv에 직접 연결합니다"
+            "value": "추천"
           }
         }
       }
@@ -20236,31 +20134,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standard Connection"
+            "value": "Direct Connection"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "标准连接"
+            "value": "直接连接"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "標準連線"
+            "value": "直接連線"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "標準接続"
+            "value": "直接接続"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "표준 연결"
+            "value": "직접 연결"
           }
         }
       }
@@ -26390,6 +26288,176 @@
           "stringUnit": {
             "state": "translated",
             "value": "당신의 열람 여정과 리플레이"
+          }
+        }
+      }
+    },
+    "network_mode_standard_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推薦"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おすすめ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추천"
+          }
+        }
+      }
+    },
+    "network_mode_ech_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性功能"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "實驗性功能"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実験的機能"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실험적 기능"
+          }
+        }
+      }
+    },
+    "update_in_sideload_tool_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 中更新"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 中更新"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でアップデート"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 업데이트"
+          }
+        }
+      }
+    },
+    "copy_source_url": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Source URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制源地址"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製來源網址"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ソースURLをコピー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소스 URL 복사"
+          }
+        }
+      }
+    },
+    "source_url_copied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source URL copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制订阅源地址"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製訂閱來源網址"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ソースURLをコピーしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소스 URL이 복사되었습니다"
           }
         }
       }
