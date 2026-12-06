@@ -21,6 +21,7 @@
 
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
+  <a href="#설치-안내"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
   <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
@@ -45,6 +46,13 @@
 <p align="center">
   <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 홈과 갤러리" width="100%" />
 </p>
+
+> [!TIP]
+> **SideStore / AltStore / Feather 소스 구독 지원**: 아래 코드 블록 오른쪽 위의 복사 버튼으로 소스 URL을 복사한 뒤, SideStore의 **Browse → Sources → +**(또는 AltStore 호환 서명 도구의 소스 추가)에 붙여넣으면 PixAP을 설치하고 안정 버전 업데이트를 자동으로 받을 수 있습니다:
+>
+> ```text
+> https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json
+> ```
 
 ---
 

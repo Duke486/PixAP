@@ -21,6 +21,7 @@
 
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
+  <a href="#安装方式"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
   <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
@@ -45,6 +46,13 @@
 <p align="center">
   <img src="docs/posters/v2-01-hero-home.jpg" alt="PixAP 首页与画廊" width="100%" />
 </p>
+
+> [!TIP]
+> **支持 SideStore / AltStore / Feather 源订阅更新**：点击下方代码块右上角一键复制源地址，在 SideStore 的 **浏览 → 源 → +**（或同类签名工具的软件源）中粘贴添加，即可直接安装 PixAP 并自动接收稳定版更新：
+>
+> ```text
+> https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json
+> ```
 
 ---
 
