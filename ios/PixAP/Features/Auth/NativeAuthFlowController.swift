@@ -772,14 +772,35 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     @Published var tokenInput = ""
     @Published var tokenError: String?
     @Published var isSubmittingToken = false
+    @Published var language: AppLanguage = PixAPRuntime.shared.settings.language
 
     private let onLoginSuccess: () -> Void
     private var authSession: ASWebAuthenticationSession?
+    private var settingsObserver: NSObjectProtocol?
     var presenterProvider: (() -> UIViewController?)?
 
     init(onLoginSuccess: @escaping () -> Void) {
         self.onLoginSuccess = onLoginSuccess
         super.init()
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.language = PixAPRuntime.shared.settings.language
+            }
+        }
+    }
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+    }
+
+    func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
     }
 
     func startOAuth(create: Bool, preferSystemSession: Bool = false) {
@@ -789,16 +810,16 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let (urlString, usesCompat) = await NativeCoreService.shared.generateLoginURL(create: create)
+            let urlString = await NativeCoreService.shared.generateLoginURL(create: create)
             self.isBusy = false
             guard let url = URL(string: urlString), !urlString.isEmpty else {
-                self.errorMessage = "无法生成登录链接"
+                self.errorMessage = self.l10n("login_generate_url_failed", fallback: "无法生成登录链接")
                 return
             }
             if preferSystemSession {
                 self.launchSystemAuthSession(url: url)
             } else {
-                self.presentAuthWebView(url: url, usesCompat: usesCompat)
+                self.presentAuthWebView(url: url)
             }
         }
     }
@@ -823,13 +844,12 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
         session.start()
     }
 
-    private func presentAuthWebView(url: URL, usesCompat: Bool) {
+    private func presentAuthWebView(url: URL) {
         guard let presenter = presenterProvider?() else { return }
         let webVC = NativeWebViewController(
             url: url,
-            title: "登录 Pixiv",
+            title: nil,
             isAuthFlow: true,
-            usesCompatibleConnection: usesCompat,
             onAuthCallback: { [weak self] callbackUrl in
                 self?.completeOAuth(callbackURL: callbackUrl)
             },
@@ -851,11 +871,11 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             self.isBusy = false
             if outcome.ok {
                 if let window = self.presenterProvider?()?.view.window {
-                    NativeHUD.showSuccess("登录成功", in: window)
+                    NativeHUD.showSuccess(self.l10n("login_success", fallback: "登录成功"), in: window)
                 }
                 self.onLoginSuccess()
             } else {
-                self.errorMessage = outcome.error ?? "登录授权失败，请重试"
+                self.errorMessage = outcome.error ?? self.l10n("login_oauth_failed", fallback: "登录授权失败，请重试")
             }
         }
     }
@@ -872,11 +892,11 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             if outcome.ok {
                 self.showTokenSheet = false
                 if let window = self.presenterProvider?()?.view.window {
-                    NativeHUD.showSuccess("登录成功", in: window)
+                    NativeHUD.showSuccess(self.l10n("login_success", fallback: "登录成功"), in: window)
                 }
                 self.onLoginSuccess()
             } else {
-                self.tokenError = outcome.error ?? "Token 无效或已过期"
+                self.tokenError = outcome.error ?? self.l10n("login_token_invalid", fallback: "Token 无效或已过期")
             }
         }
     }
@@ -919,7 +939,7 @@ struct NativeLoginView: View {
 
                     Text("PixAP")
                         .font(.largeTitle.weight(.bold))
-                    Text("为 Apple 生态打造的原生 Pixiv 客户端")
+                    Text(model.l10n("login_subtitle", fallback: "为 Apple 生态打造的原生 Pixiv 客户端"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -935,7 +955,7 @@ struct NativeLoginView: View {
                                 ProgressView().tint(.white)
                             } else {
                                 Image(systemName: "person.crop.circle.fill")
-                                Text("登录 Pixiv")
+                                Text(model.l10n("quick_view_login_button", fallback: "登录 Pixiv"))
                                     .fontWeight(.semibold)
                             }
                         }
@@ -951,7 +971,7 @@ struct NativeLoginView: View {
                         model.startOAuth(create: false, preferSystemSession: true)
                     } label: {
                         HStack(spacing: 6) {
-                            Text("通过系统浏览器安全登录")
+                            Text(model.l10n("login_with_system_browser", fallback: "通过系统浏览器安全登录"))
                                 .fontWeight(.medium)
                             PixAPExternalLinkIcon(size: 14, lineWidth: 1.65)
                         }
@@ -967,9 +987,12 @@ struct NativeLoginView: View {
                         model.tokenError = nil
                         model.showTokenSheet = true
                     } label: {
-                        Label("使用 Refresh Token 登录", systemImage: "key.fill")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        Label(
+                            model.l10n("login_with_refresh_token", fallback: "使用 Refresh Token 登录"),
+                            systemImage: "key.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
                     }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
@@ -990,15 +1013,21 @@ struct NativeLoginView: View {
                 Spacer()
 
                 HStack(spacing: 14) {
-                    Button("注册账号") {
+                    Button(model.l10n("login_register_account", fallback: "注册账号")) {
                         model.startOAuth(create: true, preferSystemSession: false)
                     }
                     .font(.footnote)
                     Text("|")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
-                    Button("服务条款") {
+                    // 用户决策：登录页底部「服务条款」按钮打开外部浏览器，统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon。
+                    Button {
                         model.openTerms()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(model.l10n("login_terms_of_service", fallback: "服务条款"))
+                            PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.5)
+                        }
                     }
                     .font(.footnote)
                 }
@@ -1008,7 +1037,7 @@ struct NativeLoginView: View {
             .background(Color.pixapGroupedBackground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { model.dismiss() }
+                    Button(model.l10n("close", fallback: "关闭")) { model.dismiss() }
                 }
             }
             .sheet(isPresented: $model.showTokenSheet) {
@@ -1017,6 +1046,10 @@ struct NativeLoginView: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        .onAppear {
+            model.language = PixAPRuntime.shared.settings.language
+        }
+        .environment(\.locale, Locale(identifier: model.language.localeIdentifier))
     }
 }
 
@@ -1026,12 +1059,15 @@ private struct NativeTokenSheetView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Pixiv Refresh Token") {
-                    TextField("粘贴 Refresh Token", text: $model.tokenInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.body, design: .monospaced))
-                        .listRowBackground(Color.pixapCardBackground)
+                Section(model.l10n("login_token_section_title", fallback: "Pixiv Refresh Token")) {
+                    TextField(
+                        model.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"),
+                        text: $model.tokenInput
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(.body, design: .monospaced))
+                    .listRowBackground(Color.pixapCardBackground)
                 }
                 if let err = model.tokenError, !err.isEmpty {
                     Section {
@@ -1044,14 +1080,14 @@ private struct NativeTokenSheetView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .navigationTitle("Token 登录")
+            .navigationTitle(model.l10n("login_token_sheet_title", fallback: "Token 登录"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { model.showTokenSheet = false }
+                    Button(model.l10n("cancel", fallback: "取消")) { model.showTokenSheet = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("登录") {
+                    Button(model.l10n("login", fallback: "登录")) {
                         model.submitToken()
                     }
                     .fontWeight(.semibold)
@@ -1059,6 +1095,7 @@ private struct NativeTokenSheetView: View {
                 }
             }
         }
+        .environment(\.locale, Locale(identifier: model.language.localeIdentifier))
     }
 }
 
@@ -1066,36 +1103,41 @@ private struct NativeTokenSheetView: View {
 
 final class NativeWebViewController: UIViewController, WKNavigationDelegate {
     private let initialURL: URL
+    private let customTitle: String?
     private let isAuthFlow: Bool
-    private let usesCompatibleConnection: Bool
     private let onAuthCallback: ((String) -> Void)?
     private let onOpenSystemSession: ((URL) -> Void)?
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private var progressObservation: NSKeyValueObservation?
+    private var reloadBarButtonItem: UIBarButtonItem?
+    private var externalOpenBarButtonItem: UIBarButtonItem?
     private var handledAuthCallback = false
 
     init(
         url: URL,
         title: String? = nil,
         isAuthFlow: Bool = false,
-        usesCompatibleConnection: Bool = false,
         onAuthCallback: ((String) -> Void)? = nil,
         onOpenSystemSession: ((URL) -> Void)? = nil
     ) {
         self.initialURL = url
+        self.customTitle = title
         self.isAuthFlow = isAuthFlow
-        self.usesCompatibleConnection = usesCompatibleConnection
         self.onAuthCallback = onAuthCallback
         self.onOpenSystemSession = onOpenSystemSession
         super.init(nibName: nil, bundle: nil)
-        self.title = title ?? (isAuthFlow ? "登录 Pixiv" : "网页")
+        applyLocalizedChrome()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("Use init(url:...)")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLoad() {
@@ -1113,13 +1155,24 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
             target: self,
             action: #selector(handleReload)
         )
-        let safariItem = UIBarButtonItem(
-            image: UIImage(systemName: "safari"),
+        // 用户决策：网页视图外部打开按钮统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon，替代 safari 图标。
+        let externalOpenItem = UIBarButtonItem(
+            image: PixAPExternalLinkIcon.uiImage(size: 20, lineWidth: 1.85),
             style: .plain,
             target: self,
             action: #selector(handleOpenExternal)
         )
-        navigationItem.rightBarButtonItems = [reloadItem, safariItem]
+        reloadBarButtonItem = reloadItem
+        externalOpenBarButtonItem = externalOpenItem
+        navigationItem.rightBarButtonItems = [reloadItem, externalOpenItem]
+        applyLocalizedChrome()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyLocalizedChrome),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
@@ -1154,6 +1207,19 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
         webView.load(URLRequest(url: initialURL))
     }
 
+    @objc private func applyLocalizedChrome() {
+        let lang = PixAPRuntime.shared.settings.language
+        if let customTitle {
+            title = customTitle
+        } else {
+            title = isAuthFlow
+                ? PixAPL10n.text("quick_view_login_button", language: lang, fallback: "登录 Pixiv")
+                : PixAPL10n.text("webview_default_title", language: lang, fallback: "网页")
+        }
+        reloadBarButtonItem?.accessibilityLabel = PixAPL10n.text("refresh", language: lang, fallback: "刷新")
+        externalOpenBarButtonItem?.accessibilityLabel = PixAPL10n.text("webview_open_external", language: lang, fallback: "在外部打开")
+    }
+
     @objc private func handleClose() {
         dismiss(animated: true)
     }
@@ -1171,24 +1237,6 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
         } else {
             UIApplication.shared.open(target)
         }
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard isAuthFlow, usesCompatibleConnection,
-              let host = webView.url?.host, host == "accounts.pixiv.net" else { return }
-        let js = """
-        (function() {
-          let forms = document.getElementsByTagName('form');
-          for (let f of forms) {
-            if (f['method'] === 'post' || f['method'] === 'POST') {
-              f.style.display = 'none';
-            }
-          }
-          let list = document.getElementsByClassName('sns-button-list');
-          for (let el of list) { el.style.display = 'none'; }
-        })();
-        """
-        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func webView(

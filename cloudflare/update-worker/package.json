@@ -1,0 +1,14 @@
+{
+  "name": "pixap-update-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-ID anonymous active user counter & cached GitHub release mirror for PixAP",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 execute pixap-update-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

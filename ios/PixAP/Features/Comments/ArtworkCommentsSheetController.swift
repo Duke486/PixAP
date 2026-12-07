@@ -70,6 +70,12 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var repliesNextUrlByParentID: [Int: String] = [:]
     private var expandedParentIDs: Set<Int> = []
     private var loadingReplyParentIDs: Set<Int> = []
+    private var fetchGeneration: Int = 0
+    private var fetchCommentsTask: Task<Void, Never>?
+    private var loadMoreCommentsTask: Task<Void, Never>?
+    private var replyGenerationByParentID: [Int: Int] = [:]
+    private var replyTasksByParentID: [Int: Task<Void, Never>] = [:]
+    private var keyboardObservers: [NSObjectProtocol] = []
 
     // Translation & reply composition state
     private var translatedComments: [Int: String] = [:]
@@ -91,6 +97,10 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     deinit {
+        keyboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        fetchCommentsTask?.cancel()
+        loadMoreCommentsTask?.cancel()
+        replyTasksByParentID.values.forEach { $0.cancel() }
         activeTranslationHandles.values.forEach { $0.cancel() }
     }
 
@@ -122,6 +132,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         configureGlassChrome()
         buildTableView()
         buildInputBar()
+        registerKeyboardObservers()
+        updateBottomTableInset()
         fetchComments(reset: true)
     }
 
@@ -135,6 +147,11 @@ final class ArtworkCommentsSheetController: UIViewController,
         resumeVisibleCommentTranslations()
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateBottomTableInset()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let w = stampCollectionView.bounds.width
@@ -142,6 +159,7 @@ final class ArtworkCommentsSheetController: UIViewController,
             lastStampCollectionWidth = w
             stampCollectionView.collectionViewLayout.invalidateLayout()
         }
+        updateBottomTableInset()
     }
 
     private func updateTitle() {
@@ -376,12 +394,97 @@ final class ArtworkCommentsSheetController: UIViewController,
         ])
     }
 
-    private func updateBottomTableInset() {
-        var bottom: CGFloat = 76
-        if !replyBanner.isHidden { bottom += 38 }
-        if !stampTray.isHidden { bottom += 204 }
-        tableView.contentInset.bottom = bottom
-        tableView.verticalScrollIndicatorInsets.bottom = bottom
+    private func registerKeyboardObservers() {
+        let center = NotificationCenter.default
+        let willChange = center.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleKeyboardNotification(notification, isHiding: false)
+        }
+        let willHide = center.addObserver(
+            forName: UIResponder.keyboardWillHideNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleKeyboardNotification(notification, isHiding: true)
+        }
+        keyboardObservers = [willChange, willHide]
+    }
+
+    private func handleKeyboardNotification(_ notification: Notification, isHiding: Bool) {
+        guard isViewLoaded, view.window != nil else { return }
+        let userInfo = notification.userInfo
+        let duration = (userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval) ?? 0.25
+        let curveRaw = (userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
+
+        let keyboardOverlap: CGFloat
+        if isHiding {
+            keyboardOverlap = 0
+        } else if let endFrameScreen = (userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            let endFrameInView: CGRect
+            if let window = view.window {
+                let frameInWindow = window.convert(endFrameScreen, from: nil)
+                endFrameInView = view.convert(frameInWindow, from: window)
+            } else {
+                endFrameInView = view.convert(endFrameScreen, from: nil)
+            }
+            let intersection = view.bounds.intersection(endFrameInView)
+            let isBottomDocked = !intersection.isNull && intersection.height > 0 && endFrameInView.maxY >= view.bounds.maxY - 2
+            keyboardOverlap = isBottomDocked ? max(0, view.bounds.maxY - intersection.minY) : 0
+        } else {
+            keyboardOverlap = 0
+        }
+
+        let applyInset = {
+            self.updateBottomTableInset(keyboardOverlapOverride: keyboardOverlap)
+        }
+
+        if duration > 0 && !UIAccessibility.isReduceMotionEnabled {
+            let options = UIView.AnimationOptions(rawValue: curveRaw << 16).union(.beginFromCurrentState)
+            UIView.animate(withDuration: duration, delay: 0, options: options, animations: applyInset)
+        } else {
+            applyInset()
+        }
+    }
+
+    private func estimatedDockHeight() -> CGFloat {
+        var height: CGFloat = 46
+        if !replyBanner.isHidden { height += 32 + 6 }
+        if !stampTray.isHidden { height += 196 + 6 }
+        return height
+    }
+
+    private func desiredBottomTableInset(keyboardOverlapOverride: CGFloat? = nil) -> CGFloat {
+        let dockHeight = bottomDockStack.bounds.height > 1
+            ? bottomDockStack.bounds.height
+            : estimatedDockHeight()
+        let safeFallback = view.safeAreaInsets.bottom + 10 + dockHeight + 12
+
+        if let keyboardOverlapOverride {
+            let base = max(view.safeAreaInsets.bottom, keyboardOverlapOverride)
+            return max(safeFallback, base + 10 + dockHeight + 12)
+        }
+
+        if view.bounds.height > 1,
+           bottomDockStack.bounds.height > 1,
+           bottomDockStack.frame.minY >= 0,
+           bottomDockStack.frame.minY <= view.bounds.maxY {
+            let actualOccupied = view.bounds.maxY - bottomDockStack.frame.minY + 12
+            return max(actualOccupied, safeFallback)
+        }
+        return safeFallback
+    }
+
+    private func updateBottomTableInset(keyboardOverlapOverride: CGFloat? = nil) {
+        let bottom = desiredBottomTableInset(keyboardOverlapOverride: keyboardOverlapOverride)
+        if abs(tableView.contentInset.bottom - bottom) > 0.5 {
+            tableView.contentInset.bottom = bottom
+        }
+        if abs(tableView.verticalScrollIndicatorInsets.bottom - bottom) > 0.5 {
+            tableView.verticalScrollIndicatorInsets.bottom = bottom
+        }
     }
 
     private func setStampTrayVisible(_ visible: Bool, animated: Bool = true) {
@@ -400,6 +503,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         let changes = {
             self.stampTray.isHidden = !visible
             self.bottomDockStack.layoutIfNeeded()
+            self.view.layoutIfNeeded()
             self.updateBottomTableInset()
         }
         if animated && !UIAccessibility.isReduceMotionEnabled {
@@ -440,7 +544,11 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     private func fetchComments(reset: Bool) {
         if reset {
-            guard !isLoadingInitial else { return }
+            fetchGeneration += 1
+            let gen = fetchGeneration
+            fetchCommentsTask?.cancel()
+            loadMoreCommentsTask?.cancel()
+            loadMoreCommentsTask = nil
             isLoadingInitial = true
             isLoadingMore = false
             updatePaginationFooter(loading: false)
@@ -453,20 +561,25 @@ final class ArtworkCommentsSheetController: UIViewController,
             }
             let targetID = artworkID
             let novel = isNovel
-            Task { @MainActor [weak self] in
+            fetchCommentsTask = Task { @MainActor [weak self] in
                 let snapshot = await NativeCoreService.shared.fetchCommentsPage(
                     illustId: targetID,
                     isNovel: novel,
                     nextUrl: nil
                 )
-                guard let self else { return }
+                guard let self, self.fetchGeneration == gen else { return }
+                self.fetchCommentsTask = nil
                 self.isLoadingInitial = false
                 self.loadingIndicator.stopAnimating()
 
-                if let error = snapshot.error, snapshot.items.isEmpty && self.parentComments.isEmpty {
-                    self.emptyLabel.isHidden = true
-                    self.errorStateView.show(message: error) { [weak self] in
-                        self?.fetchComments(reset: true)
+                if let error = snapshot.error, snapshot.items.isEmpty {
+                    if self.parentComments.isEmpty {
+                        self.emptyLabel.isHidden = true
+                        self.errorStateView.show(message: error) { [weak self] in
+                            self?.fetchComments(reset: true)
+                        }
+                    } else {
+                        NativeHUD.showError(error)
                     }
                     return
                 }
@@ -490,18 +603,21 @@ final class ArtworkCommentsSheetController: UIViewController,
     private func loadMoreCommentsIfNeeded() {
         guard !isLoadingInitial, !isLoadingMore,
               let cursor = nextUrl, !cursor.isEmpty else { return }
+        let gen = fetchGeneration
         isLoadingMore = true
         updatePaginationFooter(loading: true)
 
         let targetID = artworkID
         let novel = isNovel
-        Task { @MainActor [weak self] in
+        loadMoreCommentsTask?.cancel()
+        loadMoreCommentsTask = Task { @MainActor [weak self] in
             let snapshot = await NativeCoreService.shared.fetchCommentsPage(
                 illustId: targetID,
                 isNovel: novel,
                 nextUrl: cursor
             )
-            guard let self else { return }
+            guard let self, self.fetchGeneration == gen else { return }
+            self.loadMoreCommentsTask = nil
             self.isLoadingMore = false
             self.updatePaginationFooter(loading: false)
             if let error = snapshot.error {
@@ -544,22 +660,28 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private func fetchReplies(for parentId: Int, nextUrl cursor: String?) {
-        guard !loadingReplyParentIDs.contains(parentId) else { return }
+        if cursor != nil {
+            guard !loadingReplyParentIDs.contains(parentId) else { return }
+        }
+        let gen = (replyGenerationByParentID[parentId] ?? 0) + 1
+        replyGenerationByParentID[parentId] = gen
+        replyTasksByParentID[parentId]?.cancel()
         loadingReplyParentIDs.insert(parentId)
         tableView.reloadData()
 
         let novel = isNovel
-        Task { @MainActor [weak self] in
+        replyTasksByParentID[parentId] = Task { @MainActor [weak self] in
             let snapshot = await NativeCoreService.shared.fetchCommentReplies(
                 commentId: parentId,
                 isNovel: novel,
                 nextUrl: cursor
             )
-            guard let self else { return }
+            guard let self, self.replyGenerationByParentID[parentId] == gen else { return }
+            self.replyTasksByParentID.removeValue(forKey: parentId)
             self.loadingReplyParentIDs.remove(parentId)
 
             if let error = snapshot.error {
-                if cursor == nil {
+                if cursor == nil && self.repliesByParentID[parentId] == nil {
                     self.expandedParentIDs.remove(parentId)
                 }
                 NativeHUD.showError(error)
@@ -612,6 +734,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         replyBanner.isHidden = false
         textField.placeholder = "\(prefix) @\(item.userName)…"
         setStampTrayVisible(false, animated: true)
+        view.layoutIfNeeded()
         updateBottomTableInset()
         textField.becomeFirstResponder()
     }
@@ -622,6 +745,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         replyingParentThreadID = nil
         replyBanner.isHidden = true
         textField.placeholder = l10n("add_comment_placeholder", fallback: "添加评论…")
+        view.layoutIfNeeded()
         updateBottomTableInset()
     }
 
@@ -858,7 +982,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === tableView, !isLoadingMore, nextUrl != nil else { return }
+        guard scrollView === tableView, !isLoadingInitial, !isLoadingMore, nextUrl != nil else { return }
         let remaining = scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height)
         if remaining < 280 {
             loadMoreCommentsIfNeeded()

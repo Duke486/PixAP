@@ -1792,7 +1792,7 @@ final class NativeCoreService: Sendable {
         runtime.settings.markOOBEStepsCompleted(OOBEStep.allCases)
     }
 
-    func generateLoginURL(create: Bool) async -> (url: String, usesCompatibleConnection: Bool) {
+    func generateLoginURL(create: Bool) async -> String {
         await runtime.auth.generateLoginURL(create: create)
     }
 

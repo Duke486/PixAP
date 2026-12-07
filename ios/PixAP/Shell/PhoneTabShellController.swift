@@ -411,12 +411,10 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     private func presentNativeWebView(url: URL, title: String?, isAuth: Bool) {
         let presenter = topMostPresenter()
-        let usesCompat = PixAPRuntime.shared.settings.oauthNetworkMode.usesCompatibleConnection
         let webVC = NativeWebViewController(
             url: url,
             title: title,
             isAuthFlow: isAuth,
-            usesCompatibleConnection: usesCompat,
             onAuthCallback: isAuth ? { [weak self] callbackUrl in
                 Task { @MainActor [weak self] in
                     _ = await NativeCoreService.shared.completeOAuth(callbackURL: callbackUrl)

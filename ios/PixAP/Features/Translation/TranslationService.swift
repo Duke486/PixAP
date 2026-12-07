@@ -271,6 +271,208 @@ final class TranslationService {
         }
     }
 
+    /// Result of local-cache-only novel hydration (L1 memory / L2 SQLite, zero network calls).
+    struct CachedNovelTranslationHydration: Sendable {
+        let advancedMode: Bool
+        let targetLanguage: Int
+        var translatedTitle: String?
+        var translatedSeriesTitle: String?
+        var translatedChapters: [Int: String] = [:]
+        var translatedBlocks: [Int: String] = [:]
+
+        var hasAny: Bool {
+            translatedTitle != nil
+                || translatedSeriesTitle != nil
+                || !translatedChapters.isEmpty
+                || !translatedBlocks.isEmpty
+        }
+    }
+
+    /// Zero-hop synchronous L1 memory lookup for an entire novel episode's title, chapters, and prose blocks.
+    /// Safe to call directly on MainActor before initial pagination so already-cached episodes render
+    /// 100% translated on frame 0 without Japanese flash or mid-curl repagination.
+    func lookupCachedNovelTranslationsSync(
+        title: String?,
+        seriesTitle: String?,
+        chapters: [(id: Int, title: String)],
+        proseBlocks: [(id: Int, text: String)],
+        metadata: NovelTranslationMetadata
+    ) -> CachedNovelTranslationHydration? {
+        settings.syncExternalDefaultsIfNeeded()
+        let config = settings.snapshot
+        guard config.canTranslate else { return nil }
+
+        let targetLang = config.targetLanguage
+        let isAdvanced = config.novelAdvancedTranslationEnabled
+        let scopeKey = NovelMemoryStore.scopeKey(
+            novelId: metadata.novelId,
+            seriesId: metadata.seriesId,
+            targetLanguage: targetLang
+        )
+        let proseFingerprint = isAdvanced ? "novel_adv|\(scopeKey)" : ""
+        let maxChunkChars = isAdvanced ? 780 : 750
+
+        var result = CachedNovelTranslationHydration(
+            advancedMode: isAdvanced,
+            targetLanguage: targetLang.rawValue
+        )
+
+        if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTitle.isEmpty,
+           LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
+            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang)
+            if case let .positive(cached) = cache.lookupMemorySync(key: key) {
+                result.translatedTitle = cached
+            }
+        }
+
+        if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawSeries.isEmpty,
+           LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
+            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang)
+            if case let .positive(cached) = cache.lookupMemorySync(key: key) {
+                result.translatedSeriesTitle = cached
+            }
+        }
+
+        for (id, rawChapter) in chapters {
+            let trimmed = rawChapter.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                continue
+            }
+            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang)
+            if case let .positive(cached) = cache.lookupMemorySync(key: key) {
+                result.translatedChapters[id] = cached
+            }
+        }
+
+        for (id, rawText) in proseBlocks {
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                continue
+            }
+            let chunks = TranslationChunker.split(trimmed, maxChunkChars: maxChunkChars)
+            guard !chunks.isEmpty else { continue }
+            var translatedByIndex: [Int: String] = [:]
+            var allHit = true
+            for chunk in chunks {
+                let key = TranslationCacheStore.cacheKey(
+                    text: chunk.text,
+                    targetLanguage: targetLang,
+                    contextFingerprint: proseFingerprint
+                )
+                if case let .positive(cached) = cache.lookupMemorySync(key: key) {
+                    translatedByIndex[chunk.index] = cached
+                } else {
+                    allHit = false
+                    break
+                }
+            }
+            if allHit {
+                result.translatedBlocks[id] = TranslationChunker.reassemble(
+                    chunks: chunks,
+                    translatedByIndex: translatedByIndex
+                )
+            }
+        }
+
+        return result.hasAny ? result : nil
+    }
+
+    /// Fast local-cache-only batch lookup (L1 memory + L2 SQLite, zero network requests) for an entire episode.
+    /// Pre-hydrates all cached blocks before initial pagination so opening or switching episodes never flashes
+    /// untranslated source text or triggers cascading backward-turn repagination.
+    func lookupCachedNovelTranslations(
+        title: String?,
+        seriesTitle: String?,
+        chapters: [(id: Int, title: String)],
+        proseBlocks: [(id: Int, text: String)],
+        metadata: NovelTranslationMetadata
+    ) async -> CachedNovelTranslationHydration? {
+        settings.syncExternalDefaultsIfNeeded()
+        let config = settings.snapshot
+        guard config.canTranslate else { return nil }
+
+        let targetLang = config.targetLanguage
+        let isAdvanced = config.novelAdvancedTranslationEnabled
+        let scopeKey = NovelMemoryStore.scopeKey(
+            novelId: metadata.novelId,
+            seriesId: metadata.seriesId,
+            targetLanguage: targetLang
+        )
+        let proseFingerprint = isAdvanced ? "novel_adv|\(scopeKey)" : ""
+        let maxChunkChars = isAdvanced ? 780 : 750
+        let cache = self.cache
+
+        var result = CachedNovelTranslationHydration(
+            advancedMode: isAdvanced,
+            targetLanguage: targetLang.rawValue
+        )
+
+        if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTitle.isEmpty,
+           LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
+            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang)
+            if case let .positive(cached) = await cache.lookup(key: key) {
+                result.translatedTitle = cached
+            }
+        }
+
+        if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawSeries.isEmpty,
+           LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
+            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang)
+            if case let .positive(cached) = await cache.lookup(key: key) {
+                result.translatedSeriesTitle = cached
+            }
+        }
+
+        for (id, rawChapter) in chapters {
+            if Task.isCancelled { return result.hasAny ? result : nil }
+            let trimmed = rawChapter.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                continue
+            }
+            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang)
+            if case let .positive(cached) = await cache.lookup(key: key) {
+                result.translatedChapters[id] = cached
+            }
+        }
+
+        for (id, rawText) in proseBlocks {
+            if Task.isCancelled { return result.hasAny ? result : nil }
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                continue
+            }
+            let chunks = TranslationChunker.split(trimmed, maxChunkChars: maxChunkChars)
+            guard !chunks.isEmpty else { continue }
+            var translatedByIndex: [Int: String] = [:]
+            var allHit = true
+            for chunk in chunks {
+                let key = TranslationCacheStore.cacheKey(
+                    text: chunk.text,
+                    targetLanguage: targetLang,
+                    contextFingerprint: proseFingerprint
+                )
+                if case let .positive(cached) = await cache.lookup(key: key) {
+                    translatedByIndex[chunk.index] = cached
+                } else {
+                    allHit = false
+                    break
+                }
+            }
+            if allHit {
+                result.translatedBlocks[id] = TranslationChunker.reassemble(
+                    chunks: chunks,
+                    translatedByIndex: translatedByIndex
+                )
+            }
+        }
+
+        return result.hasAny ? result : nil
+    }
+
     /// Translates novel prose blocks using either fast concurrent streaming (standard) or
     /// the sequential compact Story-Bible pipeline ("小说高级翻译") based on user settings.
     @discardableResult

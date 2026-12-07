@@ -674,6 +674,28 @@ struct PixAPExternalLinkIcon: View {
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
+
+    /// Renders the exact same open-corner external link vector path as a template `UIImage`
+    /// for UIKit navigation bar items and buttons.
+    @MainActor
+    static func uiImage(size: CGFloat = 20, lineWidth: CGFloat = 1.85) -> UIImage {
+        let extraInset = max(0, ceil(lineWidth * 0.5 - size * 0.12))
+        let canvas = CGSize(width: size + extraInset * 2, height: size + extraInset * 2)
+        let drawRect = CGRect(x: extraInset, y: extraInset, width: size, height: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+        let image = renderer.image { ctx in
+            let cgPath = PixAPExternalLinkShape().path(in: drawRect).cgPath
+            ctx.cgContext.addPath(cgPath)
+            ctx.cgContext.setStrokeColor(UIColor.black.cgColor)
+            ctx.cgContext.setLineWidth(lineWidth)
+            ctx.cgContext.setLineCap(.round)
+            ctx.cgContext.setLineJoin(.round)
+            ctx.cgContext.strokePath()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
 }
 
 private struct PixAPExternalLinkShape: Shape {

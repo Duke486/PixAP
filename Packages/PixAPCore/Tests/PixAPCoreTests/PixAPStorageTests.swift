@@ -1472,6 +1472,211 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertThrowsError(try UpdateClient.parseReleaseRedirectURL(invalidRedirectURL, currentVersion: "2.5.1"))
     }
 
+    func testAnonymousUsageCountingSettingPeriodBucketsAndEndpointRouting() async throws {
+        // 1) Setting defaults to true, persists, and survives full backup export/import.
+        let suiteName = "pixap.test.anon.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertTrue(store.anonymousUsageCountingEnabled)
+        XCTAssertNil(store.lastAnonymousCountDay)
+        XCTAssertNil(store.lastAnonymousCountWeek)
+        XCTAssertNil(store.lastAnonymousCountMonth)
+
+        store.anonymousUsageCountingEnabled = false
+        XCTAssertFalse(store.anonymousUsageCountingEnabled)
+        let exportedOff = try store.exportFullBackupJSON()
+
+        let suiteName2 = "pixap.test.anon.import.\(UUID().uuidString)"
+        let defaults2 = UserDefaults(suiteName: suiteName2)!
+        defer { defaults2.removePersistentDomain(forName: suiteName2) }
+        let importedStore = AppSettingsStore(defaults: defaults2, appGroupDefaults: defaults2, isDemoMode: false)
+        XCTAssertTrue(importedStore.anonymousUsageCountingEnabled)
+        try importedStore.importFullBackupJSON(exportedOff)
+        XCTAssertFalse(importedStore.anonymousUsageCountingEnabled)
+
+        // 2) UTC day / ISO week / month period marker state transitions.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let sundayDec6 = utc.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 23, minute: 30))!
+        let mondayDec7 = utc.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 0, minute: 5))!
+        let tuesdayDec8 = utc.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 12, minute: 0))!
+        let fridayJan1 = utc.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 1, minute: 0))!
+
+        let first = UpdateClient.pendingAnonymousPeriods(lastDay: nil, lastWeek: nil, lastMonth: nil, now: sundayDec6)
+        XCTAssertEqual(first.periods, AnonymousActivePeriod([.day, .week, .month]))
+        XCTAssertEqual(first.periods.queryValue, "dwm")
+        XCTAssertEqual(first.bucket.dayKey, "2026-12-06")
+        XCTAssertEqual(first.bucket.weekKey, "2026-W49")
+        XCTAssertEqual(first.bucket.monthKey, "2026-12")
+        store.recordAnonymousCountBucket(first.bucket)
+
+        // Same UTC day: zero period flags.
+        let sameDay = UpdateClient.pendingAnonymousPeriods(
+            lastDay: store.lastAnonymousCountDay,
+            lastWeek: store.lastAnonymousCountWeek,
+            lastMonth: store.lastAnonymousCountMonth,
+            now: sundayDec6.addingTimeInterval(600)
+        )
+        XCTAssertTrue(sameDay.periods.isEmpty)
+        XCTAssertNil(sameDay.periods.queryValue)
+
+        // Monday crosses into a new ISO week within the same month: "dw".
+        let nextWeek = UpdateClient.pendingAnonymousPeriods(
+            lastDay: store.lastAnonymousCountDay,
+            lastWeek: store.lastAnonymousCountWeek,
+            lastMonth: store.lastAnonymousCountMonth,
+            now: mondayDec7
+        )
+        XCTAssertEqual(nextWeek.periods, AnonymousActivePeriod([.day, .week]))
+        XCTAssertEqual(nextWeek.periods.queryValue, "dw")
+        XCTAssertEqual(nextWeek.bucket.weekKey, "2026-W50")
+        store.recordAnonymousCountBucket(nextWeek.bucket)
+
+        // Tuesday in the same week & month: "d" only.
+        let nextDayOnly = UpdateClient.pendingAnonymousPeriods(
+            lastDay: store.lastAnonymousCountDay,
+            lastWeek: store.lastAnonymousCountWeek,
+            lastMonth: store.lastAnonymousCountMonth,
+            now: tuesdayDec8
+        )
+        XCTAssertEqual(nextDayOnly.periods, AnonymousActivePeriod([.day]))
+        XCTAssertEqual(nextDayOnly.periods.queryValue, "d")
+        store.recordAnonymousCountBucket(nextDayOnly.bucket)
+
+        // New year Friday Jan 1, 2027 (ISO week 2026-W53, new month 2027-01): "dwm".
+        let newYear = UpdateClient.pendingAnonymousPeriods(
+            lastDay: store.lastAnonymousCountDay,
+            lastWeek: store.lastAnonymousCountWeek,
+            lastMonth: store.lastAnonymousCountMonth,
+            now: fridayJan1
+        )
+        XCTAssertEqual(newYear.periods, AnonymousActivePeriod([.day, .week, .month]))
+        XCTAssertEqual(newYear.periods.queryValue, "dwm")
+        XCTAssertEqual(newYear.bucket.monthKey, "2027-01")
+
+        // 3) Request construction carries zero IDs and omits If-None-Match on first-of-period checks.
+        let mockEndpoint = URL(string: "https://update.example.invalid/latest.json")!
+        let reqWithFlag = UpdateClient.buildAnonymousUpdateRequest(
+            endpoint: mockEndpoint,
+            pendingPeriod: [.day, .week],
+            etag: "\"v2.3.4\""
+        )
+        XCTAssertEqual(reqWithFlag.url?.absoluteString, "https://update.example.invalid/latest.json?f=dw")
+        XCTAssertEqual(reqWithFlag.value(forHTTPHeaderField: "User-Agent"), "PixAP")
+        XCTAssertEqual(reqWithFlag.value(forHTTPHeaderField: "Accept"), "application/json")
+        XCTAssertNil(reqWithFlag.value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertEqual(reqWithFlag.allHTTPHeaderFields?.count, 2)
+
+        let reqNoFlag = UpdateClient.buildAnonymousUpdateRequest(
+            endpoint: mockEndpoint,
+            pendingPeriod: [],
+            etag: "\"v2.3.4\""
+        )
+        XCTAssertEqual(reqNoFlag.url?.absoluteString, "https://update.example.invalid/latest.json")
+        XCTAssertEqual(reqNoFlag.value(forHTTPHeaderField: "If-None-Match"), "\"v2.3.4\"")
+
+        // 4) End-to-end routing via mock URLProtocol: enabled hits anonymous endpoint, disabled skips it, failure falls back cleanly.
+        final class MockUpdateProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            nonisolated(unsafe) static var anonymousShouldFail = false
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+                let payload = Data("""
+                {"tag_name":"v2.4.0","html_url":"https://github.com/Duke486/PixAP/releases/tag/v2.4.0","body":"Notes"}
+                """.utf8)
+                if url.host == "update.example.invalid" && Self.anonymousShouldFail {
+                    let resp = HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil)!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data())
+                    client?.urlProtocolDidFinishLoading(self)
+                    return
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: payload)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockUpdateProtocol.self]
+        let mockSession = URLSession(configuration: config)
+
+        // 4a) Enabled -> uses anonymous endpoint with `?f=dwm`.
+        MockUpdateProtocol.requestedURLs = []
+        MockUpdateProtocol.anonymousShouldFail = false
+        let enabledOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.3.4",
+            allowAnonymousCounting: true,
+            pendingPeriod: [.day, .week, .month],
+            anonymousEndpointOverride: mockEndpoint,
+            session: mockSession
+        )
+        XCTAssertTrue(enabledOutcome.countedViaAnonymousEndpoint)
+        XCTAssertEqual(enabledOutcome.info.version, "2.4.0")
+        XCTAssertEqual(MockUpdateProtocol.requestedURLs, ["https://update.example.invalid/latest.json?f=dwm"])
+
+        // 4b) Disabled -> never touches anonymous endpoint; falls straight to GitHub API.
+        MockUpdateProtocol.requestedURLs = []
+        let disabledOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.3.4",
+            allowAnonymousCounting: false,
+            pendingPeriod: [.day, .week, .month],
+            anonymousEndpointOverride: mockEndpoint,
+            session: mockSession
+        )
+        XCTAssertFalse(disabledOutcome.countedViaAnonymousEndpoint)
+        XCTAssertEqual(MockUpdateProtocol.requestedURLs, [UpdateClient.latestReleaseAPI.absoluteString])
+
+        // 4c) Anonymous endpoint fails -> falls back to GitHub API with countedViaAnonymousEndpoint == false.
+        MockUpdateProtocol.requestedURLs = []
+        MockUpdateProtocol.anonymousShouldFail = true
+        let fallbackOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.3.4",
+            allowAnonymousCounting: true,
+            pendingPeriod: [.day],
+            anonymousEndpointOverride: mockEndpoint,
+            session: mockSession
+        )
+        XCTAssertFalse(fallbackOutcome.countedViaAnonymousEndpoint)
+        XCTAssertEqual(MockUpdateProtocol.requestedURLs, [
+            "https://update.example.invalid/latest.json?f=d",
+            UpdateClient.latestReleaseAPI.absoluteString,
+        ])
+
+        // 4d) Debug ping hits `?debug=1` directly without GitHub fallback.
+        MockUpdateProtocol.requestedURLs = []
+        MockUpdateProtocol.anonymousShouldFail = false
+        let debugInfo = try await UpdateClient.checkAnonymousDebugPing(
+            currentVersion: "2.3.4",
+            anonymousEndpointOverride: mockEndpoint,
+            session: mockSession
+        )
+        XCTAssertEqual(debugInfo.version, "2.4.0")
+        XCTAssertEqual(MockUpdateProtocol.requestedURLs, ["https://update.example.invalid/latest.json?debug=1"])
+
+        MockUpdateProtocol.requestedURLs = []
+        MockUpdateProtocol.anonymousShouldFail = true
+        do {
+            _ = try await UpdateClient.checkAnonymousDebugPing(
+                currentVersion: "2.3.4",
+                anonymousEndpointOverride: mockEndpoint,
+                session: mockSession
+            )
+            XCTFail("Expected debug ping to throw instead of falling back to GitHub")
+        } catch {
+            XCTAssertEqual(MockUpdateProtocol.requestedURLs, ["https://update.example.invalid/latest.json?debug=1"])
+        }
+    }
+
     func testBrowsingStatsRecordingDedupAccountIsolationAndNoiseFiltering() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!

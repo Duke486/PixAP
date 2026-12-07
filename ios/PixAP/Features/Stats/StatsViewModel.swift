@@ -351,6 +351,8 @@ final class StatsViewModel: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var gateTask: Task<Void, Never>?
     private var hasAutoPromptedCurrentVisit = false
+    private var isViewVisible = false
+    private var isAppInBackground = false
 
     private var runtime: PixAPRuntime { PixAPRuntime.shared }
 
@@ -362,25 +364,34 @@ final class StatsViewModel: ObservableObject {
         let nc = NotificationCenter.default
         observers.append(
             nc.addObserver(forName: .pixapBrowsingStatsDidChange, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.syncSettingsAndReload()
                 }
             }
         )
         observers.append(
             nc.addObserver(forName: .pixapAccountDidChange, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     guard let self else { return }
-                    self.relockImmediately()
-                    self.handleAppear()
+                    self.relockImmediately(resetDataState: true)
+                    if self.isViewVisible && !self.isAppInBackground {
+                        self.handleAppear()
+                    }
                 }
             }
         )
-        // 用户决策：有统计数据时强制受面容 ID / 密码保护，退后台或失焦立即重锁。
+        // 用户决策：有统计数据时强制受面容 ID / 密码保护，退后台立即重锁（避免使用 willResignActive 与 Face ID 系统弹窗冲突）。
         observers.append(
             nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.relockImmediately()
+                MainActor.assumeIsolated {
+                    self?.handleDidEnterBackground()
+                }
+            }
+        )
+        observers.append(
+            nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleWillEnterForeground()
                 }
             }
         )
@@ -408,6 +419,10 @@ final class StatsViewModel: ObservableObject {
     // 用户决策：有统计数据时（无论已开启还是已暂停）进入统计页必须经过 Face ID / 屏锁验证；
     // 无任何统计数据时（含未开启统计）进入无需验证，直接展示对应引导/等待态。
     func handleAppear() {
+        let wasAlreadyVisible = isViewVisible
+        isViewVisible = true
+        guard !isAppInBackground else { return }
+
         gateTask?.cancel()
         syncSettingsFromStore()
 
@@ -461,6 +476,11 @@ final class StatsViewModel: ObservableObject {
             return
         }
 
+        // 若正在验证中，或统计页未离开仅因退后台重锁并收起全屏子弹窗而再次触发 onAppear，保持当前锁屏态避免闪白或反复弹 Face ID。
+        if lockState == .authenticating || (wasAlreadyVisible && lockState == .locked) {
+            return
+        }
+
         lockState = .checking
         lockStatusMessage = nil
         let useMock = runtime.settings.debugMockBrowsingStatsEnabled
@@ -479,7 +499,7 @@ final class StatsViewModel: ObservableObject {
                     (try? store.hasAnyData(accountKey: key)) ?? false
                 }.value
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.isViewVisible, !self.isAppInBackground else { return }
 
             self.accountKey = key
             self.hasAnyStoredData = hasData
@@ -512,16 +532,37 @@ final class StatsViewModel: ObservableObject {
     }
 
     func handleDisappear() {
+        isViewVisible = false
         relockImmediately()
     }
 
-    func relockImmediately() {
+    private func handleDidEnterBackground() {
+        isAppInBackground = true
+        relockImmediately()
+    }
+
+    private func handleWillEnterForeground() {
+        isAppInBackground = false
+        // 无数据或设备无密码时退后台会置为 .checking，回前台且页面仍可见时重新走门控恢复界面（并感知新设密码或数据变化）；
+        // 若已处于 .locked，则静静停留在锁屏页由用户点击「解锁」，避免死循环自动弹 Face ID。
+        guard isViewVisible, lockState == .checking else { return }
+        handleAppear()
+    }
+
+    func relockImmediately(resetDataState: Bool = false) {
         gateTask?.cancel()
         gateTask = nil
+        loadTask?.cancel()
+        loadTask = nil
+        isLoading = false
         hasAutoPromptedCurrentVisit = false
         lockStatusMessage = nil
         snapshot = nil
-        if hasAnyStoredData && deviceHasPasscode {
+        hiddenTags = []
+        if resetDataState {
+            hasAnyStoredData = false
+            lockState = .checking
+        } else if hasAnyStoredData && deviceHasPasscode {
             lockState = .locked
         } else {
             lockState = .checking
@@ -553,14 +594,16 @@ final class StatsViewModel: ObservableObject {
 
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] success, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if success {
+                guard let self, self.lockState == .authenticating else { return }
+                if success && self.isViewVisible && !self.isAppInBackground {
                     PixAPHaptics.notification(.success)
                     withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
                         self.lockState = .unlocked
                     }
                     self.lockStatusMessage = nil
                     self.reload()
+                } else if !self.isViewVisible || self.isAppInBackground {
+                    self.relockImmediately()
                 } else {
                     self.lockState = .locked
                     self.lockStatusMessage = self.l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
@@ -579,7 +622,7 @@ final class StatsViewModel: ObservableObject {
 
     private func syncSettingsAndReload() {
         syncSettingsFromStore()
-        if lockState == .unlocked {
+        if isViewVisible && !isAppInBackground && lockState == .unlocked {
             reload()
         }
     }
@@ -613,7 +656,7 @@ final class StatsViewModel: ObservableObject {
                 return (snap, hidden)
             }.value
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.lockState == .unlocked, !self.isAppInBackground else { return }
             self.accountKey = key
             self.accountDisplayName = displayName
             self.hasAnyStoredData = result.0?.hasAnyRawDataInAccount ?? false
@@ -741,6 +784,7 @@ final class StatsViewModel: ObservableObject {
 
     /// Builds a fresh snapshot tailored for Replay or Poster (e.g., if user flips hideR18 inside Poster Studio).
     func buildCustomSnapshot(scope overrideScope: StatsTimeScope? = nil, hideR18 overrideHideR18: Bool? = nil) -> StatsSnapshot? {
+        guard lockState == .unlocked else { return nil }
         let targetScope = overrideScope ?? (scope == .week ? .month : scope)
         let targetHide = overrideHideR18 ?? hideR18
         let store = runtime.activeStatsDisplayStore

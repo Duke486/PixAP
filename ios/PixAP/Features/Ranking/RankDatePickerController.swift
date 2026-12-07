@@ -104,7 +104,7 @@ final class RankDatePickerController: UIViewController, UIAdaptivePresentationCo
         headerRow.addSubview(doneBtn)
 
         let cardContainer = UIView()
-        cardContainer.backgroundColor = .secondarySystemGroupedBackground
+        cardContainer.backgroundColor = .pixapCardBackground
         cardContainer.layer.cornerRadius = 20
         cardContainer.layer.cornerCurve = .continuous
         cardContainer.translatesAutoresizingMaskIntoConstraints = false

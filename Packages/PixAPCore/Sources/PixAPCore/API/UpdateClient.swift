@@ -29,7 +29,85 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+// MARK: - Anonymous Active User Counting (Zero-ID Period Marker)
+
+/// Identifier-free period flags attached to update checks at most once per UTC day / ISO week / month.
+/// Carries zero device IDs, zero random tokens, and zero user attributes.
+public struct AnonymousActivePeriod: OptionSet, Equatable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let day = AnonymousActivePeriod(rawValue: 1 << 0)
+    public static let week = AnonymousActivePeriod(rawValue: 1 << 1)
+    public static let month = AnonymousActivePeriod(rawValue: 1 << 2)
+
+    /// Compact query value sent only on the first check of each UTC period (e.g. `"d"`, `"dw"`, `"dwm"`).
+    /// Returns `nil` when empty so subsequent checks carry zero extra query parameters.
+    public var queryValue: String? {
+        var value = ""
+        if contains(.day) { value.append("d") }
+        if contains(.week) { value.append("w") }
+        if contains(.month) { value.append("m") }
+        return value.isEmpty ? nil : value
+    }
+}
+
+/// Purely local UTC calendar keys used to guarantee at-most-once counting per UTC day, ISO week, and month.
+/// Never uploaded to any server.
+public struct AnonymousActiveBucket: Equatable, Sendable {
+    public let dayKey: String
+    public let weekKey: String
+    public let monthKey: String
+
+    public init(dayKey: String, weekKey: String, monthKey: String) {
+        self.dayKey = dayKey
+        self.weekKey = weekKey
+        self.monthKey = monthKey
+    }
+
+    public static func current(for date: Date = Date()) -> AnonymousActiveBucket {
+        var utcGregorian = Calendar(identifier: .gregorian)
+        utcGregorian.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let gregorianComponents = utcGregorian.dateComponents([.year, .month, .day], from: date)
+        let year = gregorianComponents.year ?? 1970
+        let month = gregorianComponents.month ?? 1
+        let day = gregorianComponents.day ?? 1
+
+        var utcISO = Calendar(identifier: .iso8601)
+        utcISO.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let isoComponents = utcISO.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
+        let isoYear = isoComponents.yearForWeekOfYear ?? year
+        let isoWeek = isoComponents.weekOfYear ?? 1
+
+        return AnonymousActiveBucket(
+            dayKey: String(format: "%04d-%02d-%02d", year, month, day),
+            weekKey: String(format: "%04d-W%02d", isoYear, isoWeek),
+            monthKey: String(format: "%04d-%02d", year, month)
+        )
+    }
+}
+
+public struct UpdateCheckOutcome: Equatable, Sendable {
+    public let info: ReleaseUpdateInfo
+    /// True only when the update check succeeded through the configured anonymous counting endpoint.
+    public let countedViaAnonymousEndpoint: Bool
+
+    public init(info: ReleaseUpdateInfo, countedViaAnonymousEndpoint: Bool) {
+        self.info = info
+        self.countedViaAnonymousEndpoint = countedViaAnonymousEndpoint
+    }
+}
+
 public enum UpdateClient {
+    /// Optional Cloudflare Worker endpoint serving GitHub-compatible latest release JSON
+    /// and tallying identifier-free `?f=d|dw|dwm` period increments.
+    /// Kept `nil` until deployed so update checks never waste latency on a placeholder host.
+    // 用户决策：开启「允许将我计入APP用户量」时优先请求自有匿名静态更新源并附带零 ID 周期标记（d/w/m），
+    // 不上传任何设备标识或用户数据；关闭开关或端点未配置/不可达时直接走原有 GitHub 三级降级通道。
+    public static let anonymousUpdateEndpoint: URL? = URL(string: "https://update.duke486.com/latest.json")
     public static let latestReleaseAPI = URL(string: "https://api.github.com/repos/Duke486/PixAP/releases/latest")!
     public static let releasesAtomURL = URL(string: "https://github.com/Duke486/PixAP/releases.atom")!
     public static let latestReleaseWebURL = "https://github.com/Duke486/PixAP/releases/latest"
@@ -55,35 +133,181 @@ public enum UpdateClient {
         }
     }
 
+    private static let anonymousCache = ConditionalAPICache()
     private static let apiCache = ConditionalAPICache()
+
+    public static func pendingAnonymousPeriods(
+        lastDay: String?,
+        lastWeek: String?,
+        lastMonth: String?,
+        now: Date = Date()
+    ) -> (periods: AnonymousActivePeriod, bucket: AnonymousActiveBucket) {
+        let bucket = AnonymousActiveBucket.current(for: now)
+        var periods: AnonymousActivePeriod = []
+        if lastDay != bucket.dayKey { periods.insert(.day) }
+        if lastWeek != bucket.weekKey { periods.insert(.week) }
+        if lastMonth != bucket.monthKey { periods.insert(.month) }
+        return (periods, bucket)
+    }
+
+    /// Builds a minimal, identifier-free update check request for the anonymous update endpoint.
+    /// Carries only `Accept`, `User-Agent: PixAP`, and an optional `?f=d|dw|dwm` period marker on first check.
+    public static func buildAnonymousUpdateRequest(
+        endpoint: URL,
+        pendingPeriod: AnonymousActivePeriod,
+        etag: String? = nil
+    ) -> URLRequest {
+        var resolvedURL = endpoint
+        if let token = pendingPeriod.queryValue,
+           var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            var items = components.queryItems ?? []
+            items.removeAll { $0.name == "f" }
+            items.append(URLQueryItem(name: "f", value: token))
+            components.queryItems = items
+            if let composed = components.url {
+                resolvedURL = composed
+            }
+        }
+        var req = URLRequest(url: resolvedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
+        // Only send ETag conditional header when not carrying a period increment so first-of-period counts always register cleanly.
+        if pendingPeriod.isEmpty, let etag, !etag.isEmpty {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        return req
+    }
+
+    /// Builds a diagnostic update check request (`?debug=1`) targeting only the isolated debug counter on the server.
+    public static func buildAnonymousDebugPingRequest(endpoint: URL) -> URLRequest {
+        var resolvedURL = endpoint
+        if var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) {
+            var items = components.queryItems ?? []
+            items.removeAll { $0.name == "f" || $0.name == "debug" }
+            items.append(URLQueryItem(name: "debug", value: "1"))
+            components.queryItems = items
+            if let composed = components.url {
+                resolvedURL = composed
+            }
+        }
+        var req = URLRequest(url: resolvedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
+        return req
+    }
+
+    /// Directly hits the anonymous update endpoint with `?debug=1` (no GitHub fallback and no local period mutation)
+    /// so developers can verify connectivity and the isolated server debug counter from the hidden Debug Menu.
+    public static func checkAnonymousDebugPing(
+        currentVersion: String,
+        anonymousEndpointOverride: URL? = nil,
+        session: URLSession = .shared
+    ) async throws -> ReleaseUpdateInfo {
+        guard let endpoint = anonymousEndpointOverride ?? anonymousUpdateEndpoint else {
+            throw PixAPTransportError.malformedHTTPResponse("Anonymous update endpoint is not configured")
+        }
+        let req = buildAnonymousDebugPingRequest(endpoint: endpoint)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw PixAPTransportError.malformedHTTPResponse("HTTP \(http.statusCode)")
+        }
+        return try parseReleasePayload(data, currentVersion: currentVersion)
+    }
 
     // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存减少配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
     public static func check(currentVersion: String) async throws -> ReleaseUpdateInfo {
+        let outcome = try await checkWithOutcome(currentVersion: currentVersion)
+        return outcome.info
+    }
+
+    public static func checkWithOutcome(
+        currentVersion: String,
+        allowAnonymousCounting: Bool = false,
+        pendingPeriod: AnonymousActivePeriod = [],
+        anonymousEndpointOverride: URL? = nil,
+        session: URLSession = .shared
+    ) async throws -> UpdateCheckOutcome {
         var lastError: Error?
 
+        if allowAnonymousCounting, let endpoint = anonymousEndpointOverride ?? anonymousUpdateEndpoint {
+            do {
+                let info = try await fetchFromAnonymousEndpoint(
+                    endpoint: endpoint,
+                    currentVersion: currentVersion,
+                    pendingPeriod: pendingPeriod,
+                    useSharedCache: anonymousEndpointOverride == nil,
+                    session: session
+                )
+                return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: true)
+            } catch {
+                if isCancellationError(error) { throw error }
+                lastError = error
+            }
+        }
+
         do {
-            return try await fetchFromGitHubAPI(currentVersion: currentVersion)
+            let info = try await fetchFromGitHubAPI(currentVersion: currentVersion, session: session)
+            return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
             lastError = error
         }
 
         do {
-            return try await fetchFromReleasesAtom(currentVersion: currentVersion)
+            let info = try await fetchFromReleasesAtom(currentVersion: currentVersion, session: session)
+            return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
             lastError = error
         }
 
         do {
-            return try await fetchFromLatestWebEndpoint(currentVersion: currentVersion)
+            let info = try await fetchFromLatestWebEndpoint(currentVersion: currentVersion, session: session)
+            return UpdateCheckOutcome(info: info, countedViaAnonymousEndpoint: false)
         } catch {
             if isCancellationError(error) { throw error }
             throw lastError ?? error
         }
     }
 
-    private static func fetchFromGitHubAPI(currentVersion: String) async throws -> ReleaseUpdateInfo {
+    private static func fetchFromAnonymousEndpoint(
+        endpoint: URL,
+        currentVersion: String,
+        pendingPeriod: AnonymousActivePeriod,
+        useSharedCache: Bool,
+        session: URLSession
+    ) async throws -> ReleaseUpdateInfo {
+        let cached = useSharedCache ? anonymousCache.snapshot() : nil
+        let req = buildAnonymousUpdateRequest(
+            endpoint: endpoint,
+            pendingPeriod: pendingPeriod,
+            etag: cached?.etag
+        )
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP response")
+        }
+        if http.statusCode == 304, let cached {
+            return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP status: \(http.statusCode)")
+        }
+        let info = try parseReleasePayload(data, currentVersion: currentVersion)
+        if useSharedCache, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+            anonymousCache.store(etag: etag, payload: data)
+        }
+        return info
+    }
+
+    private static func fetchFromGitHubAPI(
+        currentVersion: String,
+        session: URLSession = .shared
+    ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: latestReleaseAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
@@ -92,7 +316,7 @@ public enum UpdateClient {
             req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP response")
         }
@@ -108,25 +332,31 @@ public enum UpdateClient {
         return try parseReleasePayload(data, currentVersion: currentVersion)
     }
 
-    private static func fetchFromReleasesAtom(currentVersion: String) async throws -> ReleaseUpdateInfo {
+    private static func fetchFromReleasesAtom(
+        currentVersion: String,
+        session: URLSession = .shared
+    ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: releasesAtomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("application/atom+xml, application/xml, text/xml;q=0.9", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub Atom feed HTTP status")
         }
         return try parseAtomFeed(data, currentVersion: currentVersion)
     }
 
-    private static func fetchFromLatestWebEndpoint(currentVersion: String) async throws -> ReleaseUpdateInfo {
+    private static func fetchFromLatestWebEndpoint(
+        currentVersion: String,
+        session: URLSession = .shared
+    ) async throws -> ReleaseUpdateInfo {
         var jsonReq = URLRequest(url: latestReleaseWebEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         jsonReq.setValue("application/json", forHTTPHeaderField: "Accept")
         jsonReq.setValue("PixAP", forHTTPHeaderField: "User-Agent")
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: jsonReq)
+            let (data, response) = try await session.data(for: jsonReq)
             if let http = response as? HTTPURLResponse {
                 if (200..<300).contains(http.statusCode) {
                     if let info = try? parseWebLatestJSONPayload(data, finalURL: http.url, currentVersion: currentVersion) {
@@ -151,7 +381,7 @@ public enum UpdateClient {
         var headReq = URLRequest(url: latestReleaseWebEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         headReq.httpMethod = "HEAD"
         headReq.setValue("PixAP", forHTTPHeaderField: "User-Agent")
-        let (_, response) = try await URLSession.shared.data(for: headReq)
+        let (_, response) = try await session.data(for: headReq)
         guard let http = response as? HTTPURLResponse else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub web release response")
         }

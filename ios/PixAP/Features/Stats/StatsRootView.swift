@@ -1,3 +1,4 @@
+import Combine
 import PixAPCore
 import SwiftUI
 import UIKit
@@ -131,14 +132,23 @@ struct StatsRootView: View {
                 viewModel.handleDisappear()
             }
         }
+        .onChange(of: viewModel.lockState) { _, newState in
+            if newState != .unlocked {
+                dismissPresentedModals()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            dismissPresentedModals()
+        }
         .onChange(of: viewModel.snapshot) { _, newSnap in
             triggerDemoModalIfRequested(snapshot: newSnap)
         }
         .fullScreenCover(isPresented: $showReplayStory) {
-            if let snap = viewModel.buildCustomSnapshot(
-                scope: viewModel.scope == .week ? .month : viewModel.scope,
-                hideR18: viewModel.hideR18
-            ) ?? viewModel.snapshot {
+            if viewModel.lockState == .unlocked,
+               let snap = viewModel.buildCustomSnapshot(
+                   scope: viewModel.scope == .week ? .month : viewModel.scope,
+                   hideR18: viewModel.hideR18
+               ) ?? viewModel.snapshot {
                 StatsReplayStoryView(
                     snapshot: snap,
                     accountDisplayName: viewModel.accountDisplayName,
@@ -146,6 +156,7 @@ struct StatsRootView: View {
                     onOpenPoster: {
                         showReplayStory = false
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                            guard viewModel.lockState == .unlocked else { return }
                             showPosterStudio = true
                         }
                     },
@@ -156,21 +167,29 @@ struct StatsRootView: View {
             }
         }
         .sheet(isPresented: $showPosterStudio) {
-            StatsPosterStudioView(
-                viewModel: viewModel,
-                initialScope: viewModel.scope == .week ? .month : viewModel.scope
-            ) {
-                showPosterStudio = false
+            Group {
+                if viewModel.lockState == .unlocked {
+                    StatsPosterStudioView(
+                        viewModel: viewModel,
+                        initialScope: viewModel.scope == .week ? .month : viewModel.scope
+                    ) {
+                        showPosterStudio = false
+                    }
+                }
             }
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showHiddenTagsSheet) {
-            StatsHiddenTagsSheet(viewModel: viewModel, language: language)
-                .preferredColorScheme(model.preferredColorScheme)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            Group {
+                if viewModel.lockState == .unlocked {
+                    StatsHiddenTagsSheet(viewModel: viewModel, language: language)
+                }
+            }
+            .preferredColorScheme(model.preferredColorScheme)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .confirmationDialog(
             l10n("stats_clear_data", "清除统计数据"),
@@ -187,6 +206,7 @@ struct StatsRootView: View {
                 viewModel.clearCurrentAccountStats()
             }
             Button(l10n("stats_clear_all_accounts", "清除本机全部账号统计"), role: .destructive) {
+                guard viewModel.lockState == .unlocked else { return }
                 pendingClearAllConfirm = true
             }
             Button(l10n("cancel", "取消"), role: .cancel) {}
@@ -731,6 +751,27 @@ struct StatsRootView: View {
         }
     }
 
+    private func dismissPresentedModals() {
+        guard showReplayStory
+            || showPosterStudio
+            || showHiddenTagsSheet
+            || showClearOptions
+            || pendingClearAllConfirm
+            || showOOBEPrivacyTip else {
+            return
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            showReplayStory = false
+            showPosterStudio = false
+            showHiddenTagsSheet = false
+            showClearOptions = false
+            pendingClearAllConfirm = false
+            showOOBEPrivacyTip = false
+        }
+    }
+
     private func triggerDemoModalIfRequested(snapshot: StatsSnapshot?) {
         #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
         guard !didTriggerDemoPresentation,
@@ -742,11 +783,13 @@ struct StatsRootView: View {
         if page == "stats_replay" {
             didTriggerDemoPresentation = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                guard viewModel.lockState == .unlocked else { return }
                 showReplayStory = true
             }
         } else if page == "stats_poster" {
             didTriggerDemoPresentation = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                guard viewModel.lockState == .unlocked else { return }
                 showPosterStudio = true
             }
         }

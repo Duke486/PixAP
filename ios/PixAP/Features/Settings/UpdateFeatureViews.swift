@@ -233,6 +233,29 @@ final class UpdateManager: ObservableObject {
         isCheckInFlight = false
     }
 
+    private func performUpdateCheck(currentVersion version: String) async throws -> ReleaseUpdateInfo {
+        let allowCounting = settings.anonymousUsageCountingEnabled && !runtime.isDemoMode
+        let pending: (periods: AnonymousActivePeriod, bucket: AnonymousActiveBucket)? = allowCounting
+            ? UpdateClient.pendingAnonymousPeriods(
+                lastDay: settings.lastAnonymousCountDay,
+                lastWeek: settings.lastAnonymousCountWeek,
+                lastMonth: settings.lastAnonymousCountMonth
+            )
+            : nil
+        let outcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: version,
+            allowAnonymousCounting: allowCounting,
+            pendingPeriod: pending?.periods ?? []
+        )
+        if outcome.countedViaAnonymousEndpoint,
+           let pending,
+           !pending.periods.isEmpty,
+           settings.anonymousUsageCountingEnabled {
+            settings.recordAnonymousCountBucket(pending.bucket)
+        }
+        return outcome.info
+    }
+
     private func startSilentBackgroundCheck(delayForColdLaunch: Bool) {
         guard !isCheckInFlight else { return }
         let version = currentVersion
@@ -267,7 +290,7 @@ final class UpdateManager: ObservableObject {
                 return
             }
             do {
-                let info = try await UpdateClient.check(currentVersion: version)
+                let info = try await self.performUpdateCheck(currentVersion: version)
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
                 self.latestRelease = info
@@ -350,7 +373,7 @@ final class UpdateManager: ObservableObject {
                 }
             }
             do {
-                let info = try await UpdateClient.check(currentVersion: version)
+                let info = try await self.performUpdateCheck(currentVersion: version)
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
                 self.latestRelease = info
@@ -1142,6 +1165,7 @@ struct AboutDebugMenuSheetView: View {
     let onLaunchAliceNovelSample: () -> Void
 
     @State private var isDismissGuardActive: Bool
+    @State private var isTestingAnonymousCount = false
 
     init(
         model: MoreSettingsModel,
@@ -1180,6 +1204,54 @@ struct AboutDebugMenuSheetView: View {
                     }
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-debug-simulate-update")
+
+                    // 用户决策：调试菜单新增「测试用户+1统计功能」，点击立即带 `?debug=1` 请求匿名更新源，
+                    // 服务端单独累加调试次数而不污染真实 DAU/WAU/MAU。
+                    Button {
+                        guard !isTestingAnonymousCount else { return }
+                        model.triggerHaptic()
+                        isTestingAnonymousCount = true
+                        let version = updateManager.currentVersion
+                        let startedAt = Date()
+                        Task { @MainActor in
+                            defer { isTestingAnonymousCount = false }
+                            do {
+                                let info = try await UpdateClient.checkAnonymousDebugPing(currentVersion: version)
+                                let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                                PixAPHaptics.notification(.success)
+                                let fmt = model.l10n(
+                                    "debug_test_anonymous_user_count_success",
+                                    fallback: "调试计数 +1 成功（%@ · %dms）"
+                                )
+                                NativeHUD.showSuccess(String(format: fmt, info.tagName, elapsedMs))
+                            } catch {
+                                PixAPHaptics.notification(.error)
+                                let fmt = model.l10n(
+                                    "debug_test_anonymous_user_count_failed",
+                                    fallback: "测试失败：%@"
+                                )
+                                NativeHUD.showError(String(format: fmt, error.localizedDescription))
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            SettingsRowLabel(
+                                title: model.l10n("debug_test_anonymous_user_count", fallback: "测试用户+1统计功能"),
+                                symbol: "person.badge.plus"
+                            )
+                            Spacer()
+                            if isTestingAnonymousCount {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isTestingAnonymousCount)
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-debug-test-anonymous-count")
                 }
 
                 Section(header: Text(model.l10n("debug_menu_section_ui", fallback: "界面预览"))) {

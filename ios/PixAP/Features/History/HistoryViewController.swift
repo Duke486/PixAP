@@ -1,3 +1,4 @@
+import Combine
 import LocalAuthentication
 import PixAPCore
 import SwiftUI
@@ -29,6 +30,7 @@ final class HistoryViewController: UIViewController,
     private let lockStack = UIStackView()
     private var didApplyInitialOffset = false
 
+    private var lastHistoryItems: [HistoryEntry] = []
     private var groups: [HistoryGroup] = []
     private var flatCards: [ArtworkCardItem] = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
@@ -37,7 +39,9 @@ final class HistoryViewController: UIViewController,
     // Requirement #13: ALWAYS start locked (fail-closed) until Face ID / biometric auth succeeds!
     private var isUnlocked: Bool = false
     private var isAuthenticating: Bool = false
+    private var isShowingAuthFailedHint: Bool = false
     private let lockHintLabel = UILabel()
+    private let unlockButton = UIButton(type: .system)
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -58,6 +62,7 @@ final class HistoryViewController: UIViewController,
         buildCollectionView()
         buildSearchHeader()
         buildBiometricLockCard()
+        applyLocalizedChrome()
         lockHistory(clearData: true)
 
         NotificationCenter.default.addObserver(
@@ -72,6 +77,12 @@ final class HistoryViewController: UIViewController,
             name: .pixapTranslationCacheDidClear,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSettingsDidChange),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
 
         NotificationCenter.default.addObserver(
             self,
@@ -79,6 +90,36 @@ final class HistoryViewController: UIViewController,
             name: UIApplication.willResignActiveNotification,
             object: nil
         )
+    }
+
+    private func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+    }
+
+    @objc private func handleSettingsDidChange() {
+        guard isViewLoaded else { return }
+        applyLocalizedChrome()
+        if isUnlocked {
+            rebuildGroups(from: lastHistoryItems)
+            updateEmptyState()
+            collectionView.reloadData()
+        }
+    }
+
+    private func applyLocalizedChrome() {
+        searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
+        lockHintLabel.text = isShowingAuthFailedHint
+            ? l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
+            : l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
+        if var cfg = unlockButton.configuration {
+            cfg.title = l10n("lock_minimal_unlock", fallback: "解锁")
+            unlockButton.configuration = cfg
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyLocalizedChrome()
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -152,7 +193,7 @@ final class HistoryViewController: UIViewController,
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.placeholder = "搜索标题、画师或作品"
+        searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
         searchField.font = .preferredFont(forTextStyle: .body)
         searchField.returnKeyType = .search
         searchField.clearButtonMode = .whileEditing
@@ -269,7 +310,6 @@ final class HistoryViewController: UIViewController,
     }
 
     private func buildBiometricLockCard() {
-        let lang = PixAPRuntime.shared.settings.language
         lockStack.axis = .vertical
         lockStack.alignment = .center
         lockStack.spacing = 14
@@ -280,22 +320,21 @@ final class HistoryViewController: UIViewController,
         icon.tintColor = .secondaryLabel
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 36, weight: .medium)
 
-        lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+        lockHintLabel.text = l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
         lockHintLabel.font = .systemFont(ofSize: 15, weight: .medium)
         lockHintLabel.textColor = .secondaryLabel
         lockHintLabel.textAlignment = .center
         lockHintLabel.numberOfLines = 0
 
-        let btn = UIButton(type: .system)
         var cfg = UIButton.Configuration.prominentGlass()
         cfg.cornerStyle = .capsule
-        cfg.title = PixAPL10n.text("lock_minimal_unlock", language: lang, fallback: "解锁")
+        cfg.title = l10n("lock_minimal_unlock", fallback: "解锁")
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 28, bottom: 10, trailing: 28)
-        btn.configuration = cfg
-        btn.applyLiquidGlassButtonStyle()
-        btn.addTarget(self, action: #selector(authenticateBiometrics), for: .touchUpInside)
+        unlockButton.configuration = cfg
+        unlockButton.applyLiquidGlassButtonStyle()
+        unlockButton.addTarget(self, action: #selector(authenticateBiometrics), for: .touchUpInside)
 
-        [icon, lockHintLabel, btn].forEach { lockStack.addArrangedSubview($0) }
+        [icon, lockHintLabel, unlockButton].forEach { lockStack.addArrangedSubview($0) }
         lockStack.setCustomSpacing(18, after: lockHintLabel)
         view.addSubview(lockStack)
 
@@ -309,14 +348,15 @@ final class HistoryViewController: UIViewController,
 
     private func lockHistory(clearData: Bool) {
         isUnlocked = false
+        isShowingAuthFailedHint = false
         collectionView.isHidden = true
         searchCapsule.isHidden = true
         searchField.resignFirstResponder()
-        let lang = PixAPRuntime.shared.settings.language
-        lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+        applyLocalizedChrome()
         lockStack.isHidden = false
         contentUnavailableConfiguration = nil
         if clearData {
+            lastHistoryItems = []
             groups = []
             flatCards = []
             collectionView.reloadData()
@@ -351,8 +391,10 @@ final class HistoryViewController: UIViewController,
                     guard let self else { return }
                     self.isAuthenticating = false
                     if ok {
+                        self.isShowingAuthFailedHint = false
                         self.unlockAndLoad()
                     } else {
+                        self.isShowingAuthFailedHint = true
                         self.lockHintLabel.text = failHint
                     }
                 }
@@ -366,8 +408,10 @@ final class HistoryViewController: UIViewController,
                     guard let self else { return }
                     self.isAuthenticating = false
                     if ok {
+                        self.isShowingAuthFailedHint = false
                         self.unlockAndLoad()
                     } else {
+                        self.isShowingAuthFailedHint = true
                         self.lockHintLabel.text = failHint
                     }
                 }
@@ -377,10 +421,12 @@ final class HistoryViewController: UIViewController,
             isAuthenticating = false
             #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
             if PixAPRuntime.shared.isDemoMode {
+                isShowingAuthFailedHint = false
                 unlockAndLoad()
                 return
             }
             #endif
+            isShowingAuthFailedHint = false
             lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
         }
     }
@@ -396,17 +442,17 @@ final class HistoryViewController: UIViewController,
     func confirmClearAll() {
         guard isUnlocked, !flatCards.isEmpty else { return }
         let sheet = UIAlertController(
-            title: "清空历史记录",
-            message: "确定要删除本地保存的全部浏览记录吗？此操作无法撤销。",
+            title: l10n("history_clear_title", fallback: "清空历史记录"),
+            message: l10n("history_clear_message", fallback: "确定要删除本地保存的全部浏览记录吗？此操作无法撤销。"),
             preferredStyle: .actionSheet
         )
-        sheet.addAction(UIAlertAction(title: "清空全部记录", style: .destructive) { [weak self] _ in
+        sheet.addAction(UIAlertAction(title: l10n("history_clear_confirm", fallback: "清空全部记录"), style: .destructive) { [weak self] _ in
             guard let self else { return }
             NativeCoreService.shared.clearHistory()
             PixAPHaptics.notification(.success)
             self.fetchHistory(word: self.searchQuery)
         })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = view
             pop.sourceRect = CGRect(x: view.bounds.width - 44, y: 12, width: 32, height: 32)
@@ -421,6 +467,7 @@ final class HistoryViewController: UIViewController,
             let snapshot = await NativeCoreService.shared.fetchHistory(query: word)
             guard self.isUnlocked else { return }
             self.config = snapshot.config
+            self.lastHistoryItems = snapshot.items
             self.rebuildGroups(from: snapshot.items)
             self.updateEmptyState()
             self.collectionView.reloadData()
@@ -449,10 +496,13 @@ final class HistoryViewController: UIViewController,
             }
         }
 
+        let todayLabel = l10n("history_group_today", fallback: "今天")
+        let yesterdayLabel = l10n("history_group_yesterday", fallback: "昨天")
+        let earlierLabel = l10n("history_group_earlier", fallback: "更早")
         var built: [HistoryGroup] = []
-        if !today.isEmpty { built.append(HistoryGroup(title: "今天 · \(today.count)", items: today)) }
-        if !yesterday.isEmpty { built.append(HistoryGroup(title: "昨天 · \(yesterday.count)", items: yesterday)) }
-        if !earlier.isEmpty { built.append(HistoryGroup(title: "更早 · \(earlier.count)", items: earlier)) }
+        if !today.isEmpty { built.append(HistoryGroup(title: "\(todayLabel) · \(today.count)", items: today)) }
+        if !yesterday.isEmpty { built.append(HistoryGroup(title: "\(yesterdayLabel) · \(yesterday.count)", items: yesterday)) }
+        if !earlier.isEmpty { built.append(HistoryGroup(title: "\(earlierLabel) · \(earlier.count)", items: earlier)) }
         groups = built
     }
 
@@ -460,8 +510,12 @@ final class HistoryViewController: UIViewController,
         if groups.isEmpty && isUnlocked {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.image = UIImage(systemName: searchQuery.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
-            empty.text = searchQuery.isEmpty ? "暂无浏览记录" : "未找到匹配的历史记录"
-            empty.secondaryText = searchQuery.isEmpty ? "浏览过的插画与漫画会自动保存在这里" : "请尝试更换关键词搜索"
+            empty.text = searchQuery.isEmpty
+                ? l10n("history_empty_title", fallback: "暂无浏览记录")
+                : l10n("history_search_empty_title", fallback: "未找到匹配的历史记录")
+            empty.secondaryText = searchQuery.isEmpty
+                ? l10n("history_empty_subtitle", fallback: "浏览过的插画与漫画会自动保存在这里")
+                : l10n("history_search_empty_subtitle", fallback: "请尝试更换关键词搜索")
             contentUnavailableConfiguration = empty
         } else {
             contentUnavailableConfiguration = nil
@@ -556,9 +610,11 @@ final class HistoryViewController: UIViewController,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         let raw = groups[indexPath.section].items[indexPath.item]
+        let authorActionTitle = l10n("history_view_artist_profile", fallback: "查看画师主页")
+        let deleteActionTitle = l10n("history_remove_item", fallback: "从历史记录移除")
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             let authorAction = UIAction(
-                title: "查看画师主页",
+                title: authorActionTitle,
                 image: UIImage(systemName: "person.crop.circle")
             ) { _ in
                 guard let self, raw.authorId > 0 else { return }
@@ -574,7 +630,7 @@ final class HistoryViewController: UIViewController,
                 self.present(nav, animated: true)
             }
             let deleteAction = UIAction(
-                title: "从历史记录移除",
+                title: deleteActionTitle,
                 image: UIImage(systemName: "trash"),
                 attributes: .destructive
             ) { _ in
@@ -679,6 +735,7 @@ private final class HistorySectionHeaderView: UICollectionReusableView {
 struct NativeHistoryContainerView: View {
     let title: String
     @State private var controllerRef = WeakBox<HistoryViewController>()
+    @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
 
     var body: some View {
         HistoryControllerRepresentable(box: controllerRef)
@@ -694,9 +751,18 @@ struct NativeHistoryContainerView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .accessibilityLabel("清空历史记录")
+                    .accessibilityLabel(
+                        PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录")
+                    )
                 }
             }
+            .onAppear {
+                language = PixAPRuntime.shared.settings.language
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+                language = PixAPRuntime.shared.settings.language
+            }
+            .environment(\.locale, Locale(identifier: language.localeIdentifier))
     }
 }
 

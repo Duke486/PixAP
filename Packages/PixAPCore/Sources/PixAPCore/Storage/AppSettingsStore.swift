@@ -1011,6 +1011,62 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    // 用户决策：偏好设置 → 其他 → 演示模式上方新增默认开启的「允许将我计入APP用户量」开关；
+    // 开启时仅在 UTC 日/周/月首次检查更新附带零 ID 周期计数标记，关闭后彻底不参与计数且不请求计数端点。
+    public var anonymousUsageCountingEnabled: Bool {
+        get {
+            let key = k("anonymous_usage_counting_enabled")
+            if defaults.object(forKey: key) == nil { return true }
+            return defaults.bool(forKey: key)
+        }
+        set {
+            guard newValue != anonymousUsageCountingEnabled else { return }
+            defaults.set(newValue, forKey: k("anonymous_usage_counting_enabled"))
+            notifyChange(.other)
+        }
+    }
+
+    /// Purely local UTC calendar keys tracking whether this device already contributed to the
+    /// current UTC day / ISO week / month anonymous active count. Never uploaded or exported.
+    public var lastAnonymousCountDay: String? {
+        get { defaults.string(forKey: k("anonymous_count_last_day")) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: k("anonymous_count_last_day"))
+            } else {
+                defaults.removeObject(forKey: k("anonymous_count_last_day"))
+            }
+        }
+    }
+
+    public var lastAnonymousCountWeek: String? {
+        get { defaults.string(forKey: k("anonymous_count_last_week")) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: k("anonymous_count_last_week"))
+            } else {
+                defaults.removeObject(forKey: k("anonymous_count_last_week"))
+            }
+        }
+    }
+
+    public var lastAnonymousCountMonth: String? {
+        get { defaults.string(forKey: k("anonymous_count_last_month")) }
+        set {
+            if let newValue, !newValue.isEmpty {
+                defaults.set(newValue, forKey: k("anonymous_count_last_month"))
+            } else {
+                defaults.removeObject(forKey: k("anonymous_count_last_month"))
+            }
+        }
+    }
+
+    public func recordAnonymousCountBucket(_ bucket: AnonymousActiveBucket) {
+        lastAnonymousCountDay = bucket.dayKey
+        lastAnonymousCountWeek = bucket.weekKey
+        lastAnonymousCountMonth = bucket.monthKey
+    }
+
     // MARK: - Account, Mute, Ranking Modes, Book Tags, OOBE, Widget & Search Filters
 
     public var accountSelectIndex: Int {
@@ -1486,6 +1542,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var novelParagraphSpacing: Double?
         public var novelImmersiveStatusBar: Bool?
         public var updateCheckFrequency: String?
+        public var anonymousUsageCountingEnabled: Bool?
         public var browsingStatsEnabled: Bool?
         public var browsingStatsHideR18: Bool?
         public var completedOOBESteps: [String]?
@@ -1578,6 +1635,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             novelParagraphSpacing: novelParagraphSpacing,
             novelImmersiveStatusBar: novelImmersiveStatusBar,
             updateCheckFrequency: updateCheckFrequency.rawValue,
+            anonymousUsageCountingEnabled: anonymousUsageCountingEnabled,
             browsingStatsEnabled: browsingStatsEnabled,
             browsingStatsHideR18: browsingStatsHideR18,
             completedOOBESteps: completedStepRaw.isEmpty ? nil : completedStepRaw,
@@ -1669,6 +1727,9 @@ public final class AppSettingsStore: @unchecked Sendable {
             if let immersiveStatusBar = full.novelImmersiveStatusBar { novelImmersiveStatusBar = immersiveStatusBar }
             if let freqRaw = full.updateCheckFrequency, let freq = UpdateCheckFrequency(rawValue: freqRaw) {
                 updateCheckFrequency = freq
+            }
+            if let anonymousCounting = full.anonymousUsageCountingEnabled {
+                anonymousUsageCountingEnabled = anonymousCounting
             }
             if let statsEnabled = full.browsingStatsEnabled {
                 browsingStatsEnabled = statsEnabled

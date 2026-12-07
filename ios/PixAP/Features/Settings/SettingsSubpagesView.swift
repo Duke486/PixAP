@@ -70,6 +70,7 @@ struct QualitySettingsView: View {
     @ObservedObject var model: MoreSettingsModel
     @State private var showCustomHostPrompt = false
     @State private var customHostInput = ""
+    @State private var showAnonymousCountPrivacyTip = false
 
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
@@ -82,6 +83,7 @@ struct QualitySettingsView: View {
         let _ = model.settingsRevision
         let s = model.settings
 
+        ScrollViewReader { proxy in
         List {
             Section(header: Text(model.l10n("general", fallback: "通用"))) {
                 // 用户决策：网络设置不再单独起二级页，直接在「偏好设置 → 通用」通过下拉菜单在「直接连接（推荐）」与「免代理连接（ECH）（实验性功能）」之间切换；
@@ -115,32 +117,73 @@ struct QualitySettingsView: View {
 
                 if s.networkMode.allowsImageSource {
                     let picSource = s.rawPictureSource
-                    let isCustomHost = picSource != AppSettingsStore.defaultImageHost && picSource != AppSettingsStore.mirrorImageHost
-                    let hostSelection = isCustomHost ? "__custom__" : picSource
-                    Picker(
-                        selection: Binding(
-                            get: { hostSelection },
-                            set: { newValue in
-                                model.triggerHaptic()
-                                if newValue == "__custom__" {
-                                    customHostInput = isCustomHost ? picSource : ""
-                                    showCustomHostPrompt = true
-                                } else {
-                                    model.setPictureSource(newValue)
-                                }
+                    let isDefaultHost = picSource == AppSettingsStore.defaultImageHost
+                    let isMirrorHost = picSource == AppSettingsStore.mirrorImageHost
+                    let isCustomHost = !isDefaultHost && !isMirrorHost
+                    let defaultHostTitle = "\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))"
+                    let customHostTitle = isCustomHost
+                        ? "\(model.l10n("custom_host")) (\(picSource))"
+                        : model.l10n("custom_host")
+                    let currentHostTitle = isDefaultHost
+                        ? defaultHostTitle
+                        : (isMirrorHost ? AppSettingsStore.mirrorImageHost : customHostTitle)
+
+                    // 使用内联 Menu 替代 Picker(.menu)，避免已选中自定义域名时因 tag 不变导致再次点击无法弹出编辑框。
+                    Menu {
+                        Button {
+                            model.triggerHaptic()
+                            model.setPictureSource(AppSettingsStore.defaultImageHost)
+                        } label: {
+                            if isDefaultHost {
+                                Label(defaultHostTitle, systemImage: "checkmark")
+                            } else {
+                                Text(defaultHostTitle)
                             }
-                        )
-                    ) {
-                        Text("\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))")
-                            .tag(AppSettingsStore.defaultImageHost)
-                        Text(AppSettingsStore.mirrorImageHost)
-                            .tag(AppSettingsStore.mirrorImageHost)
-                        Text(isCustomHost ? "\(model.l10n("custom_host")) (\(picSource))" : model.l10n("custom_host"))
-                            .tag("__custom__")
+                        }
+
+                        Button {
+                            model.triggerHaptic()
+                            model.setPictureSource(AppSettingsStore.mirrorImageHost)
+                        } label: {
+                            if isMirrorHost {
+                                Label(AppSettingsStore.mirrorImageHost, systemImage: "checkmark")
+                            } else {
+                                Text(AppSettingsStore.mirrorImageHost)
+                            }
+                        }
+
+                        Button {
+                            model.triggerHaptic()
+                            customHostInput = isCustomHost ? picSource : ""
+                            showCustomHostPrompt = true
+                        } label: {
+                            if isCustomHost {
+                                Label(customHostTitle, systemImage: "checkmark")
+                            } else {
+                                Text(customHostTitle)
+                            }
+                        }
                     } label: {
-                        SettingsRowLabel(title: model.l10n("image_site"), symbol: "photo.on.rectangle.angled")
+                        HStack(spacing: 12) {
+                            SettingsRowLabel(title: model.l10n("image_site"), symbol: "photo.on.rectangle.angled")
+                                .foregroundStyle(.primary)
+                                .layoutPriority(1)
+                            Spacer(minLength: 8)
+                            HStack(spacing: 5) {
+                                Text(currentHostTitle)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .pickerStyle(.menu)
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
                     .settingsRowBackground()
                     .accessibilityIdentifier("settings-quality-image_site")
                 }
@@ -512,6 +555,55 @@ struct QualitySettingsView: View {
             }
 
             Section(header: Text(model.l10n("other", fallback: "其他"))) {
+                // 用户决策：偏好设置 → 其他 → 演示模式上方新增默认开启的「允许将我计入APP用户量」开关；
+                // 下方小字提示完全匿名计数并附蓝色问号图标，点击弹出类「安全无虞」匿名隐私说明气泡。
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.l10n("anonymous_user_count_title", fallback: "允许将我计入APP用户量"))
+                            .foregroundStyle(.primary)
+
+                        Button {
+                            model.triggerHaptic()
+                            showAnonymousCountPrivacyTip = true
+                        } label: {
+                            (
+                                Text(model.l10n("anonymous_user_count_subtitle", fallback: "PixAP完全匿名计数，绝不会上传任何标识数据"))
+                                    .foregroundStyle(.secondary)
+                                + Text(" ")
+                                + Text(Image(systemName: "questionmark.circle"))
+                                    .foregroundStyle(.blue)
+                            )
+                            .font(.caption)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-quality-anonymous_count_tip_button")
+                        .popover(isPresented: $showAnonymousCountPrivacyTip, arrowEdge: .bottom) {
+                            AnonymousCountPrivacyTipView(language: s.language)
+                                .presentationCompactAdaptation(.popover)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { s.anonymousUsageCountingEnabled },
+                            set: { enabled in
+                                model.triggerHaptic()
+                                s.anonymousUsageCountingEnabled = enabled
+                                model.bumpRevision()
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .accessibilityLabel(model.l10n("anonymous_user_count_title", fallback: "允许将我计入APP用户量"))
+                    .accessibilityIdentifier("settings-quality-anonymous_user_count")
+                }
+                .id("settings-quality-anonymous_user_count-row")
+                .settingsRowBackground()
+
                 settingsToggle(
                     id: "demo_mode",
                     title: model.l10n("demo_mode_title"),
@@ -568,6 +660,27 @@ struct QualitySettingsView: View {
             pageKey: "quality",
             preferredColorScheme: model.preferredColorScheme
         )
+        #if targetEnvironment(simulator) || DEBUG
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            let shouldScroll = env["PIXAP_DEMO_SCROLL_TO"] == "other"
+                || env["PIXAP_DEMO_SHOW_ANONYMOUS_TIP"] == "1"
+            guard shouldScroll else { return }
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            withAnimation(nil) {
+                proxy.scrollTo("settings-quality-anonymous_user_count-row", anchor: .bottom)
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            withAnimation(nil) {
+                proxy.scrollTo("settings-quality-anonymous_user_count-row", anchor: .bottom)
+            }
+            if env["PIXAP_DEMO_SHOW_ANONYMOUS_TIP"] == "1" {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                showAnonymousCountPrivacyTip = true
+            }
+        }
+        #endif
+        }
     }
 
     private func qualityPicker(
@@ -601,6 +714,74 @@ struct QualitySettingsView: View {
         }
         .settingsRowBackground()
         .accessibilityIdentifier("settings-quality-\(id)")
+    }
+}
+
+// 用户决策：点击「允许将我计入APP用户量」旁蓝色问号图标后，以极简克制的类「安全无虞」气泡弹窗展示四项匿名保障承诺。
+struct AnonymousCountPrivacyTipView: View {
+    let language: AppLanguage
+
+    private func l10n(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(l10n("anonymous_count_tip_title", "此选项是安全匿名的"))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+
+            tipRow(
+                symbol: "arrow.up.circle.fill",
+                tint: .blue,
+                title: l10n("anonymous_count_tip_update_title", "您检查更新会使用户 +1")
+            )
+            tipRow(
+                symbol: "hand.raised.fill",
+                tint: .green,
+                title: l10n("anonymous_count_tip_nodata_title", "您没有任何数据被发送")
+            )
+            tipRow(
+                symbol: "checkmark.seal.fill",
+                tint: .purple,
+                title: l10n("anonymous_count_tip_oss_title", "源代码公开完全可审计"),
+                detail: l10n("anonymous_count_tip_oss_detail", "计数方式与网络请求随时可供核查。")
+            )
+            tipRow(
+                symbol: "switch.2",
+                tint: .orange,
+                title: l10n("anonymous_count_tip_toggle_title", "您随时可以完全关闭")
+            )
+        }
+        .multilineTextAlignment(.leading)
+        .padding(16)
+        .frame(width: 288, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func tipRow(symbol: String, tint: Color, title: String, detail: String? = nil) -> some View {
+        HStack(alignment: detail == nil ? .center : .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -664,23 +845,26 @@ struct ThemeSettingsView: View {
         let s = model.settings
 
         List {
+            // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），统一使用单层真液态玻璃 LiquidGlassSegmentBar，禁止裸 UISegmentedControl 或双层卡片套玻璃。
             Section {
-                Picker(
-                    selection: Binding(
-                        get: { s.themeMode },
+                LiquidGlassSegmentBar(
+                    titles: [
+                        model.l10n("system"),
+                        model.l10n("light"),
+                        model.l10n("dark"),
+                    ],
+                    selectedIndex: Binding(
+                        get: { min(max(0, model.settings.themeMode), 2) },
                         set: { model.setThemeMode($0) }
                     )
-                ) {
-                    Text(model.l10n("system")).tag(0)
-                    Text(model.l10n("light")).tag(1)
-                    Text(model.l10n("dark")).tag(2)
-                } label: {
-                    SettingsRowLabel(title: model.l10n("theme"))
-                }
-                .pickerStyle(.segmented)
-                .settingsRowBackground()
+                )
+                .frame(height: 38)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
                 .accessibilityIdentifier("settings-theme-appearance")
+            }
 
+            Section {
                 Button {
                     model.presentColorPicker()
                 } label: {

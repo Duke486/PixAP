@@ -239,10 +239,12 @@ private struct NovelCurlSlotTapWrapper<Content: View>: View {
 
 private final class NovelCurlSlotHostController<Content: View>: UIHostingController<NovelCurlSlotTapWrapper<Content>> {
     let slotIndex: Int
+    let contentHash: Int
     private var pendingTheme: NovelReaderTheme
 
     init(
         slotIndex: Int,
+        contentHash: Int,
         isTwoColumn: Bool,
         allowsTapZones: Bool,
         leftTapRatio: CGFloat,
@@ -253,6 +255,7 @@ private final class NovelCurlSlotHostController<Content: View>: UIHostingControl
         content: Content
     ) {
         self.slotIndex = slotIndex
+        self.contentHash = contentHash
         self.pendingTheme = theme
         let wrapped = NovelCurlSlotTapWrapper(
             slotIndex: slotIndex,
@@ -314,6 +317,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
     let onCommitPageIndex: (Int) -> Void
     let onCenterTap: () -> Void
     var onBoundaryTurn: ((Int) -> Void)? = nil
+    var slotContentHash: ((Int) -> Int)? = nil
     let pageBuilder: (Int) -> PageContent
 
     private var totalSlotCount: Int {
@@ -396,17 +400,26 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         }
 
         let targetStart = normalizedCurrentStart
-        let needsSync = targetStart != coord.lastSyncedStartSlot
-            || contentVersion != coord.lastContentVersion
+        if let overrideSlot = coord.deferredStartSlotOverride {
+            if targetStart == overrideSlot {
+                // SwiftUI caught up to our committed curl destination.
+                coord.deferredStartSlotOverride = nil
+            } else if targetStart != coord.lastSyncedStartSlot {
+                // An external jump/chapter change arrived before the deferred sync flushed; honor external target.
+                coord.deferredStartSlotOverride = nil
+            }
+        }
+        let expectedStart = coord.deferredStartSlotOverride ?? targetStart
+        let startOrThemeChanged = targetStart != coord.lastSyncedStartSlot || theme != coord.lastTheme
+        let globalContentChanged = contentVersion != coord.lastContentVersion
             || totalSlotCount != coord.lastTotalSlotCount
-            || theme != coord.lastTheme
 
         let hasNewTurnRequest = turnRequest.token != coord.lastTurnToken
         if hasNewTurnRequest {
             coord.lastTurnToken = turnRequest.token
         }
 
-        if needsSync {
+        if startOrThemeChanged {
             if let visible = pageVC.viewControllers as? [NovelCurlSlotHostController<PageContent>] {
                 for host in visible {
                     host.applyTheme(theme)
@@ -414,6 +427,29 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             }
             coord.needsDeferredSync = true
             coord.scheduleAsyncFlush()
+        } else if globalContentChanged {
+            // 用户决策：后台预译仅影响屏幕外后续书页时，严禁销毁重建当前可见页控制器造成闪烁；仅刷新 dataSource 邻居缓存。
+            if !coord.isTransitionInFlight,
+               pageVC.transitionCoordinator == nil,
+               slotContentHash != nil,
+               coord.visibleControllersMatchLatest(on: pageVC, expectedStart: expectedStart) {
+                coord.needsDataSourceRefresh = true
+                coord.scheduleAsyncFlush()
+            } else if coord.isTransitionInFlight || pageVC.transitionCoordinator != nil,
+                      slotContentHash != nil {
+                // Defer decision until the curl finishes so we can inspect the actually landed spread
+                // without tearing it down if only off-screen pages changed mid-curl.
+                coord.needsDataSourceRefresh = true
+                coord.scheduleAsyncFlush()
+            } else {
+                if let visible = pageVC.viewControllers as? [NovelCurlSlotHostController<PageContent>] {
+                    for host in visible {
+                        host.applyTheme(theme)
+                    }
+                }
+                coord.needsDeferredSync = true
+                coord.scheduleAsyncFlush()
+            }
         }
 
         if hasNewTurnRequest, turnRequest.direction != 0 {
@@ -433,7 +469,10 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         var transitionGeneration: UInt64 = 0
         var pendingTurnDirection: Int = 0
         var needsDeferredSync = false
+        var needsDataSourceRefresh = false
+        var deferredStartSlotOverride: Int?
         var hasScheduledAsyncFlush = false
+        private var isSyncingControllers = false
         var lastSyncedStartSlot: Int = 0
         var lastContentVersion: Int = 0
         var lastTotalSlotCount: Int = 1
@@ -443,6 +482,53 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         init(parent: NovelPageCurlView) {
             self.parent = parent
             self.lastTheme = parent.theme
+        }
+
+        private func resolvedSlotHash(for slotIndex: Int) -> Int {
+            parent.slotContentHash?(slotIndex) ?? parent.contentVersion
+        }
+
+        func visibleControllersMatchLatest(
+            on pageVC: UIPageViewController,
+            expectedStart: Int
+        ) -> Bool {
+            guard let hosts = pageVC.viewControllers as? [NovelCurlSlotHostController<PageContent>] else {
+                return false
+            }
+            let expectedCount = parent.isTwoColumn ? 2 : 1
+            guard hosts.count == expectedCount else { return false }
+            let expectedSlots = parent.isTwoColumn ? [expectedStart, expectedStart + 1] : [expectedStart]
+            for (host, expectedSlot) in zip(hosts, expectedSlots) {
+                guard host.slotIndex == expectedSlot,
+                      host.contentHash == resolvedSlotHash(for: expectedSlot) else {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func refreshDataSourceNeighbors(on pageVC: UIPageViewController) {
+            guard !isSyncingControllers,
+                  !isTransitionInFlight,
+                  pageVC.transitionCoordinator == nil else {
+                needsDataSourceRefresh = true
+                scheduleAsyncFlush()
+                return
+            }
+            lastContentVersion = parent.contentVersion
+            lastTotalSlotCount = parent.totalSlotCount
+            needsDataSourceRefresh = false
+            // Clearing & re-assigning dataSource invalidates UIPageViewController's cached neighbor pages
+            // without destroying or flashing the currently visible spread controllers.
+            pageVC.dataSource = nil
+            pageVC.dataSource = self
+        }
+
+        private func alignedStartSlot(for rawSlot: Int) -> Int {
+            let expectedCount = parent.isTwoColumn ? 2 : 1
+            let maxStart = max(0, parent.totalSlotCount - expectedCount)
+            let safeStart = min(max(0, rawSlot), maxStart)
+            return parent.isTwoColumn ? (safeStart - (safeStart % 2)) : safeStart
         }
 
         private func currentAlignedStartSlot() -> Int {
@@ -472,11 +558,38 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         func flushPendingWorkIfReady() {
             guard let pageVC else { return }
             clearStaleTransitionFlagIfNeeded(on: pageVC)
-            guard !isTransitionInFlight, pageVC.transitionCoordinator == nil else { return }
+            guard !isSyncingControllers, !isTransitionInFlight, pageVC.transitionCoordinator == nil else { return }
 
             if needsDeferredSync {
-                let targetStart = parent.normalizedCurrentStart
-                syncControllersWithoutAnimation(startSlot: targetStart, on: pageVC)
+                let targetStart = deferredStartSlotOverride ?? parent.normalizedCurrentStart
+                let alignedTarget = alignedStartSlot(for: targetStart)
+                if parent.theme == lastTheme,
+                   parent.slotContentHash != nil,
+                   visibleControllersMatchLatest(on: pageVC, expectedStart: alignedTarget) {
+                    lastSyncedStartSlot = alignedTarget
+                    needsDeferredSync = false
+                    deferredStartSlotOverride = nil
+                    refreshDataSourceNeighbors(on: pageVC)
+                } else {
+                    syncControllersWithoutAnimation(
+                        startSlot: targetStart,
+                        on: pageVC,
+                        preserveStartSlotIfDeferred: deferredStartSlotOverride != nil
+                    )
+                }
+            } else if needsDataSourceRefresh {
+                let targetStart = deferredStartSlotOverride ?? parent.normalizedCurrentStart
+                let alignedTarget = alignedStartSlot(for: targetStart)
+                if parent.slotContentHash != nil,
+                   !visibleControllersMatchLatest(on: pageVC, expectedStart: alignedTarget) {
+                    syncControllersWithoutAnimation(
+                        startSlot: alignedTarget,
+                        on: pageVC,
+                        preserveStartSlotIfDeferred: deferredStartSlotOverride != nil
+                    )
+                } else {
+                    refreshDataSourceNeighbors(on: pageVC)
+                }
             }
 
             if pendingTurnDirection != 0 {
@@ -489,6 +602,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         fileprivate func makeHost(slotIndex: Int) -> NovelCurlSlotHostController<PageContent> {
             NovelCurlSlotHostController(
                 slotIndex: slotIndex,
+                contentHash: resolvedSlotHash(for: slotIndex),
                 isTwoColumn: parent.isTwoColumn,
                 allowsTapZones: parent.allowsTapZones,
                 leftTapRatio: parent.leftTapRatio,
@@ -515,26 +629,121 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             return [makeHost(slotIndex: alignedStart)]
         }
 
-        func syncControllersWithoutAnimation(startSlot: Int, on pageVC: UIPageViewController) {
-            guard pageVC.transitionCoordinator == nil else {
+        func syncControllersWithoutAnimation(
+            startSlot: Int,
+            on pageVC: UIPageViewController,
+            preserveStartSlotIfDeferred: Bool = false
+        ) {
+            let alignedStart = alignedStartSlot(for: startSlot)
+            guard !isSyncingControllers, pageVC.transitionCoordinator == nil else {
                 needsDeferredSync = true
+                if preserveStartSlotIfDeferred {
+                    deferredStartSlotOverride = alignedStart
+                }
+                scheduleAsyncFlush()
                 return
             }
             let expectedCount = parent.isTwoColumn ? 2 : 1
-            let maxStart = max(0, parent.totalSlotCount - expectedCount)
-            let safeStart = min(max(0, startSlot), maxStart)
-            let alignedStart = parent.isTwoColumn ? (safeStart - (safeStart % 2)) : safeStart
             let vcs = makeSpreadControllers(startSlot: alignedStart)
             guard vcs.count == expectedCount else { return }
+            isSyncingControllers = true
+            defer { isSyncingControllers = false }
             if pageVC.isDoubleSided != parent.isTwoColumn {
                 pageVC.isDoubleSided = parent.isTwoColumn
             }
-            pageVC.setViewControllers(vcs, direction: .forward, animated: false)
+            // Clear deferred-sync flags before calling `setViewControllers` so any synchronous
+            // `viewDidLayoutSubviews -> onLayoutReady -> flushPendingWorkIfReady` cannot re-enter.
             lastSyncedStartSlot = alignedStart
             lastContentVersion = parent.contentVersion
             lastTotalSlotCount = parent.totalSlotCount
             lastTheme = parent.theme
             needsDeferredSync = false
+            needsDataSourceRefresh = false
+            deferredStartSlotOverride = nil
+            pageVC.setViewControllers(vcs, direction: .forward, animated: false)
+        }
+
+        // 用户决策：后台译文/内容刷新在 3D 仿真翻页动画期间触发延后同步时，不得吞掉已完成的翻页并弹回旧页；
+        // 若落地页本身内容未变动（仅屏幕外后续页预译完成），直接刷新 dataSource 邻居缓存而不销毁重建当前页，杜绝落地闪烁。
+        private func finishTransition(
+            completed: Bool,
+            destinationRawSlot: Int?,
+            on pageVC: UIPageViewController?
+        ) {
+            if needsDeferredSync || needsDataSourceRefresh {
+                let previousSyncedStart = lastSyncedStartSlot
+                let hasExternalJump = parent.normalizedCurrentStart != previousSyncedStart
+                if completed, !hasExternalJump, let rawSlot = destinationRawSlot {
+                    let aligned = alignedStartSlot(for: rawSlot)
+                    let committed = min(aligned, max(0, parent.totalPages - 1))
+                    parent.onCommitPageIndex(committed)
+                    if let pageVC {
+                        if parent.theme == lastTheme,
+                           parent.slotContentHash != nil,
+                           visibleControllersMatchLatest(on: pageVC, expectedStart: aligned) {
+                            lastSyncedStartSlot = aligned
+                            needsDeferredSync = false
+                            deferredStartSlotOverride = nil
+                            refreshDataSourceNeighbors(on: pageVC)
+                        } else {
+                            syncControllersWithoutAnimation(
+                                startSlot: aligned,
+                                on: pageVC,
+                                preserveStartSlotIfDeferred: true
+                            )
+                        }
+                    } else {
+                        lastSyncedStartSlot = aligned
+                        lastContentVersion = parent.contentVersion
+                        lastTotalSlotCount = parent.totalSlotCount
+                        lastTheme = parent.theme
+                        needsDeferredSync = false
+                        needsDataSourceRefresh = false
+                        deferredStartSlotOverride = nil
+                    }
+                    if aligned != previousSyncedStart, pendingTurnDirection != 0 {
+                        scheduleAsyncFlush()
+                    } else {
+                        pendingTurnDirection = 0
+                    }
+                } else {
+                    pendingTurnDirection = 0
+                    deferredStartSlotOverride = nil
+                    if let pageVC {
+                        let fallbackStart = alignedStartSlot(for: parent.normalizedCurrentStart)
+                        if !hasExternalJump,
+                           parent.theme == lastTheme,
+                           parent.slotContentHash != nil,
+                           visibleControllersMatchLatest(on: pageVC, expectedStart: fallbackStart) {
+                            lastSyncedStartSlot = fallbackStart
+                            needsDeferredSync = false
+                            refreshDataSourceNeighbors(on: pageVC)
+                        } else {
+                            syncControllersWithoutAnimation(startSlot: parent.normalizedCurrentStart, on: pageVC)
+                        }
+                    } else {
+                        needsDeferredSync = false
+                        needsDataSourceRefresh = false
+                    }
+                }
+                return
+            }
+
+            if completed, let rawSlot = destinationRawSlot {
+                let aligned = alignedStartSlot(for: rawSlot)
+                lastSyncedStartSlot = aligned
+                lastContentVersion = parent.contentVersion
+                lastTotalSlotCount = parent.totalSlotCount
+                lastTheme = parent.theme
+                let committed = min(aligned, max(0, parent.totalPages - 1))
+                parent.onCommitPageIndex(committed)
+            }
+            guard let pageVC else { return }
+            if pendingTurnDirection != 0 {
+                let queued = pendingTurnDirection
+                pendingTurnDirection = 0
+                performAnimatedTurn(direction: queued, on: pageVC)
+            }
         }
 
         func performAnimatedTurn(direction: Int, on pageVC: UIPageViewController) {
@@ -575,11 +784,16 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
                 && pageVC.view.bounds.width >= 1
                 && pageVC.view.bounds.height >= 1
             if !canAnimate {
-                pageVC.setViewControllers(targets, direction: .forward, animated: false)
+                isSyncingControllers = true
+                defer { isSyncingControllers = false }
                 lastSyncedStartSlot = targetStart
                 lastContentVersion = parent.contentVersion
                 lastTotalSlotCount = parent.totalSlotCount
                 lastTheme = parent.theme
+                needsDeferredSync = false
+                needsDataSourceRefresh = false
+                deferredStartSlotOverride = nil
+                pageVC.setViewControllers(targets, direction: .forward, animated: false)
                 let committed = min(targetStart, max(0, parent.totalPages - 1))
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.onCommitPageIndex(committed)
@@ -596,27 +810,11 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             pageVC.setViewControllers(targets, direction: navDir, animated: true) { [weak self, weak pageVC] completed in
                 guard let self, self.transitionGeneration == gen else { return }
                 self.isTransitionInFlight = false
-                if self.needsDeferredSync {
-                    self.pendingTurnDirection = 0
-                    if let pageVC {
-                        self.syncControllersWithoutAnimation(startSlot: self.parent.normalizedCurrentStart, on: pageVC)
-                    }
-                    return
-                }
-                if completed {
-                    self.lastSyncedStartSlot = targetStart
-                    self.lastContentVersion = self.parent.contentVersion
-                    self.lastTotalSlotCount = self.parent.totalSlotCount
-                    self.lastTheme = self.parent.theme
-                    let committed = min(targetStart, max(0, self.parent.totalPages - 1))
-                    self.parent.onCommitPageIndex(committed)
-                }
-                guard let pageVC else { return }
-                if self.pendingTurnDirection != 0 {
-                    let queued = self.pendingTurnDirection
-                    self.pendingTurnDirection = 0
-                    self.performAnimatedTurn(direction: queued, on: pageVC)
-                }
+                self.finishTransition(
+                    completed: completed,
+                    destinationRawSlot: completed ? targetStart : nil,
+                    on: pageVC
+                )
             }
         }
 
@@ -682,26 +880,14 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             transitionCompleted completed: Bool
         ) {
             isTransitionInFlight = false
-            if needsDeferredSync {
-                pendingTurnDirection = 0
-                syncControllersWithoutAnimation(startSlot: parent.normalizedCurrentStart, on: pageViewController)
-                return
-            }
-            if completed,
-               let firstHost = pageViewController.viewControllers?.first as? NovelCurlSlotHostController<PageContent> {
-                let rawSlot = firstHost.slotIndex
-                let aligned = parent.isTwoColumn ? (rawSlot - (rawSlot % 2)) : rawSlot
-                lastSyncedStartSlot = aligned
-                lastContentVersion = parent.contentVersion
-                lastTotalSlotCount = parent.totalSlotCount
-                lastTheme = parent.theme
-                parent.onCommitPageIndex(min(aligned, max(0, parent.totalPages - 1)))
-            }
-            if pendingTurnDirection != 0 {
-                let queued = pendingTurnDirection
-                pendingTurnDirection = 0
-                performAnimatedTurn(direction: queued, on: pageViewController)
-            }
+            let destinationRawSlot: Int? = completed
+                ? (pageViewController.viewControllers?.first as? NovelCurlSlotHostController<PageContent>)?.slotIndex
+                : nil
+            finishTransition(
+                completed: completed,
+                destinationRawSlot: destinationRawSlot,
+                on: pageViewController
+            )
         }
 
         // MARK: - Boundary Episode Drag Switching (.curl)

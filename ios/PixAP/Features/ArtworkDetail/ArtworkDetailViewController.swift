@@ -68,6 +68,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private let padRightScroll = UIScrollView()
     var isTwoColumnActive = false
     private var isPadVerticallyCentered = false
+    private var hasAppliedInitialPadRightOffset = false
     var padLoadStage: PadLoadStage = .stage1PrimaryPages
     var padStageFallbackWorkItem: DispatchWorkItem?
     private var lastRelatedViewportY: CGFloat = -.greatestFiniteMagnitude
@@ -291,6 +292,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if isTwoColumnActive {
             view.layoutIfNeeded()
             updatePadLeftVerticalAlignment()
+            updatePadRightScrollInsets()
         }
         fetchFullDetail()
     }
@@ -299,6 +301,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         super.viewSafeAreaInsetsDidChange()
         applyLandscapeTopSafeInsetIfNeeded()
         updatePadLeftVerticalAlignment()
+        updatePadRightScrollInsets()
         updateJumpButtonState(animated: false)
     }
 
@@ -307,6 +310,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         updateResponsiveLayout(force: false)
         applyLandscapeTopSafeInsetIfNeeded()
         updatePadLeftVerticalAlignment()
+        updatePadRightScrollInsets()
         if padAmbientGlowView.bounds.size != padAmbientMaskLayer.bounds.size {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -627,7 +631,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         CATransaction.commit()
         wasInDetailsZone = false
 
-        let topSafe = view.safeAreaInsets.top
         if shouldTwoColumn {
             phoneScrollView.isHidden = true
             padSplitStack.isHidden = false
@@ -636,8 +639,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 16, bottom: 112, trailing: 16)
             bottomEdgeReflectionView?.isHidden = true
             bottomEdgeVisibleHeightConstraint?.constant = 0
-
-            padRightScroll.contentInset = UIEdgeInsets(top: topSafe + 56, left: 0, bottom: 100, right: 0)
 
             padLeftScroll.addSubview(mediaStack)
             padRightScroll.addSubview(detailsStack)
@@ -659,8 +660,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             NSLayoutConstraint.activate(mediaCs + detailsCs)
             activeMediaConstraints = mediaCs
             activeDetailsConstraints = detailsCs
+            hasAppliedInitialPadRightOffset = false
             updatePadLeftVerticalAlignment()
+            updatePadRightScrollInsets()
         } else {
+            hasAppliedInitialPadRightOffset = false
             padSplitStack.isHidden = true
             phoneScrollView.isHidden = false
             mediaStack.layer.zPosition = 0
@@ -745,6 +749,36 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             }
         }
         updatePadAmbientGlowVisibility(animated: false)
+    }
+
+    private func updatePadRightScrollInsets() {
+        guard isTwoColumnActive else { return }
+        let targetTop = view.safeAreaInsets.top + 56
+        let targetBottom = max(100, view.safeAreaInsets.bottom + 84)
+        let oldTop = padRightScroll.contentInset.top
+        let oldBottom = padRightScroll.contentInset.bottom
+        let insetChanged = abs(oldTop - targetTop) > 0.5 || abs(oldBottom - targetBottom) > 0.5
+
+        guard insetChanged || !hasAppliedInitialPadRightOffset else { return }
+
+        let isUserScrolling = padRightScroll.isDragging || padRightScroll.isDecelerating
+        let wasAtTop = !isUserScrolling && padRightScroll.contentOffset.y <= -oldTop + 4
+        let shouldResetToTop = !hasAppliedInitialPadRightOffset || wasAtTop
+
+        if insetChanged {
+            padRightScroll.contentInset = UIEdgeInsets(top: targetTop, left: 0, bottom: targetBottom, right: 0)
+        }
+
+        if shouldResetToTop && !isUserScrolling {
+            if abs(padRightScroll.contentOffset.y - (-targetTop)) > 0.5 {
+                padRightScroll.contentOffset = CGPoint(x: 0, y: -targetTop)
+            }
+            lastPadRightScrollY = -targetTop
+        }
+
+        if view.window != nil && padRightScroll.bounds.height > 10 {
+            hasAppliedInitialPadRightOffset = true
+        }
     }
 
     func updatePadAmbientGlow(from image: UIImage, animated: Bool) {
@@ -2568,7 +2602,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         )
         viewerRef = viewer
         viewer.modalPresentationStyle = .fullScreen
-        let zoomOptions = UIViewController.Transition.ZoomOptions()
+        let zoomOptions = viewer.makeZoomOptions()
         viewer.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak tappedContainer] _ in
             guard let self else { return tappedContainer }
             if self.pageImageViews.indices.contains(safeIndex) {

@@ -316,12 +316,15 @@ extension PhoneTabShellController {
                     PixAPRuntime.shared.settings.novelBilingualMode = true
                 }
                 let hideChrome = ProcessInfo.processInfo.environment["PIXAP_DEMO_HIDE_CHROME"] == "1"
+                let useAlice = ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_ALICE"] == "1"
+                let aliceSample = useAlice ? DebugNovelSamples.aliceInWonderlandJapanese() : nil
                 let vc = NovelReaderViewController(
-                    novelId: 101,
-                    preloadedNovel: nil,
+                    novelId: aliceSample?.novel.id ?? 101,
+                    preloadedNovel: aliceSample?.novel,
                     startInReader: true,
                     startWithSettingsSheet: preview == "novel_reader_settings",
-                    startWithChromeHidden: hideChrome
+                    startWithChromeHidden: hideChrome,
+                    ephemeralSample: aliceSample
                 )
                 let nav = UINavigationController(rootViewController: vc)
                 nav.setNavigationBarHidden(true, animated: false)

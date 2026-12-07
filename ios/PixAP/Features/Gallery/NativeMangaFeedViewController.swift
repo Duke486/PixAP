@@ -74,6 +74,7 @@ final class NativeMangaFeedViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
     private var fetchGeneration = 0
+    private var lastSyncedBoundsSize: CGSize = .zero
     private weak var activePager: ArtworkPagerViewController?
 
     private let topBar = UIView()
@@ -107,8 +108,10 @@ final class NativeMangaFeedViewController: UIViewController,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        config = liveDisplayConfig()
 
         waterfall.delegate = self
+        waterfall.defaultColumns = max(1, config.columns)
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
@@ -157,9 +160,31 @@ final class NativeMangaFeedViewController: UIViewController,
         }
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyLayoutMetrics()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let currentSize = view.bounds.size
+        if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
+            lastSyncedBoundsSize = currentSize
+            let live = liveDisplayConfig()
+            if live.columns != waterfall.defaultColumns || live.columns != config.columns {
+                config = live
+                waterfall.defaultColumns = max(1, live.columns)
+                waterfall.invalidateLayout()
+            }
+        }
         applyLayoutMetrics()
+    }
+
+    private func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : view.window?.bounds.size
+        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
@@ -167,8 +192,10 @@ final class NativeMangaFeedViewController: UIViewController,
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = liveDisplayConfig()
+                waterfall.defaultColumns = max(1, config.columns)
                 applyLayoutMetrics()
+                waterfall.invalidateLayout()
                 syncNsfwModeFromDefaults()
                 collectionView.reloadData()
                 return
@@ -354,13 +381,23 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     private func applyLayoutMetrics() {
+        guard isViewLoaded else { return }
         let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
         let side: CGFloat = pad ? 16 : 12
         let spacing: CGFloat = pad ? 14 : 10
-        let targetInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
-        if waterfall.columnSpacing != spacing
+        let safe = view.safeAreaInsets
+        let additional = additionalSafeAreaInsets
+        let systemLeft = max(0, safe.left - additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let leftInset = side + max(systemLeft, additional.left)
+        let rightInset = side + systemRight
+        let targetCols = max(1, config.columns)
+        let targetInsets = UIEdgeInsets(top: 10, left: leftInset, bottom: 20, right: rightInset)
+        if waterfall.defaultColumns != targetCols
+            || waterfall.columnSpacing != spacing
             || waterfall.rowSpacing != spacing
             || waterfall.sectionInsets != targetInsets {
+            waterfall.defaultColumns = targetCols
             waterfall.columnSpacing = spacing
             waterfall.rowSpacing = spacing
             waterfall.sectionInsets = targetInsets
@@ -460,13 +497,7 @@ final class NativeMangaFeedViewController: UIViewController,
                 return
             }
             self.errorStateView.hide()
-            let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
-            self.config = FeedDisplayConfig(
-                columns: snapshot.config.columns,
-                pureImageMode: snapshot.config.pureImageMode,
-                showAIBadge: snapshot.config.showAIBadge,
-                nsfwMode: resolvedNsfw
-            )
+            self.config = self.liveDisplayConfig()
             self.nextUrl = snapshot.nextUrl
             if reset {
                 self.artworks = snapshot.artworks
@@ -624,7 +655,15 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        max(1, config.columns)
+        let cvSize = collectionView.bounds.size
+        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
+            ? cvSize
+            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
+        let live = NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize)
+        if config.columns != live.columns {
+            config = live
+        }
+        return max(1, live.columns)
     }
 
     // MARK: - ArtworkZoomSourceProviding

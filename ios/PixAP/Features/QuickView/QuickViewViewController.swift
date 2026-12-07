@@ -285,7 +285,9 @@ final class QuickViewViewController: UIViewController,
         didSet {
             guard railInset != oldValue else { return }
             additionalSafeAreaInsets.left = railInset
-            applyLayoutMetrics()
+            if isViewLoaded {
+                applyLayoutMetrics()
+            }
         }
     }
 
@@ -294,6 +296,7 @@ final class QuickViewViewController: UIViewController,
     private var filterIndices: [SubTab: Int] = [.bookmark: 0, .activity: 0, .watchlist: 0, .following: 0]
     private var selectedBookmarkTag: String?
     private var bookmarkTags: [PixivBookmarkTag] = []
+    private var bookmarkTagsGeneration = 0
 
     // Per-tab data caches
     private var loggedIn = true
@@ -476,6 +479,7 @@ final class QuickViewViewController: UIViewController,
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
         view.accessibilityIdentifier = "native-quick-view"
+        config = liveDisplayConfig()
 
         buildCollectionViews()
         buildStatusViews()
@@ -520,8 +524,9 @@ final class QuickViewViewController: UIViewController,
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = liveDisplayConfig()
                 applyLayoutMetrics()
+                waterfallLayout.invalidateLayout()
                 if isPixAPActivelyVisible {
                     artworkCollectionView.reloadData()
                     listCollectionView.reloadData()
@@ -574,19 +579,42 @@ final class QuickViewViewController: UIViewController,
         listCollectionView.reloadData()
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        withScrollFilterUpdatesSuppressed {
+            updateHeaderAxis()
+            applyLayoutMetrics()
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let boundsChanged = view.bounds.size != lastLayoutBoundsSize
+        let currentSize = view.bounds.size
+        let boundsChanged = currentSize.width > 1 && currentSize.height > 1 && currentSize != lastLayoutBoundsSize
         if boundsChanged {
-            lastLayoutBoundsSize = view.bounds.size
+            lastLayoutBoundsSize = currentSize
+            let live = liveDisplayConfig()
+            if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
+                config = live
+                waterfallLayout.defaultColumns = max(1, live.columns)
+                waterfallLayout.invalidateLayout()
+            }
         }
         withScrollFilterUpdatesSuppressed {
             updateHeaderAxis()
             applyLayoutMetrics()
         }
         if boundsChanged {
+            listLayout.invalidateLayout()
             syncFilterScrollAnchor(for: activeScrollView)
         }
+    }
+
+    private func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : view.window?.bounds.size
+        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -623,6 +651,7 @@ final class QuickViewViewController: UIViewController,
         watchlistNextUrl = nil
         followingItems = []
         followingNextUrl = nil
+        bookmarkTagsGeneration += 1
         selectedBookmarkTag = nil
         bookmarkTags = []
         tabErrors.removeAll()
@@ -630,6 +659,7 @@ final class QuickViewViewController: UIViewController,
         withScrollFilterUpdatesSuppressed {
             syncFilterControls()
             updateActiveListVisibility()
+            resetActiveScrollOffsetToTop()
         }
         resetFilterBarForCurrentTab(animated: false)
         fetch(tab: currentTab, reset: true, force: true)
@@ -845,12 +875,26 @@ final class QuickViewViewController: UIViewController,
         }
     }
 
+    private func horizontalSectionInsets(side: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        let safe = isViewLoaded ? view.safeAreaInsets : .zero
+        let additional = additionalSafeAreaInsets
+        // `railInset` is already reflected in `additionalSafeAreaInsets.left` and measured
+        // from the physical screen edge, so avoid double-counting it on iPad.
+        let systemLeft = max(0, safe.left - additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let leftInset = side + max(systemLeft, additional.left)
+        let rightInset = side + systemRight
+        return (leftInset, rightInset)
+    }
+
     private func applyLayoutMetrics() {
+        guard isViewLoaded else { return }
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
         let spacing: CGFloat = pad ? 14 : 10
         let targetCols = max(1, config.columns)
-        let targetInsets = UIEdgeInsets(top: 10, left: side + railInset, bottom: 20, right: side)
+        let horizontal = horizontalSectionInsets(side: side)
+        let targetInsets = UIEdgeInsets(top: 10, left: horizontal.left, bottom: 20, right: horizontal.right)
         if waterfallLayout.defaultColumns != targetCols
             || waterfallLayout.columnSpacing != spacing
             || waterfallLayout.rowSpacing != spacing
@@ -864,18 +908,41 @@ final class QuickViewViewController: UIViewController,
 
         if listLayout.sectionInset != targetInsets {
             listLayout.sectionInset = targetInsets
+            listLayout.invalidateLayout()
         }
 
         let hasSecondRow = headerStack.axis == .vertical && !currentTab.filterTitles.isEmpty
         let topInset: CGFloat = hasSecondRow ? 94 : 52
         withScrollFilterUpdatesSuppressed {
             if abs(artworkCollectionView.contentInset.top - topInset) > 0.5 {
+                let wasAtTop = artworkCollectionView.window != nil
+                    && abs(artworkCollectionView.contentOffset.y + artworkCollectionView.adjustedContentInset.top) < 2
                 artworkCollectionView.contentInset.top = topInset
                 artworkCollectionView.verticalScrollIndicatorInsets.top = topInset
+                if wasAtTop {
+                    artworkCollectionView.setContentOffset(
+                        CGPoint(
+                            x: -artworkCollectionView.adjustedContentInset.left,
+                            y: -artworkCollectionView.adjustedContentInset.top
+                        ),
+                        animated: false
+                    )
+                }
             }
             if abs(listCollectionView.contentInset.top - topInset) > 0.5 {
+                let wasAtTop = listCollectionView.window != nil
+                    && abs(listCollectionView.contentOffset.y + listCollectionView.adjustedContentInset.top) < 2
                 listCollectionView.contentInset.top = topInset
                 listCollectionView.verticalScrollIndicatorInsets.top = topInset
+                if wasAtTop {
+                    listCollectionView.setContentOffset(
+                        CGPoint(
+                            x: -listCollectionView.adjustedContentInset.left,
+                            y: -listCollectionView.adjustedContentInset.top
+                        ),
+                        animated: false
+                    )
+                }
             }
         }
     }
@@ -930,6 +997,13 @@ final class QuickViewViewController: UIViewController,
         lastScrollOffsetY = clampedY
         filterScrollAnchorY = clampedY
         filterScrollDirection = 0
+    }
+
+    private func resetActiveScrollOffsetToTop() {
+        let target = activeScrollView
+        let topOffset = CGPoint(x: -target.adjustedContentInset.left, y: -target.adjustedContentInset.top)
+        target.setContentOffset(topOffset, animated: false)
+        syncFilterScrollAnchor(for: target)
     }
 
     private func resetFilterBarForCurrentTab(animated: Bool) {
@@ -1123,6 +1197,7 @@ final class QuickViewViewController: UIViewController,
                         self.bookmarkItems = []
                     }
                     self.updateActiveListVisibility()
+                    self.resetActiveScrollOffsetToTop()
                 }
                 self.resetFilterBarForCurrentTab(animated: true)
                 self.fetch(tab: .bookmark, reset: true)
@@ -1144,6 +1219,7 @@ final class QuickViewViewController: UIViewController,
                         self.bookmarkNextUrl = nil
                         self.bookmarkItems = []
                         self.updateActiveListVisibility()
+                        self.resetActiveScrollOffsetToTop()
                     }
                     self.resetFilterBarForCurrentTab(animated: true)
                     self.fetch(tab: .bookmark, reset: true)
@@ -1249,6 +1325,7 @@ final class QuickViewViewController: UIViewController,
                 hydrateSnapshotIfAvailable(for: next)
             }
             updateActiveListVisibility()
+            resetActiveScrollOffsetToTop()
         }
         resetFilterBarForCurrentTab(animated: true)
         if !loadedTabs.contains(next) && !loadingTabs.contains(next) {
@@ -1264,6 +1341,7 @@ final class QuickViewViewController: UIViewController,
             filterIndices[currentTab] = filterControl.selectedSegmentIndex
             if currentTab == .bookmark {
                 selectedBookmarkTag = nil
+                bookmarkTags = []
                 updateTagFilterButton()
                 updateHeaderAxis()
                 applyLayoutMetrics()
@@ -1274,6 +1352,7 @@ final class QuickViewViewController: UIViewController,
                 clearItems(for: currentTab)
             }
             updateActiveListVisibility()
+            resetActiveScrollOffsetToTop()
         }
         resetFilterBarForCurrentTab(animated: true)
         fetch(tab: currentTab, reset: true, force: true)
@@ -1293,10 +1372,14 @@ final class QuickViewViewController: UIViewController,
     // MARK: - Networking
 
     private func fetchBookmarkTags() {
+        bookmarkTagsGeneration += 1
+        let gen = bookmarkTagsGeneration
         let restrict = SubTab.bookmark.restrictKey(for: filterIndices[.bookmark] ?? 0)
         Task { @MainActor [weak self] in
             guard let self else { return }
             let tags = await NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: restrict)
+            let currentRestrict = SubTab.bookmark.restrictKey(for: self.filterIndices[.bookmark] ?? 0)
+            guard self.bookmarkTagsGeneration == gen, currentRestrict == restrict else { return }
             self.bookmarkTags = tags
             if self.currentTab == .bookmark {
                 self.updateTagFilterButton()
@@ -1366,15 +1449,12 @@ final class QuickViewViewController: UIViewController,
             self.tabErrors[tab] = nil
             self.loadedTabs.insert(tab)
             self.loggedIn = snapshot.loggedIn
-            let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
-            self.config = FeedDisplayConfig(
-                columns: snapshot.config.columns,
-                pureImageMode: snapshot.config.pureImageMode,
-                showAIBadge: snapshot.config.showAIBadge,
-                nsfwMode: resolvedNsfw
-            )
+            self.config = self.liveDisplayConfig()
             guard snapshot.loggedIn else {
                 self.clearDiskSnapshots()
+                self.bookmarkTagsGeneration += 1
+                self.selectedBookmarkTag = nil
+                self.bookmarkTags = []
                 self.bookmarkItems = []
                 self.activityItems = []
                 self.watchlistItems = []
@@ -1466,13 +1546,8 @@ final class QuickViewViewController: UIViewController,
             return false
         }
 
-        let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
-        config = FeedDisplayConfig(
-            columns: cached.config.columns,
-            pureImageMode: cached.config.pureImageMode,
-            showAIBadge: cached.config.showAIBadge,
-            nsfwMode: resolvedNsfw
-        )
+        // 用户决策：QuickView 冷启保留磁盘快照水合，仅显示配置与列数实时按当前容器尺寸计算，避免旧方向缓存覆写列数。
+        config = liveDisplayConfig()
 
         switch tab {
         case .bookmark:
@@ -1602,7 +1677,7 @@ final class QuickViewViewController: UIViewController,
             }
             let item = items[indexPath.item]
             artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(at: indexPath.item)
+                self?.toggleBookmark(id: item.id)
             }
             return artworkCell
         }
@@ -1707,6 +1782,9 @@ final class QuickViewViewController: UIViewController,
         let item = items[indexPath.item]
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
+            onBookmark: { [weak self] isPrivate in
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
+            },
             onMuteWork: { [weak self] in
                 Task {
                     await NativeCoreService.shared.muteWork(id: item.id)
@@ -1786,7 +1864,15 @@ final class QuickViewViewController: UIViewController,
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        max(1, config.columns)
+        let cvSize = artworkCollectionView.bounds.size
+        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
+            ? cvSize
+            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
+        let live = NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize)
+        if config.columns != live.columns {
+            config = live
+        }
+        return max(1, live.columns)
     }
 
     // MARK: - ArtworkZoomSourceProviding (一镜到底)
@@ -1817,41 +1903,50 @@ final class QuickViewViewController: UIViewController,
 
     // MARK: - Helpers
 
-    private func toggleBookmark(at index: Int) {
+    private func toggleBookmark(id: Int, isPrivate: Bool = false) {
         let items = activeArtworks
-        guard items.indices.contains(index) else { return }
-        let current = items[index]
-        let updated = ArtworkCardItem(
-            id: current.id,
-            title: current.title,
-            authorName: current.authorName,
-            authorId: current.authorId,
-            imagePath: current.imagePath,
-            imageUrl: current.imageUrl,
-            width: current.width,
-            height: current.height,
-            pageCount: current.pageCount,
-            isBookmarked: !current.isBookmarked,
-            isAI: current.isAI,
-            isUgoira: current.isUgoira,
-            isMuted: current.isMuted,
-            isNsfw: current.isNsfw,
-            tags: current.tags,
-            maskMode: current.maskMode,
-            totalBookmarks: current.totalBookmarks
-        )
-        if currentTab == .activity {
-            activityItems[index] = updated
-        } else {
-            bookmarkItems[index] = updated
+        guard let activeIndex = items.firstIndex(where: { $0.id == id }) else { return }
+        let current = items[activeIndex]
+        let nextBookmarked = isPrivate ? true : !current.isBookmarked
+
+        func updatedItem(from item: ArtworkCardItem) -> ArtworkCardItem {
+            ArtworkCardItem(
+                id: item.id,
+                title: item.title,
+                authorName: item.authorName,
+                authorId: item.authorId,
+                imagePath: item.imagePath,
+                imageUrl: item.imageUrl,
+                width: item.width,
+                height: item.height,
+                pageCount: item.pageCount,
+                isBookmarked: nextBookmarked,
+                isAI: item.isAI,
+                isUgoira: item.isUgoira,
+                isMuted: item.isMuted,
+                isNsfw: item.isNsfw,
+                tags: item.tags,
+                maskMode: item.maskMode,
+                totalBookmarks: item.totalBookmarks
+            )
         }
-        if let cell = artworkCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
-            cell.configure(with: updated, config: config) { [weak self] in
-                self?.toggleBookmark(at: index)
+
+        for idx in bookmarkItems.indices where bookmarkItems[idx].id == id {
+            bookmarkItems[idx] = updatedItem(from: bookmarkItems[idx])
+        }
+        for idx in activityItems.indices where activityItems[idx].id == id {
+            activityItems[idx] = updatedItem(from: activityItems[idx])
+        }
+
+        let updatedActive = activeArtworks[activeIndex]
+        if let cell = artworkCollectionView.cellForItem(at: IndexPath(item: activeIndex, section: 0)) as? ArtworkGridCell {
+            cell.configure(with: updatedActive, config: config) { [weak self] in
+                self?.toggleBookmark(id: id)
             }
         }
+        activePager?.updateItems(activeArtworks)
         Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: current.id, isPrivate: false)
+            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
         }
     }
 
@@ -1892,6 +1987,7 @@ final class QuickViewViewController: UIViewController,
             currentTab = next
             syncFilterControls()
             updateActiveListVisibility()
+            resetActiveScrollOffsetToTop()
         }
         resetFilterBarForCurrentTab(animated: false)
         fetch(tab: next, reset: true, force: true)
@@ -1971,7 +2067,8 @@ extension QuickViewViewController: UICollectionViewDelegateFlowLayout {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
         let spacing: CGFloat = 12
-        let rawWidth = max(200, collectionView.bounds.width - side * 2 - railInset)
+        let horizontal = horizontalSectionInsets(side: side)
+        let rawWidth = max(200, collectionView.bounds.width - horizontal.left - horizontal.right)
         let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
         let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
         let height: CGFloat = currentTab == .watchlist
@@ -1995,6 +2092,7 @@ final class NativeSeriesDetailViewController: UIViewController,
     private var watchlistAdded = false
     private var isLoading = false
     private var fetchGeneration = 0
+    private var lastSyncedBoundsSize: CGSize = .zero
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private weak var activePager: ArtworkPagerViewController?
 
@@ -2030,6 +2128,7 @@ final class NativeSeriesDetailViewController: UIViewController,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        config = liveDisplayConfig()
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close,
             target: self,
@@ -2039,11 +2138,7 @@ final class NativeSeriesDetailViewController: UIViewController,
         updateWatchlistButton()
 
         waterfall.delegate = self
-        let pad = UIDevice.current.isPadOrMac
-        let side: CGFloat = pad ? 16 : 12
-        waterfall.columnSpacing = pad ? 14 : 10
-        waterfall.rowSpacing = pad ? 14 : 10
-        waterfall.sectionInsets = UIEdgeInsets(top: 12, left: side, bottom: 20, right: side)
+        applyLayoutMetrics()
 
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
@@ -2116,12 +2211,64 @@ final class NativeSeriesDetailViewController: UIViewController,
         }
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyLayoutMetrics()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let currentSize = view.bounds.size
+        if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
+            lastSyncedBoundsSize = currentSize
+            let live = liveDisplayConfig()
+            if live.columns != waterfall.defaultColumns || live.columns != config.columns {
+                config = live
+                waterfall.defaultColumns = max(1, live.columns)
+                waterfall.invalidateLayout()
+            }
+        }
+        applyLayoutMetrics()
+    }
+
+    private func liveDisplayConfig() -> FeedDisplayConfig {
+        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
+            ? view.bounds.size
+            : view.window?.bounds.size
+        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
+    }
+
+    private func applyLayoutMetrics() {
+        guard isViewLoaded else { return }
+        let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
+        let side: CGFloat = pad ? 16 : 12
+        let spacing: CGFloat = pad ? 14 : 10
+        let safe = view.safeAreaInsets
+        let additional = additionalSafeAreaInsets
+        let systemLeft = max(0, safe.left - additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let leftInset = side + max(systemLeft, additional.left)
+        let rightInset = side + systemRight
+        let targetCols = max(1, config.columns)
+        let targetInsets = UIEdgeInsets(top: 12, left: leftInset, bottom: 20, right: rightInset)
+        if waterfall.defaultColumns != targetCols
+            || waterfall.columnSpacing != spacing
+            || waterfall.rowSpacing != spacing
+            || waterfall.sectionInsets != targetInsets {
+            waterfall.defaultColumns = targetCols
+            waterfall.columnSpacing = spacing
+            waterfall.rowSpacing = spacing
+            waterfall.sectionInsets = targetInsets
+            waterfall.invalidateLayout()
+        }
+    }
+
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
         guard isViewLoaded else { return }
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = NativeCoreService.shared.currentDisplayConfig()
+                config = liveDisplayConfig()
                 waterfall.defaultColumns = max(1, config.columns)
                 waterfall.invalidateLayout()
                 collectionView.reloadData()
@@ -2255,7 +2402,7 @@ final class NativeSeriesDetailViewController: UIViewController,
             }
             self.watchlistAdded = snapshot.watchlistAdded
             self.updateWatchlistButton()
-            self.config = snapshot.config
+            self.config = self.liveDisplayConfig()
             self.nextUrl = snapshot.nextUrl
             if reset {
                 self.artworks = snapshot.artworks
@@ -2409,7 +2556,15 @@ final class NativeSeriesDetailViewController: UIViewController,
     }
 
     func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        max(1, config.columns)
+        let cvSize = collectionView.bounds.size
+        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
+            ? cvSize
+            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
+        let live = NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize)
+        if config.columns != live.columns {
+            config = live
+        }
+        return max(1, live.columns)
     }
 
     func sourceImageView(forArtworkID id: Int) -> UIView? {

@@ -1,0 +1,538 @@
+/**
+ * PixAP Zero-ID Anonymous Update & Active User Counter Worker
+ *
+ * Privacy guarantees (fully auditable):
+ * - NEVER reads, hashes, logs, or stores client IP, device ID, cookies, or User-Agent.
+ * - Only parses `?f=` containing a subset of {'d', 'w', 'm'} (UTC day / ISO week / month).
+ * - Only stores aggregate integer counters in D1 table `active_counts(period_type, period_key, count)`.
+ */
+
+const GITHUB_REPO = "Duke486/PixAP";
+const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const GITHUB_ATOM_URL = `https://github.com/${GITHUB_REPO}/releases.atom`;
+const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
+const CACHE_KEY = "latest_release_v1";
+const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/latest.json") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse({ error: "method_not_allowed" }, 405);
+      }
+      return handleLatest(request, url, env, ctx);
+    }
+
+    if (path === "/stats") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "method_not_allowed" }, 405);
+      }
+      return handleStats(request, url, env);
+    }
+
+    if (path === "/" || path === "/health") {
+      return jsonResponse({
+        service: "pixap-update",
+        endpoints: ["/latest.json"],
+        privacy: "Zero-ID anonymous UTC period counters only; no IPs, device IDs, or personal data stored.",
+        source: `https://github.com/${GITHUB_REPO}`,
+      });
+    }
+
+    return jsonResponse({ error: "not_found" }, 404);
+  },
+};
+
+// MARK: - /latest.json (Cached Release Metadata + Optional Zero-ID Counter)
+
+async function handleLatest(request, url, env, ctx) {
+  const isDebugPing = request.method === "GET" && url.searchParams.get("debug") === "1";
+
+  if (isDebugPing && env.DB) {
+    // Debug pings increment an isolated counter only and never touch real DAU/WAU/MAU rows.
+    await incrementDebugCount(env.DB);
+  } else if (request.method === "GET") {
+    // Only count on explicit GET requests carrying `?f=` with a whitelist of {'d', 'w', 'm'}.
+    const periods = parsePeriodFlags(url.searchParams.get("f"));
+    if (periods.size > 0 && env.DB) {
+      const bucket = getUTCBucket(new Date());
+      ctx.waitUntil(incrementPeriods(env.DB, periods, bucket));
+    }
+  }
+
+  const release = await getLatestReleaseCached(env, ctx);
+  if (!release) {
+    return jsonResponse({ error: "upstream_unavailable" }, 502, {
+      "Cache-Control": "no-store",
+    });
+  }
+
+  const etag = release.etag;
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  if (!isDebugPing && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": `public, max-age=${CACHE_TTL_SECONDS}`,
+      },
+    });
+  }
+
+  return new Response(request.method === "HEAD" ? null : release.payload, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ETag: etag,
+      "Cache-Control": isDebugPing ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`,
+    },
+  });
+}
+
+function parsePeriodFlags(raw) {
+  const flags = new Set();
+  if (!raw || typeof raw !== "string") return flags;
+  // Strictly accept at most 3 unique whitelist characters: 'd', 'w', 'm'.
+  for (const ch of raw.slice(0, 8)) {
+    if (ch === "d" || ch === "w" || ch === "m") {
+      flags.add(ch);
+    }
+  }
+  return flags;
+}
+
+function getUTCBucket(now = new Date()) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  const day = now.getUTCDate();
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  // ISO-8601 week calculation in UTC (matches Swift Calendar(identifier: .iso8601) + UTC)
+  const target = new Date(Date.UTC(year, now.getUTCMonth(), day));
+  const dayNum = target.getUTCDay() || 7; // Mon=1 .. Sun=7
+  target.setUTCDate(target.getUTCDate() + 4 - dayNum);
+  const isoYear = target.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const isoWeek = Math.ceil(((target - yearStart) / 86400000 + 1) / 7);
+
+  return {
+    dayKey: `${year}-${pad2(month)}-${pad2(day)}`,
+    weekKey: `${isoYear}-W${pad2(isoWeek)}`,
+    monthKey: `${year}-${pad2(month)}`,
+  };
+}
+
+async function incrementPeriods(db, periods, bucket) {
+  try {
+    const stmt = db.prepare(
+      `INSERT INTO active_counts (period_type, period_key, count)
+       VALUES (?1, ?2, 1)
+       ON CONFLICT(period_type, period_key) DO UPDATE SET count = count + 1`
+    );
+    const batch = [];
+    if (periods.has("d")) batch.push(stmt.bind("d", bucket.dayKey));
+    if (periods.has("w")) batch.push(stmt.bind("w", bucket.weekKey));
+    if (periods.has("m")) batch.push(stmt.bind("m", bucket.monthKey));
+    if (batch.length > 0) {
+      await db.batch(batch);
+    }
+  } catch (err) {
+    console.error("Failed to increment anonymous period counters:", err);
+  }
+}
+
+async function incrementDebugCount(db) {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO active_counts (period_type, period_key, count)
+         VALUES ('debug', 'total', 1)
+         ON CONFLICT(period_type, period_key) DO UPDATE SET count = count + 1`
+      )
+      .run();
+  } catch (err) {
+    console.error("Failed to increment debug counter:", err);
+  }
+}
+
+// MARK: - Cached GitHub Release Mirror
+
+async function getLatestReleaseCached(env, ctx) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  let cachedRow = null;
+
+  if (env.DB) {
+    try {
+      cachedRow = await env.DB.prepare(
+        "SELECT payload, etag, fetched_at FROM release_cache WHERE cache_key = ?1"
+      )
+        .bind(CACHE_KEY)
+        .first();
+    } catch (err) {
+      console.error("D1 release_cache read failed:", err);
+    }
+  }
+
+  if (cachedRow && nowSec - Number(cachedRow.fetched_at) < CACHE_TTL_SECONDS) {
+    return {
+      payload: cachedRow.payload,
+      etag: cachedRow.etag,
+    };
+  }
+
+  // If we have a slightly stale cache, serve it immediately while refreshing in background.
+  if (cachedRow && nowSec - Number(cachedRow.fetched_at) < CACHE_TTL_SECONDS * 12) {
+    ctx.waitUntil(refreshReleaseCache(env));
+    return {
+      payload: cachedRow.payload,
+      etag: cachedRow.etag,
+    };
+  }
+
+  const fresh = await refreshReleaseCache(env);
+  if (fresh) return fresh;
+
+  // Ultimate fallback: return last known cached release even if older.
+  if (cachedRow) {
+    return {
+      payload: cachedRow.payload,
+      etag: cachedRow.etag,
+    };
+  }
+  return null;
+}
+
+async function refreshReleaseCache(env) {
+  const releaseObj =
+    (await fetchFromGitHubAPI(env)) ||
+    (await fetchFromGitHubAtom()) ||
+    (await fetchFromGitHubWebJSON());
+
+  if (!releaseObj || !releaseObj.tag_name) return null;
+
+  const payload = JSON.stringify({
+    tag_name: releaseObj.tag_name,
+    html_url: releaseObj.html_url || GITHUB_WEB_LATEST,
+    body: releaseObj.body || "",
+    published_at: releaseObj.published_at || null,
+  });
+  const etag = `"pixap-${releaseObj.tag_name}"`;
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (env.DB) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO release_cache (cache_key, payload, etag, fetched_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(cache_key) DO UPDATE SET
+           payload = excluded.payload,
+           etag = excluded.etag,
+           fetched_at = excluded.fetched_at`
+      )
+        .bind(CACHE_KEY, payload, etag, nowSec)
+        .run();
+    } catch (err) {
+      console.error("D1 release_cache write failed:", err);
+    }
+  }
+
+  return { payload, etag };
+}
+
+async function fetchFromGitHubAPI(env) {
+  try {
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "PixAP-Update-Mirror",
+    };
+    if (env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+    }
+    const resp = await fetch(GITHUB_API_LATEST, { headers });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
+    return {
+      tag_name: data.tag_name.trim(),
+      html_url: data.html_url || GITHUB_WEB_LATEST,
+      body: typeof data.body === "string" ? data.body : "",
+      published_at: data.published_at || data.created_at || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFromGitHubAtom() {
+  try {
+    const resp = await fetch(GITHUB_ATOM_URL, {
+      headers: {
+        Accept: "application/atom+xml, application/xml, text/xml",
+        "User-Agent": "PixAP-Update-Mirror",
+      },
+    });
+    if (!resp.ok) return null;
+    const xml = await resp.text();
+    const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+    if (!entryMatch) return null;
+    const entry = entryMatch[1];
+
+    const hrefMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
+    const href = hrefMatch ? decodeXMLEntities(hrefMatch[1]) : "";
+    const tagMatch = href.match(/\/releases\/tag\/([^/?#]+)/i);
+    if (!tagMatch) return null;
+    const tag = decodeURIComponent(tagMatch[1]).trim();
+    if (!tag) return null;
+
+    const updatedMatch = entry.match(/<updated>([^<]+)<\/updated>/i);
+    const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+    const rawHtml = contentMatch ? decodeXMLEntities(contentMatch[1]) : "";
+    const plainBody = htmlToMarkdownLite(rawHtml);
+
+    return {
+      tag_name: tag,
+      html_url: href.startsWith("http") ? href : `https://github.com${href}`,
+      body: plainBody,
+      published_at: updatedMatch ? updatedMatch[1].trim() : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFromGitHubWebJSON() {
+  try {
+    const resp = await fetch(GITHUB_WEB_LATEST, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "PixAP-Update-Mirror",
+      },
+      redirect: "follow",
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
+    const tag = data.tag_name.trim();
+    const htmlUrl =
+      typeof data.update_url === "string" && data.update_url.startsWith("/")
+        ? `https://github.com${data.update_url}`
+        : `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(tag)}`;
+    return {
+      tag_name: tag,
+      html_url: htmlUrl,
+      body: "",
+      published_at: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function decodeXMLEntities(str) {
+  return str
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function htmlToMarkdownLite(html) {
+  return html
+    .replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, "\n### $1\n")
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function stripWeakETag(tag) {
+  return String(tag).trim().replace(/^W\//i, "");
+}
+
+// MARK: - /stats (Protected Read-Only Aggregate Dashboard)
+
+async function handleStats(request, url, env) {
+  const expectedToken = env.STATS_TOKEN;
+  if (!expectedToken) {
+    return jsonResponse({ error: "stats_token_not_configured" }, 503);
+  }
+
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const queryToken = url.searchParams.get("token") || "";
+  const provided = bearerToken || queryToken;
+
+  if (!provided || !timingSafeEqualString(provided, expectedToken)) {
+    return jsonResponse({ error: "unauthorized" }, 401, {
+      "Cache-Control": "no-store",
+    });
+  }
+
+  const bucket = getUTCBucket(new Date());
+  const [dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes] = await Promise.all([
+    env.DB.prepare(
+      "SELECT period_key, count FROM active_counts WHERE period_type = 'd' ORDER BY period_key DESC LIMIT 30"
+    ).all(),
+    env.DB.prepare(
+      "SELECT period_key, count FROM active_counts WHERE period_type = 'w' ORDER BY period_key DESC LIMIT 12"
+    ).all(),
+    env.DB.prepare(
+      "SELECT period_key, count FROM active_counts WHERE period_type = 'm' ORDER BY period_key DESC LIMIT 12"
+    ).all(),
+    env.DB.prepare(
+      "SELECT count FROM active_counts WHERE period_type = 'debug' AND period_key = 'total'"
+    ).first(),
+    env.DB.prepare(
+      "SELECT payload, fetched_at FROM release_cache WHERE cache_key = ?1"
+    )
+      .bind(CACHE_KEY)
+      .first(),
+  ]);
+
+  const daily = dailyRes.results || [];
+  const weekly = weeklyRes.results || [];
+  const monthly = monthlyRes.results || [];
+  const debugCount = debugRes ? Number(debugRes.count) : 0;
+
+  const findCount = (rows, key) => {
+    const row = rows.find((r) => r.period_key === key);
+    return row ? Number(row.count) : 0;
+  };
+
+  let cachedTag = null;
+  if (cacheRes && cacheRes.payload) {
+    try {
+      cachedTag = JSON.parse(cacheRes.payload).tag_name || null;
+    } catch {
+      cachedTag = null;
+    }
+  }
+
+  const summary = {
+    utc_now: new Date().toISOString(),
+    current: {
+      dau: { key: bucket.dayKey, count: findCount(daily, bucket.dayKey) },
+      wau: { key: bucket.weekKey, count: findCount(weekly, bucket.weekKey) },
+      mau: { key: bucket.monthKey, count: findCount(monthly, bucket.monthKey) },
+    },
+    debug_count: debugCount,
+    cached_release: {
+      tag_name: cachedTag,
+      fetched_at: cacheRes ? new Date(Number(cacheRes.fetched_at) * 1000).toISOString() : null,
+    },
+    daily,
+    weekly,
+    monthly,
+  };
+
+  if (url.searchParams.get("format") === "html") {
+    return new Response(renderStatsHTML(summary), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  return jsonResponse(summary, 200, { "Cache-Control": "no-store" });
+}
+
+function timingSafeEqualString(a, b) {
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  if (bufA.byteLength !== bufB.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < bufA.byteLength; i++) {
+    diff |= bufA[i] ^ bufB[i];
+  }
+  return diff === 0;
+}
+
+function renderStatsHTML(summary) {
+  const esc = (s) =>
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+  const renderRows = (rows) => {
+    if (!rows.length) return `<div class="empty">暂无数据</div>`;
+    const max = Math.max(1, ...rows.map((r) => Number(r.count)));
+    return rows
+      .map((r) => {
+        const pct = Math.max(4, Math.round((Number(r.count) / max) * 100));
+        return `<div class="row">
+          <span class="k">${esc(r.period_key)}</span>
+          <div class="bar-wrap"><div class="bar" style="width:${pct}%"></div></div>
+          <span class="v">${Number(r.count)}</span>
+        </div>`;
+      })
+      .join("");
+  };
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PixAP 匿名活跃统计</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --text:#1d1d1f; --sub:#6e6e73; --accent:#007aff; --track:#e5e5ea; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --sub:#98989d; --accent:#0a84ff; --track:#2c2c2e; }
+  }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; background:var(--bg); color:var(--text); padding:20px; }
+  .wrap { max-width:760px; margin:0 auto; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  .meta { color:var(--sub); font-size:13px; margin-bottom:20px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:var(--card); border-radius:16px; padding:16px; }
+  .card.debug .num { color:#af52de; }
+  .card .label { font-size:12px; color:var(--sub); }
+  .card .num { font-size:32px; font-weight:700; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
+  .card .key { font-size:12px; color:var(--sub); }
+  .panel { background:var(--card); border-radius:16px; padding:16px; margin-bottom:16px; }
+  .panel h2 { font-size:16px; margin:0 0 12px; }
+  .row { display:grid; grid-template-columns:96px 1fr 48px; align-items:center; gap:10px; margin:8px 0; font-size:13px; }
+  .k { color:var(--sub); font-variant-numeric:tabular-nums; }
+  .v { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+  .bar-wrap { height:10px; background:var(--track); border-radius:999px; overflow:hidden; }
+  .bar { height:100%; background:var(--accent); border-radius:999px; }
+  .empty { color:var(--sub); font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PixAP 匿名活跃统计</h1>
+  <div class="meta">UTC ${esc(summary.utc_now)} · 缓存版本：${esc(summary.cached_release.tag_name || "-")} · 纯匿名周期计数，零个人数据</div>
+  <div class="cards">
+    <div class="card"><div class="label">今日日活 (DAU)</div><div class="num">${summary.current.dau.count}</div><div class="key">${esc(summary.current.dau.key)}</div></div>
+    <div class="card"><div class="label">本周周活 (WAU)</div><div class="num">${summary.current.wau.count}</div><div class="key">${esc(summary.current.wau.key)}</div></div>
+    <div class="card"><div class="label">本月月活 (MAU)</div><div class="num">${summary.current.mau.count}</div><div class="key">${esc(summary.current.mau.key)}</div></div>
+    <div class="card debug"><div class="label">调试测试次数</div><div class="num">${summary.debug_count}</div><div class="key">?debug=1（不计入用户）</div></div>
+  </div>
+  <div class="panel"><h2>最近 30 天 (DAU)</h2>${renderRows(summary.daily)}</div>
+  <div class="panel"><h2>最近 12 周 (WAU)</h2>${renderRows(summary.weekly)}</div>
+  <div class="panel"><h2>最近 12 月 (MAU)</h2>${renderRows(summary.monthly)}</div>
+</div>
+</body>
+</html>`;
+}
+
+function jsonResponse(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}

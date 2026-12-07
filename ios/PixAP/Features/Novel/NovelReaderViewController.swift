@@ -390,6 +390,10 @@ final class NovelReaderViewModel: ObservableObject {
     @Published var translatedTags: [String: String] = [:]
     @Published var translatedChapters: [Int: String] = [:]
     @Published var translatedBlocks: [Int: String] = [:]
+    // 用户决策：翻页模式的书名与章标题渲染严格锁定为分页快照值，杜绝译文先于重排到达时标题在原页面上突然撑高两行引起排版跳变。
+    @Published private(set) var paginatedTranslatedTitle: String?
+    private(set) var paginatedTranslatedChapters: [Int: String] = [:]
+    private var warmedDiskTranslationCacheNovelID: Int?
     private var userManuallyDisabledTranslation = false
     private var requestedHeaderTranslation = false
     private var requestedChapterIDs: Set<Int> = []
@@ -559,22 +563,42 @@ final class NovelReaderViewModel: ObservableObject {
         return allBlocks + scrollAppendedEpisodes.flatMap(\.blocks)
     }
 
-    func currentChapterTitle(forPageIndex pageIndex: Int) -> String? {
-        let fallbackTitle = (showTranslation ? translatedTitle : nil) ?? novel?.title
-        guard renderedPages.indices.contains(pageIndex),
-              let lastBlockID = renderedPages[pageIndex].sourceBlockIDs.last else {
+    static func resolveChapterTitle(
+        forPageIndex pageIndex: Int,
+        pages: [NovelRenderedPage],
+        allBlocks: [NovelRenderBlock],
+        showTranslation: Bool,
+        paginatedTranslatedTitle: String?,
+        paginatedTranslatedChapters: [Int: String],
+        fallbackNovelTitle: String?
+    ) -> String? {
+        let fallbackTitle = (showTranslation ? paginatedTranslatedTitle : nil) ?? fallbackNovelTitle
+        guard pages.indices.contains(pageIndex),
+              let lastBlockID = pages[pageIndex].sourceBlockIDs.last else {
             return fallbackTitle
         }
         var latestChapter: String?
         for block in allBlocks {
             if block.id > lastBlockID { break }
             if case let .chapter(id, title, _) = block {
-                let display = (showTranslation ? translatedChapters[id] : nil) ?? title
+                let display = (showTranslation ? paginatedTranslatedChapters[id] : nil) ?? title
                 let trimmed = display.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { latestChapter = trimmed }
             }
         }
         return latestChapter ?? fallbackTitle
+    }
+
+    func currentChapterTitle(forPageIndex pageIndex: Int) -> String? {
+        Self.resolveChapterTitle(
+            forPageIndex: pageIndex,
+            pages: renderedPages,
+            allBlocks: allBlocks,
+            showTranslation: showTranslation,
+            paginatedTranslatedTitle: paginatedTranslatedTitle,
+            paginatedTranslatedChapters: paginatedTranslatedChapters,
+            fallbackNovelTitle: novel?.title
+        )
     }
 
     var currentScrollChapterTitle: String? {
@@ -782,8 +806,9 @@ final class NovelReaderViewModel: ObservableObject {
         episodeTranslationCacheOrder.removeAll()
     }
 
+    // 用户决策：翻页模式按话缓存已译快照覆盖所有有效 novelId（含本地调试连载样例），来回切话瞬时还原零闪烁。
     private func saveCurrentEpisodeTranslationSnapshot() {
-        guard novelId > 0 else { return }
+        guard novelId != 0 else { return }
         let hasAny = translatedTitle != nil
             || !translatedChapters.isEmpty
             || !completedProseBlockIDs.isEmpty
@@ -864,6 +889,28 @@ final class NovelReaderViewModel: ObservableObject {
         if isTwoColumnSpreadActive, nextStart + 1 < renderedPages.count {
             result.append(renderedPages[nextStart + 1])
         }
+        // If the immediately next spread is already 100% translated, peek one additional spread ahead
+        // (still capped by `pagedLookAheadWindowMaxBlocks`) so brisk consecutive page curls never catch up to untranslated text.
+        let nextSpreadNeedsWork = result.contains { page in
+            page.sourceBlockIDs.contains { bid in
+                guard !completedProseBlockIDs.contains(bid),
+                      !retranslatingBlockIDs.contains(bid),
+                      !failedProseTranslationIDs.contains(bid),
+                      case let .prose(_, _, plain) = blocksByID[bid] else {
+                    return false
+                }
+                return !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+        if !nextSpreadNeedsWork {
+            let followingStart = nextStart + step
+            if followingStart < renderedPages.count {
+                result.append(renderedPages[followingStart])
+                if isTwoColumnSpreadActive, followingStart + 1 < renderedPages.count {
+                    result.append(renderedPages[followingStart + 1])
+                }
+            }
+        }
         return result
     }
 
@@ -891,6 +938,8 @@ final class NovelReaderViewModel: ObservableObject {
             renderedPages = []
             currentPageIndex = 0
             lastPaginationSignature = nil
+            paginatedTranslatedTitle = nil
+            paginatedTranslatedChapters.removeAll()
             return
         }
 
@@ -953,6 +1002,7 @@ final class NovelReaderViewModel: ObservableObject {
         // keeps pages before the active spread (and the active spread itself when only lookahead pages changed)
         // completely frozen so text on screen never shifts or flips left/right spread parity.
         let alignedCurrentBeforeRebuild = twoCol ? (currentPageIndex - (currentPageIndex % 2)) : currentPageIndex
+        let titleHeaderChanged = (showTranslation ? translatedTitle : nil) != paginatedTranslatedTitle
         var prefixCount = 0
         var startBlockArrayIdx = 0
         var initialPixivPage = 1
@@ -961,7 +1011,8 @@ final class NovelReaderViewModel: ObservableObject {
            preservingPosition,
            isPagedMode,
            !isPinnedToEpisodeEnd,
-           !renderedPages.isEmpty {
+           !renderedPages.isEmpty,
+           !(titleHeaderChanged && alignedCurrentBeforeRebuild == 0) {
             let spreadStep = twoCol ? 2 : 1
             var candidatePrefix = min(max(0, alignedCurrentBeforeRebuild), renderedPages.count - 1)
             if let minDirty = minDirtyBlockID,
@@ -1010,11 +1061,13 @@ final class NovelReaderViewModel: ObservableObject {
         let origMeasureWidth = max(60, usableWidth - 10)
 
         let bilingualActive = showTranslation && isBilingualMode
+        paginatedTranslatedTitle = showTranslation ? translatedTitle : nil
+        paginatedTranslatedChapters = showTranslation ? translatedChapters : [:]
 
         // Measure exact Page 0 book title header height with CoreText
         let page0HeaderHeight: CGFloat = {
             guard let novel else { return 0 }
-            let translated = showTranslation ? translatedTitle : nil
+            let translated = paginatedTranslatedTitle
             let primaryTitle = translated ?? novel.title
             let titleFont = NovelTypography.font(size: min(26, fontSize + 5), family: fontFamily, weight: .semibold)
             var h = NovelCoreTextEngine.measurePlainTextHeight(primaryTitle, font: titleFont, extraLineSpacing: 0, width: usableWidth)
@@ -1888,7 +1941,8 @@ final class NovelReaderViewModel: ObservableObject {
         }
         translationRepaginateTask?.cancel()
         translationRepaginateTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 110_000_000)
+            // 1-frame coalescing when a batch finishes (eliminates the old 110ms lag that caused curls to land on stale pages).
+            try? await Task.sleep(nanoseconds: 16_000_000)
             guard !Task.isCancelled, let self, self.isPagedMode, self.showTranslation else { return }
             self.translationRepaginateTask = nil
             self.applyCoalescedTranslationRepagination()
@@ -1912,15 +1966,161 @@ final class NovelReaderViewModel: ObservableObject {
         )
     }
 
+    private static func extractTranslationCacheInputs(
+        from blocks: [NovelRenderBlock]
+    ) -> (chapters: [(id: Int, title: String)], prose: [(id: Int, text: String)]) {
+        var chapters: [(id: Int, title: String)] = []
+        var prose: [(id: Int, text: String)] = []
+        for block in blocks {
+            switch block {
+            case let .chapter(id, title, _):
+                chapters.append((id: id, title: title))
+            case let .prose(id, _, plainText):
+                prose.append((id: id, text: plainText))
+            default:
+                break
+            }
+        }
+        return (chapters, prose)
+    }
+
+    private static func makeTranslationMetadata(
+        for detailNovel: PixivNovel,
+        web: PixivNovelWebResponse
+    ) -> NovelTranslationMetadata {
+        NovelTranslationMetadata(
+            novelId: detailNovel.id,
+            seriesId: detailNovel.series.id ?? web.seriesId,
+            seriesTitle: detailNovel.series.title ?? web.seriesTitle,
+            title: detailNovel.title,
+            caption: detailNovel.caption,
+            tags: detailNovel.tags.map(\.name),
+            isR18: detailNovel.isR18
+        )
+    }
+
+    @discardableResult
+    private func applyCachedTranslationHydration(
+        _ hydration: TranslationService.CachedNovelTranslationHydration?
+    ) -> Bool {
+        guard let hydration, hydration.hasAny else { return false }
+        let settingsSnap = TranslationService.shared.settings.snapshot
+        guard hydration.advancedMode == settingsSnap.novelAdvancedTranslationEnabled,
+              hydration.targetLanguage == settingsSnap.targetLanguage.rawValue else {
+            return false
+        }
+        var changed = false
+        if translatedTitle == nil, let t = hydration.translatedTitle {
+            translatedTitle = t
+            changed = true
+        }
+        if translatedSeriesTitle == nil, let st = hydration.translatedSeriesTitle {
+            translatedSeriesTitle = st
+            changed = true
+        }
+        for (id, ch) in hydration.translatedChapters where translatedChapters[id] == nil {
+            translatedChapters[id] = ch
+            requestedChapterIDs.insert(id)
+            changed = true
+        }
+        for (id, text) in hydration.translatedBlocks where !completedProseBlockIDs.contains(id) {
+            translatedBlocks[id] = text
+            completedProseBlockIDs.insert(id)
+            failedProseTranslationIDs.remove(id)
+            changed = true
+        }
+        if changed {
+            translationContentRevision &+= 1
+        }
+        return changed
+    }
+
+    /// Pre-reads L1 + L2 SQLite translation cache for an entire episode before first pagination
+    /// so opening or switching episodes never flashes untranslated source text or triggers backward-turn reflows.
+    private func preloadDiskTranslationHydration(
+        for detailNovel: PixivNovel,
+        web: PixivNovelWebResponse,
+        prebuiltBlocks: [NovelRenderBlock]? = nil
+    ) async -> TranslationService.CachedNovelTranslationHydration? {
+        guard !userManuallyDisabledTranslation, TranslationService.shared.canTranslate else {
+            return nil
+        }
+        let blocks: [NovelRenderBlock]
+        if let prebuiltBlocks {
+            blocks = prebuiltBlocks
+        } else {
+            let segments = NovelMarkupParser.parseSegments(from: web)
+            blocks = Self.buildBlocks(from: segments, includePageDividers: true)
+        }
+        let inputs = Self.extractTranslationCacheInputs(from: blocks)
+        let metadata = Self.makeTranslationMetadata(for: detailNovel, web: web)
+        return await TranslationService.shared.lookupCachedNovelTranslations(
+            title: detailNovel.title,
+            seriesTitle: detailNovel.series.title ?? web.seriesTitle,
+            chapters: inputs.chapters,
+            proseBlocks: inputs.prose,
+            metadata: metadata
+        )
+    }
+
+    private func hydrateDiskTranslationCacheIfNeeded(
+        for detailNovel: PixivNovel,
+        web: PixivNovelWebResponse
+    ) async {
+        guard !userManuallyDisabledTranslation,
+              TranslationService.shared.canTranslate,
+              warmedDiskTranslationCacheNovelID != detailNovel.id else {
+            return
+        }
+        warmedDiskTranslationCacheNovelID = detailNovel.id
+
+        let needsMore = translatedTitle == nil
+            || allBlocks.contains { block in
+                switch block {
+                case let .chapter(id, _, _):
+                    return translatedChapters[id] == nil
+                case let .prose(id, _, plain):
+                    return !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && !completedProseBlockIDs.contains(id)
+                default:
+                    return false
+                }
+            }
+        guard needsMore else { return }
+
+        let targetId = detailNovel.id
+        let hydrated = await preloadDiskTranslationHydration(
+            for: detailNovel,
+            web: web,
+            prebuiltBlocks: allBlocks
+        )
+        guard !Task.isCancelled, self.novelId == targetId else { return }
+        if applyCachedTranslationHydration(hydrated) {
+            saveCurrentEpisodeTranslationSnapshot()
+            if isPagedMode {
+                rebuildRenderedPages(preservingPosition: true, force: true)
+            }
+        }
+    }
+
     func load(force: Bool = false) async {
         if force {
             failedScrollAppendIDs.removeAll()
+            warmedDiskTranslationCacheNovelID = nil
         }
         if let sample = ephemeralSample {
             if force || !hasLoadedOnce {
                 errorMessage = nil
                 cancelTranslations()
-                hydrateLoadedContent(detailNovel: sample.novel, web: sample.webData)
+                let hydrated = await preloadDiskTranslationHydration(for: sample.novel, web: sample.webData)
+                hydrateLoadedContent(
+                    detailNovel: sample.novel,
+                    web: sample.webData,
+                    preloadedHydration: hydrated
+                )
+                warmedDiskTranslationCacheNovelID = sample.novel.id
+            } else {
+                await hydrateDiskTranslationCacheIfNeeded(for: sample.novel, web: sample.webData)
             }
             if !didRunPostLoadSideEffects {
                 runPostLoadSideEffects(detailNovel: sample.novel, web: sample.webData)
@@ -1928,8 +2128,11 @@ final class NovelReaderViewModel: ObservableObject {
             return
         }
         if !force && hasLoadedOnce {
-            if !didRunPostLoadSideEffects, let detailNovel = novel, let web = webData {
-                runPostLoadSideEffects(detailNovel: detailNovel, web: web)
+            if let detailNovel = novel, let web = webData {
+                await hydrateDiskTranslationCacheIfNeeded(for: detailNovel, web: web)
+                if !didRunPostLoadSideEffects {
+                    runPostLoadSideEffects(detailNovel: detailNovel, web: web)
+                }
             }
             return
         }
@@ -1941,7 +2144,13 @@ final class NovelReaderViewModel: ObservableObject {
         if !force, let cached = NovelPreloadCache.shared.take(novelId: novelId) {
             errorMessage = nil
             cancelTranslations()
-            hydrateLoadedContent(detailNovel: cached.novel, web: cached.webData)
+            let hydrated = await preloadDiskTranslationHydration(for: cached.novel, web: cached.webData)
+            hydrateLoadedContent(
+                detailNovel: cached.novel,
+                web: cached.webData,
+                preloadedHydration: hydrated
+            )
+            warmedDiskTranslationCacheNovelID = cached.novel.id
             runPostLoadSideEffects(detailNovel: cached.novel, web: cached.webData)
             return
         }
@@ -1961,7 +2170,13 @@ final class NovelReaderViewModel: ObservableObject {
                 detailNovel = try await PixAPRuntime.shared.api.getNovelDetail(id: novelId)
             }
             let web = try await webTask
-            hydrateLoadedContent(detailNovel: detailNovel, web: web)
+            let hydrated = await preloadDiskTranslationHydration(for: detailNovel, web: web)
+            hydrateLoadedContent(
+                detailNovel: detailNovel,
+                web: web,
+                preloadedHydration: hydrated
+            )
+            warmedDiskTranslationCacheNovelID = detailNovel.id
             runPostLoadSideEffects(detailNovel: detailNovel, web: web)
         } catch {
             self.errorMessage = error.localizedDescription
@@ -1973,7 +2188,8 @@ final class NovelReaderViewModel: ObservableObject {
         detailNovel: PixivNovel,
         web: PixivNovelWebResponse,
         landingAtEnd: Bool = false,
-        preferredBlockID: Int? = nil
+        preferredBlockID: Int? = nil,
+        preloadedHydration: TranslationService.CachedNovelTranslationHydration? = nil
     ) {
         self.novel = detailNovel
         self.webData = web
@@ -1996,6 +2212,26 @@ final class NovelReaderViewModel: ObservableObject {
         self.allBlocks = builtBlocks
         self.blocksByID = Dictionary(uniqueKeysWithValues: builtBlocks.map { ($0.id, $0) })
         self.pixivExplicitPageCount = max(1, NovelMarkupParser.splitPages(from: segments).count)
+
+        if self.showTranslation && TranslationService.shared.canTranslate {
+            var hydratedAny = self.applyCachedTranslationHydration(preloadedHydration)
+            let inputs = Self.extractTranslationCacheInputs(from: builtBlocks)
+            let metadata = Self.makeTranslationMetadata(for: detailNovel, web: web)
+            let syncL1 = TranslationService.shared.lookupCachedNovelTranslationsSync(
+                title: detailNovel.title,
+                seriesTitle: detailNovel.series.title ?? web.seriesTitle,
+                chapters: inputs.chapters,
+                proseBlocks: inputs.prose,
+                metadata: metadata
+            )
+            if self.applyCachedTranslationHydration(syncL1) {
+                hydratedAny = true
+            }
+            if hydratedAny {
+                self.saveCurrentEpisodeTranslationSnapshot()
+            }
+        }
+
         self.currentPageIndex = 0
         self.lastVisibleBlockID = builtBlocks.first?.id ?? 0
         self.lastPaginationSignature = nil
@@ -2527,6 +2763,11 @@ final class NovelReaderViewModel: ObservableObject {
             }
         }
 
+        let preloadedHydration = await preloadDiskTranslationHydration(
+            for: loadedPair.novel,
+            web: loadedPair.webData
+        )
+
         cancelTranslations()
         cancelNextEpisodePreload()
         dismissJumpReturn()
@@ -2536,17 +2777,21 @@ final class NovelReaderViewModel: ObservableObject {
         translatedTags.removeAll()
         translatedChapters.removeAll()
         translatedBlocks.removeAll()
+        paginatedTranslatedTitle = nil
+        paginatedTranslatedChapters.removeAll()
         cloudMarkedPage = nil
         preloadedNextNovelID = nil
         didRunPostLoadSideEffects = false
 
         novelId = targetId
+        warmedDiskTranslationCacheNovelID = targetId
         initialPageOverride = nil
         ephemeralSample = DebugNovelSamples.ephemeralEpisode(forNovelId: targetId)
         hydrateLoadedContent(
             detailNovel: loadedPair.novel,
             web: loadedPair.webData,
-            landingAtEnd: direction < 0
+            landingAtEnd: direction < 0,
+            preloadedHydration: preloadedHydration
         )
         runPostLoadSideEffects(detailNovel: loadedPair.novel, web: loadedPair.webData)
 
@@ -2607,6 +2852,9 @@ final class NovelReaderViewModel: ObservableObject {
         translatedChapters = remappedChapters
         translatedBlocks = remappedBlocks
         completedProseBlockIDs = Set(remappedBlocks.keys)
+        paginatedTranslatedTitle = nil
+        paginatedTranslatedChapters.removeAll()
+        warmedDiskTranslationCacheNovelID = nil
         cloudMarkedPage = nil
         preloadedNextNovelID = nil
         didRunPostLoadSideEffects = false
@@ -3477,6 +3725,20 @@ final class NovelReaderViewModel: ObservableObject {
             lastTranslationAdvancedMode = currentAdv
         }
         showTranslation = true
+        if let detailNovel = novel, let web = webData {
+            let inputs = Self.extractTranslationCacheInputs(from: allBlocks)
+            let metadata = Self.makeTranslationMetadata(for: detailNovel, web: web)
+            let syncL1 = TranslationService.shared.lookupCachedNovelTranslationsSync(
+                title: detailNovel.title,
+                seriesTitle: detailNovel.series.title ?? web.seriesTitle,
+                chapters: inputs.chapters,
+                proseBlocks: inputs.prose,
+                metadata: metadata
+            )
+            if applyCachedTranslationHydration(syncL1) {
+                saveCurrentEpisodeTranslationSnapshot()
+            }
+        }
         if isPagedMode {
             rebuildRenderedPages(preservingPosition: true)
         }
@@ -3736,7 +3998,7 @@ final class NovelReaderViewModel: ObservableObject {
                 // Only fill remaining untranslated blocks (or 1-spread lookahead in paged mode) asynchronously.
                 guard !completedInBatch.isEmpty, self.showTranslation, self.scrollDebounceTask == nil else { return }
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    try? await Task.sleep(nanoseconds: 20_000_000)
                     guard !Task.isCancelled, let self, self.proseTranslationGeneration == generation,
                           self.showTranslation, self.scrollDebounceTask == nil else { return }
                     self.translateVisibleContentIfNeeded()
@@ -3805,6 +4067,7 @@ final class NovelReaderViewModel: ObservableObject {
                     if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         didReceiveFinalTranslation = true
                     }
+                    self.saveCurrentEpisodeTranslationSnapshot()
                     self.scheduleTranslationRepagination()
                 } else {
                     let prev = self.lastProseEmitTimeByBlock[blockID] ?? 0
@@ -4675,14 +4938,23 @@ private struct NovelReaderRootView: View {
                 showSettingsSheet = true
             }
         }
+        .onChange(of: viewModel.isReadingModeActive) { _, isActive in
+            if !isActive {
+                showSettingsSheet = false
+                showTOCSheet = false
+                showSearchSheet = false
+            }
+        }
         .onDisappear {
+            showSettingsSheet = false
             viewModel.cancelNextEpisodePreload()
             viewModel.cancelTranslations()
         }
+        // 用户决策：阅读器设置弹窗为模态交互，点击设置窗口外的任何位置必须立即收起阅读器设置，禁止穿透触发背景返回等操作。
         .sheet(isPresented: $showSettingsSheet) {
             readerTypographySheet
                 .presentationDetents([.height(UIDevice.current.isPadOrMac ? 565 : 590), .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(UIDevice.current.isPadOrMac ? 565 : 590)))
+                .presentationBackgroundInteraction(.disabled)
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
                 .onAppear {
@@ -4736,6 +5008,9 @@ private struct NovelReaderRootView: View {
         let isWide = UIDevice.current.isPadOrMac
         return HStack(spacing: 8) {
             Button {
+                showSettingsSheet = false
+                showTOCSheet = false
+                showSearchSheet = false
                 if viewModel.isReadingModeActive {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         chromeHidden = false
@@ -5254,6 +5529,12 @@ private struct NovelReaderRootView: View {
                 viewModel.rebuildRenderedPages(preservingPosition: true)
             }
         }
+        .onChange(of: viewModel.novelId) { _, _ in
+            pageTurnFeedbackTask?.cancel()
+            pageTurnFeedbackTask = nil
+            pageTurnFeedback = nil
+            resetPageTurnDragState()
+        }
         .onChange(of: viewModel.currentPageIndex) { _, _ in
             viewModel.syncPagedVisibleBlocks()
             viewModel.saveLocalReadingProgress()
@@ -5435,14 +5716,15 @@ private struct NovelReaderRootView: View {
         }
 
         let pagesSnapshot = vm.renderedPages
+        let allBlocksSnapshot = vm.allBlocks
         let totalPagesSnapshot = vm.totalPages
         let currentIdxSnapshot = vm.currentPageIndex
         let novelSnapshot = vm.novel
         let seriesNavSnapshot = vm.webData?.seriesNavigation
         let showTranslationSnapshot = vm.showTranslation
         let isBilingualSnapshot = vm.isBilingualMode
-        let translatedTitleSnapshot = vm.translatedTitle
-        let translatedChaptersSnapshot = vm.translatedChapters
+        let translatedTitleSnapshot = vm.paginatedTranslatedTitle
+        let translatedChaptersSnapshot = vm.paginatedTranslatedChapters
         let translatedBlocksSnapshot = vm.translatedBlocks
         let retranslatingSnapshot = vm.retranslatingBlockIDs
         let showStatusBarSnapshot = vm.showImmersiveStatusBar
@@ -5456,6 +5738,18 @@ private struct NovelReaderRootView: View {
         let novelIdSnapshot = vm.novelId
         let paginationRevSnapshot = vm.paginationRevision
 
+        let resolveChapterTitleSnapshot: (Int) -> String? = { slotIndex in
+            NovelReaderViewModel.resolveChapterTitle(
+                forPageIndex: slotIndex,
+                pages: pagesSnapshot,
+                allBlocks: allBlocksSnapshot,
+                showTranslation: showTranslationSnapshot,
+                paginatedTranslatedTitle: translatedTitleSnapshot,
+                paginatedTranslatedChapters: translatedChaptersSnapshot,
+                fallbackNovelTitle: novelSnapshot?.title
+            )
+        }
+
         let makeSlotSnapshotView: (Int, Bool) -> NovelReaderCurlPageSnapshotView = { slotIndex, isLive in
             NovelReaderCurlPageSnapshotView(
                 slotIndex: slotIndex,
@@ -5464,7 +5758,7 @@ private struct NovelReaderRootView: View {
                 totalPages: totalPagesSnapshot,
                 novel: novelSnapshot,
                 seriesNavigation: seriesNavSnapshot,
-                chapterTitle: vm.currentChapterTitle(forPageIndex: slotIndex),
+                chapterTitle: resolveChapterTitleSnapshot(slotIndex),
                 metrics: metrics,
                 theme: theme,
                 isDarkSurface: isDark,
@@ -5522,10 +5816,91 @@ private struct NovelReaderRootView: View {
                 hasher.combine(Int(metrics.safeBottomInset.rounded()))
                 hasher.combine(vm.showTranslation)
                 hasher.combine(vm.isBilingualMode)
-                hasher.combine(vm.translatedTitle ?? "")
                 hasher.combine(fontRevisionSnapshot)
                 return hasher.finalize()
             }()
+
+            let computeSlotContentHash: (Int) -> Int = { slotIndex in
+                var hasher = Hasher()
+                hasher.combine(novelIdSnapshot)
+                hasher.combine(slotIndex)
+                hasher.combine(isTwoColumn)
+                hasher.combine(theme.rawValue)
+                hasher.combine(isDark)
+                hasher.combine(chromeHiddenSnapshot)
+                hasher.combine(showStatusBarSnapshot)
+                hasher.combine(Int(size.width.rounded()))
+                hasher.combine(Int(size.height.rounded()))
+                hasher.combine(Int(metrics.safeTopInset.rounded()))
+                hasher.combine(Int(metrics.safeBottomInset.rounded()))
+                hasher.combine(Int(metrics.usableWidth.rounded()))
+                hasher.combine(Int(metrics.usableHeight.rounded()))
+                hasher.combine(showTranslationSnapshot)
+                hasher.combine(isBilingualSnapshot)
+                hasher.combine(Int((fontSizeSnapshot * 10).rounded()))
+                hasher.combine(Int((lineSpacingSnapshot * 100).rounded()))
+                hasher.combine(Int((paraSpacingSnapshot * 10).rounded()))
+                hasher.combine(fontFamilySnapshot)
+                hasher.combine(isBoldSnapshot)
+                hasher.combine(isJustifiedSnapshot)
+                hasher.combine(firstLineIndentSnapshot)
+                hasher.combine(fontRevisionSnapshot)
+                hasher.combine(resolveChapterTitleSnapshot(slotIndex) ?? "")
+
+                let page: NovelRenderedPage? = pagesSnapshot.indices.contains(slotIndex) ? pagesSnapshot[slotIndex] : nil
+                let isLeftHalf = slotIndex % 2 == 0
+                let isFinalPage = isTwoColumn
+                    ? (!isLeftHalf && (slotIndex + 1 >= totalPagesSnapshot))
+                    : ((page?.id ?? slotIndex) + 1 >= totalPagesSnapshot)
+                hasher.combine(isFinalPage)
+                // Only hash `totalPagesSnapshot` when this slot actually renders the total page count in its footer.
+                if !isTwoColumn || (page == nil && !isLeftHalf) {
+                    hasher.combine(totalPagesSnapshot)
+                }
+                if slotIndex == 0 {
+                    hasher.combine(novelSnapshot?.title ?? "")
+                    hasher.combine(translatedTitleSnapshot ?? "")
+                }
+                if isFinalPage || (page == nil && isTwoColumn && !isLeftHalf) {
+                    hasher.combine(seriesNavSnapshot?.prevNovel?.id ?? 0)
+                    hasher.combine(seriesNavSnapshot?.nextNovel?.id ?? 0)
+                    hasher.combine(novelSnapshot?.totalComments ?? 0)
+                }
+                if let page {
+                    hasher.combine(page.id)
+                    hasher.combine(page.hasImage)
+                    hasher.combine(Int(page.estimatedUsedHeight.rounded()))
+                    hasher.combine(page.slices.count)
+                    for slice in page.slices {
+                        hasher.combine(slice.id)
+                        hasher.combine(slice.sourceBlockID)
+                        hasher.combine(retranslatingSnapshot.contains(slice.sourceBlockID))
+                        switch slice {
+                        case let .chapter(_, _, title, translatedTitle, _):
+                            hasher.combine(title)
+                            hasher.combine(translatedTitle ?? "")
+                        case let .proseSlice(_, _, text, _, _, isShowingTranslation, _, _, _, _, measuredHeight):
+                            hasher.combine(isShowingTranslation)
+                            hasher.combine(Int(measuredHeight.rounded()))
+                            hasher.combine(NovelTypography.stableTextFingerprint(text))
+                        case let .bilingualProseSlice(_, _, pairs, _, _, _):
+                            hasher.combine(pairs.count)
+                            for pair in pairs {
+                                hasher.combine(pair.id)
+                                hasher.combine(NovelTypography.stableTextFingerprint(pair.translated))
+                                hasher.combine(NovelTypography.stableTextFingerprint(pair.original))
+                            }
+                        case let .pixivImage(_, _, illustId, _, _):
+                            hasher.combine(illustId)
+                        case let .uploadedImage(_, _, imageId, _):
+                            hasher.combine(imageId)
+                        }
+                    }
+                } else {
+                    hasher.combine(-1)
+                }
+                return hasher.finalize()
+            }
 
             NovelPageCurlView(
                 currentPageIndex: currentIdxSnapshot,
@@ -5549,9 +5924,9 @@ private struct NovelReaderRootView: View {
                 onBoundaryTurn: { dir in
                     Task { await viewModel.switchEpisodeSeamlessly(direction: dir) }
                 },
+                slotContentHash: computeSlotContentHash,
                 pageBuilder: { slotIndex in
-                    let isLive = slotIndex == currentIdxSnapshot || (isTwoColumn && slotIndex == currentIdxSnapshot + 1)
-                    return makeSlotSnapshotView(slotIndex, isLive)
+                    makeSlotSnapshotView(slotIndex, true)
                 }
             )
             .id(isTwoColumn)
@@ -7209,7 +7584,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                         .padding(.leading, isTwoColumn ? (isLeftHalf ? metrics.safeLeadingInset + hPad : 24) : metrics.safeLeadingInset)
                         .padding(.trailing, isTwoColumn ? (isLeftHalf ? 24 : metrics.safeTrailingInset + hPad) : metrics.safeTrailingInset)
                         .frame(maxWidth: isTwoColumn ? 640 : .infinity, maxHeight: .infinity, alignment: isTwoColumn ? (isLeftHalf ? .topTrailing : .topLeading) : .top)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isTwoColumn ? (isLeftHalf ? .trailing : .leading) : .center)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isTwoColumn ? (isLeftHalf ? .topTrailing : .topLeading) : .top)
                 } else if isTwoColumn && !isLeftHalf {
                     VStack(alignment: .leading, spacing: 14) {
                         Spacer(minLength: 24)
@@ -7380,10 +7755,9 @@ private struct NovelReaderCurlPageSnapshotView: View {
     @ViewBuilder
     private func sliceRow(_ slice: NovelPageSlice) -> some View {
         switch slice {
-        case let .chapter(_, sourceBlockID, title, translatedTitle, _):
-            let liveTranslated = showTranslation
-                ? (translatedChapters[sourceBlockID] ?? translatedTitle)
-                : nil
+        case let .chapter(_, _, title, translatedTitle, _):
+            // Render strictly from the paginated slice's measured translation so headers never expand ahead of repagination.
+            let liveTranslated = showTranslation ? translatedTitle : nil
             let displayTitle = liveTranslated ?? title
             VStack(alignment: .leading, spacing: 6) {
                 Text(displayTitle)

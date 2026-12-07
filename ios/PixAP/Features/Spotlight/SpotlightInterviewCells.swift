@@ -157,7 +157,7 @@ final class InterviewProfileCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemGroupedBackground
+        contentView.backgroundColor = .pixapCardBackground
         contentView.layer.cornerRadius = 20
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
@@ -433,7 +433,7 @@ final class InterviewParagraphCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemGroupedBackground
+        contentView.backgroundColor = .pixapCardBackground
         contentView.layer.cornerRadius = 16
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
@@ -658,7 +658,7 @@ final class InterviewAnswerCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemGroupedBackground
+        contentView.backgroundColor = .pixapCardBackground
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
@@ -792,7 +792,7 @@ final class InterviewImageCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .secondarySystemGroupedBackground
+        contentView.backgroundColor = .pixapCardBackground
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
@@ -807,7 +807,7 @@ final class InterviewImageCell: UICollectionViewCell {
         photoView.backgroundColor = .clear
         contentView.addSubview(photoView)
 
-        captionContainer.backgroundColor = .secondarySystemGroupedBackground
+        captionContainer.backgroundColor = .pixapCardBackground
         captionContainer.isHidden = true
         contentView.addSubview(captionContainer)
 
@@ -936,6 +936,7 @@ final class InterviewMovieCell: UICollectionViewCell {
         scrimView.isUserInteractionEnabled = false
         contentView.addSubview(scrimView)
 
+        playGlassView.overrideUserInterfaceStyle = .dark
         playGlassView.layer.cornerRadius = 30
         playGlassView.clipsToBounds = true
         playGlassView.isUserInteractionEnabled = false
@@ -946,6 +947,7 @@ final class InterviewMovieCell: UICollectionViewCell {
         playIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .bold)
         playGlassView.contentView.addSubview(playIcon)
 
+        badgeView.overrideUserInterfaceStyle = .dark
         badgeView.layer.cornerRadius = 13
         badgeView.clipsToBounds = true
         badgeView.isUserInteractionEnabled = false

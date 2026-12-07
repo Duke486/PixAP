@@ -72,6 +72,8 @@ struct StatsPosterStudioView: View {
     @State private var hideR18: Bool
     @State private var hideAccountName: Bool = false
     @State private var isExporting: Bool = false
+    @State private var cachedSnapshot: StatsSnapshot?
+    @State private var isLoadingSnapshot: Bool = false
 
     private var layoutKind: StatsPosterLayoutKind {
         StatsPosterLayoutKind(rawValue: layoutKindIndex) ?? .longEditorial
@@ -89,10 +91,16 @@ struct StatsPosterStudioView: View {
         self.onDismiss = onDismiss
         _theme = State(initialValue: StatsPosterTheme.demoOverrideTheme() ?? .minimalLight)
         _hideR18 = State(initialValue: true)
-    }
-
-    private var effectiveSnapshot: StatsSnapshot? {
-        viewModel.buildCustomSnapshot(scope: initialScope, hideR18: hideR18) ?? viewModel.snapshot
+        let reusableInitial: StatsSnapshot? = {
+            guard viewModel.lockState == .unlocked,
+                  let existing = viewModel.snapshot,
+                  existing.scope == initialScope,
+                  existing.hideR18 == true else {
+                return nil
+            }
+            return existing
+        }()
+        _cachedSnapshot = State(initialValue: reusableInitial)
     }
 
     var body: some View {
@@ -117,13 +125,16 @@ struct StatsPosterStudioView: View {
                 GeometryReader { geo in
                     let previewWidth = min(390, max(312, geo.size.width - 32))
                     ScrollView(showsIndicators: false) {
-                        if let snap = effectiveSnapshot {
+                        if let snap = cachedSnapshot {
                             posterCanvas(snapshot: snap, width: previewWidth)
                                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                                 .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity)
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity, minHeight: max(240, geo.size.height - 16))
                         }
                     }
                 }
@@ -143,7 +154,61 @@ struct StatsPosterStudioView: View {
                 }
             }
         }
+        .task(id: hideR18) {
+            await loadSnapshot(hideR18: hideR18)
+        }
         .accessibilityIdentifier("stats-poster-studio")
+    }
+
+    @MainActor
+    private func loadSnapshot(hideR18 targetHideR18: Bool) async {
+        guard viewModel.lockState == .unlocked else {
+            cachedSnapshot = nil
+            isLoadingSnapshot = false
+            return
+        }
+        let accountKey = viewModel.accountKey
+        let anchorDate = viewModel.anchorDate
+        let targetScope = initialScope
+
+        if let existing = viewModel.snapshot,
+           existing.accountKey == accountKey,
+           existing.scope == targetScope,
+           existing.anchorDate == anchorDate,
+           existing.hideR18 == targetHideR18 {
+            cachedSnapshot = existing
+            isLoadingSnapshot = false
+            return
+        }
+
+        isLoadingSnapshot = true
+        let runtime = PixAPRuntime.shared
+        let useMock = runtime.settings.debugMockBrowsingStatsEnabled
+        let store = runtime.activeStatsDisplayStore
+
+        let loaded: StatsSnapshot? = await Task.detached(priority: .userInitiated) {
+            if useMock {
+                store.seedDemoStatsIfNeeded(targetAccountKey: accountKey)
+            }
+            return try? store.buildSnapshot(
+                accountKey: accountKey,
+                scope: targetScope,
+                anchorDate: anchorDate,
+                hideR18: targetHideR18
+            )
+        }.value
+
+        guard !Task.isCancelled else { return }
+        isLoadingSnapshot = false
+        guard viewModel.lockState == .unlocked else {
+            cachedSnapshot = nil
+            return
+        }
+        if let loaded {
+            cachedSnapshot = loaded
+        } else if let fallback = viewModel.snapshot, fallback.hideR18 == targetHideR18 {
+            cachedSnapshot = fallback
+        }
     }
 
     private var controlDock: some View {
@@ -207,7 +272,7 @@ struct StatsPosterStudioView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
-                .disabled(isExporting || effectiveSnapshot == nil)
+                .disabled(isExporting || isLoadingSnapshot || cachedSnapshot == nil)
                 .accessibilityIdentifier("stats-poster-save-button")
 
                 Button {
@@ -225,7 +290,7 @@ struct StatsPosterStudioView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
-                .disabled(isExporting || effectiveSnapshot == nil)
+                .disabled(isExporting || isLoadingSnapshot || cachedSnapshot == nil)
                 .accessibilityIdentifier("stats-poster-share-button")
             }
             .padding(.horizontal, 18)
@@ -330,7 +395,7 @@ struct StatsPosterStudioView: View {
 
     @MainActor
     private func renderHighResPosterImage() -> UIImage? {
-        guard let snap = effectiveSnapshot else { return nil }
+        guard let snap = cachedSnapshot else { return nil }
         let view = StatsPosterRenderableView(
             snapshot: snap,
             layoutKind: layoutKind,

@@ -31,6 +31,7 @@ final class NovelHubViewModel: ObservableObject {
     @Published var ranking: [PixivNovel] = []
     @Published var rankingNextURL: String?
     @Published var loadingRanking = false
+    private var rankingGeneration = 0
 
     // QuickView / Dynamic (0=收藏, 1=关注动态, 2=书签, 3=追更, 4=历史)
     @Published var selectedQuickSubTab: Int = 0
@@ -46,6 +47,7 @@ final class NovelHubViewModel: ObservableObject {
     @Published var historyRecords: [NovelHistoryRecord] = []
     @Published var loadingQuick = false
     @Published var loadingMoreQuick = false
+    private var quickGeneration = 0
 
     // Search
     @Published var searchText: String = ""
@@ -143,8 +145,15 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func refreshRanking() async {
+        rankingGeneration += 1
+        let gen = rankingGeneration
+        rankingNextURL = nil
         loadingRanking = true
-        defer { loadingRanking = false }
+        defer {
+            if rankingGeneration == gen {
+                loadingRanking = false
+            }
+        }
         let mode = Self.rankingModes[min(max(0, selectedRankModeIndex), Self.rankingModes.count - 1)].key
         let dateStr: String? = rankDate.map { date in
             let cal = Calendar(identifier: .gregorian)
@@ -152,6 +161,7 @@ final class NovelHubViewModel: ObservableObject {
             return "\(c.year ?? 2026)-\(c.month ?? 1)-\(c.day ?? 1)"
         }
         if let resp = try? await PixAPRuntime.shared.api.getNovelRanking(mode: mode, date: dateStr) {
+            guard rankingGeneration == gen else { return }
             ranking = resp.novels
             rankingNextURL = resp.nextUrl
         }
@@ -159,10 +169,16 @@ final class NovelHubViewModel: ObservableObject {
 
     func loadMoreRanking() async {
         guard let next = rankingNextURL, !next.isEmpty, !loadingRanking else { return }
+        let gen = rankingGeneration
         loadingRanking = true
-        defer { loadingRanking = false }
+        defer {
+            if rankingGeneration == gen {
+                loadingRanking = false
+            }
+        }
         let mode = Self.rankingModes[min(max(0, selectedRankModeIndex), Self.rankingModes.count - 1)].key
         if let resp = try? await PixAPRuntime.shared.api.getNovelRanking(mode: mode, nextURL: next) {
+            guard rankingGeneration == gen else { return }
             let existing = Set(ranking.map(\.id))
             ranking.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
             rankingNextURL = resp.nextUrl
@@ -170,31 +186,49 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func refreshQuickView() async {
+        quickGeneration += 1
+        let gen = quickGeneration
+        let subTab = selectedQuickSubTab
+        let isPrivate = bookmarkPrivate
         loadingQuick = true
-        defer { loadingQuick = false }
-        switch selectedQuickSubTab {
+        loadingMoreQuick = false
+        defer {
+            if quickGeneration == gen {
+                loadingQuick = false
+            }
+        }
+        switch subTab {
         case 0:
+            bookmarkedNextURL = nil
             let uid = (await PixAPRuntime.shared.auth.activeAccount())?.userId ?? "1"
+            guard quickGeneration == gen, selectedQuickSubTab == subTab, bookmarkPrivate == isPrivate else { return }
             let userId = Int(uid) ?? 1
             if let resp = try? await PixAPRuntime.shared.api.getUserBookmarkNovels(
                 userId: userId,
-                restrict: bookmarkPrivate ? "private" : "public"
+                restrict: isPrivate ? "private" : "public"
             ) {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab, bookmarkPrivate == isPrivate else { return }
                 bookmarkedNovels = resp.novels
                 bookmarkedNextURL = resp.nextUrl
             }
         case 1:
+            followNextURL = nil
             if let resp = try? await PixAPRuntime.shared.api.getNovelFollow(restrict: "all") {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
                 followNovels = resp.novels
                 followNextURL = resp.nextUrl
             }
         case 2:
+            markersNextURL = nil
             if let resp = try? await PixAPRuntime.shared.api.getNovelMarkers() {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
                 markedNovels = resp.markedNovels
                 markersNextURL = resp.nextUrl
             }
         case 3:
+            watchlistNextURL = nil
             if let resp = try? await PixAPRuntime.shared.api.getWatchlistNovel() {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
                 watchlistSeries = resp.series
                 watchlistNextURL = resp.nextUrl
             }
@@ -206,16 +240,26 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func loadMoreBookmarks() async {
-        guard let next = bookmarkedNextURL, !next.isEmpty, !loadingQuick, !loadingMoreQuick else { return }
+        guard selectedQuickSubTab == 0,
+              let next = bookmarkedNextURL, !next.isEmpty,
+              !loadingQuick, !loadingMoreQuick else { return }
+        let gen = quickGeneration
+        let isPrivate = bookmarkPrivate
         loadingMoreQuick = true
-        defer { loadingMoreQuick = false }
+        defer {
+            if quickGeneration == gen {
+                loadingMoreQuick = false
+            }
+        }
         let uid = (await PixAPRuntime.shared.auth.activeAccount())?.userId ?? "1"
+        guard quickGeneration == gen, selectedQuickSubTab == 0, bookmarkPrivate == isPrivate else { return }
         let userId = Int(uid) ?? 1
         if let resp = try? await PixAPRuntime.shared.api.getUserBookmarkNovels(
             userId: userId,
-            restrict: bookmarkPrivate ? "private" : "public",
+            restrict: isPrivate ? "private" : "public",
             nextURL: next
         ) {
+            guard quickGeneration == gen, selectedQuickSubTab == 0, bookmarkPrivate == isPrivate else { return }
             let existing = Set(bookmarkedNovels.map(\.id))
             bookmarkedNovels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
             bookmarkedNextURL = resp.nextUrl
@@ -223,10 +267,18 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func loadMoreFollowNovels() async {
-        guard let next = followNextURL, !next.isEmpty, !loadingQuick, !loadingMoreQuick else { return }
+        guard selectedQuickSubTab == 1,
+              let next = followNextURL, !next.isEmpty,
+              !loadingQuick, !loadingMoreQuick else { return }
+        let gen = quickGeneration
         loadingMoreQuick = true
-        defer { loadingMoreQuick = false }
+        defer {
+            if quickGeneration == gen {
+                loadingMoreQuick = false
+            }
+        }
         if let resp = try? await PixAPRuntime.shared.api.getNovelFollow(restrict: "all", nextURL: next) {
+            guard quickGeneration == gen, selectedQuickSubTab == 1 else { return }
             let existing = Set(followNovels.map(\.id))
             followNovels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
             followNextURL = resp.nextUrl
@@ -234,10 +286,18 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func loadMoreMarkers() async {
-        guard let next = markersNextURL, !next.isEmpty, !loadingQuick, !loadingMoreQuick else { return }
+        guard selectedQuickSubTab == 2,
+              let next = markersNextURL, !next.isEmpty,
+              !loadingQuick, !loadingMoreQuick else { return }
+        let gen = quickGeneration
         loadingMoreQuick = true
-        defer { loadingMoreQuick = false }
+        defer {
+            if quickGeneration == gen {
+                loadingMoreQuick = false
+            }
+        }
         if let resp = try? await PixAPRuntime.shared.api.getNovelMarkers(nextURL: next) {
+            guard quickGeneration == gen, selectedQuickSubTab == 2 else { return }
             let existing = Set(markedNovels.map(\.id))
             markedNovels.append(contentsOf: resp.markedNovels.filter { !existing.contains($0.id) })
             markersNextURL = resp.nextUrl
@@ -245,10 +305,18 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func loadMoreWatchlist() async {
-        guard let next = watchlistNextURL, !next.isEmpty, !loadingQuick, !loadingMoreQuick else { return }
+        guard selectedQuickSubTab == 3,
+              let next = watchlistNextURL, !next.isEmpty,
+              !loadingQuick, !loadingMoreQuick else { return }
+        let gen = quickGeneration
         loadingMoreQuick = true
-        defer { loadingMoreQuick = false }
+        defer {
+            if quickGeneration == gen {
+                loadingMoreQuick = false
+            }
+        }
         if let resp = try? await PixAPRuntime.shared.api.getWatchlistNovel(nextURL: next) {
+            guard quickGeneration == gen, selectedQuickSubTab == 3 else { return }
             let existing = Set(watchlistSeries.map(\.id))
             watchlistSeries.append(contentsOf: resp.series.filter { !existing.contains($0.id) })
             watchlistNextURL = resp.nextUrl
@@ -1268,6 +1336,7 @@ private struct NovelSearchResultRootView: View {
     @State private var novels: [PixivNovel] = []
     @State private var nextURL: String?
     @State private var loading = false
+    @State private var searchGeneration = 0
 
     init(
         initialKeyword: String,
@@ -1402,9 +1471,23 @@ private struct NovelSearchResultRootView: View {
     private func runSearch() async {
         let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        searchGeneration += 1
+        let gen = searchGeneration
+        let currentSort = sortKey
+        let currentTarget = targetKey
+        nextURL = nil
         loading = true
-        defer { loading = false }
-        if let resp = try? await PixAPRuntime.shared.api.searchNovels(word: q, sort: sortKey, searchTarget: targetKey) {
+        defer {
+            if searchGeneration == gen {
+                loading = false
+            }
+        }
+        if let resp = try? await PixAPRuntime.shared.api.searchNovels(
+            word: q,
+            sort: currentSort,
+            searchTarget: currentTarget
+        ) {
+            guard searchGeneration == gen else { return }
             novels = resp.novels
             nextURL = resp.nextUrl
         }
@@ -1412,9 +1495,16 @@ private struct NovelSearchResultRootView: View {
 
     private func loadMore() async {
         guard let next = nextURL, !next.isEmpty, !loading else { return }
+        let gen = searchGeneration
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         loading = true
-        defer { loading = false }
-        if let resp = try? await PixAPRuntime.shared.api.searchNovels(word: keyword, nextURL: next) {
+        defer {
+            if searchGeneration == gen {
+                loading = false
+            }
+        }
+        if let resp = try? await PixAPRuntime.shared.api.searchNovels(word: q, nextURL: next) {
+            guard searchGeneration == gen else { return }
             let ids = Set(novels.map(\.id))
             novels.append(contentsOf: resp.novels.filter { !ids.contains($0.id) })
             nextURL = resp.nextUrl

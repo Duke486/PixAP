@@ -198,10 +198,13 @@ final class SpotlightArticleViewController: UIViewController,
     private var translatedHeadline: String?
     private var translatedSubtitle: String?
     private var translatedDescription: String?
+    private var isDescriptionTranslationComplete = false
     private var translatedTagsMap: [String: String] = [:]
     private var interviewTextTranslations: [Int: String] = [:]
+    private var completedInterviewTextTranslations: Set<Int> = []
     private var interviewCaptionTranslations: [Int: String] = [:]
     private var interviewTranslationRequested: Set<Int> = []
+    private var didDisappearSinceLastAppearance = false
     private var showingOriginalTranslation = false
     private var translationHandles: [TranslationHandle] = []
 
@@ -236,6 +239,10 @@ final class SpotlightArticleViewController: UIViewController,
         } else {
             enableModalEdgeSwipeBack()
         }
+        if didDisappearSinceLastAppearance {
+            didDisappearSinceLastAppearance = false
+            resumePendingTranslations()
+        }
     }
 
     deinit {
@@ -244,8 +251,10 @@ final class SpotlightArticleViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        didDisappearSinceLastAppearance = true
         translationHandles.forEach { $0.cancel() }
         translationHandles.removeAll()
+        pruneIncompleteInterviewTranslationRequests()
     }
 
     override func viewDidLayoutSubviews() {
@@ -485,7 +494,9 @@ final class SpotlightArticleViewController: UIViewController,
                 if titleChanged {
                     self.translatedHeadline = nil
                     self.translatedSubtitle = nil
-                    self.triggerHeadlineTranslations()
+                    if !self.didDisappearSinceLastAppearance {
+                        self.triggerHeadlineTranslations()
+                    }
                 }
             }
 
@@ -499,12 +510,18 @@ final class SpotlightArticleViewController: UIViewController,
             self.isInterview = decoded.isInterview && !blocks.isEmpty
             self.interviewBlocks = self.isInterview ? blocks : []
             self.interviewAspectRatios.removeAll()
+            self.translatedDescription = nil
+            self.isDescriptionTranslationComplete = false
+            self.translatedTagsMap.removeAll()
             self.interviewTextTranslations.removeAll()
+            self.completedInterviewTextTranslations.removeAll()
             self.interviewCaptionTranslations.removeAll()
             self.interviewTranslationRequested.removeAll()
             self.rebuildCollectionDisplayItems()
             self.applySectionMetrics()
-            self.triggerArticleBodyTranslations()
+            if !self.didDisappearSinceLastAppearance {
+                self.triggerArticleBodyTranslations()
+            }
             self.readerLayout.invalidateLayout()
             UIView.transition(
                 with: self.collectionView,
@@ -585,6 +602,10 @@ final class SpotlightArticleViewController: UIViewController,
         return original
     }
 
+    private var activeTagDisplayMap: [String: String] {
+        (!showingOriginalTranslation && TranslationService.shared.isFeatureAvailable) ? translatedTagsMap : [:]
+    }
+
     private var hasAnyHeaderTranslation: Bool {
         translatedHeadline != nil
             || translatedSubtitle != nil
@@ -594,10 +615,59 @@ final class SpotlightArticleViewController: UIViewController,
             || !interviewCaptionTranslations.isEmpty
     }
 
+    private func interviewPrimarySource(for block: InterviewBlock) -> (text: String, isLongProse: Bool) {
+        switch block.type {
+        case "profile":
+            return ((block.bio ?? "").trimmingCharacters(in: .whitespacesAndNewlines), true)
+        case "heading", "subheading", "question", "credit", "button":
+            return ((block.text ?? block.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines), false)
+        case "answer", "paragraph", "quote", "callout":
+            let text = (block.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text, text.count > 80)
+        default:
+            return ("", false)
+        }
+    }
+
+    private func interviewCaptionSource(for block: InterviewBlock) -> String {
+        (block.caption ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func pruneIncompleteInterviewTranslationRequests() {
+        guard !interviewTranslationRequested.isEmpty else { return }
+        let incomplete = interviewTranslationRequested.filter { index in
+            guard interviewBlocks.indices.contains(index) else { return true }
+            let block = interviewBlocks[index]
+            let primary = interviewPrimarySource(for: block).text
+            let needsPrimary = !primary.isEmpty
+                && (interviewTextTranslations[index] == nil || !completedInterviewTextTranslations.contains(index))
+            let caption = interviewCaptionSource(for: block)
+            let needsCaption = !caption.isEmpty && interviewCaptionTranslations[index] == nil
+            return needsPrimary || needsCaption
+        }
+        interviewTranslationRequested.subtract(incomplete)
+    }
+
+    private func resumePendingTranslations() {
+        guard TranslationService.shared.canTranslate else { return }
+        triggerHeadlineTranslations()
+        guard !isLoading, !loadFailed else { return }
+        triggerArticleBodyTranslations()
+        if isInterview {
+            let visibleIndices = collectionView.indexPathsForVisibleItems
+                .filter { $0.section == 1 }
+                .map(\.item)
+                .sorted()
+            for idx in visibleIndices {
+                requestInterviewTranslationIfNeeded(at: idx)
+            }
+        }
+    }
+
     private func triggerHeadlineTranslations() {
         guard TranslationService.shared.canTranslate else { return }
         let parsed = spotlight.parsedTitles
-        if !parsed.headline.isEmpty {
+        if !parsed.headline.isEmpty, translatedHeadline == nil {
             let h = TranslationService.shared.translate(text: parsed.headline, priority: .critical) { [weak self] result in
                 guard let self, case .translated(let out, let fromCache) = result, out != parsed.headline else { return }
                 self.translatedHeadline = out
@@ -605,7 +675,7 @@ final class SpotlightArticleViewController: UIViewController,
             }
             translationHandles.append(h)
         }
-        if let sub = parsed.subtitle, !sub.isEmpty {
+        if let sub = parsed.subtitle, !sub.isEmpty, translatedSubtitle == nil {
             let h = TranslationService.shared.translate(text: sub, priority: .critical) { [weak self] result in
                 guard let self, case .translated(let out, let fromCache) = result, out != sub else { return }
                 self.translatedSubtitle = out
@@ -618,15 +688,18 @@ final class SpotlightArticleViewController: UIViewController,
     private func triggerArticleBodyTranslations() {
         guard TranslationService.shared.canTranslate else { return }
         let ctx = TranslationContext(artworkTitle: spotlight.title, knownTags: articleTags, isR18: false)
-        if !articleDescription.isEmpty {
-            let h = TranslationService.shared.translateLongText(text: articleDescription, context: ctx) { [weak self] out, fromCache, _ in
+        if !articleDescription.isEmpty, translatedDescription == nil || !isDescriptionTranslationComplete {
+            let h = TranslationService.shared.translateLongText(text: articleDescription, context: ctx) { [weak self] out, fromCache, isFinal in
                 guard let self else { return }
                 self.translatedDescription = out
+                if isFinal {
+                    self.isDescriptionTranslationComplete = true
+                }
                 self.refreshHeaderTranslation(animated: !fromCache)
             }
             translationHandles.append(h)
         }
-        for tag in articleTags {
+        for tag in articleTags where translatedTagsMap[tag] == nil {
             let h = TranslationService.shared.translate(text: tag, priority: .high, context: ctx) { [weak self] result in
                 guard let self, case .translated(let out, _) = result, !out.isEmpty else { return }
                 self.translatedTagsMap[tag] = out
@@ -647,27 +720,18 @@ final class SpotlightArticleViewController: UIViewController,
         let block = interviewBlocks[index]
         let ctx = TranslationContext(artworkTitle: spotlight.title, knownTags: articleTags, isR18: false)
 
-        let primarySource: String
-        let isLongProse: Bool
-        switch block.type {
-        case "profile":
-            primarySource = (block.bio ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            isLongProse = true
-        case "heading", "subheading", "question", "credit", "button":
-            primarySource = (block.text ?? block.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            isLongProse = false
-        case "answer", "paragraph", "quote", "callout":
-            primarySource = (block.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            isLongProse = primarySource.count > 80
-        default:
-            primarySource = ""
-            isLongProse = false
-        }
+        let (primarySource, isLongProse) = interviewPrimarySource(for: block)
+        let needsPrimary = !primarySource.isEmpty
+            && (interviewTextTranslations[index] == nil || !completedInterviewTextTranslations.contains(index))
 
-        if !primarySource.isEmpty {
+        if needsPrimary {
             if isLongProse {
-                let h = TranslationService.shared.translateLongText(text: primarySource, context: ctx) { [weak self] out, fromCache, _ in
-                    guard let self, self.isInterview, self.interviewBlocks.indices.contains(index), out != primarySource else { return }
+                let h = TranslationService.shared.translateLongText(text: primarySource, context: ctx) { [weak self] out, fromCache, isFinal in
+                    guard let self, self.isInterview, self.interviewBlocks.indices.contains(index) else { return }
+                    if isFinal {
+                        self.completedInterviewTextTranslations.insert(index)
+                    }
+                    guard out != primarySource else { return }
                     let hadAny = self.hasAnyHeaderTranslation
                     self.interviewTextTranslations[index] = out
                     if !hadAny {
@@ -682,6 +746,7 @@ final class SpotlightArticleViewController: UIViewController,
                           case .translated(let out, let fromCache) = result, out != primarySource else {
                         return
                     }
+                    self.completedInterviewTextTranslations.insert(index)
                     let hadAny = self.hasAnyHeaderTranslation
                     self.interviewTextTranslations[index] = out
                     if !hadAny {
@@ -693,7 +758,8 @@ final class SpotlightArticleViewController: UIViewController,
             }
         }
 
-        if let cap = block.caption?.trimmingCharacters(in: .whitespacesAndNewlines), !cap.isEmpty {
+        let cap = interviewCaptionSource(for: block)
+        if !cap.isEmpty, interviewCaptionTranslations[index] == nil {
             let h = TranslationService.shared.translate(text: cap, priority: .normal, context: ctx, debounceMs: 100) { [weak self] result in
                 guard let self, self.isInterview, self.interviewBlocks.indices.contains(index),
                       case .translated(let out, let fromCache) = result, out != cap else {
@@ -752,7 +818,7 @@ final class SpotlightArticleViewController: UIViewController,
                 headline: effectiveHeadline(),
                 subtitle: effectiveSubtitle(),
                 descriptionText: effectiveDescription(),
-                tagDisplayMap: (!showingOriginalTranslation && TranslationService.shared.isFeatureAvailable) ? translatedTagsMap : [:],
+                tagDisplayMap: activeTagDisplayMap,
                 hasTranslation: hasAnyHeaderTranslation,
                 showingOriginal: showingOriginalTranslation,
                 animated: animated
@@ -921,7 +987,7 @@ final class SpotlightArticleViewController: UIViewController,
             )
         )
         zoomVC.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = zoomVC.makeZoomOptions()
         zoomVC.preferredTransition = .zoom(options: options) { [weak self] _ in
             guard let self else { return nil }
             return (self.collectionView.cellForItem(at: tappedIndexPath) as? InterviewImageCell)?.transitionImageView
@@ -964,7 +1030,7 @@ final class SpotlightArticleViewController: UIViewController,
                 displaySubtitle: effectiveSubtitle(),
                 descriptionText: effectiveDescription(),
                 tags: articleTags,
-                tagDisplayMap: (!showingOriginalTranslation && TranslationService.shared.isFeatureAvailable) ? translatedTagsMap : [:],
+                tagDisplayMap: activeTagDisplayMap,
                 hasTranslation: hasAnyHeaderTranslation,
                 showingOriginal: showingOriginalTranslation,
                 workCount: isInterview ? interviewIllustCount : works.count,
@@ -1274,6 +1340,7 @@ final class SpotlightArticleViewController: UIViewController,
                 displaySubtitle: effectiveSubtitle(),
                 descriptionText: effectiveDescription(),
                 tags: articleTags,
+                tagDisplayMap: activeTagDisplayMap,
                 collectionCount: isInterview ? 0 : collectionArticles.count,
                 isInterview: isInterview,
                 isLoading: isLoading,

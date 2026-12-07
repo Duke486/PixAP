@@ -1,3 +1,4 @@
+import Combine
 import PixAPCore
 import SwiftUI
 
@@ -22,6 +23,11 @@ struct NativeJobsView: View {
     @State private var jobs: [DownloadJobSnapshot] = []
     @State private var loading = false
     @State private var showClearAllConfirm = false
+    @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
+
+    private func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
 
     private var statusParam: Int {
         switch filterIndex {
@@ -36,7 +42,12 @@ struct NativeJobsView: View {
         List {
             Section {
                 LiquidGlassSegmentBar(
-                    titles: ["全部", "进行中", "已完成", "失败"],
+                    titles: [
+                        l10n("all", fallback: "全部"),
+                        l10n("jobs_filter_running", fallback: "进行中"),
+                        l10n("jobs_filter_completed", fallback: "已完成"),
+                        l10n("failed", fallback: "失败"),
+                    ],
                     selectedIndex: $filterIndex
                 )
                 .frame(height: 38)
@@ -60,7 +71,7 @@ struct NativeJobsView: View {
                         Image(systemName: "tray.and.arrow.down")
                             .font(.system(size: 32, weight: .light))
                             .foregroundStyle(.secondary)
-                        Text("暂无下载任务")
+                        Text(l10n("jobs_empty", fallback: "暂无下载任务"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -110,6 +121,7 @@ struct NativeJobsView: View {
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
+                                    .accessibilityLabel(l10n("retry", fallback: "重试"))
                                 }
                             }
                             .contentShape(Rectangle())
@@ -121,14 +133,14 @@ struct NativeJobsView: View {
                                 Button(role: .destructive) {
                                     delete(job)
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    Label(l10n("delete", fallback: "删除"), systemImage: "trash")
                                 }
                             }
                             if job.status == DownloadTaskStatus.failed.rawValue {
                                 Button {
                                     retry(job)
                                 } label: {
-                                    Label("重试", systemImage: "arrow.clockwise")
+                                    Label(l10n("retry", fallback: "重试"), systemImage: "arrow.clockwise")
                                 }
                                 .tint(.blue)
                             }
@@ -149,37 +161,49 @@ struct NativeJobsView: View {
                         ascending.toggle()
                         loadJobs()
                     } label: {
-                        Label(ascending ? "改为最新优先" : "改为最早优先", systemImage: "arrow.up.arrow.down")
+                        Label(
+                            ascending
+                                ? l10n("jobs_sort_newest_first", fallback: "改为最新优先")
+                                : l10n("jobs_sort_oldest_first", fallback: "改为最早优先"),
+                            systemImage: "arrow.up.arrow.down"
+                        )
                     }
                     Button {
                         retryAllFailed()
                     } label: {
-                        Label("重试全部失败任务", systemImage: "arrow.clockwise")
+                        Label(l10n("jobs_retry_all_failed", fallback: "重试全部失败任务"), systemImage: "arrow.clockwise")
                     }
                     Button {
                         clearJobs(onlyCompleted: true)
                     } label: {
-                        Label("清除已完成记录", systemImage: "checkmark.circle")
+                        Label(l10n("jobs_clear_completed", fallback: "清除已完成记录"), systemImage: "checkmark.circle")
                     }
                     Divider()
                     Button(role: .destructive) {
                         showClearAllConfirm = true
                     } label: {
-                        Label("清除全部记录", systemImage: "trash")
+                        Label(l10n("jobs_clear_all", fallback: "清除全部记录"), systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
             }
         }
-        .alert("清除全部下载记录", isPresented: $showClearAllConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("清除", role: .destructive) {
+        .alert(l10n("jobs_clear_all_title", fallback: "清除全部下载记录"), isPresented: $showClearAllConfirm) {
+            Button(l10n("cancel", fallback: "取消"), role: .cancel) {}
+            Button(l10n("clear", fallback: "清空"), role: .destructive) {
                 clearJobs(onlyCompleted: false)
             }
         } message: {
-            Text("仅清除任务历史记录，不会删除已保存到相册的图片。")
+            Text(l10n("jobs_clear_all_message", fallback: "仅清除任务历史记录，不会删除已保存到相册的图片。"))
         }
+        .onAppear {
+            language = PixAPRuntime.shared.settings.language
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+            language = PixAPRuntime.shared.settings.language
+        }
+        .environment(\.locale, Locale(identifier: language.localeIdentifier))
         .refreshable {
             await loadJobsAsync()
         }
@@ -277,6 +301,11 @@ struct NativeBoardView: View {
     @State private var items: [BoardNotice] = []
     @State private var loading = false
     @State private var failed = false
+    @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
+
+    private func l10n(_ key: String, fallback: String? = nil) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
 
     var body: some View {
         List {
@@ -293,9 +322,9 @@ struct NativeBoardView: View {
             } else if failed && items.isEmpty {
                 Section {
                     VStack(spacing: 10) {
-                        Text("加载失败")
+                        Text(l10n("board_load_failed", fallback: "加载失败"))
                             .foregroundStyle(.secondary)
-                        Button("重试") {
+                        Button(l10n("retry", fallback: "重试")) {
                             Task { await load(refresh: true) }
                         }
                         .buttonStyle(.bordered)
@@ -306,7 +335,7 @@ struct NativeBoardView: View {
                 }
             } else if items.isEmpty {
                 Section {
-                    Text("暂无公告")
+                    Text(l10n("board_empty", fallback: "暂无公告"))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
@@ -346,6 +375,13 @@ struct NativeBoardView: View {
         .task {
             await load(refresh: false)
         }
+        .onAppear {
+            language = PixAPRuntime.shared.settings.language
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
+            language = PixAPRuntime.shared.settings.language
+        }
+        .environment(\.locale, Locale(identifier: language.localeIdentifier))
     }
 
     @MainActor
@@ -435,6 +471,7 @@ struct LiquidGlassSegmentBar: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
+        context.coordinator.selectedIndex = $selectedIndex
         if uiView.titles != titles {
             uiView.configure(titles: titles, selectedIndex: selectedIndex)
         } else if uiView.selectedSegmentIndex != selectedIndex {
@@ -443,10 +480,10 @@ struct LiquidGlassSegmentBar: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject {
-        @Binding var selectedIndex: Int
-        init(selectedIndex: Binding<Int>) { _selectedIndex = selectedIndex }
+        var selectedIndex: Binding<Int>
+        init(selectedIndex: Binding<Int>) { self.selectedIndex = selectedIndex }
         @objc func changed(_ sender: LiquidGlassSegmentedControl) {
-            selectedIndex = sender.selectedSegmentIndex
+            selectedIndex.wrappedValue = sender.selectedSegmentIndex
         }
     }
 }

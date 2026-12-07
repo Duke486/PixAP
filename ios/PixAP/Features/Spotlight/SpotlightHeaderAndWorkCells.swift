@@ -160,6 +160,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         onRetry = nil
+        currentTagDisplayMap = [:]
         loadingProgressBar.stopAnimating(animated: false)
     }
 
@@ -276,6 +277,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         currentHeadline = headline
         currentSubtitle = subtitle
         currentDescription = descriptionText
+        currentTagDisplayMap = tagDisplayMap
         translateToggleButton.isHidden = !(hasTranslation && TranslationService.shared.isFeatureAvailable)
         TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
 
@@ -321,6 +323,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
     private var currentSubtitle: String?
     private var currentDescription: String = ""
     private var currentTags: [String] = []
+    private var currentTagDisplayMap: [String: String] = [:]
     private var currentCollectionCount: Int = 0
     private var currentIsInterview = false
     private var currentIsLoading = false
@@ -356,6 +359,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         self.currentSubtitle = displaySubtitle
         self.currentDescription = descriptionText
         self.currentTags = tags
+        self.currentTagDisplayMap = tagDisplayMap
         self.currentCollectionCount = collectionCount
         self.currentIsInterview = isInterview
         self.currentIsLoading = isLoading
@@ -484,6 +488,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             displaySubtitle: currentSubtitle,
             descriptionText: currentDescription,
             tags: currentTags,
+            tagDisplayMap: currentTagDisplayMap,
             collectionCount: currentCollectionCount,
             isInterview: currentIsInterview,
             isLoading: currentIsLoading,
@@ -583,6 +588,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         displaySubtitle: String?,
         descriptionText: String,
         tags: [String],
+        tagDisplayMap: [String: String] = [:],
         collectionCount: Int,
         isInterview: Bool,
         isLoading: Bool,
@@ -661,7 +667,11 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         var tagsFrame: CGRect = .zero
         if !tags.isEmpty {
             y += 12
-            let tagsH = SpotlightTagWrapView.measuredHeight(tags: tags, maxWidth: innerW)
+            let tagsH = SpotlightTagWrapView.measuredHeight(
+                tags: tags,
+                displayMap: tagDisplayMap,
+                maxWidth: innerW
+            )
             tagsFrame = CGRect(x: pad, y: y, width: innerW, height: tagsH)
             y = tagsFrame.maxY
         }
@@ -715,6 +725,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         displaySubtitle: String?,
         descriptionText: String,
         tags: [String],
+        tagDisplayMap: [String: String] = [:],
         collectionCount: Int,
         isInterview: Bool = false,
         isLoading: Bool,
@@ -729,6 +740,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             displaySubtitle: displaySubtitle,
             descriptionText: descriptionText,
             tags: tags,
+            tagDisplayMap: tagDisplayMap,
             collectionCount: collectionCount,
             isInterview: isInterview,
             isLoading: isLoading,
@@ -1047,8 +1059,17 @@ private final class SpotlightTagWrapView: UIView {
     private var buttons: [UIButton] = []
 
     private static let chipFont = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+    private static let chipContentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
+    private static let minChipHeight: CGFloat = 28
+    private static let chipWidthSafetyMargin: CGFloat = 4
+    private static let chipHeightSafetyMargin: CGFloat = 2
     private static let hSpacing: CGFloat = 8
     private static let vSpacing: CGFloat = 8
+
+    private static func displayTitle(for tag: String, displayMap: [String: String]) -> String {
+        let display = displayMap[tag]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "#\((display?.isEmpty == false) ? display! : tag)"
+    }
 
     func configure(tags: [String], displayMap: [String: String] = [:]) {
         buttons.forEach { $0.removeFromSuperview() }
@@ -1059,9 +1080,9 @@ private final class SpotlightTagWrapView: UIView {
             cfg.cornerStyle = .capsule
             cfg.baseBackgroundColor = .tertiarySystemFill
             cfg.baseForegroundColor = .systemBlue
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 11)
-            let display = displayMap[tag]?.trimmingCharacters(in: .whitespacesAndNewlines)
-            cfg.title = "#\((display?.isEmpty == false) ? display! : tag)"
+            cfg.contentInsets = Self.chipContentInsets
+            cfg.titleLineBreakMode = .byTruncatingTail
+            cfg.title = Self.displayTitle(for: tag, displayMap: displayMap)
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = Self.chipFont
@@ -1085,9 +1106,9 @@ private final class SpotlightTagWrapView: UIView {
         var y: CGFloat = 0
         var rowH: CGFloat = 0
         for btn in buttons {
-            let size = btn.sizeThatFits(CGSize(width: maxW, height: 32))
+            let size = btn.sizeThatFits(CGSize(width: maxW, height: 34))
             let w = min(ceil(size.width), maxW)
-            let h = max(26, ceil(size.height))
+            let h = max(Self.minChipHeight, ceil(size.height))
             if x > 0 && x + w > maxW {
                 x = 0
                 y += rowH + Self.vSpacing
@@ -1099,16 +1120,22 @@ private final class SpotlightTagWrapView: UIView {
         }
     }
 
-    static func measuredHeight(tags: [String], maxWidth: CGFloat) -> CGFloat {
+    static func measuredHeight(
+        tags: [String],
+        displayMap: [String: String] = [:],
+        maxWidth: CGFloat
+    ) -> CGFloat {
         guard !tags.isEmpty, maxWidth > 0 else { return 0 }
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowH: CGFloat = 0
-        let chipH: CGFloat = 27
+        let horizontalAllowance = chipContentInsets.leading + chipContentInsets.trailing + chipWidthSafetyMargin
+        let verticalAllowance = chipContentInsets.top + chipContentInsets.bottom + chipHeightSafetyMargin
         for tag in tags {
-            let text = "#\(tag)" as NSString
-            let textW = ceil(text.size(withAttributes: [.font: chipFont]).width) + 24
-            let w = min(textW, maxWidth)
+            let text = displayTitle(for: tag, displayMap: displayMap) as NSString
+            let textSize = text.size(withAttributes: [.font: chipFont])
+            let w = min(ceil(textSize.width) + horizontalAllowance, maxWidth)
+            let chipH = max(minChipHeight, ceil(textSize.height) + verticalAllowance)
             if x > 0 && x + w > maxWidth {
                 x = 0
                 y += rowH + vSpacing

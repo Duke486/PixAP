@@ -20,7 +20,6 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
-    private let trackTouchControl = UIControl()
     private let restingPillView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var iconViews: [UIImageView] = []
@@ -34,6 +33,7 @@ private final class NativeLiquidGlassRailView: UIView {
     private var titles: [String] = Array(repeating: "", count: 5)
     private var hasAccount = false
     private var isFingerDown = false
+    private var didChangeSelectionDuringTouch = false
     private var continuousBubbleCenterY: CGFloat?
     private var lastTouchY: CGFloat = 0
 
@@ -114,9 +114,6 @@ private final class NativeLiquidGlassRailView: UIView {
         activeGlassLens.layer.shadowOffset = CGSize(width: 0, height: 4)
         glassContainer.contentView.addSubview(activeGlassLens)
 
-        trackTouchControl.backgroundColor = .clear
-        trackGlassView.contentView.addSubview(trackTouchControl)
-
         avatarGlassView.cornerConfiguration = .capsule()
         avatarGlassView.isHidden = true
         glassContainer.contentView.addSubview(avatarGlassView)
@@ -133,7 +130,7 @@ private final class NativeLiquidGlassRailView: UIView {
         avatarButton.addTarget(self, action: #selector(handleProfileTap), for: .touchUpInside)
         avatarGlassView.contentView.addSubview(avatarButton)
 
-        trackTouchControl.addInteraction(UIPointerInteraction(delegate: self))
+        addInteraction(UIPointerInteraction(delegate: self))
         updateVisualState(animated: false)
     }
 
@@ -142,11 +139,11 @@ private final class NativeLiquidGlassRailView: UIView {
         let w = bounds.width > 0 ? bounds.width : Self.railWidth
         let trackH = CGFloat(symbols.count) * Self.itemHeight + Self.trackPadding * 2
         trackGlassView.frame = CGRect(x: 0, y: 0, width: w, height: trackH)
-        trackTouchControl.frame = trackGlassView.bounds
 
         for (i, iv) in iconViews.enumerated() {
-            let itemY = Self.trackPadding + CGFloat(i) * Self.itemHeight
-            iv.frame = CGRect(x: 0, y: itemY, width: w, height: Self.itemHeight)
+            let rect = itemRect(at: i)
+            iv.bounds = CGRect(origin: .zero, size: rect.size)
+            iv.center = CGPoint(x: rect.midX, y: rect.midY)
         }
 
         layoutSelectionIndicators(velocityY: 0)
@@ -162,6 +159,12 @@ private final class NativeLiquidGlassRailView: UIView {
         let inset: CGFloat = 5
         avatarImageView.frame = avatarGlassView.bounds.insetBy(dx: inset, dy: inset)
         avatarImageView.layer.cornerRadius = (Self.avatarSize - inset * 2) / 2
+    }
+
+    private func itemRect(at index: Int) -> CGRect {
+        let w = trackGlassView.bounds.width > 0 ? trackGlassView.bounds.width : Self.railWidth
+        let itemY = Self.trackPadding + CGFloat(index) * Self.itemHeight
+        return CGRect(x: 0, y: itemY, width: w, height: Self.itemHeight)
     }
 
     private func centerYForIndex(_ index: Int) -> CGFloat {
@@ -265,6 +268,7 @@ private final class NativeLiquidGlassRailView: UIView {
     // MARK: - Direct Touch & Continuous Glide Handling
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha >= 0.01 else { return nil }
         if !avatarGlassView.isHidden {
             let avatarPt = convert(point, to: avatarGlassView)
             if avatarGlassView.bounds.insetBy(dx: -4, dy: -4).contains(avatarPt) {
@@ -282,6 +286,7 @@ private final class NativeLiquidGlassRailView: UIView {
         let loc = touch.location(in: trackGlassView)
         lastTouchY = loc.y
         isFingerDown = true
+        didChangeSelectionDuringTouch = false
         feedback.prepare()
         updateTouchLocation(loc, velocityY: 0, animated: true)
     }
@@ -301,10 +306,12 @@ private final class NativeLiquidGlassRailView: UIView {
             if idx != selectedIndex {
                 selectedIndex = idx
                 if PixAPHaptics.isEnabled { feedback.selectionChanged() }
+                onSelectTab?(idx)
+            } else if !didChangeSelectionDuringTouch {
+                // Only notify on release when tapping the already-selected tab
+                // without gliding to another tab, matching iPhone's UITabBar reselect.
+                onSelectTab?(selectedIndex)
             }
-            // Always notify on tap/release so tapping the already-selected tab
-            // scrolls to top or pops to root just like iPhone's UITabBar!
-            onSelectTab?(selectedIndex)
         }
         finishTouchInteraction()
     }
@@ -328,6 +335,7 @@ private final class NativeLiquidGlassRailView: UIView {
         let indexChanged = hovered != selectedIndex
         if indexChanged {
             selectedIndex = hovered
+            didChangeSelectionDuringTouch = true
             if PixAPHaptics.isEnabled { feedback.selectionChanged() }
             onSelectTab?(hovered)
         }
@@ -341,6 +349,7 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private func finishTouchInteraction() {
         isFingerDown = false
+        didChangeSelectionDuringTouch = false
         continuousBubbleCenterY = nil
         updateVisualState(animated: true)
     }
@@ -352,19 +361,35 @@ private final class NativeLiquidGlassRailView: UIView {
 }
 
 extension NativeLiquidGlassRailView: UIPointerInteractionDelegate {
-    func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest, defaultRegion: UIPointerRegion) -> UIPointerRegion? {
-        let idx = indexForY(request.location.y)
-        guard iconViews.indices.contains(idx) else { return nil }
-        let rect = iconViews[idx].frame.insetBy(dx: 4, dy: 3)
-        return UIPointerRegion(rect: rect, identifier: NSNumber(value: idx))
+    func pointerInteraction(
+        _ interaction: UIPointerInteraction,
+        regionFor request: UIPointerRegionRequest,
+        defaultRegion: UIPointerRegion
+    ) -> UIPointerRegion? {
+        let trackPoint = convert(request.location, to: trackGlassView)
+        guard trackGlassView.bounds.contains(trackPoint) else { return nil }
+        let rawIndex = Int(floor((trackPoint.y - Self.trackPadding) / Self.itemHeight))
+        guard iconViews.indices.contains(rawIndex) else { return nil }
+        let rect = trackGlassView.convert(itemRect(at: rawIndex), to: self)
+        return UIPointerRegion(rect: rect, identifier: NSNumber(value: rawIndex))
     }
 
-    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
-        guard let idx = (region.identifier as? NSNumber)?.intValue, iconViews.indices.contains(idx) else {
+    func pointerInteraction(
+        _ interaction: UIPointerInteraction,
+        styleFor region: UIPointerRegion
+    ) -> UIPointerStyle? {
+        guard let idx = (region.identifier as? NSNumber)?.intValue,
+              iconViews.indices.contains(idx),
+              iconViews[idx].window != nil else {
             return nil
         }
-        let target = UITargetedPreview(view: iconViews[idx])
-        let shape = UIPointerShape.roundedRect(iconViews[idx].frame.insetBy(dx: 4, dy: 3), radius: 22)
+        let iconView = iconViews[idx]
+        let params = UIPreviewParameters()
+        params.backgroundColor = .clear
+        let target = UITargetedPreview(view: iconView, parameters: params)
+        let baseRect = trackGlassView.convert(itemRect(at: idx), to: iconView.superview ?? trackGlassView)
+        let shapeRect = baseRect.insetBy(dx: 4, dy: 3)
+        let shape = UIPointerShape.roundedRect(shapeRect, radius: min(shapeRect.width, shapeRect.height) / 2)
         return UIPointerStyle(effect: .highlight(target), shape: shape)
     }
 }

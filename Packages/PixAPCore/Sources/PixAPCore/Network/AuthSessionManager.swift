@@ -178,17 +178,15 @@ public actor AuthSessionManager {
 
     // MARK: - PKCE Login & Token Exchange
 
-    public func generateLoginURL(create: Bool = false) -> (url: String, usesCompatibleConnection: Bool) {
+    public func generateLoginURL(create: Bool = false) -> String {
         let verifier = PixivPKCE.generateCodeVerifier(length: 128)
         activeCodeVerifier = verifier
         let challenge = PixivPKCE.codeChallenge(for: verifier)
-        let url: String
         if create {
-            url = "https://\(PixivHosts.appApi)/web/v1/provisional-accounts/create?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
+            return "https://\(PixivHosts.appApi)/web/v1/provisional-accounts/create?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
         } else {
-            url = "https://\(PixivHosts.appApi)/web/v1/login?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
+            return "https://\(PixivHosts.appApi)/web/v1/login?code_challenge=\(challenge)&code_challenge_method=S256&client=pixiv-android"
         }
-        return (url, settings.oauthNetworkMode.usesCompatibleConnection)
     }
 
     public func completeOAuth(callbackURLString: String) async throws -> AccountRecord {

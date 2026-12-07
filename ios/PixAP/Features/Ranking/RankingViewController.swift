@@ -71,17 +71,34 @@ final class RankingViewController: UIViewController,
             guard railInset != oldValue else { return }
             additionalSafeAreaInsets.left = railInset
             headerBar.leadingContentInset = 0
-            applyRailLayoutInsets()
+            if isViewLoaded {
+                applyRailLayoutInsets()
+            }
         }
     }
 
     private func applyRailLayoutInsets() {
+        guard isViewLoaded else { return }
         let pad = UIDevice.current.isPadOrMac
         let side: CGFloat = pad ? 16 : 12
-        waterfallLayout.columnSpacing = pad ? 14 : 10
-        waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side + railInset, bottom: 16, right: side)
-        waterfallLayout.invalidateLayout()
+        let spacing: CGFloat = pad ? 14 : 10
+        let safe = view.safeAreaInsets
+        let additional = additionalSafeAreaInsets
+        // `railInset` is already reflected in `additionalSafeAreaInsets.left` and measured
+        // from the physical screen edge, so avoid double-counting it on iPad.
+        let systemLeft = max(0, safe.left - additional.left)
+        let systemRight = max(0, safe.right - additional.right)
+        let leftInset = side + max(systemLeft, additional.left)
+        let rightInset = side + systemRight
+        let targetInsets = UIEdgeInsets(top: 10, left: leftInset, bottom: 16, right: rightInset)
+        if waterfallLayout.columnSpacing != spacing
+            || waterfallLayout.rowSpacing != spacing
+            || waterfallLayout.sectionInsets != targetInsets {
+            waterfallLayout.columnSpacing = spacing
+            waterfallLayout.rowSpacing = spacing
+            waterfallLayout.sectionInsets = targetInsets
+            waterfallLayout.invalidateLayout()
+        }
     }
 
     // MARK: - Init
@@ -234,6 +251,11 @@ final class RankingViewController: UIViewController,
 
     private var cachedInitialPayload: FeedPayload?
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyRailLayoutInsets()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let currentSize = view.bounds.size
@@ -246,6 +268,7 @@ final class RankingViewController: UIViewController,
                 waterfallLayout.invalidateLayout()
             }
         }
+        applyRailLayoutInsets()
     }
 
     private func liveDisplayConfig() -> FeedDisplayConfig {

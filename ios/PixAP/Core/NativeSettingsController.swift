@@ -101,14 +101,22 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
                 let hideOption = (!current ? "✓ " : "") + partiallyHiddenTitle
                 sheet.addAction(UIAlertAction(title: showOption, style: .default) { _ in
                     Task {
-                        try? await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: true)
-                        await MainActor.run { NativeHUD.showSuccess(showTitle) }
+                        do {
+                            try await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: true)
+                            await MainActor.run { NativeHUD.showSuccess(showTitle) }
+                        } catch {
+                            await MainActor.run { NativeHUD.showError(errorTitle) }
+                        }
                     }
                 })
                 sheet.addAction(UIAlertAction(title: hideOption, style: .default) { _ in
                     Task {
-                        try? await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: false)
-                        await MainActor.run { NativeHUD.showSuccess(partiallyHiddenTitle) }
+                        do {
+                            try await PixAPRuntime.shared.api.postUserAIShowSettings(showAI: false)
+                            await MainActor.run { NativeHUD.showSuccess(partiallyHiddenTitle) }
+                        } catch {
+                            await MainActor.run { NativeHUD.showError(errorTitle) }
+                        }
                     }
                 })
                 sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
@@ -136,14 +144,22 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
                 let offOption = (!current ? "✓ " : "") + disabledTitle
                 sheet.addAction(UIAlertAction(title: onOption, style: .default) { _ in
                     Task {
-                        try? await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: true)
-                        await MainActor.run { NativeHUD.showSuccess(enabledTitle) }
+                        do {
+                            try await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: true)
+                            await MainActor.run { NativeHUD.showSuccess(enabledTitle) }
+                        } catch {
+                            await MainActor.run { NativeHUD.showError(errorTitle) }
+                        }
                     }
                 })
                 sheet.addAction(UIAlertAction(title: offOption, style: .default) { _ in
                     Task {
-                        try? await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: false)
-                        await MainActor.run { NativeHUD.showSuccess(disabledTitle) }
+                        do {
+                            try await PixAPRuntime.shared.api.postUserRestrictedModeSettings(enabled: false)
+                            await MainActor.run { NativeHUD.showSuccess(disabledTitle) }
+                        } catch {
+                            await MainActor.run { NativeHUD.showError(errorTitle) }
+                        }
                     }
                 })
                 sheet.addAction(UIAlertAction(title: cancelTitle, style: .cancel))

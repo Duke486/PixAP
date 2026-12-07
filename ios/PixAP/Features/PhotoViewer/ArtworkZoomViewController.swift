@@ -102,6 +102,37 @@ final class ArtworkZoomViewController: UIViewController,
         pageVC.viewControllers?.first as? ZoomableImagePageController
     }
 
+    // 用户决策：大图查看器 `.zoom` 交互关闭必须严格校验 `context.willBegin`、当前页处于最小缩放且触控点避开顶/底栏与 Ugoira 控制条。
+    func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak self] context in
+            guard context.willBegin else { return false }
+            guard let self else { return true }
+            return !self.isInteractiveDismissBlocked(at: context.location)
+        }
+        return options
+    }
+
+    private func isInteractiveDismissBlocked(at locationInView: CGPoint) -> Bool {
+        guard isViewLoaded else { return false }
+        if topBar.alpha > 0.05 && topBar.frame.insetBy(dx: -8, dy: -8).contains(locationInView) {
+            return true
+        }
+        if bottomBar.alpha > 0.05 && bottomBar.frame.insetBy(dx: -8, dy: -8).contains(locationInView) {
+            return true
+        }
+        if !ugoiraBar.isHidden && ugoiraBar.alpha > 0.05 && ugoiraBar.frame.insetBy(dx: -12, dy: -12).contains(locationInView) {
+            return true
+        }
+        if ugoiraIsScrubbing {
+            return true
+        }
+        guard let currentPage = currentPageController, currentPage.isAtMinimumZoom else {
+            return true
+        }
+        return false
+    }
+
     init(
         pages: [ArtworkDetailPayload.PageImage],
         initialIndex: Int,
@@ -184,7 +215,11 @@ final class ArtworkZoomViewController: UIViewController,
         buildMangaTipPill()
         buildBottomBar()
         buildUgoiraScrubberBar()
-        installPullDownDismissGesture()
+        // When opened without UIKit `.zoom` transition, install fallback pull-down dismiss
+        // so it never competes with `.zoom`'s native interactive dismiss gesture.
+        if preferredTransition == nil {
+            installPullDownDismissGesture()
+        }
         installRightEdgeDismissGesture()
         updatePageIndicator()
         updateHDAppearance()
@@ -238,6 +273,9 @@ final class ArtworkZoomViewController: UIViewController,
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === rightEdgePan {
             guard PixAPRuntime.shared.settings.artworkRightEdgeBack else { return false }
+            guard presentedViewController == nil, transitionCoordinator == nil, !ugoiraIsScrubbing else {
+                return false
+            }
             if let currentPage = currentPageController, currentPage.isZoomedIn {
                 return false
             }
@@ -245,16 +283,7 @@ final class ArtworkZoomViewController: UIViewController,
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
             let loc = pan.location(in: view)
-            if topBar.alpha > 0.05 && topBar.frame.insetBy(dx: -8, dy: -8).contains(loc) {
-                return false
-            }
-            if bottomBar.alpha > 0.05 && bottomBar.frame.insetBy(dx: -8, dy: -8).contains(loc) {
-                return false
-            }
-            if !ugoiraBar.isHidden && ugoiraBar.alpha > 0.05 && ugoiraBar.frame.insetBy(dx: -12, dy: -12).contains(loc) {
-                return false
-            }
-            guard let currentPage = currentPageController, currentPage.isAtMinimumZoom else {
+            if isInteractiveDismissBlocked(at: loc) {
                 return false
             }
             let vel = pan.velocity(in: view)
@@ -290,7 +319,7 @@ final class ArtworkZoomViewController: UIViewController,
             }
             view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - progress * 0.92))
 
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
             let shouldDismiss = pan.state == .ended && (dy > 110 || (dy > 36 && velocity.y > 750))
             if shouldDismiss {
                 dismiss(animated: true)
@@ -336,8 +365,9 @@ final class ArtworkZoomViewController: UIViewController,
             }
             view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - progress * 1.1))
 
-        case .ended, .cancelled:
-            if absDx > view.bounds.width * 0.28 || velocity.x < -650 {
+        case .ended, .cancelled, .failed:
+            let shouldDismiss = pan.state == .ended && (absDx > view.bounds.width * 0.28 || velocity.x < -650)
+            if shouldDismiss {
                 UIView.animate(springDuration: 0.26, bounce: 0.0) {
                     self.pageVC.view.transform = CGAffineTransform(translationX: -self.view.bounds.width, y: 0)
                     self.pageVC.view.alpha = 0.2
@@ -1148,9 +1178,12 @@ private final class ZoomableImagePageController: UIViewController,
     private var isShowingProgress = false
     private var imageToken: UUID?
     private var fallbackToken: UUID?
+    private var loadGeneration: UInt64 = 0
     private var hasTargetImage = false
     private var hasUgoiraFrame = false
     private var baseFittedSize: CGSize = .zero
+    private var lastLayoutBoundsSize: CGSize = .zero
+    private var needsLayoutToFitOnZoomReset = false
 
     var isZoomedIn: Bool { scrollView.zoomScale > 1.05 }
     var isAtMinimumZoom: Bool { scrollView.zoomScale <= scrollView.minimumZoomScale + 0.02 }
@@ -1281,6 +1314,7 @@ private final class ZoomableImagePageController: UIViewController,
     }
 
     func cancelPendingLoads() {
+        loadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
         imageToken = nil
@@ -1292,12 +1326,29 @@ private final class ZoomableImagePageController: UIViewController,
         hideProgressIndicator(animated: false)
         initialUgoiraFrame = nil
         imageView.image = nil
+        hasTargetImage = false
+        hasUgoiraFrame = false
+        baseFittedSize = .zero
+        lastLayoutBoundsSize = .zero
+        needsLayoutToFitOnZoomReset = false
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if scrollView.zoomScale == 1.0 {
-            layoutImageToFit()
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+        let sizeChanged = abs(boundsSize.width - lastLayoutBoundsSize.width) > 0.1
+            || abs(boundsSize.height - lastLayoutBoundsSize.height) > 0.1
+        let isAtMinZoom = scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001
+        if sizeChanged || needsLayoutToFitOnZoomReset || baseFittedSize == .zero {
+            if isAtMinZoom && !scrollView.isZooming {
+                applyPendingLayoutToFitOnZoomReset()
+            } else {
+                if sizeChanged {
+                    needsLayoutToFitOnZoomReset = true
+                }
+                centerImage()
+            }
         } else {
             centerImage()
         }
@@ -1313,6 +1364,7 @@ private final class ZoomableImagePageController: UIViewController,
 
     func setUgoiraFrame(_ image: UIImage) {
         if !hasUgoiraFrame {
+            loadGeneration &+= 1
             hasUgoiraFrame = true
             hasTargetImage = true
             NativeArtworkImageLoader.shared.cancel(imageToken)
@@ -1323,8 +1375,12 @@ private final class ZoomableImagePageController: UIViewController,
         }
         let needsInitialLayout = imageView.image == nil || imageView.frame.width < 1 || imageView.frame.height < 1
         imageView.image = image
-        if needsInitialLayout && scrollView.zoomScale <= 1.01 {
-            layoutImageToFit()
+        if needsInitialLayout {
+            if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 && !scrollView.isZooming {
+                layoutImageToFit()
+            } else {
+                needsLayoutToFitOnZoomReset = true
+            }
         }
     }
 
@@ -1427,6 +1483,8 @@ private final class ZoomableImagePageController: UIViewController,
 
     private func loadImage() {
         guard !hasUgoiraFrame else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
         imageToken = nil
@@ -1440,7 +1498,11 @@ private final class ZoomableImagePageController: UIViewController,
             hasTargetImage = true
             imageView.image = cached
             hideProgressIndicator(animated: false)
-            layoutImageToFit()
+            if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 && !scrollView.isZooming {
+                layoutImageToFit()
+            } else {
+                needsLayoutToFitOnZoomReset = true
+            }
             return
         }
 
@@ -1449,7 +1511,11 @@ private final class ZoomableImagePageController: UIViewController,
         if let preview = NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.previewPath, url: page.previewUrl)
             ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.lowPreviewPath, url: page.lowPreviewUrl) {
             imageView.image = preview
-            layoutImageToFit()
+            if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 && !scrollView.isZooming {
+                layoutImageToFit()
+            } else {
+                needsLayoutToFitOnZoomReset = true
+            }
         }
 
         let hasPreview = imageView.image != nil
@@ -1468,10 +1534,14 @@ private final class ZoomableImagePageController: UIViewController,
                     url: quickUrl,
                     priority: true
                 ) { [weak self] quickImage in
-                    guard let self, !self.hasTargetImage, !self.hasUgoiraFrame, let quickImage else { return }
+                    guard let self, self.loadGeneration == gen else { return }
+                    self.fallbackToken = nil
+                    guard !self.hasTargetImage, !self.hasUgoiraFrame, let quickImage else { return }
                     self.imageView.setArtworkImage(quickImage, animated: true)
-                    if self.scrollView.zoomScale == 1.0 {
+                    if self.scrollView.zoomScale <= self.scrollView.minimumZoomScale + 0.001 && !self.scrollView.isZooming {
                         self.layoutImageToFit()
+                    } else {
+                        self.needsLayoutToFitOnZoomReset = true
                     }
                     self.updateProgressBarPlacement(hasPreviewImage: true)
                 }
@@ -1483,20 +1553,31 @@ private final class ZoomableImagePageController: UIViewController,
             url: targetUrl,
             priority: true,
             onProgress: { [weak self] fraction in
-                guard let self, !self.hasTargetImage, !self.hasUgoiraFrame else { return }
+                guard let self, self.loadGeneration == gen, !self.hasTargetImage, !self.hasUgoiraFrame else { return }
                 self.applyDownloadProgress(fraction, animated: true)
             }
         ) { [weak self] image in
-            guard let self, !self.hasUgoiraFrame else { return }
-            self.hasTargetImage = true
-            if image != nil && self.isShowingProgress && !self.progressPercentLabel.isHidden {
-                self.applyDownloadProgress(1.0, animated: false)
-            }
-            self.hideProgressIndicator(animated: true)
-            guard let image else { return }
-            self.imageView.setArtworkImage(image, animated: true)
-            if self.scrollView.zoomScale == 1.0 {
-                self.layoutImageToFit()
+            guard let self, self.loadGeneration == gen else { return }
+            self.imageToken = nil
+            guard !self.hasUgoiraFrame else { return }
+            if let image {
+                self.hasTargetImage = true
+                if let fallbackToken = self.fallbackToken {
+                    NativeArtworkImageLoader.shared.cancel(fallbackToken)
+                    self.fallbackToken = nil
+                }
+                if self.isShowingProgress && !self.progressPercentLabel.isHidden {
+                    self.applyDownloadProgress(1.0, animated: false)
+                }
+                self.hideProgressIndicator(animated: true)
+                self.imageView.setArtworkImage(image, animated: true)
+                if self.scrollView.zoomScale <= self.scrollView.minimumZoomScale + 0.001 && !self.scrollView.isZooming {
+                    self.layoutImageToFit()
+                } else {
+                    self.needsLayoutToFitOnZoomReset = true
+                }
+            } else {
+                self.hideProgressIndicator(animated: true)
             }
         }
     }
@@ -1504,6 +1585,8 @@ private final class ZoomableImagePageController: UIViewController,
     private func layoutImageToFit() {
         let boundsSize = scrollView.bounds.size
         guard boundsSize.width > 0, boundsSize.height > 0 else { return }
+        lastLayoutBoundsSize = boundsSize
+        needsLayoutToFitOnZoomReset = false
         let aspect: CGFloat
         if let image = imageView.image, image.size.height > 0 {
             aspect = image.size.width / image.size.height
@@ -1554,6 +1637,15 @@ private final class ZoomableImagePageController: UIViewController,
         imageView.frame = frameToCenter
     }
 
+    private func applyPendingLayoutToFitOnZoomReset() {
+        needsLayoutToFitOnZoomReset = false
+        if abs(scrollView.zoomScale - scrollView.minimumZoomScale) > 0.0001 {
+            scrollView.zoomScale = scrollView.minimumZoomScale
+        }
+        layoutImageToFit()
+        scrollView.contentOffset = .zero
+    }
+
     @objc private func handleSingleTap() {
         onSingleTap?()
     }
@@ -1590,10 +1682,15 @@ private final class ZoomableImagePageController: UIViewController,
         let tapInImage = gesture.location(in: imageView)
         UIView.animate(springDuration: 0.34, bounce: 0.08) {
             self.scrollView.zoomScale = targetScale
-            self.centerImage()
-            if targetScale <= 1.01 {
-                self.scrollView.contentOffset = .zero
+            if targetScale <= self.scrollView.minimumZoomScale + 0.001 {
+                if self.needsLayoutToFitOnZoomReset {
+                    self.applyPendingLayoutToFitOnZoomReset()
+                } else {
+                    self.centerImage()
+                    self.scrollView.contentOffset = .zero
+                }
             } else {
+                self.centerImage()
                 let scaledW = fitted.width * targetScale
                 let scaledH = fitted.height * targetScale
                 let maxOffsetX = max(0, scaledW - boundsSize.width)
@@ -1613,6 +1710,26 @@ private final class ZoomableImagePageController: UIViewController,
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        centerImage()
+        if needsLayoutToFitOnZoomReset,
+           !scrollView.isZooming,
+           scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 {
+            applyPendingLayoutToFitOnZoomReset()
+        } else {
+            centerImage()
+        }
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        if needsLayoutToFitOnZoomReset && scale <= scrollView.minimumZoomScale + 0.001 {
+            if UIAccessibility.isReduceMotionEnabled {
+                applyPendingLayoutToFitOnZoomReset()
+            } else {
+                UIView.animate(springDuration: 0.28, bounce: 0.06) {
+                    self.applyPendingLayoutToFitOnZoomReset()
+                }
+            }
+        } else {
+            centerImage()
+        }
     }
 }
