@@ -1,10 +1,14 @@
 {
   "name": "PixAP",
-  "subtitle": "Native Pixiv client for iPhone and iPad.",
+  "subtitle": "Native Swift Pixiv client for iPhone and iPad.",
+  "description": "Official release source for PixAP, a free open-source Swift Pixiv client for iOS and iPadOS 26+.",
   "identifier": "com.duke486.pixap.source",
   "sourceURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json",
+  "website": "https://github.com/Duke486/PixAP",
   "iconURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/pixap-logo.png",
+  "headerURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
   "tintColor": "#42A5F5",
+  "fediUsername": "pixap",
   "featuredApps": [
     "com.duke486.pixez.ipad"
   ],
@@ -13,25 +17,97 @@
       "name": "PixAP",
       "bundleIdentifier": "com.duke486.pixez.ipad",
       "developerName": "Duke486",
-      "subtitle": "A native Pixiv client with Liquid Glass design.",
-      "localizedDescription": "A native Pixiv client for iPhone and iPad.",
+      "subtitle": "Native Swift Pixiv client for iPhone and iPad.",
+      "localizedDescription": "Native Swift Pixiv client for iPhone and iPad, built for Liquid Glass.\n\nFeatures:\n- Pure Swift UI, true-black Dark Mode, and iPad layouts\n- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n- Popularity-estimated search for non-premium accounts, plus AI and bookmark filters\n- CoreText light novel reader with page-turn animations and bilingual reading\n- Offline system translation and optional OpenAI-compatible AI translation\n- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n- Blur/hide content filters, Face ID lock, and local browsing stats\n\nRequires iOS / iPadOS 26.0+. Free and open source under GNU GPL v3.",
       "iconURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/pixap-logo.png",
       "tintColor": "#42A5F5",
-      "screenshots": [
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-02-artwork-detail.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-03-search-discovery.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-04-spotlight-editorial.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-05-novel-reader.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-06-translation.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-07-quickview-artist.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-08-content-privacy.jpg",
-        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-09-more-preferences.jpg"
+      "category": "entertainment",
+      "screenshots": {
+        "iphone": [
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-01-home.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-02-detail.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-03-search.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-04-ranking.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-05-profile.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-06-novel-bilingual.jpg",
+            "width": 945,
+            "height": 2052
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-07-stats.jpg",
+            "width": 945,
+            "height": 2052
+          }
+        ],
+        "ipad": [
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/ipad-01-home.jpg",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/ipad-02-detail.jpg",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/ipad-03-profile.jpg",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/ipad-04-novel-bilingual.jpg",
+            "width": 2048,
+            "height": 1536
+          }
+        ]
+      },
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-01-home.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-02-detail.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-03-search.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-04-ranking.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-05-profile.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-06-novel-bilingual.jpg",
+        "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/screenshots/store/iphone-07-stats.jpg"
       ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSPhotoLibraryUsageDescription": "Access your Photo Library to save artworks, organize albums, and pick images for reverse image search.",
+          "NSPhotoLibraryAddUsageDescription": "Save illustrations and manga pages directly to your Photo Library.",
+          "NSCameraUsageDescription": "Take a photo to run reverse image search via SauceNAO, Ascii2D, or Trace.moe.",
+          "NSFaceIDUsageDescription": "Protect your app, browsing history, and local statistics with Face ID."
+        }
+      },
       "version": "2.3.3",
       "buildVersion": "565",
       "date": "2026-12-06T12:46:37Z",
       "versionDate": "2026-12-06T12:46:37Z",
+      "minOSVersion": "27.0",
       "versionDescription": "> **现已支持 SideStore 订阅更新！**\n> 在 SideStore / AltStore / Feather 中前往 **浏览 → 源 → +**，添加永久订阅源即可持续接收正式版更新并支持回退历史版本：\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n## 更新内容\n\n- **网络连接更简单**：移除已失效的旧连接方式，仅保留「直接连接（推荐）」与「免代理连接（实验性功能）」，在「偏好设置」中可直接下拉切换。\n- **更新更省心**：检测到新版本时，如已安装 SideStore / AltStore / Feather 可一键跳转更新，也支持一键复制订阅源地址。\n- **连接体验优化**：提升免代理连接与账号登录的稳定性。\n\n## 安装\n\n`PixAP-iOS.ipa` 适用于 iPhone 和 iPad（需 iOS / iPadOS 27 及以上），签名后即可安装；可用 `PixAP-iOS.sha256` 校验文件。\n",
       "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.3/PixAP-iOS.ipa",
       "size": 11315503,
@@ -87,6 +163,19 @@
           "size": 11232267
         }
       ]
+    }
+  ],
+  "news": [
+    {
+      "title": "PixAP 2.3.3",
+      "identifier": "pixap-release-2.3.3-565",
+      "caption": "PixAP 2.3.3 is out.",
+      "date": "2026-12-06T12:46:37Z",
+      "tintColor": "#42A5F5",
+      "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
+      "notify": false,
+      "url": "https://github.com/Duke486/PixAP/releases/latest",
+      "appID": "com.duke486.pixez.ipad"
     }
   ]
 }
