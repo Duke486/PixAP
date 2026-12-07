@@ -1431,26 +1431,88 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func sortDisplayTitle(_ key: String) -> String {
-        if filterState.popularPreview { return "热门预览" }
-        switch key {
-        case "date_asc": return "从旧到新"
-        case "estimated": return "热度估算"
-        case "popular_desc": return "按热度"
-        case "popular_male_desc": return "男性热门"
-        case "popular_female_desc": return "女性热门"
-        default: return "最新"
+        let lang = PixAPRuntime.shared.settings.language
+        if filterState.popularPreview {
+            switch lang {
+            case .enUS: return "Popular Preview"
+            case .ja: return "人気プレビュー"
+            case .ko: return "인기 미리보기"
+            case .zhTW: return "熱門預覽"
+            case .zhCN: return "热门预览"
+            }
+        }
+        switch (key, lang) {
+        case ("date_asc", .enUS): return "Oldest"
+        case ("date_asc", .ja): return "古い順"
+        case ("date_asc", .ko): return "오래된순"
+        case ("date_asc", .zhTW): return "由舊到新"
+        case ("date_asc", .zhCN): return "从旧到新"
+        case ("estimated", .enUS): return "Est. Popular"
+        case ("estimated", .ja): return "人気推定"
+        case ("estimated", .ko): return "인기 추정"
+        case ("estimated", .zhTW): return "熱度估算"
+        case ("estimated", .zhCN): return "热度估算"
+        case ("popular_desc", .enUS): return "Popular"
+        case ("popular_desc", .ja): return "人気順"
+        case ("popular_desc", .ko): return "인기순"
+        case ("popular_desc", .zhTW): return "按熱度"
+        case ("popular_desc", .zhCN): return "按热度"
+        case ("popular_male_desc", .enUS): return "Male Popular"
+        case ("popular_male_desc", .ja): return "男性人気"
+        case ("popular_male_desc", .ko): return "남성 인기"
+        case ("popular_male_desc", .zhTW): return "男性熱門"
+        case ("popular_male_desc", .zhCN): return "男性热门"
+        case ("popular_female_desc", .enUS): return "Female Popular"
+        case ("popular_female_desc", .ja): return "女性人気"
+        case ("popular_female_desc", .ko): return "여성 인기"
+        case ("popular_female_desc", .zhTW): return "女性熱門"
+        case ("popular_female_desc", .zhCN): return "女性热门"
+        case (_, .enUS): return "Newest"
+        case (_, .ja): return "新着順"
+        case (_, .ko): return "최신순"
+        case (_, .zhTW): return "最新"
+        case (_, .zhCN): return "最新"
         }
     }
 
     private func datePresetTitle(_ key: String) -> String {
-        switch key {
-        case "day1": return "24小时"
-        case "week1": return "1周内"
-        case "month1": return "1个月内"
-        case "month6": return "半年内"
-        case "year1": return "1年内"
-        case "custom": return "自定义日期"
-        default: return "时间不限"
+        let lang = PixAPRuntime.shared.settings.language
+        switch (key, lang) {
+        case ("day1", .enUS): return "24 Hours"
+        case ("day1", .ja): return "24時間"
+        case ("day1", .ko): return "24시간"
+        case ("day1", .zhTW): return "24小時"
+        case ("day1", .zhCN): return "24小时"
+        case ("week1", .enUS): return "Past Week"
+        case ("week1", .ja): return "1週間"
+        case ("week1", .ko): return "1주일"
+        case ("week1", .zhTW): return "1週內"
+        case ("week1", .zhCN): return "1周内"
+        case ("month1", .enUS): return "Past Month"
+        case ("month1", .ja): return "1ヶ月"
+        case ("month1", .ko): return "1개월"
+        case ("month1", .zhTW): return "1個月內"
+        case ("month1", .zhCN): return "1个月内"
+        case ("month6", .enUS): return "6 Months"
+        case ("month6", .ja): return "半年以内"
+        case ("month6", .ko): return "6개월"
+        case ("month6", .zhTW): return "半年內"
+        case ("month6", .zhCN): return "半年内"
+        case ("year1", .enUS): return "Past Year"
+        case ("year1", .ja): return "1年以内"
+        case ("year1", .ko): return "1년"
+        case ("year1", .zhTW): return "1年內"
+        case ("year1", .zhCN): return "1年内"
+        case ("custom", .enUS): return "Custom Date"
+        case ("custom", .ja): return "期間指定"
+        case ("custom", .ko): return "직접 지정"
+        case ("custom", .zhTW): return "自訂日期"
+        case ("custom", .zhCN): return "自定义日期"
+        case (_, .enUS): return "Any Time"
+        case (_, .ja): return "期間指定なし"
+        case (_, .ko): return "전체 기간"
+        case (_, .zhTW): return "時間不限"
+        case (_, .zhCN): return "时间不限"
         }
     }
 

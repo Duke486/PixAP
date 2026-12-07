@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the PixAP SideStore/AltStore/Feather-compatible source from stable GitHub releases."""
+"""Generate the PixAP AltStore 2.0 / SideStore / Feather / ESign / appdb-compatible source from stable GitHub releases."""
 
 import argparse
 import json
@@ -11,17 +11,59 @@ from zipfile import ZipFile
 
 MAX_HISTORY_VERSIONS = 5
 BRAND_TINT_COLOR = "#42A5F5"
-POSTER_SCREENSHOT_FILES = [
-    "docs/posters/v2-01-hero-home.jpg",
-    "docs/posters/v2-02-artwork-detail.jpg",
-    "docs/posters/v2-03-search-discovery.jpg",
-    "docs/posters/v2-04-spotlight-editorial.jpg",
-    "docs/posters/v2-05-novel-reader.jpg",
-    "docs/posters/v2-06-translation.jpg",
-    "docs/posters/v2-07-quickview-artist.jpg",
-    "docs/posters/v2-08-content-privacy.jpg",
-    "docs/posters/v2-09-more-preferences.jpg",
+FEDI_USERNAME = "pixap"
+APP_CATEGORY = "entertainment"
+HEADER_IMAGE_FILE = "docs/posters/v2-01-hero-home.jpg"
+
+IPHONE_SCREENSHOTS = [
+    ("docs/screenshots/store/iphone-01-home.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-02-detail.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-03-search.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-04-ranking.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-05-profile.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-06-novel-bilingual.jpg", 945, 2052),
+    ("docs/screenshots/store/iphone-07-stats.jpg", 945, 2052),
 ]
+
+IPAD_SCREENSHOTS = [
+    ("docs/screenshots/store/ipad-01-home.jpg", 2048, 1536),
+    ("docs/screenshots/store/ipad-02-detail.jpg", 2048, 1536),
+    ("docs/screenshots/store/ipad-03-profile.jpg", 2048, 1536),
+    ("docs/screenshots/store/ipad-04-novel-bilingual.jpg", 2048, 1536),
+]
+
+APP_LOCALIZED_DESCRIPTION = (
+    "Native Swift Pixiv client for iPhone and iPad, built for Liquid Glass.\n\n"
+    "Features:\n"
+    "- Pure Swift UI, true-black Dark Mode, and iPad layouts\n"
+    "- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n"
+    "- Popularity-estimated search for non-premium accounts, plus AI and bookmark filters\n"
+    "- CoreText light novel reader with page-turn animations and bilingual reading\n"
+    "- Offline system translation and optional OpenAI-compatible AI translation\n"
+    "- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n"
+    "- Blur/hide content filters, Face ID lock, and local browsing stats\n\n"
+    "Requires iOS / iPadOS 26.0+. Free and open source under GNU GPL v3."
+)
+
+APP_PERMISSIONS = {
+    "entitlements": [
+        "com.apple.security.application-groups",
+    ],
+    "privacy": {
+        "NSPhotoLibraryUsageDescription": (
+            "Access your Photo Library to save artworks, organize albums, and pick images for reverse image search."
+        ),
+        "NSPhotoLibraryAddUsageDescription": (
+            "Save illustrations and manga pages directly to your Photo Library."
+        ),
+        "NSCameraUsageDescription": (
+            "Take a photo to run reverse image search via SauceNAO, Ascii2D, or Trace.moe."
+        ),
+        "NSFaceIDUsageDescription": (
+            "Protect your app, browsing history, and local statistics with Face ID."
+        ),
+    },
+}
 
 
 def _read_ipa_info(ipa_path: Path) -> dict:
@@ -68,8 +110,27 @@ def generate_source_multi(entries, repository: str, default_branch: str) -> dict
     owner, repo = repository.lower().split("/")
     raw_url = f"https://raw.githubusercontent.com/{repository}/refs/heads"
     branch_url = f"{raw_url}/{quote(default_branch)}"
+    repo_url = f"https://github.com/{repository}"
     icon_url = f"{branch_url}/docs/posters/pixap-logo.png"
-    screenshots = [f"{branch_url}/{rel_path}" for rel_path in POSTER_SCREENSHOT_FILES]
+    header_url = f"{branch_url}/{HEADER_IMAGE_FILE}"
+
+    iphone_screenshots = [
+        {
+            "imageURL": f"{branch_url}/{rel_path}",
+            "width": width,
+            "height": height,
+        }
+        for rel_path, width, height in IPHONE_SCREENSHOTS
+    ]
+    ipad_screenshots = [
+        {
+            "imageURL": f"{branch_url}/{rel_path}",
+            "width": width,
+            "height": height,
+        }
+        for rel_path, width, height in IPAD_SCREENSHOTS
+    ]
+    legacy_screenshot_urls = [item["imageURL"] for item in iphone_screenshots]
 
     bundle_identifier = None
     versions = []
@@ -88,36 +149,62 @@ def generate_source_multi(entries, repository: str, default_branch: str) -> dict
             break
 
     latest = versions[0]
+    latest_news = [
+        {
+            "title": f"PixAP {latest['version']}",
+            "identifier": f"pixap-release-{latest['version']}-{latest['buildVersion']}",
+            "caption": f"PixAP {latest['version']} is out.",
+            "date": latest["date"],
+            "tintColor": BRAND_TINT_COLOR,
+            "imageURL": header_url,
+            "notify": False,
+            "url": f"{repo_url}/releases/latest",
+            "appID": bundle_identifier,
+        }
+    ]
+
     return {
         "name": "PixAP",
-        "subtitle": "Native Pixiv client for iPhone and iPad.",
+        "subtitle": "Native Swift Pixiv client for iPhone and iPad.",
+        "description": "Official release source for PixAP, a free open-source Swift Pixiv client for iOS and iPadOS 26+.",
         "identifier": f"com.{owner}.{repo}.source",
         "sourceURL": f"{raw_url}/sidestore/sidestore.json",
+        "website": repo_url,
         "iconURL": icon_url,
+        "headerURL": header_url,
         "tintColor": BRAND_TINT_COLOR,
+        "fediUsername": FEDI_USERNAME,
         "featuredApps": [bundle_identifier],
         "apps": [
             {
                 "name": "PixAP",
                 "bundleIdentifier": bundle_identifier,
                 "developerName": "Duke486",
-                "subtitle": "A native Pixiv client with Liquid Glass design.",
-                "localizedDescription": "A native Pixiv client for iPhone and iPad.",
+                "subtitle": "Native Swift Pixiv client for iPhone and iPad.",
+                "localizedDescription": APP_LOCALIZED_DESCRIPTION,
                 "iconURL": icon_url,
                 "tintColor": BRAND_TINT_COLOR,
-                "screenshots": screenshots,
+                "category": APP_CATEGORY,
+                "screenshots": {
+                    "iphone": iphone_screenshots,
+                    "ipad": ipad_screenshots,
+                },
+                "screenshotURLs": legacy_screenshot_urls,
+                "appPermissions": APP_PERMISSIONS,
                 # Flat latest-version fields alongside `versions` for full ecosystem compatibility
-                # (SideStore, AltStore, Feather, ESign, Scarlet, LiveContainer).
+                # (SideStore, AltStore, Feather, ESign, Scarlet, LiveContainer, appdb).
                 "version": latest["version"],
                 "buildVersion": latest["buildVersion"],
                 "date": latest["date"],
                 "versionDate": latest["versionDate"],
+                "minOSVersion": latest["minOSVersion"],
                 "versionDescription": latest["localizedDescription"],
                 "downloadURL": latest["downloadURL"],
                 "size": latest["size"],
                 "versions": versions,
             }
         ],
+        "news": latest_news,
     }
 
 

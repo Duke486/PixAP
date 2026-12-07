@@ -13,16 +13,19 @@ extension PixivisionClient {
         if articleId == 12176 {
             let ill1 = await demo.buildIllust(id: 1)
             let ill2 = await demo.buildIllust(id: 4)
+            let illCover = await demo.buildIllust(id: 9)
+            let illSketch = await demo.buildIllust(id: 12)
+            let illVideo = await demo.buildIllust(id: 15)
             let blocks: [PixivisionInterviewBlock] = [
                 PixivisionInterviewBlock(
                     type: "profile",
-                    avatarPath: DemoAssetBundle.canonicalAssetPath(index: 32),
-                    speakerName: "晴川 (Harukawa)",
-                    bio: "擅长捕捉海岸晴空与微风瞬间的新锐插画师，代表作《四季手记》《午后港湾》。",
+                    avatarPath: ill1.user.profileImageUrls.medium,
+                    speakerName: "凪咲ハル (Nagisaki Haru)",
+                    bio: "青空と海辺の風景、透明感のある少女イラストで人気を集めるイラストレーター。代表作『星降る窓辺』『海辺の無人駅・17:30』。",
                     userId: 1,
                     links: [
                         PixivisionInterviewLink(label: "Pixiv 主页", url: "https://www.pixiv.net/users/1"),
-                        PixivisionInterviewLink(label: "作品集", url: "https://example.invalid/studio1"),
+                        PixivisionInterviewLink(label: "X (Twitter)", url: "https://x.com/nagisaki_haru"),
                     ]
                 ),
                 PixivisionInterviewBlock(type: "heading", text: "创作契机与光影灵感"),
@@ -44,8 +47,8 @@ extension PixivisionClient {
                 PixivisionInterviewBlock(type: "answer", text: "我会先用偏冷的青灰色铺出整张画的暗部基调，再在受光边缘叠一点点暖橙色，这样即便画面主体是清爽的蓝色系，也会显得格外温暖通透。"),
                 PixivisionInterviewBlock(
                     type: "image",
-                    caption: "画室窗边的色彩速写草稿与水彩试色记录",
-                    imagePath: DemoAssetBundle.canonicalAssetPath(index: 12)
+                    caption: "色彩速写与光影构图参考",
+                    imagePath: illSketch.imageUrls.large
                 ),
                 PixivisionInterviewBlock(
                     type: "pixiv_illust",
@@ -61,30 +64,30 @@ extension PixivisionClient {
                 PixivisionInterviewBlock(type: "paragraph", text: "完整访谈幕后花絮与笔刷设定也已收录于年度画集特辑中，欢迎点击下方延伸阅读继续探索。"),
                 PixivisionInterviewBlock(
                     type: "movie",
-                    title: "晴川海边写生过程延时录像",
-                    imagePath: DemoAssetBundle.canonicalAssetPath(index: 15),
-                    videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                    title: "凪咲ハル 透明水彩厚涂过程延时录像",
+                    imagePath: illVideo.imageUrls.large,
+                    videoUrl: "https://www.pixivision.net/zh/a/12176"
                 ),
                 PixivisionInterviewBlock(
                     type: "article_card",
                     title: "小心大灰狼！ - 小红帽插画特辑 -",
-                    imagePath: DemoAssetBundle.canonicalAssetPath(index: 1),
+                    imagePath: ill1.imageUrls.large,
                     articleId: 1,
                     articleUrl: "https://www.pixivision.net/zh/a/1",
                     publishDate: "2026-12-01",
                     category: "spotlight",
                     subcategoryLabel: "插画",
-                    tags: ["风景", "日常"]
+                    tags: ["風景", "オリジナル"]
                 ),
             ]
             return PixivisionArticleDetail(
-                title: "【Artist's Spotlight】画师晴川专访：用光影定格海风与午后",
-                publishDate: "2026-11-20",
+                title: "【Artist's Spotlight】凪咲ハル専訪：青空と海風を描く透明感の秘密",
+                publishDate: "2026-11-30",
                 category: "专访",
-                coverPath: DemoAssetBundle.canonicalAssetPath(index: 9),
+                coverPath: illCover.imageUrls.large,
                 coverUrl: nil,
-                description: "本期 Artist's Spotlight 邀请到人气风景画师晴川，聊一聊海风、云海与透明感配色的创作故事。",
-                tags: ["专访", "风景", "光影", "水彩"],
+                description: "本期 Artist's Spotlight 邀请到人气插画师凪咲ハル，聊一聊海风、云海与透明感配色的创作故事。",
+                tags: ["专访", "風景", "透明感", "水彩"],
                 loadFailed: false,
                 nsfwMode: nsfwMode,
                 isInterview: true,
@@ -95,14 +98,15 @@ extension PixivisionClient {
         }
 
         if articleId == 12231 {
-            // Demo Column article (专栏: image + credit + reader callout + headings + prose + profile)
+            let illCol = await demo.buildIllust(id: 14)
+            let illAuthor = await demo.buildIllust(id: 2)
             let blocks: [PixivisionInterviewBlock] = [
                 PixivisionInterviewBlock(
                     type: "image",
                     caption: "专栏插图 · 创作与日常的平衡",
-                    imagePath: DemoAssetBundle.canonicalAssetPath(index: 14)
+                    imagePath: illCol.imageUrls.large
                 ),
-                PixivisionInterviewBlock(type: "credit", text: "文／星野编辑部专栏"),
+                PixivisionInterviewBlock(type: "credit", text: "文／pixivision 编辑部"),
                 PixivisionInterviewBlock(
                     type: "callout",
                     text: "老师您好，我一直默默坚持画冷门题材的风景速写，有时会担心自己的画风不够流行，不知道该如何在保持热爱的同时让作品被更多人看到。",
@@ -120,9 +124,9 @@ extension PixivisionClient {
                 ),
                 PixivisionInterviewBlock(
                     type: "profile",
-                    avatarPath: DemoAssetBundle.canonicalAssetPath(index: 33),
-                    speakerName: "星野专栏作者",
-                    bio: "长期关注插画创作心理与色彩构成，每月在 Pixivision 分享轻松实用的创作随笔。",
+                    avatarPath: illAuthor.user.profileImageUrls.medium,
+                    speakerName: illAuthor.user.name,
+                    bio: "长期关注插画创作心理与色彩构成，每月在 pixivision 分享轻松实用的创作随笔。",
                     userId: 2,
                     links: [
                         PixivisionInterviewLink(label: "Pixiv 主页", url: "https://www.pixiv.net/users/2"),
@@ -133,7 +137,7 @@ extension PixivisionClient {
                 title: "「担心冷门题材没人看？」保持热爱与节奏的创作随笔",
                 publishDate: "2026-11-26",
                 category: "专栏",
-                coverPath: DemoAssetBundle.canonicalAssetPath(index: 14),
+                coverPath: illCol.imageUrls.large,
                 coverUrl: nil,
                 description: "给每一位坚持画下自己所爱世界的创作者：在快节奏时代，如何守住松弛而长久的创作热情。",
                 tags: ["专栏", "创作咨询", "随笔"],
@@ -194,20 +198,20 @@ extension PixivisionClient {
                 PixivisionInterviewBlock(
                     type: "article_card",
                     title: "2026 年度治愈系风景插画特辑合集",
-                    imagePath: DemoAssetBundle.canonicalAssetPath(index: 5),
+                    imagePath: ill2.imageUrls.large,
                     articleId: 12288,
                     articleUrl: "https://www.pixivision.net/zh/a/12288",
                     publishDate: "2026-11-28",
                     category: "spotlight",
                     subcategoryLabel: "特辑合集",
-                    tags: ["特辑合集", "风景"]
+                    tags: ["特辑合集", "風景"]
                 ),
             ]
             return PixivisionArticleDetail(
                 title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影与水彩热词接连上榜！",
                 publishDate: "2026-11-29",
                 category: "趣闻",
-                coverPath: DemoAssetBundle.canonicalAssetPath(index: 16),
+                coverPath: ill1.imageUrls.large,
                 coverUrl: nil,
                 description: "盘点本月 pixiv 百科全书浏览量飙升的创作热词与代表作品，一起感受社区最新风向。",
                 tags: ["趣闻", "排行榜", "热词"],
@@ -221,22 +225,29 @@ extension PixivisionClient {
         }
 
         if articleId == 12288 {
+            let t1 = await demo.buildIllust(id: 1).imageUrls.large
+            let t3 = await demo.buildIllust(id: 3).imageUrls.large
+            let t5 = await demo.buildIllust(id: 5).imageUrls.large
+            let t7 = await demo.buildIllust(id: 7).imageUrls.large
+            let t9 = await demo.buildIllust(id: 9).imageUrls.large
+            let t14 = await demo.buildIllust(id: 14).imageUrls.large
+            let t16 = await demo.buildIllust(id: 16).imageUrls.large
             let entries: [PixivisionCollectionEntry] = [
-                PixivisionCollectionEntry(id: 1, title: "小心大灰狼！ - 小红帽插画特辑 -", articleUrl: "https://www.pixivision.net/zh/a/1", publishDate: "2026-12-01", category: "spotlight", subcategoryLabel: "插画", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 1), thumbnailUrl: nil, sectionHeading: "人气插画特辑", tags: ["风景", "治愈"]),
-                PixivisionCollectionEntry(id: 11634, title: "精选汉化版漫画作品特辑 [11]", articleUrl: "https://www.pixivision.net/zh/a/11634", publishDate: "2026-11-27", category: "spotlight", subcategoryLabel: "漫画", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 3), thumbnailUrl: nil, sectionHeading: "人气插画特辑", tags: ["漫画", "日常"]),
-                PixivisionCollectionEntry(id: 12176, title: "画师晴川专访：用光影定格海风与午后", articleUrl: "https://www.pixivision.net/zh/a/12176", publishDate: "2026-11-20", category: "inspiration", subcategoryLabel: "专访", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 9), thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["专访", "水彩"]),
-                PixivisionCollectionEntry(id: 12231, title: "保持热爱与节奏的创作随笔", articleUrl: "https://www.pixivision.net/zh/a/12231", publishDate: "2026-11-26", category: "inspiration", subcategoryLabel: "专栏", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 14), thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["专栏", "随笔"]),
-                PixivisionCollectionEntry(id: 12259, title: "2026年11月浏览排行榜热门话题", articleUrl: "https://www.pixivision.net/zh/a/12259", publishDate: "2026-11-29", category: "inspiration", subcategoryLabel: "趣闻", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 16), thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["趣闻", "排行榜"]),
-                PixivisionCollectionEntry(id: 9567, title: "只需五步的透明水彩绘画教程特辑", articleUrl: "https://www.pixivision.net/zh/a/9567", publishDate: "2026-11-24", category: "tutorial", subcategoryLabel: "画法教程", thumbnailPath: DemoAssetBundle.canonicalAssetPath(index: 7), thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["教程", "水彩"]),
+                PixivisionCollectionEntry(id: 1, title: "小心大灰狼！ - 小红帽插画特辑 -", articleUrl: "https://www.pixivision.net/zh/a/1", publishDate: "2026-12-01", category: "spotlight", subcategoryLabel: "插画", thumbnailPath: t1, thumbnailUrl: nil, sectionHeading: "人气插画特辑", tags: ["風景", "癒し"]),
+                PixivisionCollectionEntry(id: 11634, title: "精选汉化版漫画作品特辑 [11]", articleUrl: "https://www.pixivision.net/zh/a/11634", publishDate: "2026-11-27", category: "spotlight", subcategoryLabel: "漫画", thumbnailPath: t3, thumbnailUrl: nil, sectionHeading: "人气插画特辑", tags: ["漫画", "日常"]),
+                PixivisionCollectionEntry(id: 12176, title: "凪咲ハル専訪：青空と海風を描く透明感の秘密", articleUrl: "https://www.pixivision.net/zh/a/12176", publishDate: "2026-11-30", category: "inspiration", subcategoryLabel: "专访", thumbnailPath: t9, thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["专访", "水彩"]),
+                PixivisionCollectionEntry(id: 12231, title: "保持热爱与节奏的创作随笔", articleUrl: "https://www.pixivision.net/zh/a/12231", publishDate: "2026-11-26", category: "inspiration", subcategoryLabel: "专栏", thumbnailPath: t14, thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["专栏", "随笔"]),
+                PixivisionCollectionEntry(id: 12259, title: "2026年11月浏览排行榜热门话题", articleUrl: "https://www.pixivision.net/zh/a/12259", publishDate: "2026-11-29", category: "inspiration", subcategoryLabel: "趣闻", thumbnailPath: t16, thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["趣闻", "排行榜"]),
+                PixivisionCollectionEntry(id: 9567, title: "只需五步的透明水彩绘画教程特辑", articleUrl: "https://www.pixivision.net/zh/a/9567", publishDate: "2026-11-24", category: "tutorial", subcategoryLabel: "画法教程", thumbnailPath: t7, thumbnailUrl: nil, sectionHeading: "编辑精选阅读", tags: ["教程", "水彩"]),
             ]
             return PixivisionArticleDetail(
                 title: "2026 年度治愈系风景插画特辑合集",
                 publishDate: "2026-11-28",
                 category: "特辑合集",
-                coverPath: DemoAssetBundle.canonicalAssetPath(index: 5),
+                coverPath: t5,
                 coverUrl: nil,
                 description: "精选 2026 年最受读者喜爱的 6 组治愈系插画、漫画、专访与教程特辑，一次看个够。",
-                tags: ["特辑合集", "风景", "治愈"],
+                tags: ["特辑合集", "風景", "癒し"],
                 loadFailed: false,
                 nsfwMode: nsfwMode,
                 isInterview: false,
@@ -270,15 +281,16 @@ extension PixivisionClient {
                 avatarUrl: nil
             ))
         }
+        let coverIllust = await demo.buildIllust(id: max(1, (articleId % 20) + 1))
         let mapped = demoCatMap[articleId]
         return PixivisionArticleDetail(
-            title: mapped?.title ?? (articleId == 1 ? "小心大灰狼！ - 小红帽插画特辑 -" : "季节光影与日常 - 插画特辑 #\(articleId) -"),
+            title: mapped?.title ?? (articleId == 1 ? "小心大灰狼！ - 小红帽插画特辑 -" : "光と季節のイラスト特集"),
             publishDate: "2026-12-01",
             category: mapped?.cat ?? "插画",
-            coverPath: DemoAssetBundle.canonicalAssetPath(index: articleId % 32),
+            coverPath: coverIllust.imageUrls.large,
             coverUrl: nil,
             description: "收集那些在阳光与微风中闪耀的温柔画面，一起走进色彩斑斓的创作世界吧。",
-            tags: [mapped?.cat ?? "插画", "风景", "日常", "光影", "治愈"],
+            tags: [mapped?.cat ?? "插画", "風景", "オリジナル", "透明感"],
             loadFailed: false,
             nsfwMode: nsfwMode,
             isInterview: false,

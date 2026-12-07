@@ -22,7 +22,7 @@
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
   <a href="#安装方式"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
-  <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
+  <img src="https://img.shields.io/badge/Platform-iOS%2026%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
 </p>
@@ -48,7 +48,11 @@
 </p>
 
 > [!TIP]
-> **支持 SideStore / AltStore / Feather 源订阅更新**：点击下方代码块右上角一键复制源地址，在 SideStore 的 **浏览 → 源 → +**（或同类签名工具的软件源）中粘贴添加，即可直接安装 PixAP 并自动接收稳定版更新：
+> **支持 SideStore / AltStore / Feather / appdb 源订阅更新**：在 iPhone / iPad 上直接点击下方按钮一键添加源，或复制源地址到任意兼容签名工具的 **浏览 → 源 → +**，即可安装 PixAP 并自动接收稳定版更新：
+>
+> <a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json"><img src="https://img.shields.io/badge/一键添加源-SideStore%20%2F%20AltStore%20%2F%20Feather-8B5CF6?style=for-the-badge&logo=apple&logoColor=white" alt="一键添加到 SideStore / AltStore / Feather" /></a>
+> &nbsp;
+> <a href="https://appdb.to/repos/import?url=https%3A%2F%2Fraw.githubusercontent.com%2FDuke486%2FPixAP%2Frefs%2Fheads%2Fsidestore%2Fsidestore.json"><img src="https://img.shields.io/badge/一键导入-appdb-007AFF?style=for-the-badge" alt="一键导入到 appdb" /></a>
 >
 > ```text
 > https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json
@@ -193,7 +197,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
 
 | 设备 | 系统要求 | 获取与安装 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 27** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`（未签名安装包），使用自己的签名工具安装 |
+| **iPhone / iPad** | **iOS / iPadOS 26** 及以上 | 前往 [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) 下载 `PixAP-iOS.ipa`（未签名安装包），使用自己的签名工具安装 |
 | **Mac** | **macOS 27** 及以上 | 在 Xcode 中直接编译运行 `PixAPMac` 目标（或下载 Releases 提供的安装包） |
 
 如果已在 iPhone 或 iPad 上安装 SideStore，请复制 [PixAP 源地址](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)，在 SideStore 的 **浏览 → 源 → +** 中添加，即可安装 PixAP 并接收稳定版更新。

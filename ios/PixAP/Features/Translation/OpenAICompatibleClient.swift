@@ -935,49 +935,96 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
 /// novel standard/advanced translation, and Story Bible learning can be verified safely in DemoMode.
 enum DemoMockTranslator {
     private static let dictionaryZH: [String: String] = [
-        // Demo titles
-        "雨後の午後": "雨后的午后",
-        "花と光の記録": "花与光的记录",
-        "海辺の手紙": "海边的来信",
-        "森の呼吸": "森林的呼吸",
-        "星降る夜の散歩道": "星落的夜色散步道",
-        "夏の入道雲と自転車": "夏日的积雨云与单车",
-        "路地裏の小さな喫茶店": "小巷深处的小咖啡馆",
-        "春の桜並木と朝霧": "春日樱花大道与晨雾",
-        "Autumn Sketchbook": "秋日写生簿",
-        "Morning Botanical Notes": "清晨的植物观察笔记",
-        "Sketching Along the Coastline": "沿着海岸线的速写",
-        "Seasonal Notes from the Window": "窗边与远山的季节记录",
-        // Demo tags
-        "オリジナル": "原创",
-        "風景": "风景",
-        "水彩": "水彩",
-        "落書き": "随手涂鸦",
-        "rkgk": "随手涂鸦",
-        "桜": "樱花",
-        "夏休み": "暑假",
-        "背景": "背景插画",
-        "夕焼け": "晚霞",
-        "海辺": "海边",
-        "創作": "原创作品",
-        "植物": "植物",
-        "喫茶店": "咖啡馆",
-        "星空": "星空",
-        "スケッチ": "速写",
-        // Demo comments
-        "光の表現がとても綺麗ですね！色がすごく好きです。": "光影表现太美了！非常喜欢这组配色。",
-        "空気感が最高すぎます…ずっと眺めていたいです！": "氛围感太绝了……想一直这样看下去！",
-        "The soft watercolor lighting feels so peaceful!": "柔和的水彩光感让人觉得好宁静！",
-        "色使いが優しくて癒されました、ありがとうございます！": "色彩运用很温柔，被治愈了，谢谢画师！",
-        "構図が神がかってる！保存しました。": "构图太神了！先收藏了。",
-        // Demo captions & bios
-        "雨上がりの湖畔を歩きながら描いた風景スケッチです。\n光が水面に反射する瞬間を水彩風にまとめました。": "这是雨后在湖畔散步时画下的风景速写。\n把阳光映照在水面上的瞬间以水彩风格记录了下来。",
-        "週末の散歩で出会った花や空の色を少しずつ描いています。\n無断転載禁止 / Skeb受付中": "把周末散步时偶遇的花草和天空颜色一点点画下来。\n禁止无授权转载 / Skeb 约稿开放中",
-        "季節の移ろいと静かな街角を描くのが好きです。rkgk多めです。": "喜欢描绘四季流转与安静的街角，平时随手涂鸦比较多。",
-        "水彩とデジタルで風景イラストを描いています。いつもいいねありがとうございます！": "用水彩和板绘创作风景插画，一直很感谢大家的点赞！",
-        // Demo spotlight
-        "光と風を感じる風景イラスト特集": "感受光与风的风景插画特辑",
-        "爽やかな初夏の空気と柔らかな光を切り取った、心が落ち着く風景イラストを集めました。": "精选捕捉了清爽初夏气息与柔和光影的治愈系风景插画作品。",
+        // Demo artwork & novel titles
+        "青空のバルコニー": "青空下的阳台",
+        "午後三時のティータイム": "午后三点的茶歇时光",
+        "海辺の無人駅・17:30": "海边无人车站 · 17:30",
+        "SNOW MIKU 2026": "雪初音 2026",
+        "古い石門と魔導書": "古石门与魔导书",
+        "紅葉の石段": "红叶石阶",
+        "夏の歩道橋": "夏日过街天桥",
+        "無重力の桜": "无重力的樱花",
+        "窓辺のメロンソーダ": "窗边的哈密瓜苏打",
+        "古書店とラベンダー": "古书店与薰衣草",
+        "雨上がりの紫陽花": "雨后紫阳花",
+        "防波堤の夏": "防波堤之夏",
+        "星を摘む見習い魔女": "摘星见习魔女",
+        "蛍と鉄塔の夜": "萤火与铁塔之夜",
+        "夕焼けと星海のグラス": "盛满晚霞与星海的高脚杯",
+        "雨上がりの海辺坂": "雨后海滨坡道",
+        "夏雲と水鏡": "夏云与水镜",
+        "潮風の喫茶店と、夏の終わりの約束": "海风咖啡馆与夏末之约",
+        // Demo novel chapters & paragraphs
+        "第一章 · 午後の海辺にて": "第一章 · 午后海畔",
+        "第二章 · 夕暮れの散歩道": "第二章 · 暮色散步道",
+        "第三章 · 星降る夜の約束": "第三章 · 星夜之约",
+        "柔らかな潮風が窓辺のカーテンを揺らした。遠くの水平線には白い雲がゆっくりと流れ、喫茶店のカウンターからは焙煎したばかりの珈琲の香りが漂っている。":
+            "轻柔的海风拂动窗边的白纱帘。远方的海平线上浮云缓缓流淌，咖啡馆吧台边飘来刚烘焙好的咖啡香气。",
+        "「今日もいい天気ですね」とマスターが微笑んだ。机の上に開いたスケッチブックの端には、昨日拾った小さな貝殻が文鎮のように置かれていた。":
+            "“今天天气也真好啊。”店长微微一笑。桌上摊开的速写本一角，压着昨天在海滩捡到的小贝壳，权当镇纸。",
+        "氷の入ったメロンソーダの中で、細かい泡が光を受けながら次々と浮かび上がっていく。通りを挟んだ向こう側の防波堤では、制服姿の学生たちが自転車を押しながら笑い合っていた。":
+            "加满冰块的哈密瓜苏打里，细密的气泡折射着阳光接连升腾。隔街相望的防波堤上，穿制服的学生们推着自行车一路欢声笑语。",
+        "ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
+            "轻轻翻开画页，微微晕染开的水彩蓝在午后的日光中显得格外通透。唯有海风的色泽，正悄悄诉说着盛夏将尽。",
+        "日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。":
+            "日头渐斜时，我穿过石板小径，朝着能望见灯塔的山丘走去。天空从浅蓝渐变成温柔的琥珀色，树叶摩挲着沙沙作响，像在轻敲静谧的节拍。",
+        "ポケットから取り出した手紙には、次の季節にまたこの場所で再会しようと綴られていた。":
+            "从口袋里掏出的信纸上写着：待到下一个季节，我们再在这里重逢吧。",
+        "夜のとばりが下りると、丘の上には満天の星空が広がった。ランタンの温かな灯りを頼りに、二人は小さなノートへ今日の記憶を書き留めた。":
+            "夜幕低垂，山丘上方铺展开漫天星海。借着提灯微暖的微光，两人将今天的记忆细细写进了随身的小本子里。",
+        // Demo captions & comments
+        "光の表現と空気感にこだわって描きました✨\nブクマ・いいね・コメントいつも励みになっています！":
+            "这次特别用心刻画了光影层次和空气感✨\n大家的收藏、点赞和评论一直都是我的动力！",
+        "光の使い方が本当に素敵です！夏の風を感じました✨":
+            "光影运用太美了！仿佛真的感受到了夏日的海风✨",
+        "構図がとても綺麗ですね。ずっと見ていたくなります。":
+            "构图太美了，忍不住一直盯着看。",
+    ]
+
+    private static let dictionaryEN: [String: String] = [
+        // Demo artwork & novel titles
+        "青空のバルコニー": "Balcony Under Blue Skies",
+        "午後三時のティータイム": "Three O'Clock Tea Time",
+        "海辺の無人駅・17:30": "Seaside Unmanned Station · 17:30",
+        "古い石門と魔導書": "Ancient Stone Arch & Grimoire",
+        "紅葉の石段": "Autumn Maple Stone Steps",
+        "夏の歩道橋": "Summer Footbridge",
+        "無重力の桜": "Zero-Gravity Cherry Blossoms",
+        "窓辺のメロンソーダ": "Melon Soda by the Window",
+        "古書店とラベンダー": "Old Bookshop & Lavender",
+        "雨上がりの紫陽花": "Hydrangeas After the Rain",
+        "防波堤の夏": "Summer on the Breakwater",
+        "星を摘む見習い魔女": "Apprentice Witch Gathering Stars",
+        "蛍と鉄塔の夜": "Night of Fireflies and Pylons",
+        "夕焼けと星海のグラス": "A Glass of Sunset and Starlight",
+        "雨上がりの海辺坂": "Seaside Slope After the Rain",
+        "夏雲と水鏡": "Summer Clouds & Water Mirror",
+        "潮風の喫茶店と、夏の終わりの約束": "The Sea-Breeze Cafe and Our End-of-Summer Promise",
+        // Demo novel chapters & paragraphs
+        "第一章 · 午後の海辺にて": "Chapter 1 · By the Afternoon Sea",
+        "第二章 · 夕暮れの散歩道": "Chapter 2 · The Twilight Walk",
+        "第三章 · 星降る夜の約束": "Chapter 3 · Promise Beneath the Stars",
+        "柔らかな潮風が窓辺のカーテンを揺らした。遠くの水平線には白い雲がゆっくりと流れ、喫茶店のカウンターからは焙煎したばかりの珈琲の香りが漂っている。":
+            "A gentle sea breeze stirred the sheer curtains by the window. White clouds drifted slowly along the distant horizon while the aroma of freshly roasted coffee floated over from the cafe counter.",
+        "「今日もいい天気ですね」とマスターが微笑んだ。机の上に開いたスケッチブックの端には、昨日拾った小さな貝殻が文鎮のように置かれていた。":
+            "\"Lovely weather again today,\" the cafe owner smiled. On the corner of the sketchbook lying open across the table rested a tiny seashell picked up yesterday, holding the page down like a paperweight.",
+        "氷の入ったメロンソーダの中で、細かい泡が光を受けながら次々と浮かび上がっていく。通りを挟んだ向こう側の防波堤では、制服姿の学生たちが自転車を押しながら笑い合っていた。":
+            "Inside the iced melon soda, tiny bubbles caught the sunlight as they rose one after another. Across the road along the breakwater, students in summer uniforms laughed together as they walked their bicycles home.",
+        "ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。":
+            "Turning the page, the softly bled watercolor blues glowed translucent in the afternoon sun. Even without a calendar, the tint of the wind quietly whispered that summer was drawing to a close.",
+        "日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。":
+            "As the sun began to dip, I followed the cobblestone path toward the hill overlooking the lighthouse. The sky shifted from pale azure to soft amber while the rustling leaves kept a quiet rhythm.",
+        "ポケットから取り出した手紙には、次の季節にまたこの場所で再会しようと綴られていた。":
+            "The letter pulled from my pocket carried a simple promise: to meet here again when the next season arrives.",
+        "夜のとばりが下りると、丘の上には満天の星空が広がった。ランタンの温かな灯りを頼りに、二人は小さなノートへ今日の記憶を書き留めた。":
+            "When nightfall settled in, a boundless canopy of stars stretched above the hill. By the warm glow of the lantern, the two of them recorded the day's memories inside a small pocket notebook.",
+        // Demo captions & comments
+        "光の表現と空気感にこだわって描きました✨\nブクマ・いいね・コメントいつも励みになっています！":
+            "I focused closely on the lighting and atmosphere for this piece ✨\nThank you as always for every bookmark, like, and comment!",
+        "光の使い方が本当に素敵です！夏の風を感じました✨":
+            "Your use of light is gorgeous! I can practically feel the summer breeze ✨",
+        "構図がとても綺麗ですね。ずっと見ていたくなります。":
+            "Such a lovely composition — I could keep gazing at it forever.",
     ]
 
     static func translateBatch(
@@ -1043,7 +1090,7 @@ enum DemoMockTranslator {
             }
         }
         let memJSON: String? = advanced
-            ? #"{"summary":"以海滨灯塔与四季信笺为主线的温柔治愈系日常短篇。","voice":"细腻舒缓的抒情散文口吻","add":[{"s":"晴川","t":"晴川","k":"char","n":"画师主角"},{"s":"海辺の灯台","t":"海滨灯塔","k":"place","n":"故事主舞台"}]}"#
+            ? #"{"summary":"A gentle seaside summer short story centered on a quiet cafe and a lighthouse hill.","voice":"Lyrical and warm slice-of-life prose","add":[{"s":"凪咲ハル","t":"Haru Nagisaki","k":"char","n":"Illustrator protagonist"},{"s":"海辺の喫茶店","t":"Seaside Cafe","k":"place","n":"Main setting"}]}"#
             : nil
         let usage = TranslationUsageMetrics(
             promptTokens: max(80, text.count),
@@ -1055,34 +1102,23 @@ enum DemoMockTranslator {
 
     private static func mockTranslate(_ text: String, target: AppLanguagePolicy) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if target.isChinese {
-            if let exact = dictionaryZH[trimmed] {
-                return exact
-            }
-            var replaced = trimmed
-            for (k, v) in dictionaryZH.sorted(by: { $0.key.count > $1.key.count }) {
-                if replaced.contains(k) {
-                    replaced = replaced.replacingOccurrences(of: k, with: v)
-                }
-            }
-            if replaced != trimmed {
-                if let sep = replaced.range(of: " · Afternoon Walk") {
-                    return String(replaced[..<sep.lowerBound]) + " · 静谧湖畔与植物园写生漫步"
-                }
-                if let sep = replaced.range(of: " · A Field Notebook") {
-                    return String(replaced[..<sep.lowerBound]) + " · 野花、晨雾与远山的田野手记"
-                }
-                if let sep = replaced.range(of: " · Letters from the Shore") {
-                    return String(replaced[..<sep.lowerBound]) + " · 潮池微风与缓慢日落的海岸手札"
-                }
-                if let sep = replaced.range(of: " · Breathing with the Forest") {
-                    return String(replaced[..<sep.lowerBound]) + " · 苔藓、蕨叶与林间斑驳光影"
-                }
-                return replaced
-            }
-            return "「译」\(trimmed)"
+        let dict = target.isChinese ? dictionaryZH : dictionaryEN
+        if let exact = dict[trimmed] {
+            return exact
         }
-        return "[Translated] \(trimmed)"
+        // Handle multi-paragraph blocks separated by blank lines cleanly without synthetic prefixes.
+        if trimmed.contains("\n") {
+            let lines = trimmed.components(separatedBy: "\n")
+            let mapped = lines.map { line -> String in
+                let part = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                return dict[part] ?? line
+            }
+            let joined = mapped.joined(separator: "\n")
+            if joined != trimmed {
+                return joined
+            }
+        }
+        return trimmed
     }
 }
 

@@ -69,12 +69,12 @@ extension PhoneTabShellController {
                 case "spotlight_interview":
                     item = SpotlightItem(
                         id: 12176,
-                        title: "【Artist's Spotlight】画师晴川专访：用光影定格海风与午后",
-                        pureTitle: "画师晴川专访",
+                        title: "【Artist's Spotlight】凪咲ハル専訪：青空と海風を描く透明感の秘密",
+                        pureTitle: "凪咲ハル専訪",
                         publishDate: "2026-11-30",
                         category: "inspiration",
                         subcategoryLabel: "专访",
-                        thumbnailPath: "assets/demo/landscape-9.png",
+                        thumbnailPath: DemoGalleryCatalog.artworks[8].primaryURLString,
                         thumbnailUrl: nil,
                         articleUrl: "https://www.pixivision.net/zh/a/12176"
                     )
@@ -86,7 +86,7 @@ extension PhoneTabShellController {
                         publishDate: "2026-11-29",
                         category: "inspiration",
                         subcategoryLabel: "专栏",
-                        thumbnailPath: "assets/demo/landscape-14.png",
+                        thumbnailPath: DemoGalleryCatalog.artworks[13].primaryURLString,
                         thumbnailUrl: nil,
                         articleUrl: "https://www.pixivision.net/zh/a/12231"
                     )
@@ -98,7 +98,7 @@ extension PhoneTabShellController {
                         publishDate: "2026-11-29",
                         category: "inspiration",
                         subcategoryLabel: "趣闻",
-                        thumbnailPath: "assets/demo/landscape-16.png",
+                        thumbnailPath: DemoGalleryCatalog.artworks[15].primaryURLString,
                         thumbnailUrl: nil,
                         articleUrl: "https://www.pixivision.net/zh/a/12259"
                     )
@@ -110,7 +110,7 @@ extension PhoneTabShellController {
                         publishDate: "2026-12-01",
                         category: "spotlight",
                         subcategoryLabel: "插画",
-                        thumbnailPath: "assets/demo/landscape-1.png",
+                        thumbnailPath: DemoGalleryCatalog.artworks[0].primaryURLString,
                         thumbnailUrl: nil,
                         articleUrl: "https://www.pixivision.net/zh/a/1"
                     )
@@ -125,40 +125,52 @@ extension PhoneTabShellController {
                 if isMultiPage, ProcessInfo.processInfo.environment["PIXAP_DEMO_RESET_MULTIPAGE_GUIDE"] == "1" {
                     PixAPRuntime.shared.settings.didShowMultiPageJumpGuide = false
                 }
-                let card = ArtworkCardItem(
-                    id: isMultiPage ? 10 : (isSeries ? 9 : (isTall ? 3 : 2)),
-                    title: isMultiPage ? "山海画集 · 10" : (isSeries ? "四季手记 · 9" : (isTall ? "山间散步 · 1" : "海岸日记 · 1")),
-                    authorName: isTall ? "山野手记" : "小舟",
-                    authorId: isTall ? 3 : 2,
-                    imagePath: isMultiPage ? "assets/demo/landscape-10.png" : (isSeries ? "assets/demo/landscape-9.png" : (isTall ? "assets/demo/landscape-3.png" : "assets/demo/landscape-2.png")),
-                    imageUrl: nil,
-                    width: isMultiPage ? 900 : (isTall ? 800 : 900),
-                    height: isMultiPage ? 1200 : (isTall ? 2600 : 900),
-                    pageCount: isMultiPage ? 4 : (isTall ? 3 : 1),
-                    isBookmarked: false,
-                    isAI: false,
-                    isUgoira: false,
-                    isMuted: false,
-                    isNsfw: false,
-                    tags: ["日常", "风景", "插画"]
-                )
-                let pager = ArtworkPagerViewController(
-                    items: [card],
-                    initialIndex: 0,
-                    nsfwMode: "show",
-                    zoomSource: nil
-                )
-                pager.modalPresentationStyle = .fullScreen
-                self.topMostPresenter().present(pager, animated: false)
-                if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
-                   let scrollY = Double(scrollYStr) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                        if let detailVC = (pager.children.first as? UIPageViewController)?.viewControllers?.first {
-                            for sub in detailVC.view.subviews {
-                                if let sv = sub as? UIScrollView, !sv.isHidden {
-                                    sv.setContentOffset(CGPoint(x: 0, y: scrollY), animated: false)
-                                    detailVC.view.setNeedsLayout()
-                                    detailVC.view.layoutIfNeeded()
+                let targetArtworkFile = ProcessInfo.processInfo.environment["PIXAP_DEMO_ARTWORK_FILE"]
+                let fallbackId = Int(ProcessInfo.processInfo.environment["PIXAP_DEMO_ILLUST_ID"] ?? "")
+                    ?? (isMultiPage ? 10 : (isSeries ? 9 : (isTall ? 3 : 1)))
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let ill: PixivIllust
+                    if let targetArtworkFile, !targetArtworkFile.isEmpty {
+                        ill = await PixAPRuntime.shared.demo.illust(forArtworkFile: targetArtworkFile)
+                    } else {
+                        ill = await PixAPRuntime.shared.demo.buildIllust(id: fallbackId)
+                    }
+                    let card = ArtworkCardItem(
+                        id: ill.id,
+                        title: ill.title,
+                        authorName: ill.user.name,
+                        authorId: ill.user.id,
+                        imagePath: ill.imageUrls.large,
+                        imageUrl: ill.imageUrls.large,
+                        width: ill.width,
+                        height: ill.height,
+                        pageCount: ill.pageCount,
+                        isBookmarked: ill.isBookmarked,
+                        isAI: ill.isAI,
+                        isUgoira: ill.isUgoira,
+                        isMuted: false,
+                        isNsfw: false,
+                        tags: ill.tags.map(\.name)
+                    )
+                    let pager = ArtworkPagerViewController(
+                        items: [card],
+                        initialIndex: 0,
+                        nsfwMode: "show",
+                        zoomSource: nil
+                    )
+                    pager.modalPresentationStyle = .fullScreen
+                    self.topMostPresenter().present(pager, animated: false)
+                    if let scrollYStr = ProcessInfo.processInfo.environment["PIXAP_DEMO_SCROLL"],
+                       let scrollY = Double(scrollYStr) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                            if let detailVC = (pager.children.first as? UIPageViewController)?.viewControllers?.first {
+                                for sub in detailVC.view.subviews {
+                                    if let sv = sub as? UIScrollView, !sv.isHidden {
+                                        sv.setContentOffset(CGPoint(x: 0, y: scrollY), animated: false)
+                                        detailVC.view.setNeedsLayout()
+                                        detailVC.view.layoutIfNeeded()
+                                    }
                                 }
                             }
                         }
@@ -300,11 +312,16 @@ extension PhoneTabShellController {
                 } else if preview == "novel_reader_curl" {
                     PixAPRuntime.shared.settings.novelPageTurnStyle = "curl"
                 }
+                if ProcessInfo.processInfo.environment["PIXAP_DEMO_NOVEL_BILINGUAL"] == "1" {
+                    PixAPRuntime.shared.settings.novelBilingualMode = true
+                }
+                let hideChrome = ProcessInfo.processInfo.environment["PIXAP_DEMO_HIDE_CHROME"] == "1"
                 let vc = NovelReaderViewController(
                     novelId: 101,
                     preloadedNovel: nil,
                     startInReader: true,
-                    startWithSettingsSheet: preview == "novel_reader_settings"
+                    startWithSettingsSheet: preview == "novel_reader_settings",
+                    startWithChromeHidden: hideChrome
                 )
                 let nav = UINavigationController(rootViewController: vc)
                 nav.setNavigationBarHidden(true, animated: false)

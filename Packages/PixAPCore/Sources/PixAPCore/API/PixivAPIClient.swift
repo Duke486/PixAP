@@ -736,7 +736,7 @@ public actor PixivAPIClient {
 
     public func getSpotlightArticles(nextURL: String? = nil) async throws -> PixivSpotlightResponse {
         if settings.isDemoMode {
-            return await demo.spotlightArticles()
+            return await demo.spotlightArticles(language: settings.language)
         }
         if let nextURL, !nextURL.isEmpty {
             return try await getNext(nextURL)

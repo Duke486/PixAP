@@ -61,53 +61,139 @@ public enum DemoAssetBundle {
 /// ultra-tall, plus harmless artist-2 work-10 NSFW test card), mutable bookmarks/follows/watchlist/
 /// comments, 19 Pixivision spotlights (feature + roundup `12288` + interview `12176`), SauceNAO, and Board.
 public actor DemoCatalog {
-    public static let fixedTimestamp = "2026-04-18T09:30:00+09:00"
+    public static let fixedTimestamp = "2026-12-06T20:15:00+09:00"
 
-    private static let names = ["晴川", "小舟", "山野手记", "林间来信", "海盐", "谷雨", "白岸", "晚风"]
-    private static let bios = [
-        "風景と光のイラストを描いています。お仕事のご相談はメールまで。主にオリジナル作品と季節のスケッチを更新中。",
-        "水彩とデジタルで海辺や喫茶店の日常を描きます。無断転載・AI学習禁止。作品集はBoothにて頒布中です。",
-        "山の風景と静かな朝の記録。週末にスケッチブックを持って出かけています。感想いつもありがとうございます！",
-        "森と光の物語を描いています。オリジナル企画『四季手記』連載中。お気軽にフォローしてください。",
-        "Sea breeze, clouds, and quiet afternoons. Sharing original landscape studies and watercolor sketches.",
-        "雨上がりの空と植物を描くのが好きです。たまにメイキングや制作メモも載せています。",
-        "白い砂浜と午後の光。日常の小さな景色をイラストにしています。",
-        "夕暮れの街並みと星空のイラスト。最近は長編イラストシリーズにも挑戦しています。",
+    private static let names = [
+        "凪咲ハル", "小鳥遊みお", "蒼井レン", "shiori*",
+        "kuroha_7", "柚木そら", "mira.sketch", "星見カナタ",
     ]
-    private static let subjects = [
-        "春の光と散歩道", "海辺の午後", "山間の小さな駅", "雨上がりの森",
-        "夕焼けの帰り道", "静かな喫茶店", "夏の雲と自転車", "星空のキャンプ場",
-        "朝露の庭園", "秋風の並木道", "Morning Light Study", "Quiet Harbor Sketch",
-        "晴天与白帆", "林间茶室", "山野手记", "夜色灯塔",
+    private static let accounts = [
+        "nagisaki_haru", "takanashi_mio", "aoi_ren_art", "shiori_illust",
+        "kuroha_works", "yuzuki_sora", "mira_sketch", "hoshimi_kanata",
+    ]
+    private static let regions = [
+        "Tokyo", "Osaka", "Kyoto", "Kanagawa",
+        "Fukuoka", "Sapporo", "Tokyo", "Nagoya",
+    ]
+    private static let bios = [
+        "青空と海辺の風景、透明感のある少女イラストを描いています。お仕事のご連絡はプロフィール記載のメールまで。無断転載・AI学習禁止。",
+        "オリジナル中心に喫茶店や日常のひとコマを描いてます☕️ フォロー・ブクマ励みになります！作品集はBOOTHにて頒布中。",
+        "ファンタジー背景と光影表現が好きです。水彩ブラシで温かみのある世界を描いています。Skeb受付中！",
+        "ボカロと創作イラストを描いています🎵 ライブ衣装や季節イラスト多めです。リクエストいつもありがとうございます！",
+        "夕暮れ・星空・雨上がりの街並みなど、少しノスタルジックな風景を描きます。画集『夏色ノスタルジア』発売中。",
+        "和風・浴衣・季節の花をテーマに描いています🌸 たまに短編小説や挿絵も投稿してます。",
+        "Original character illustrations, street fashion, and pastel studies. Thank you for every bookmark and comment!",
+        "夜空と魔法少女、静かな町の情景を描いています✨ 連作シリーズ『星降る窓辺』更新中。",
+    ]
+    private static let extraTitles = [
+        "風の吹く丘で", "放課後の図書室", "茜色の帰り道", "雨音とクリームソーダ",
+        "銀世界のメモリー", "夜明けのプラネタリウム", "花びらの舞う中庭", "青い夏を閉じ込めて",
+        "Starlight Promenade", "静かな港町の朝", "木漏れ日のベンチ", "紫陽花の咲く路地裏",
+        "真夜中のアトリエ", "潮風と白いワンピース", "秋風の通学路", "ガラス玉の夏休み",
+        "Morning Coffee Sketch", "星屑のランタン", "雨上がりの踏切", "春霞の向こう側",
+        "午後のレコードショップ", "紅い鳥居と夕凪", "月の見えるベランダ", "Pastel Daydream",
+        "雲海を越える列車", "初夏の風鈴", "雪解けの駅ホーム", "ひまわり畑の記憶",
+        "Twilight Rooftop", "硝子窓の雨粒", "古い時計塔の下で", "夏の終わりの線香花火",
+        "碧い海の記憶", "白い自転車と坂道", "宵闇のランデブー", "Mint Breeze Study",
+        "桜並木と制服", "星降る夜の約束", "喫茶店の窓際席", "茜空と観覧車",
+        "霧の朝の森", "夏の入道雲", "紙飛行機と青空", "Quiet Harbor Light",
+        "雨宿りのバス停", "夜風に揺れるカーテン", "秋の古書店めぐり", "初雪の並木道",
+        "薄明の海岸線", "窓辺の黒猫", "琥珀色のティーカップ", "Summer Breeze 2026",
     ]
     private static let longTitles = [
-        "静かな海辺の小さな喫茶店で過ごした夏の午後と、窓の外に広がる入道雲のスケッチ記録",
-        "雨上がりの森の小道で見つけた木漏れ日と古い石橋の風景スケッチ・制作メモ付き",
-        "A Quiet Afternoon Walk Along the Harbor Lighthouse and Sea Breeze Watercolor Study",
-        "晴川夏日写生集：从清晨的海岸线到黄昏山顶灯塔的整日色彩光线观察记录",
+        "静かな海辺の喫茶店で過ごした夏の午後と、窓の外に広がる入道雲のスケッチ記録",
+        "雨上がりの石畳と紫陽花の小道で見つけた木漏れ日・制作メモ＆メイキング付き",
+        "A Quiet Afternoon Walk Along the Harbor Station — Watercolor & Light Study",
+        "星降る夜の天文台とランタンの灯り：冬コミ新刊イラスト集の表紙イラスト",
+    ]
+    private static let tagTranslations: [String: String] = [
+        "オリジナル": "original",
+        "風景": "scenery",
+        "女の子": "girl",
+        "初音ミク": "Hatsune Miku",
+        "雪ミク": "Snow Miku",
+        "VOCALOID": "VOCALOID",
+        "青空": "blue sky",
+        "夕焼け": "sunset",
+        "海辺": "seaside",
+        "星空": "starry sky",
+        "喫茶店": "cafe",
+        "水彩": "watercolor",
+        "桜": "cherry blossoms",
+        "夏": "summer",
+        "夏休み": "summer vacation",
+        "冬": "winter",
+        "紅葉": "autumn leaves",
+        "和風": "Japanese style",
+        "浴衣": "yukata",
+        "紫陽花": "hydrangea",
+        "セーラー服": "sailor uniform",
+        "メイド": "maid",
+        "猫耳": "cat ears",
+        "魔女": "witch",
+        "エルフ": "elf",
+        "巫女": "shrine maiden",
+        "ファンタジー": "fantasy",
+        "テックウェア": "techwear",
+        "ポップ": "pop",
+        "宇宙服": "spacesuit",
+        "入道雲": "cumulonimbus",
+        "蛍": "fireflies",
+        "日常": "daily life",
+        "落書き": "doodle",
+        "創作": "original work",
+        "スケッチ": "sketch",
+        "背景": "background",
+        "透明感": "transparency",
+        "ノスタルジー": "nostalgia",
     ]
     private static let foreignTags = [
-        "オリジナル", "風景", "落書き", "桜", "夏休み", "rkgk",
-        "夕焼け", "海辺", "星空", "喫茶店", "スケッチ", "創作",
+        "オリジナル", "風景", "女の子", "桜", "夏休み", "夕焼け",
+        "海辺", "星空", "喫茶店", "水彩", "透明感", "背景",
     ]
     private static let themes = [
-        "日常", "风景", "晴空", "森林", "海风", "山谷", "微光", "清晨", "黄昏",
-        "草地", "溪流", "云海", "花田", "湖畔", "秋叶", "冬雪", "木屋", "灯塔",
-        "茶室", "田野", "雨后", "星夜", "月色", "远山", "青空", "花园",
+        "日常", "青空", "紫陽花", "浴衣", "紅葉", "和風", "魔女", "ファンタジー",
+        "入道雲", "セーラー服", "猫耳", "メイド", "雪ミク", "初音ミク", "VOCALOID", "ノスタルジー",
+        "スケッチ", "創作", "落書き", "蛍", "夏", "冬", "ポップ", "テックウェア",
+    ]
+    private static let drawingTools: [[String]] = [
+        ["CLIP STUDIO PAINT"],
+        ["CLIP STUDIO PAINT EX"],
+        ["Procreate"],
+        ["CLIP STUDIO PAINT", "Photoshop"],
+        ["SAI2"],
+        ["Photoshop"],
+        ["ibisPaint X"],
     ]
     private static let captions = [
-        "晴れた午後に海辺を散歩しながら描いた風景スケッチです。光の表現と雲のグラデーションにこだわりました。<br />感想やブックマークいつも励みになっています！",
-        "週末に訪れた静かな喫茶店での一枚。窓から差し込む夕方の柔らかな光とコーヒーの香りをイメージして描きました。",
-        "Original landscape study painted with soft watercolor brushes. Trying out a warmer sunset color palette this week!",
-        "春の朝、山間の小道を歩きながら撮った写真をもとに描いたオリジナル作品です。次回は夜のバージョンも描いてみたいと思います。",
+        "光の表現と空気感にこだわって描きました✨<br />ブクマ・いいね・コメントいつも励みになっています！",
+        "週末に訪れた静かな喫茶店をイメージして描いたオリジナル作品です☕️ 差分は後ほど追加予定です。",
+        "Painted with soft watercolor brushes to capture that quiet golden-hour atmosphere. Thank you for viewing!",
+        "季節の節目に合わせて描いた一枚です。背景の雲と逆光のグラデーションを丁寧に塗り込みました🎨",
+        "以前から描きたかった構図にようやく挑戦できました！よければ高解像度で細部まで見てもらえると嬉しいです。",
+        "画集『星降る窓辺』収録予定の描き下ろしイラストです。感想などいただけたら飛び跳ねて喜びます！",
+    ]
+    private static let createTimestamps = [
+        "2026-12-06T21:10:00+09:00",
+        "2026-12-06T18:45:00+09:00",
+        "2026-12-05T22:30:00+09:00",
+        "2026-12-05T14:20:00+09:00",
+        "2026-12-04T20:05:00+09:00",
+        "2026-12-03T19:40:00+09:00",
+        "2026-12-02T23:15:00+09:00",
+        "2026-12-01T17:50:00+09:00",
+        "2026-11-30T21:00:00+09:00",
+        "2026-11-28T16:35:00+09:00",
+        "2026-11-26T20:25:00+09:00",
+        "2026-11-24T19:10:00+09:00",
     ]
 
     private var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
     private var bookmarkRestrictByIllust: [Int: String] = [:]
     private var bookmarkTagsByIllust: [Int: [String]] = [
-        1: ["日常", "风景"],
-        3: ["晴空"],
-        5: ["海边"],
+        1: ["初音ミク", "青空"],
+        3: ["風景", "夕焼け"],
+        5: ["雪ミク", "星空"],
     ]
     private var novelBookmarks: Set<Int> = [101, 103, 105, 108]
     private var novelMarkersById: [Int: Int] = [101: 2]
@@ -188,7 +274,7 @@ public actor DemoCatalog {
         return PixivUser(
             id: id,
             name: Self.names[idx],
-            account: "studio\(id)",
+            account: Self.accounts[idx],
             profileImageUrls: PixivProfileImageUrls(medium: av),
             comment: Self.bios[idx],
             isFollowed: following.contains(id)
@@ -210,13 +296,13 @@ public actor DemoCatalog {
         let isUgoira = !multiPage && (clampedId % 11 == 0)
 
         let title: String
-        if clampedId % 6 == 4 {
-            title = Self.longTitles[(clampedId / 6) % Self.longTitles.count]
-        } else if !art.title.isEmpty {
-            let cycle = (clampedId - 1) / max(1, shuffledArtworks.count)
-            title = cycle == 0 ? art.title : "\(art.title) · \(cycle + 1)"
+        let cycle = (clampedId - 1) / max(1, shuffledArtworks.count)
+        if clampedId % 12 == 10 {
+            title = Self.longTitles[(clampedId / 12) % Self.longTitles.count]
+        } else if cycle == 0 && !art.title.isEmpty {
+            title = art.title
         } else {
-            title = "\(Self.subjects[(clampedId - 1) % Self.subjects.count]) · \(clampedId)"
+            title = Self.extraTitles[(clampedId - 1) % Self.extraTitles.count]
         }
 
         let metaPages: [PixivMetaPage] = multiPage ? (0..<pageCount).map { pageIdx in
@@ -226,35 +312,47 @@ public actor DemoCatalog {
 
         let foreign1 = Self.foreignTags[(clampedId - 1) % Self.foreignTags.count]
         let foreign2 = Self.foreignTags[(clampedId + 3) % Self.foreignTags.count]
-        let theme = Self.themes[(clampedId - 1) % Self.themes.count]
         var tags: [PixivTag] = []
         var seenTags = Set<String>()
         for artTag in art.tags where seenTags.insert(artTag).inserted {
-            tags.append(PixivTag(name: artTag, translatedName: nil))
+            tags.append(PixivTag(name: artTag, translatedName: Self.tagTranslations[artTag]))
         }
         if seenTags.insert(foreign1).inserted {
-            tags.append(PixivTag(name: foreign1, translatedName: nil))
+            tags.append(PixivTag(name: foreign1, translatedName: Self.tagTranslations[foreign1]))
         }
-        if seenTags.insert(foreign2).inserted {
-            tags.append(PixivTag(name: foreign2, translatedName: nil))
-        }
-        if seenTags.insert(theme).inserted {
-            tags.append(PixivTag(name: theme, translatedName: "插画"))
+        if tags.count < 5, seenTags.insert(foreign2).inserted {
+            tags.append(PixivTag(name: foreign2, translatedName: Self.tagTranslations[foreign2]))
         }
         if isOfficialAI && clampedId % 14 == 0 {
-            tags.append(PixivTag(name: "AIイラスト", translatedName: "AI插画"))
+            tags.append(PixivTag(name: "AIイラスト", translatedName: "AI illustration"))
         } else if isTagOnlyAI {
             tags.append(PixivTag(name: "AI生成", translatedName: "AI-generated"))
         }
         if clampedId % 18 == 0 {
-            tags.append(PixivTag(name: "ネタバレ", translatedName: "剧透"))
+            tags.append(PixivTag(name: "ネタバレ", translatedName: "spoiler"))
         }
         if forceNsfw {
             tags.append(PixivTag(name: "R-18", translatedName: "R-18"))
         }
 
-        let tools = isToolOnlyAI ? ["Stable Diffusion"] : ["相机"]
+        let organicSeed = Self.stableSeed("stats-\(clampedId)")
+        let totalBookmarks = 320 + (organicSeed % 18_400)
+        let totalView = totalBookmarks * (4 + (organicSeed % 5)) + (organicSeed % 940)
+        if totalBookmarks >= 5_000, let primaryTag = art.tags.first {
+            let milestoneTag = "\(primaryTag)5000users入り"
+            if seenTags.insert(milestoneTag).inserted {
+                tags.append(PixivTag(name: milestoneTag, translatedName: nil))
+            }
+        } else if totalBookmarks >= 1_000, let primaryTag = art.tags.first {
+            let milestoneTag = "\(primaryTag)1000users入り"
+            if seenTags.insert(milestoneTag).inserted {
+                tags.append(PixivTag(name: milestoneTag, translatedName: nil))
+            }
+        }
+
+        let tools = isToolOnlyAI ? ["Stable Diffusion"] : Self.drawingTools[(clampedId - 1) % Self.drawingTools.count]
         let caption = Self.captions[(clampedId - 1) % Self.captions.count]
+        let createDate = Self.createTimestamps[(clampedId - 1) % Self.createTimestamps.count]
         return PixivIllust(
             id: clampedId,
             title: title,
@@ -265,17 +363,17 @@ public actor DemoCatalog {
             user: user,
             tags: tags,
             tools: tools,
-            createDate: Self.fixedTimestamp,
+            createDate: createDate,
             pageCount: pageCount,
             width: w,
             height: h,
             sanityLevel: forceNsfw ? 6 : 2,
             xRestrict: forceNsfw ? 1 : 0,
-            series: clampedId % 9 == 0 ? PixivIllustSeriesSummary(id: (clampedId % 7) + 1, title: "四季手记") : nil,
+            series: clampedId % 9 == 0 ? PixivIllustSeriesSummary(id: (clampedId % 7) + 1, title: "星降る窓辺") : nil,
             metaSinglePage: multiPage ? nil : PixivMetaSinglePage(originalImageUrl: imgPath),
             metaPages: metaPages,
-            totalView: 300 + clampedId,
-            totalBookmarks: 42 + (clampedId % 30) * 5,
+            totalView: totalView,
+            totalBookmarks: totalBookmarks,
             isBookmarked: bookmarks.contains(clampedId),
             visible: true,
             isMuted: false,
@@ -354,6 +452,15 @@ public actor DemoCatalog {
         buildIllust(id: id)
     }
 
+    /// Pins a specific gallery artwork to slot 1 (`id == 1`, single-page non-ugoira) so both initial
+    /// presentation and subsequent `illustDetail(id: 1)` calls display the exact requested artwork.
+    public func illust(forArtworkFile file: String) -> PixivIllust {
+        if let idx = shuffledArtworks.firstIndex(where: { $0.file == file }), idx != 0 {
+            shuffledArtworks.swapAt(0, idx)
+        }
+        return buildIllust(id: 1)
+    }
+
     public func ugoiraDemoFrames() -> [(path: String, delayMs: Int)] {
         [
             (photoURL(1), 420),
@@ -374,20 +481,25 @@ public actor DemoCatalog {
     }
 
     public func userDetail(userId: Int) -> PixivUserDetailResponse {
+        let idx = (((userId - 1) % Self.names.count) + Self.names.count) % Self.names.count
         let user = buildUser(id: userId)
         let banner = photoURL(userId + 10)
+        let followCounts = [142, 89, 234, 67, 318, 115, 54, 196]
+        let illustCounts = [86, 124, 64, 152, 93, 71, 48, 108]
+        let bookmarkCounts = [640, 420, 910, 530, 1280, 390, 275, 760]
+        let handle = Self.accounts[idx]
         let profile = PixivUserProfile(
-            webpage: "https://example.invalid/studio\(userId)",
-            region: "Tokyo",
-            totalFollowUsers: following.count,
-            totalIllusts: 9,
-            totalManga: 9,
+            webpage: "https://www.pixiv.net/users/\(userId)",
+            region: Self.regions[idx],
+            totalFollowUsers: followCounts[idx],
+            totalIllusts: illustCounts[idx],
+            totalManga: 12 + idx * 3,
             totalNovels: userId == 7 ? 0 : 9,
-            totalIllustBookmarksPublic: bookmarks.count,
+            totalIllustBookmarksPublic: bookmarkCounts[idx],
             backgroundImageUrl: banner,
-            twitterAccount: "studio\(userId)",
-            twitterUrl: "https://example.invalid/@studio\(userId)",
-            isPremium: false
+            twitterAccount: handle,
+            twitterUrl: "https://x.com/\(handle)",
+            isPremium: idx % 3 == 0
         )
         return PixivUserDetailResponse(user: user, profile: profile)
     }
@@ -426,7 +538,7 @@ public actor DemoCatalog {
     }
 
     public func bookmarkTags() -> [PixivBookmarkTag] {
-        var counts: [String: Int] = ["日常": max(1, bookmarks.count), "风景": 4, "晴空": 3, "海边": 2]
+        var counts: [String: Int] = ["オリジナル": max(1, bookmarks.count), "風景": 6, "初音ミク": 4, "星空": 3]
         for tags in bookmarkTagsByIllust.values {
             for t in tags { counts[t, default: 0] += 1 }
         }
@@ -455,7 +567,7 @@ public actor DemoCatalog {
 
     public func officialMuteList() -> PixivMuteListResponse {
         PixivMuteListResponse(
-            mutedTags: [PixivMutedTag(name: "演示官方屏蔽词")],
+            mutedTags: [PixivMutedTag(name: "ネタバレ")],
             mutedUsers: [PixivMutedUser(user: buildUser(id: 7))]
         )
     }
@@ -496,20 +608,20 @@ public actor DemoCatalog {
     public func trendTags() -> [PixivTrendTag] {
         var result: [PixivTrendTag] = []
         for (i, tag) in Self.foreignTags.enumerated() {
-            result.append(PixivTrendTag(tag: tag, translatedName: nil, illust: buildIllust(id: i + 1)))
+            result.append(PixivTrendTag(tag: tag, translatedName: Self.tagTranslations[tag], illust: buildIllust(id: i + 1)))
         }
         for (i, theme) in Self.themes.enumerated() {
-            result.append(PixivTrendTag(tag: theme, translatedName: "插画", illust: buildIllust(id: i + 13)))
+            result.append(PixivTrendTag(tag: theme, translatedName: Self.tagTranslations[theme], illust: buildIllust(id: i + 13)))
         }
         return result
     }
 
     public func autocomplete(word: String) -> [PixivTag] {
         let q = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let pool = Self.foreignTags + Self.themes + Self.subjects
+        let pool = Self.foreignTags + Self.themes
         let matched = q.isEmpty ? Array(pool.prefix(12)) : pool.filter { $0.lowercased().contains(q) }
         return Array((matched.isEmpty ? Array(pool.prefix(6)) : matched).prefix(12)).map {
-            PixivTag(name: $0, translatedName: Self.foreignTags.contains($0) ? nil : "插画")
+            PixivTag(name: $0, translatedName: Self.tagTranslations[$0])
         }
     }
 
@@ -542,134 +654,161 @@ public actor DemoCatalog {
         return PixivIllustsResponse(illusts: items, nextUrl: nil)
     }
 
-    public func spotlightArticles() -> PixivSpotlightResponse {
+    public func spotlightArticles(language: AppLanguage = .zhCN) -> PixivSpotlightResponse {
+        let isEN = (language == .enUS)
+        let isJA = (language == .ja)
         var list: [PixivSpotlightArticle] = [
             PixivSpotlightArticle(
                 id: 1,
-                title: "小心大灰狼！ - 小红帽插画特辑 -",
-                pureTitle: "小红帽插画特辑",
+                title: isEN
+                    ? "Blue Skies & Summer Light - Original Illustration Feature -"
+                    : (isJA ? "青空と夏の光 - オリジナルイラスト特集 -" : "青空与夏日微光 - 原创插画特辑 -"),
+                pureTitle: isEN ? "Original Illustration Feature" : (isJA ? "オリジナルイラスト特集" : "原创插画特辑"),
                 thumbnail: photoURL(1),
-                articleUrl: "https://www.pixivision.net/zh/a/1",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/1",
                 publishDate: "2026-12-01",
                 category: "spotlight",
-                subcategoryLabel: "插画"
+                subcategoryLabel: isEN ? "Illust" : (isJA ? "イラスト" : "插画")
             ),
             PixivSpotlightArticle(
                 id: 12176,
-                title: "【Artist's Spotlight】画师晴川专访：用光影定格海风与午后",
-                pureTitle: "画师晴川专访",
+                title: isEN
+                    ? "[Artist's Spotlight] Haru Nagisaki: Painting Sea Breeze & Clear Skies"
+                    : "【Artist's Spotlight】凪咲ハル専訪：青空と海風を描く透明感の秘密",
+                pureTitle: isEN ? "Haru Nagisaki Interview" : "凪咲ハル専訪",
                 thumbnail: photoURL(9),
-                articleUrl: "https://www.pixivision.net/zh/a/12176",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12176",
                 publishDate: "2026-11-30",
                 category: "inspiration",
-                subcategoryLabel: "专访"
+                subcategoryLabel: isEN ? "Interview" : (isJA ? "インタビュー" : "专访")
             ),
             PixivSpotlightArticle(
                 id: 12231,
-                title: "「担心冷门题材没人看？」保持热爱与节奏的创作随笔",
-                pureTitle: "创作者咨询专栏",
+                title: isEN
+                    ? "Keeping Your Creative Rhythm: Advice Column for Illustrators"
+                    : (isJA ? "自分のペースで描き続けるための創作コラム" : "「担心冷门题材没人看？」保持热爱与节奏的创作随笔"),
+                pureTitle: isEN ? "Creator Advice Column" : (isJA ? "創作コラム" : "创作者咨询专栏"),
                 thumbnail: photoURL(14),
-                articleUrl: "https://www.pixivision.net/zh/a/12231",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12231",
                 publishDate: "2026-11-29",
                 category: "inspiration",
-                subcategoryLabel: "专栏"
+                subcategoryLabel: isEN ? "Column" : (isJA ? "コラム" : "专栏")
             ),
             PixivSpotlightArticle(
                 id: 12259,
-                title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！",
-                pureTitle: "11月百科浏览排行榜",
+                title: isEN
+                    ? "[pixiv Encyclopedia Ranking] Nov 2026 - Trending Art Keywords"
+                    : (isJA ? "【pixiv百科事典 閲覧ランキング】2026年11月" : "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！"),
+                pureTitle: isEN ? "Nov Encyclopedia Ranking" : (isJA ? "11月閲覧ランキング" : "11月百科浏览排行榜"),
                 thumbnail: photoURL(16),
-                articleUrl: "https://www.pixivision.net/zh/a/12259",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12259",
                 publishDate: "2026-11-29",
                 category: "inspiration",
-                subcategoryLabel: "趣闻"
+                subcategoryLabel: isEN ? "News" : (isJA ? "ニュース" : "趣闻")
             ),
             PixivSpotlightArticle(
                 id: 11634,
-                title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -",
-                pureTitle: "汉化漫画作品特辑",
+                title: isEN
+                    ? "Translated Short Manga Selection [11] - Warm Slice of Life -"
+                    : (isJA ? "癒やしの日常ショートマンガ特集 [11]" : "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -"),
+                pureTitle: isEN ? "Short Manga Selection" : (isJA ? "日常マンガ特集" : "汉化漫画作品特辑"),
                 thumbnail: photoURL(3),
-                articleUrl: "https://www.pixivision.net/zh/a/11634",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/11634",
                 publishDate: "2026-11-28",
                 category: "spotlight",
-                subcategoryLabel: "漫画"
+                subcategoryLabel: isEN ? "Manga" : (isJA ? "マンガ" : "漫画")
             ),
             PixivSpotlightArticle(
                 id: 9567,
-                title: "竟然这么简单！？ - 只需五步的水彩绘画教程特辑 -",
-                pureTitle: "五步水彩教程",
+                title: isEN
+                    ? "5-Step Transparent Watercolor Painting Tutorial Feature"
+                    : (isJA ? "5ステップで描く透明水彩メイキング特集" : "竟然这么简单！？ - 只需五步的水彩绘画教程特辑 -"),
+                pureTitle: isEN ? "5-Step Watercolor Guide" : (isJA ? "透明水彩講座" : "五步水彩教程"),
                 thumbnail: photoURL(7),
-                articleUrl: "https://www.pixivision.net/zh/a/9567",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9567",
                 publishDate: "2026-11-27",
                 category: "tutorial",
-                subcategoryLabel: "画法教程"
+                subcategoryLabel: isEN ? "Tutorial" : (isJA ? "講座" : "画法教程")
             ),
             PixivSpotlightArticle(
                 id: 9502,
-                title: "上色小讲座！ - 透明水彩创作过程特辑 -",
-                pureTitle: "透明水彩创作过程",
+                title: isEN
+                    ? "Coloring Mini-Class: Luminous Pastel Shading Process"
+                    : (isJA ? "透明感パステル塗りの制作プロセス特集" : "上色小讲座！ - 透明水彩创作过程特辑 -"),
+                pureTitle: isEN ? "Pastel Shading Process" : (isJA ? "塗りメイキング" : "透明水彩创作过程"),
                 thumbnail: photoURL(11),
-                articleUrl: "https://www.pixivision.net/zh/a/9502",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9502",
                 publishDate: "2026-11-26",
                 category: "tutorial",
-                subcategoryLabel: "创作过程"
+                subcategoryLabel: isEN ? "Making" : (isJA ? "メイキング" : "创作过程")
             ),
             PixivSpotlightArticle(
                 id: 9599,
-                title: "为故事增添花样 - 花元素小说封面素材特辑 -",
-                pureTitle: "花元素封面素材",
+                title: isEN
+                    ? "Floral Cover Backgrounds & Textures for Novel Creators"
+                    : (isJA ? "小説表紙に使える花の背景素材特集" : "为故事增添花样 - 花元素小说封面素材特辑 -"),
+                pureTitle: isEN ? "Floral Cover Materials" : (isJA ? "表紙素材特集" : "花元素封面素材"),
                 thumbnail: photoURL(13),
-                articleUrl: "https://www.pixivision.net/zh/a/9599",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9599",
                 publishDate: "2026-11-25",
                 category: "tutorial",
-                subcategoryLabel: "素材"
+                subcategoryLabel: isEN ? "Materials" : (isJA ? "素材" : "素材")
             ),
             PixivSpotlightArticle(
                 id: 539,
-                title: "【小说封面】清晨星海封面作家特辑",
-                pureTitle: "小说封面作家特辑",
+                title: isEN
+                    ? "[Novel Covers] Starlight & Seaside Story Illustrators"
+                    : (isJA ? "【小説表紙】星海と海辺を描く装画作家特集" : "【小说封面】清晨星海封面作家特辑"),
+                pureTitle: isEN ? "Novel Cover Illustrators" : (isJA ? "小説表紙作家特集" : "小说封面作家特辑"),
                 thumbnail: photoURL(15),
-                articleUrl: "https://www.pixivision.net/zh/a/539",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/539",
                 publishDate: "2026-11-24",
                 category: "spotlight",
-                subcategoryLabel: "小说"
+                subcategoryLabel: isEN ? "Novel" : (isJA ? "小説" : "小说")
             ),
             PixivSpotlightArticle(
                 id: 12288,
-                title: "2026 年度治愈系风景插画特辑合集",
-                pureTitle: "治愈系风景特辑合集",
+                title: isEN
+                    ? "2026 Soothing Scenery Illustration Features Roundup"
+                    : (isJA ? "2026年 癒やしの風景イラスト特集まとめ" : "2026 年度治愈系风景插画特辑合集"),
+                pureTitle: isEN ? "2026 Scenery Roundup" : (isJA ? "風景特集まとめ" : "治愈系风景特辑合集"),
                 thumbnail: photoURL(5),
-                articleUrl: "https://www.pixivision.net/zh/a/12288",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12288",
                 publishDate: "2026-11-23",
                 category: "spotlight",
-                subcategoryLabel: "特辑合集"
+                subcategoryLabel: isEN ? "Roundup" : (isJA ? "まとめ" : "特辑合集")
             ),
         ]
         for idx in 2...10 {
+            let titleBase = Self.extraTitles[(idx - 1) % Self.extraTitles.count]
             list.append(PixivSpotlightArticle(
                 id: idx,
-                title: "\(Self.subjects[(idx - 1) % Self.subjects.count]) - 插画特辑 -",
-                pureTitle: Self.subjects[(idx - 1) % Self.subjects.count],
+                title: isEN ? "\(titleBase) - Illustration Feature -" : "\(titleBase) - 插画特辑 -",
+                pureTitle: titleBase,
                 thumbnail: photoURL(idx),
-                articleUrl: "https://www.pixivision.net/zh/a/\(idx)",
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/\(idx)",
                 publishDate: "2026-11-\(String(format: "%02d", max(1, 22 - idx)))",
                 category: "spotlight",
-                subcategoryLabel: "插画"
+                subcategoryLabel: isEN ? "Illust" : (isJA ? "イラスト" : "插画")
             ))
         }
         return PixivSpotlightResponse(spotlightArticles: list, nextUrl: nil)
     }
 
     public func watchlistManga() -> PixivWatchlistMangaResponse {
+        let seriesTitles = [
+            "星降る窓辺", "海辺の喫茶店メモワール", "雨上がりの紫陽花日和",
+            "古書店とラベンダーの記憶", "夕暮れ無人駅ダイアリー", "見習い魔女の星図鑑", "夏色ノスタルジア",
+        ]
         let series = watchedSeries.sorted().map { sid -> PixivWatchlistMangaSeries in
             let authorId = ((sid - 1) % Self.names.count) + 1
             return PixivWatchlistMangaSeries(
                 id: sid,
-                title: "四季手记 · 第\(sid)卷",
+                title: seriesTitles[(sid - 1) % seriesTitles.count],
                 url: photoURL(sid + 4),
                 maskText: nil,
                 publishedContentCount: 8,
-                lastPublishedContentTimestamp: "2026-04-18",
+                lastPublishedContentTimestamp: "2026-12-04",
                 latestContentId: sid * 3,
                 user: buildUser(id: authorId)
             )
@@ -681,8 +820,8 @@ public actor DemoCatalog {
         let authorId = ((max(1, seriesId) - 1) % Self.names.count) + 1
         let detail = PixivIllustSeriesDetail(
             id: seriesId,
-            title: "四季手记 · 第\(seriesId)卷",
-            caption: "以春夏秋冬的海岸、森林与山谷为主题的连载风景插画合集。",
+            title: "星降る窓辺 Vol.\(seriesId)",
+            caption: "季節ごとの光影と少女たちを描くオリジナル連作イラスト集。",
             watchlistAdded: watchedSeries.contains(seriesId),
             user: buildUser(id: authorId)
         )
@@ -697,19 +836,19 @@ public actor DemoCatalog {
         let seeded: [PixivComment] = [
             PixivComment(
                 id: illustId * 100 + 1,
-                comment: "光の使い方が本当に素敵です！夏の風を感じました。",
-                date: "2026-04-18",
+                comment: "光の使い方が本当に素敵です！夏の風を感じました✨",
+                date: "2026-12-06",
                 user: buildUser(id: 2),
                 hasReplies: true
             ),
             PixivComment(
                 id: illustId * 100 + 2,
-                comment: "This color palette is so soothing, love the watercolor texture on the clouds!",
-                date: "2026-04-17",
+                comment: "The pastel color palette and brushwork on the clouds are breathtaking!",
+                date: "2026-12-05",
                 user: PixivUser(
                     id: 3,
-                    name: "山野手记_超长用户名测试防重叠折行展示用昵称",
-                    account: "studio3",
+                    name: "あめいろ珈琲＠お仕事募集中",
+                    account: "ameiro_coffee",
                     profileImageUrls: PixivProfileImageUrls(medium: avatarURL(3))
                 ),
                 hasReplies: false
@@ -717,21 +856,21 @@ public actor DemoCatalog {
             PixivComment(
                 id: illustId * 100 + 3,
                 comment: "構図がとても綺麗ですね。ずっと見ていたくなります。",
-                date: "2026-04-16",
+                date: "2026-12-04",
                 user: buildUser(id: 4),
                 hasReplies: false
             ),
             PixivComment(
                 id: illustId * 100 + 4,
-                comment: "色合いがとても優しくて癒されます！これからも応援しています！",
-                date: "2026-04-15",
+                comment: "色合いが優しくてすごく癒されます！次回作も楽しみにしてます！",
+                date: "2026-12-03",
                 user: buildUser(id: 5),
                 hasReplies: false
             ),
             PixivComment(
                 id: illustId * 100 + 5,
-                comment: "光影太温柔了，构图很有呼吸感！",
-                date: "2026-04-14",
+                comment: "逆光の表現が神すぎる…ブクマしました！",
+                date: "2026-12-02",
                 user: buildUser(id: 6),
                 hasReplies: false
             ),
@@ -877,28 +1016,34 @@ public actor DemoCatalog {
     // MARK: - Harmless Offline Demo Novels
 
     private static let novelTitles = [
-        "潮風の喫茶店と夏の記録",
-        "星降る山の小さな天文台",
-        "雨上がりの図書館で拾った栞",
-        "白岸灯塔守的航海日志",
-        "春の並木道と古いカメラ",
-        "夕暮れの列車に揺られて",
-        "静かな湖畔の週末スケッチ",
-        "林间茶室的四季手记",
-        "夜空とランタンの約束",
-        "海辺の駅で待つ手紙",
-        "朝露の庭園と小さな時計屋",
-        "秋風の丘で交わした言葉",
+        "潮風の喫茶店と、夏の終わりの約束",
+        "星降る丘の小さな天文台",
+        "雨上がりの古書店で拾った栞",
+        "白銀の灯台守と七通の手紙",
+        "春の並木道とフィルムカメラ",
+        "夕暮れの海辺列車に揺られて",
+        "紫陽花の路地と傘を忘れた午後",
+        "見習い魔女と星屑のレシピ",
+        "夜空とランタンの夏祭り",
+        "無人駅のベンチで待つ君へ",
+        "朝露の庭園と古い懐中時計",
+        "秋風の丘で交わした合言葉",
+        "雪ミクと真冬のプラネタリウム",
+        "窓辺のメロンソーダと秘密基地",
+        "蛍火の鉄塔と十七歳の夏",
+        "硝子瓶に詰めた入道雲",
+        "放課後のアトリエと青い絵の具",
+        "薄明の防波堤で聴いた波音",
     ]
 
     private static let novelSeriesTitles = [
-        201: "四季手記 · 海辺と山の短編集",
-        202: "白岸灯塔与星夜旅人",
+        201: "星降る海辺の短編集",
+        202: "白銀の灯台と星夜旅人",
         203: "雨上がりの街角メモワール",
     ]
 
     private static let novelTagsPool = [
-        "オリジナル", "風景", "日常", "短編", "癒し", "海辺", "星空", "創作", "四季", "喫茶店",
+        "オリジナル", "恋愛", "青春", "短編", "ファンタジー", "日常", "星空", "海辺", "切ない", "喫茶店",
     ]
 
     public func buildNovel(id: Int) -> PixivNovel {
@@ -907,16 +1052,22 @@ public actor DemoCatalog {
         let authorId = (idx % Self.names.count) + 1
         let seriesId = 201 + (idx % 3)
         let cover = photoURL(safeId)
-        let title = "\(Self.novelTitles[idx]) · 第\((safeId - 101) / 3 + 1)话"
+        let title = Self.novelTitles[idx]
+        let t1 = Self.novelTagsPool[idx % Self.novelTagsPool.count]
+        let t2 = Self.novelTagsPool[(idx + 2) % Self.novelTagsPool.count]
+        let t3 = Self.novelTagsPool[(idx + 4) % Self.novelTagsPool.count]
         var tags = [
-            PixivTag(name: Self.novelTagsPool[idx % Self.novelTagsPool.count], translatedName: "原创"),
-            PixivTag(name: Self.novelTagsPool[(idx + 2) % Self.novelTagsPool.count], translatedName: "日常"),
-            PixivTag(name: Self.novelTagsPool[(idx + 4) % Self.novelTagsPool.count], translatedName: "风景"),
+            PixivTag(name: t1, translatedName: Self.tagTranslations[t1]),
+            PixivTag(name: t2, translatedName: Self.tagTranslations[t2]),
+            PixivTag(name: t3, translatedName: Self.tagTranslations[t3]),
         ]
         if idx == 9 {
-            tags.append(PixivTag(name: "AI小説", translatedName: "AI小说"))
+            tags.append(PixivTag(name: "AI小説", translatedName: "AI novel"))
         }
-        let caption = "潮風と柔らかな光に包まれた海辺の街で綴る、穏やかな日常の短編小説です。挿絵と一緒にゆっくりお楽しみください。"
+        let caption = "潮風と柔らかな光に包まれた海辺の街で綴る、少し切なくて温かい青春短編です。挿絵と一緒にゆっくりお楽しみください。"
+        let novelSeed = Self.stableSeed("novel-\(safeId)")
+        let totalBookmarks = 180 + (novelSeed % 4_200)
+        let totalView = totalBookmarks * 6 + (novelSeed % 850)
         return PixivNovel(
             id: safeId,
             title: title,
@@ -925,15 +1076,15 @@ public actor DemoCatalog {
             xRestrict: 0,
             isOriginal: true,
             imageUrls: PixivImageUrls(squareMedium: cover, medium: cover, large: cover),
-            createDate: Self.fixedTimestamp,
+            createDate: Self.createTimestamps[idx % Self.createTimestamps.count],
             tags: tags,
             pageCount: 3,
-            textLength: 1480 + idx * 210,
+            textLength: 3_420 + idx * 640,
             user: buildUser(id: authorId),
             series: PixivNovelSeriesRef(id: seriesId, title: Self.novelSeriesTitles[seriesId]),
             isBookmarked: novelBookmarks.contains(safeId),
-            totalBookmarks: 68 + idx * 19,
-            totalView: 420 + idx * 85,
+            totalBookmarks: totalBookmarks,
+            totalView: totalView,
             visible: true,
             totalComments: 4,
             isMuted: false,
@@ -973,7 +1124,7 @@ public actor DemoCatalog {
 
     public func novelTrendTags() -> [PixivNovelTrendTag] {
         Self.novelTagsPool.enumerated().map { idx, name in
-            PixivNovelTrendTag(tag: name, translatedName: "小说", coverURL: photoURL(idx + 5))
+            PixivNovelTrendTag(tag: name, translatedName: Self.tagTranslations[name], coverURL: photoURL(idx + 5))
         }
     }
 
@@ -1014,6 +1165,10 @@ public actor DemoCatalog {
         柔らかな[[rb:潮風 > しおかぜ]]が窓辺のカーテンを揺らした。遠くの水平線には白い雲がゆっくりと流れ、喫茶店のカウンターからは焙煎したばかりの珈琲の香りが漂っている。
 
         「今日もいい天気ですね」とマスターが微笑んだ。机の上に開いたスケッチブックの端には、昨日拾った小さな貝殻が文鎮のように置かれていた。
+
+        氷の入ったメロンソーダの中で、細かい泡が光を受けながら次々と浮かび上がっていく。通りを挟んだ向こう側の防波堤では、制服姿の学生たちが自転車を押しながら笑い合っていた。
+
+        ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。
 
         [pixivimage:2]
 
@@ -1068,8 +1223,8 @@ public actor DemoCatalog {
         let author = all.first?.user ?? buildUser(id: 1)
         let detail = PixivNovelSeriesDetail(
             id: safeSid,
-            title: Self.novelSeriesTitles[safeSid] ?? "演示小说系列",
-            caption: "以海风、晴空与山间风景为舞台的短篇连载合集，每篇均可独立阅读。",
+            title: Self.novelSeriesTitles[safeSid] ?? "星降る海辺の短編集",
+            caption: "海風と季節の情景を舞台にしたオリジナル短編連作集です。どの話からでもお読みいただけます。",
             isOriginal: true,
             isConcluded: safeSid == 203,
             contentCount: all.count,

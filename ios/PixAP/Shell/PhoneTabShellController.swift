@@ -80,7 +80,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         }
         // Keep iOS 26/27 detached trailing Search tab layout: [Home, Rank, QuickView, More] + [Search]
         tabs = [0, 1, 2, 4, 3].map { destinations[$0] }
-        prominentTabIdentifier = destinations[3].identifier
+        if #available(iOS 27.0, *) {
+            prominentTabIdentifier = destinations[3].identifier
+        }
 
         let initialIndex = min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), destinations.count - 1)
         selectedTab = destinations[initialIndex]

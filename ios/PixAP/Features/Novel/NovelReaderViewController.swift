@@ -4059,6 +4059,7 @@ final class NovelReaderViewModel: ObservableObject {
 final class NovelReaderViewController: UIViewController {
     private let viewModel: NovelReaderViewModel
     private let startWithSettingsSheet: Bool
+    private let startWithChromeHidden: Bool
     private var hostingController: UIHostingController<NovelReaderRootView>?
     private var commentsTransition: PadBottomGlassSheetTransition?
 
@@ -4068,6 +4069,7 @@ final class NovelReaderViewController: UIViewController {
         startInReader: Bool = false,
         initialPage: Int? = nil,
         startWithSettingsSheet: Bool = false,
+        startWithChromeHidden: Bool = false,
         ephemeralSample: (novel: PixivNovel, webData: PixivNovelWebResponse)? = nil
     ) {
         self.viewModel = NovelReaderViewModel(
@@ -4078,6 +4080,7 @@ final class NovelReaderViewController: UIViewController {
             ephemeralSample: ephemeralSample
         )
         self.startWithSettingsSheet = startWithSettingsSheet
+        self.startWithChromeHidden = startWithChromeHidden
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -4095,6 +4098,7 @@ final class NovelReaderViewController: UIViewController {
         let rootView = NovelReaderRootView(
             viewModel: viewModel,
             initialShowSettingsSheet: startWithSettingsSheet,
+            initialChromeHidden: startWithChromeHidden,
             onClose: { [weak self] in self?.handleClose() },
             onOpenAuthor: { [weak self] userId in self?.openAuthor(userId) },
             onOpenSeries: { [weak self] seriesId in self?.openSeries(seriesId) },
@@ -4370,11 +4374,84 @@ final class NovelReaderViewController: UIViewController {
 
 // MARK: - SwiftUI Reader Surface
 
+private enum NovelReaderCopy {
+    static func illustLabel(_ id: Int) -> String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Artwork #\(id)"
+        case .ja: return "イラスト #\(id)"
+        case .ko: return "일러스트 #\(id)"
+        case .zhTW: return "插畫 #\(id)"
+        case .zhCN: return "插画 #\(id)"
+        }
+    }
+
+    static var tapToViewArtwork: String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Tap to view"
+        case .ja: return "タップして表示"
+        case .ko: return "탭하여 보기"
+        case .zhTW: return "輕點查看作品"
+        case .zhCN: return "轻点查看作品"
+        }
+    }
+
+    static var saveImage: String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Save Image"
+        case .ja: return "画像を保存"
+        case .ko: return "이미지 저장"
+        case .zhTW: return "儲存插圖"
+        case .zhCN: return "保存插图"
+        }
+    }
+
+    static var twoColumnLabel: String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Two-Column"
+        case .ja: return "見開き表示"
+        case .ko: return "두 쪽 보기"
+        case .zhTW: return "雙欄閱讀"
+        case .zhCN: return "双栏阅读"
+        }
+    }
+
+    static func singlePageLabel(_ page: Int) -> String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Page \(page)"
+        case .ja: return "\(page) ページ"
+        case .ko: return "\(page) 페이지"
+        case .zhTW: return "第 \(page) 頁"
+        case .zhCN: return "第 \(page) 页"
+        }
+    }
+
+    static func totalPagesLabel(_ total: Int) -> String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "\(total) pages"
+        case .ja: return "全 \(total) ページ"
+        case .ko: return "총 \(total) 페이지"
+        case .zhTW: return "共 \(total) 頁"
+        case .zhCN: return "共 \(total) 页"
+        }
+    }
+
+    static func pageFractionLabel(_ page: Int, total: Int) -> String {
+        switch PixAPRuntime.shared.settings.language {
+        case .enUS: return "Page \(page) / \(total)"
+        case .ja: return "\(page) / \(total) ページ"
+        case .ko: return "\(page) / \(total) 페이지"
+        case .zhTW: return "第 \(page) / \(total) 頁"
+        case .zhCN: return "第 \(page) / \(total) 页"
+        }
+    }
+}
+
 private struct NovelReaderRootView: View {
     @ObservedObject var viewModel: NovelReaderViewModel
     @ObservedObject private var fontManager = NovelFontManager.shared
     @Environment(\.colorScheme) private var systemColorScheme
     var initialShowSettingsSheet: Bool = false
+    var initialChromeHidden: Bool = false
     let onClose: () -> Void
     let onOpenAuthor: (Int) -> Void
     let onOpenSeries: (Int) -> Void
@@ -4390,7 +4467,8 @@ private struct NovelReaderRootView: View {
     @State private var lastSearchQuery: String = ""
     @State private var tocSelectedTab = 0 // 0=目录(系列+章节), 1=页面, 2=书签
     @State private var pendingExternalURL: URL?
-    @State private var chromeHidden = false
+    @State private var chromeHidden: Bool = false
+    @State private var didApplyInitialChromeState = false
     @State private var pageTurnFeedback: String?
     @State private var pageTurnFeedbackTask: Task<Void, Never>?
     @State private var stageTurnRequest = NovelCurlTurnRequest()
@@ -4588,6 +4666,10 @@ private struct NovelReaderRootView: View {
         .preferredColorScheme(viewModel.isReadingModeActive ? viewModel.readerTheme.preferredColorScheme : nil)
         .task {
             screenBrightness = readCurrentScreenBrightness()
+            if initialChromeHidden && !didApplyInitialChromeState {
+                didApplyInitialChromeState = true
+                chromeHidden = true
+            }
             await viewModel.load()
             if initialShowSettingsSheet {
                 showSettingsSheet = true
@@ -5792,15 +5874,13 @@ private struct NovelReaderRootView: View {
             Button {
                 onOpenArtwork(illustId)
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    NovelAsyncImageView(source: previewURL, contentMode: .fit)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 180, maxHeight: 380)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    HStack {
-                        Label("插画 #\(illustId)", systemImage: "photo")
-                        Spacer()
-                        Text("轻点查看作品")
+                VStack(alignment: .center, spacing: 8) {
+                    NovelAsyncImageView(source: previewURL, contentMode: .fit, cornerRadius: 14)
+                        .frame(maxHeight: 380)
+                    HStack(spacing: 10) {
+                        Label(NovelReaderCopy.illustLabel(illustId), systemImage: "photo")
+                        Text("·")
+                        Text(NovelReaderCopy.tapToViewArtwork)
                     }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -5813,29 +5893,29 @@ private struct NovelReaderRootView: View {
                 )
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .center)
 
         case let .uploadedImage(_, _, url):
             VStack(alignment: .trailing, spacing: 6) {
-                NovelAsyncImageView(source: url, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 160, maxHeight: 420)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                NovelAsyncImageView(source: url, contentMode: .fit, cornerRadius: 14)
+                    .frame(maxHeight: 420)
                     .contextMenu {
                         Button {
                             viewModel.saveUploadedImage(urlString: url)
                         } label: {
-                            Label("保存插图", systemImage: "square.and.arrow.down")
+                            Label(NovelReaderCopy.saveImage, systemImage: "square.and.arrow.down")
                         }
                     }
                 Button {
                     viewModel.saveUploadedImage(urlString: url)
                 } label: {
-                    Label("保存插图", systemImage: "arrow.down.circle")
+                    Label(NovelReaderCopy.saveImage, systemImage: "arrow.down.circle")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -7104,7 +7184,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                                 Spacer()
                             } else {
                                 Spacer()
-                                Text("双栏阅读")
+                                Text(NovelReaderCopy.twoColumnLabel)
                                     .font(NovelTypography.swiftUIFont(size: 11, family: fontFamily, bold: false))
                                     .foregroundStyle(theme.secondaryTextColor.opacity(0.6))
                             }
@@ -7157,13 +7237,13 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 HStack {
                     if isTwoColumn {
                         if isLeftHalf {
-                            Text("第 \(slotIndex + 1) 页")
+                            Text(NovelReaderCopy.singlePageLabel(slotIndex + 1))
                                 .font(NovelTypography.swiftUIFont(size: 11.5, family: fontFamily, bold: false))
                                 .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
                             Spacer()
                         } else {
                             Spacer()
-                            let label = page != nil ? "第 \(slotIndex + 1) 页" : "共 \(totalPages) 页"
+                            let label = page != nil ? NovelReaderCopy.singlePageLabel(slotIndex + 1) : NovelReaderCopy.totalPagesLabel(totalPages)
                             if chromeHidden && showImmersiveStatusBar {
                                 NovelImmersiveStatusInfoView(
                                     fontFamily: fontFamily,
@@ -7178,7 +7258,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                             }
                         }
                     } else {
-                        Text("第 \((page?.id ?? slotIndex) + 1) / \(totalPages) 页")
+                        Text(NovelReaderCopy.pageFractionLabel((page?.id ?? slotIndex) + 1, total: totalPages))
                             .font(NovelTypography.swiftUIFont(size: 11.5, family: fontFamily, bold: false))
                             .foregroundStyle(theme.secondaryTextColor.opacity(0.72))
                         Spacer()
@@ -7394,15 +7474,13 @@ private struct NovelReaderCurlPageSnapshotView: View {
             Button {
                 onOpenArtwork(illustId)
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    NovelAsyncImageView(source: previewURL, contentMode: .fit)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 140, maxHeight: imgMaxH)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    HStack {
-                        Label("插画 #\(illustId)", systemImage: "photo")
-                        Spacer()
-                        Text("轻点查看作品")
+                VStack(alignment: .center, spacing: 8) {
+                    NovelAsyncImageView(source: previewURL, contentMode: .fit, cornerRadius: 14)
+                        .frame(maxHeight: imgMaxH)
+                    HStack(spacing: 10) {
+                        Label(NovelReaderCopy.illustLabel(illustId), systemImage: "photo")
+                        Text("·")
+                        Text(NovelReaderCopy.tapToViewArtwork)
                     }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -7415,25 +7493,24 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 )
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .center)
 
         case let .uploadedImage(_, _, _, url):
             let imgMaxH = min(metrics.isTwoColumn ? 250 : 290, max(140, metrics.usableHeight * 0.50))
             VStack(alignment: .trailing, spacing: 6) {
-                NovelAsyncImageView(source: url, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 140, maxHeight: imgMaxH)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                NovelAsyncImageView(source: url, contentMode: .fit, cornerRadius: 14)
+                    .frame(maxHeight: imgMaxH)
                     .contextMenu {
                         Button {
                             onSaveUploadedImage(url)
                         } label: {
-                            Label("保存插图", systemImage: "square.and.arrow.down")
+                            Label(NovelReaderCopy.saveImage, systemImage: "square.and.arrow.down")
                         }
                     }
                 Button {
                     onSaveUploadedImage(url)
                 } label: {
-                    Label("保存插图", systemImage: "arrow.down.circle")
+                    Label(NovelReaderCopy.saveImage, systemImage: "arrow.down.circle")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -7444,6 +7521,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(theme.surfaceColor)
             )
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 

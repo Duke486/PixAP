@@ -1062,14 +1062,14 @@ public final class BrowsingStatsStore: Sendable {
         }
 
         let demoAuthors: [(id: Int, name: String, avatar: String, weight: Int)] = [
-            (1, "晴川", DemoGalleryCatalog.avatars[0].primaryURLString, 6),
-            (2, "小舟", DemoGalleryCatalog.avatars[1].primaryURLString, 5),
-            (3, "山野手记", DemoGalleryCatalog.avatars[2].primaryURLString, 4),
-            (4, "林间来信", DemoGalleryCatalog.avatars[3].primaryURLString, 4),
-            (5, "海盐", DemoGalleryCatalog.avatars[4].primaryURLString, 3),
-            (6, "谷雨", DemoGalleryCatalog.avatars[5].primaryURLString, 3),
-            (7, "白岸", DemoGalleryCatalog.avatars[0].primaryURLString, 2),
-            (8, "晚风", DemoGalleryCatalog.avatars[1].primaryURLString, 2),
+            (1, "凪咲ハル", DemoGalleryCatalog.avatars[0].primaryURLString, 6),
+            (2, "小鳥遊みお", DemoGalleryCatalog.avatars[1].primaryURLString, 5),
+            (3, "蒼井レン", DemoGalleryCatalog.avatars[2].primaryURLString, 4),
+            (4, "shiori*", DemoGalleryCatalog.avatars[3].primaryURLString, 4),
+            (5, "kuroha_7", DemoGalleryCatalog.avatars[4].primaryURLString, 3),
+            (6, "柚木そら", DemoGalleryCatalog.avatars[5].primaryURLString, 3),
+            (7, "mira.sketch", DemoGalleryCatalog.avatars[0].primaryURLString, 2),
+            (8, "星見カナタ", DemoGalleryCatalog.avatars[1].primaryURLString, 2),
         ]
         let weightedAuthors: [(id: Int, name: String, avatar: String)] = demoAuthors.flatMap { a in
             Array(repeating: (a.id, a.name, a.avatar), count: a.weight)
@@ -1077,27 +1077,27 @@ public final class BrowsingStatsStore: Sendable {
 
         // Seasonal harmless theme progression across 12 months so Monthly Top Tag Shift tells a vivid story.
         let seasonalThemes: [(primary: StatsTagInput, secondary: StatsTagInput)] = [
-            (StatsTagInput(name: "冬雪", translatedName: "冬雪"), StatsTagInput(name: "星空", translatedName: "星空")),
-            (StatsTagInput(name: "朝霧", translatedName: "晨雾"), StatsTagInput(name: "山谷", translatedName: "山谷")),
-            (StatsTagInput(name: "桜", translatedName: "樱花"), StatsTagInput(name: "風景", translatedName: "风景")),
-            (StatsTagInput(name: "青空", translatedName: "晴空"), StatsTagInput(name: "桜", translatedName: "樱花")),
-            (StatsTagInput(name: "木漏れ日", translatedName: "林间微光"), StatsTagInput(name: "森林", translatedName: "森林")),
-            (StatsTagInput(name: "雨上がり", translatedName: "雨后"), StatsTagInput(name: "喫茶店", translatedName: "咖啡馆")),
-            (StatsTagInput(name: "海辺", translatedName: "海风"), StatsTagInput(name: "青空", translatedName: "晴空")),
-            (StatsTagInput(name: "入道雲", translatedName: "夏日云海"), StatsTagInput(name: "海辺", translatedName: "海风")),
-            (StatsTagInput(name: "夕焼け", translatedName: "夕阳"), StatsTagInput(name: "海岸線", translatedName: "海岸线")),
-            (StatsTagInput(name: "紅葉", translatedName: "秋叶"), StatsTagInput(name: "山谷", translatedName: "山谷")),
-            (StatsTagInput(name: "星空", translatedName: "星空"), StatsTagInput(name: "灯台", translatedName: "灯塔")),
-            (StatsTagInput(name: "喫茶店", translatedName: "咖啡馆"), StatsTagInput(name: "星空", translatedName: "星空")),
+            (StatsTagInput(name: "雪ミク", translatedName: "Snow Miku"), StatsTagInput(name: "星空", translatedName: "starry sky")),
+            (StatsTagInput(name: "ファンタジー", translatedName: "fantasy"), StatsTagInput(name: "水彩", translatedName: "watercolor")),
+            (StatsTagInput(name: "桜", translatedName: "cherry blossoms"), StatsTagInput(name: "風景", translatedName: "scenery")),
+            (StatsTagInput(name: "青空", translatedName: "blue sky"), StatsTagInput(name: "初音ミク", translatedName: "Hatsune Miku")),
+            (StatsTagInput(name: "オリジナル", translatedName: "original"), StatsTagInput(name: "女の子", translatedName: "girl")),
+            (StatsTagInput(name: "紫陽花", translatedName: "hydrangea"), StatsTagInput(name: "浴衣", translatedName: "yukata")),
+            (StatsTagInput(name: "海辺", translatedName: "seaside"), StatsTagInput(name: "セーラー服", translatedName: "sailor uniform")),
+            (StatsTagInput(name: "入道雲", translatedName: "cumulonimbus"), StatsTagInput(name: "夏休み", translatedName: "summer vacation")),
+            (StatsTagInput(name: "夕焼け", translatedName: "sunset"), StatsTagInput(name: "風景", translatedName: "scenery")),
+            (StatsTagInput(name: "紅葉", translatedName: "autumn leaves"), StatsTagInput(name: "和風", translatedName: "Japanese style")),
+            (StatsTagInput(name: "星空", translatedName: "starry sky"), StatsTagInput(name: "魔女", translatedName: "witch")),
+            (StatsTagInput(name: "喫茶店", translatedName: "cafe"), StatsTagInput(name: "猫耳", translatedName: "cat ears")),
         ]
 
         let supportingTags: [StatsTagInput] = [
-            StatsTagInput(name: "風景", translatedName: "风景"),
-            StatsTagInput(name: "水彩", translatedName: "水彩"),
-            StatsTagInput(name: "日常", translatedName: "日常"),
-            StatsTagInput(name: "青空", translatedName: "晴空"),
-            StatsTagInput(name: "夕焼け", translatedName: "夕阳"),
-            StatsTagInput(name: "スケッチ", translatedName: "速写"),
+            StatsTagInput(name: "オリジナル", translatedName: "original"),
+            StatsTagInput(name: "風景", translatedName: "scenery"),
+            StatsTagInput(name: "初音ミク", translatedName: "Hatsune Miku"),
+            StatsTagInput(name: "女の子", translatedName: "girl"),
+            StatsTagInput(name: "夕焼け", translatedName: "sunset"),
+            StatsTagInput(name: "水彩", translatedName: "watercolor"),
         ]
 
         // Night-owl weighted hours (strong peak 21:00–00:59 + gentle afternoon wave 13:00–16:00).

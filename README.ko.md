@@ -22,7 +22,7 @@
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
   <a href="#설치-안내"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
-  <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
+  <img src="https://img.shields.io/badge/Platform-iOS%2026%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
 </p>
@@ -48,7 +48,11 @@
 </p>
 
 > [!TIP]
-> **SideStore / AltStore / Feather 소스 구독 지원**: 아래 코드 블록 오른쪽 위의 복사 버튼으로 소스 URL을 복사한 뒤, SideStore의 **Browse → Sources → +**(또는 AltStore 호환 서명 도구의 소스 추가)에 붙여넣으면 PixAP을 설치하고 안정 버전 업데이트를 자동으로 받을 수 있습니다:
+> **SideStore / AltStore / Feather / appdb 소스 구독 지원**: iPhone / iPad에서 아래 버튼으로 원탭 추가하거나 소스 URL을 복사해 **Browse → Sources → +**에 붙여넣으면 PixAP을 설치하고 안정 버전 업데이트를 자동으로 받을 수 있습니다:
+>
+> <a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json"><img src="https://img.shields.io/badge/소스%20추가-SideStore%20%2F%20AltStore%20%2F%20Feather-8B5CF6?style=for-the-badge&logo=apple&logoColor=white" alt="SideStore / AltStore / Feather에 추가" /></a>
+> &nbsp;
+> <a href="https://appdb.to/repos/import?url=https%3A%2F%2Fraw.githubusercontent.com%2FDuke486%2FPixAP%2Frefs%2Fheads%2Fsidestore%2Fsidestore.json"><img src="https://img.shields.io/badge/가져오기-appdb-007AFF?style=for-the-badge" alt="appdb로 가져오기" /></a>
 >
 > ```text
 > https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json
@@ -193,7 +197,7 @@ Apple 기기를 위해 순수 Swift로 다듬은 앱입니다. 매일 작품을 
 
 | 기기 | 요구 사양 | 설치 방법 |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 27** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치 |
+| **iPhone / iPad** | **iOS / iPadOS 26** 이상 | [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest)에서 미서명 `PixAP-iOS.ipa`를 내려받아 개인 서명 도구로 설치 |
 | **Mac** | **macOS 27** 이상 | Xcode에서 `PixAPMac` 스킴을 직접 빌드하거나 Releases의 macOS 빌드를 이용 |
 
 iPhone 또는 iPad에서 SideStore를 사용 중이라면 [PixAP 소스 URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json)을 복사해 **Browse → Sources → +**에서 추가하세요. PixAP을 설치하고 안정 버전 업데이트를 받을 수 있습니다.

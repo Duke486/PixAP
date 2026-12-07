@@ -115,20 +115,41 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
 struct NovelAsyncImageView: View {
     let source: String?
     var contentMode: ContentMode = .fill
+    var cornerRadius: CGFloat = 0
     @State private var image: UIImage?
     @State private var token: UUID?
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .secondarySystemFill)
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
+        Group {
+            if contentMode == .fit {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(Color(uiColor: .secondarySystemFill))
+                        Image(systemName: "book.closed")
+                            .font(.system(size: 18, weight: .light))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 140)
+                }
             } else {
-                Image(systemName: "book.closed")
-                    .font(.system(size: 18, weight: .light))
-                    .foregroundStyle(.tertiary)
+                ZStack {
+                    Color(uiColor: .secondarySystemFill)
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: contentMode)
+                    } else {
+                        Image(systemName: "book.closed")
+                            .font(.system(size: 18, weight: .light))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
             }
         }
         .onAppear { load() }

@@ -22,7 +22,7 @@
 <p>
   <a href="https://github.com/Duke486/PixAP/releases/latest"><img src="https://img.shields.io/github/v/release/Duke486/PixAP?style=flat-square&color=007AFF&label=Release" alt="Latest Release" /></a>
   <a href="#installation"><img src="https://img.shields.io/badge/SideStore-Source-8B5CF6?style=flat-square&logoColor=white" alt="SideStore Source" /></a>
-  <img src="https://img.shields.io/badge/Platform-iOS%2027%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
+  <img src="https://img.shields.io/badge/Platform-iOS%2026%2B%20%7C%20iPadOS%20%7C%20macOS-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="Apple Platforms" />
   <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL%20v3-10B981?style=flat-square&logoColor=white" alt="GNU GPL v3" /></a>
 </p>
@@ -48,7 +48,11 @@
 </p>
 
 > [!TIP]
-> **Subscribe via SideStore / AltStore / Feather**: Copy the source URL below and paste it into **Browse → Sources → +** in SideStore (or any AltStore-compatible source manager) to install PixAP and receive stable release updates automatically:
+> **Subscribe via SideStore / AltStore / Feather / appdb**: Tap a button below on your iPhone or iPad to add the source in one tap, or copy the URL into **Browse → Sources → +** in any AltStore-compatible source manager to install PixAP and receive stable updates automatically:
+>
+> <a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json"><img src="https://img.shields.io/badge/Add%20Source-SideStore%20%2F%20AltStore%20%2F%20Feather-8B5CF6?style=for-the-badge&logo=apple&logoColor=white" alt="Add to SideStore / AltStore / Feather" /></a>
+> &nbsp;
+> <a href="https://appdb.to/repos/import?url=https%3A%2F%2Fraw.githubusercontent.com%2FDuke486%2FPixAP%2Frefs%2Fheads%2Fsidestore%2Fsidestore.json"><img src="https://img.shields.io/badge/Import%20to-appdb-007AFF?style=for-the-badge" alt="Import to appdb" /></a>
 >
 > ```text
 > https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json
@@ -193,7 +197,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 
 | Device | Requirement | How to Install |
 | :--- | :--- | :--- |
-| **iPhone / iPad** | **iOS / iPadOS 27** or later | Download `PixAP-iOS.ipa` (unsigned) from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool |
+| **iPhone / iPad** | **iOS / iPadOS 26** or later | Download `PixAP-iOS.ipa` (unsigned) from [GitHub Releases](https://github.com/Duke486/PixAP/releases/latest) and install with your signing tool |
 | **Mac** | **macOS 27** or later | Build the `PixAPMac` scheme in Xcode (or download a macOS build from Releases when available) |
 
 If you already use SideStore on iPhone or iPad, copy the [PixAP source URL](https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json) into **Browse → Sources → +** to install PixAP and receive stable release updates.
