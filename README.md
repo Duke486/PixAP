@@ -235,7 +235,7 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
 > [!NOTE]
 > **截图与作品版权声明**：介绍图片中出现的插画、漫画、小说标题及作者名称仅用于展示界面效果，版权归各自创作者所有。如有侵权，请通过 [GitHub Issues](https://github.com/Duke486/PixAP/issues) 联系，我们将第一时间移除。
 
-PixAP 基于 [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)（作者 [Perol_Notsfsssf](https://github.com/Notsfsssf)，参考基线 [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）的功能方向，由 [Duke486](https://github.com/Duke486) 使用纯 Swift 独立重写并维护。本项目与 Apple、pixiv 及上游项目无官方关联，以 [GNU GPL v3](LICENSE) 开源。
+PixAP 演进自 [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)（作者 [Perol_Notsfsssf](https://github.com/Notsfsssf)，分叉基线 [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）并保留了其早期 git 提交历史，现已彻底移除原有 Dart/Flutter 代码，由 [Duke486](https://github.com/Duke486) 使用纯 Swift 全面重构并维护。本项目与 Apple、pixiv 及上游项目无官方关联，以 [GNU GPL v3](LICENSE) 开源。
 
 ### 感谢与灵感来源
 

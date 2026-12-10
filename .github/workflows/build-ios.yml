@@ -1,0 +1,180 @@
+name: Build iOS IPA
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v2.3.6) to attach PixAP-iOS.ipa to a Draft Release; leave empty to only build and upload artifacts'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode toolchain
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Run PixAPCore unit tests
+        run: |
+          set -euo pipefail
+          swift test --package-path Packages/PixAPCore
+
+      - name: Build unsigned iOS Release app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/PixAP.xcodeproj \
+            -scheme PixAP \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Package PixAP-iOS.ipa and verify metadata
+        id: package
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/PixAP.app"
+          if [[ ! -d "$APP_PATH" ]]; then
+            echo "Built app not found at $APP_PATH" >&2
+            exit 1
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/ipa-stage"
+          OUT_DIR="$RUNNER_TEMP/dist"
+          rm -rf "$STAGE_DIR" "$OUT_DIR"
+          mkdir -p "$STAGE_DIR/Payload" "$OUT_DIR"
+
+          cp -R "$APP_PATH" "$STAGE_DIR/Payload/PixAP.app"
+          rm -rf "$STAGE_DIR/Payload/PixAP.app/_CodeSignature" \
+                 "$STAGE_DIR/Payload/PixAP.app/embedded.mobileprovision"
+          find "$STAGE_DIR/Payload/PixAP.app/PlugIns" -maxdepth 2 \
+            \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' \) -exec rm -rf {} + 2>/dev/null || true
+
+          (
+            cd "$STAGE_DIR"
+            zip -qry "$OUT_DIR/PixAP-iOS.ipa" Payload
+          )
+
+          (
+            cd "$OUT_DIR"
+            shasum -a 256 PixAP-iOS.ipa > PixAP-iOS.sha256
+          )
+
+          TARGET_TAG=""
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TARGET_TAG="$GITHUB_REF_NAME"
+          elif [[ -n "${INPUT_RELEASE_TAG:-}" ]]; then
+            TARGET_TAG="$INPUT_RELEASE_TAG"
+          fi
+
+          PLIST="$STAGE_DIR/Payload/PixAP.app/Info.plist"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
+          SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          BUILD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
+          MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$PLIST")
+          SHA256=$(awk '{print $1}' "$OUT_DIR/PixAP-iOS.sha256")
+          SIZE_BYTES=$(stat -f%z "$OUT_DIR/PixAP-iOS.ipa")
+
+          if [[ "$BUNDLE_ID" != "com.duke486.pixez.ipad" ]]; then
+            echo "Unexpected CFBundleIdentifier: $BUNDLE_ID" >&2
+            exit 1
+          fi
+
+          if [[ -n "$TARGET_TAG" ]]; then
+            EXPECTED_VERSION="${TARGET_TAG#v}"
+            if [[ "$SHORT_VERSION" != "$EXPECTED_VERSION" ]]; then
+              echo "Tag version ($EXPECTED_VERSION) does not match Info.plist CFBundleShortVersionString ($SHORT_VERSION)" >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "ipa_path=$OUT_DIR/PixAP-iOS.ipa"
+            echo "sha_path=$OUT_DIR/PixAP-iOS.sha256"
+            echo "target_tag=$TARGET_TAG"
+            echo "short_version=$SHORT_VERSION"
+            echo "build_version=$BUILD_VERSION"
+            echo "min_os=$MIN_OS"
+            echo "sha256=$SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### PixAP iOS Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Bundle ID | \`$BUNDLE_ID\` |"
+            echo "| Version | \`$SHORT_VERSION\` (\`$BUILD_VERSION\`) |"
+            echo "| Minimum OS | \`iOS $MIN_OS+\` |"
+            echo "| Size | \`$SIZE_BYTES\` bytes |"
+            echo "| SHA-256 | \`$SHA256\` |"
+            if [[ -n "$TARGET_TAG" ]]; then
+              echo "| Target Release Tag | \`$TARGET_TAG\` (Draft Release) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.ipa_path }}
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PixAP-iOS-${{ steps.package.outputs.short_version }}-${{ steps.package.outputs.build_version }}
+          path: |
+            ${{ steps.package.outputs.ipa_path }}
+            ${{ steps.package.outputs.sha_path }}
+          retention-days: 30
+
+      - name: Upload assets to Draft Release
+        if: steps.package.outputs.target_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ steps.package.outputs.target_tag }}
+          IPA_PATH: ${{ steps.package.outputs.ipa_path }}
+          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" "$IPA_PATH" "$SHA_PATH" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TARGET_TAG" "$IPA_PATH" "$SHA_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "PixAP ${TARGET_TAG#v}" \
+              --generate-notes
+          fi

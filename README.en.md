@@ -235,7 +235,7 @@ See [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for
 > [!NOTE]
 > **Artwork & Screenshot Notice**: Illustrations, manga, novel titles, and creator names shown in screenshots are for demonstration only. All copyrights belong to their respective creators. If you would like any content removed, please open a [GitHub Issue](https://github.com/Duke486/PixAP/issues) and we will remove it promptly.
 
-PixAP is an independent pure-Swift rewrite maintained by [Duke486](https://github.com/Duke486), inspired by the feature baseline of [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) by [Perol_Notsfsssf](https://github.com/Notsfsssf) (historical reference [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is open-sourced under [GNU GPL v3](LICENSE).
+PixAP originated as a fork of [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) by [Perol_Notsfsssf](https://github.com/Notsfsssf) (forked from [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)) and preserves its earlier git history; all Dart/Flutter code has since been replaced with a pure-Swift native implementation maintained by [Duke486](https://github.com/Duke486). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is open-sourced under [GNU GPL v3](LICENSE).
 
 ### Acknowledgements
 
