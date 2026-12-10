@@ -55,6 +55,7 @@ enum PixAPHaptics {
 
 // MARK: - OLED Dark Dynamic Surface Colors
 
+// 用户决策：色彩模式固定三档，深色模式默认为 OLED 纯黑（#000000），不做独立 AMOLED 开关。
 extension UIColor {
     /// Primary canvas background: pure OLED `#000000` in Dark mode,
     /// native `.systemGroupedBackground` in Light mode.
@@ -111,6 +112,7 @@ final class NonLinearHorizontalProgressBar: UIView {
     private let primaryBarLayer = CAGradientLayer()
     private let secondaryBarLayer = CAGradientLayer()
     private var mode: Mode = .idle
+    private var lastLayoutSize: CGSize = .zero
 
     init(style: Style = .spotlight) {
         self.style = style
@@ -151,7 +153,14 @@ final class NonLinearHorizontalProgressBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h = max(2, bounds.height)
+        let size = bounds.size
+        guard abs(size.width - lastLayoutSize.width) > 0.5
+            || abs(size.height - lastLayoutSize.height) > 0.5 else {
+            return
+        }
+        lastLayoutSize = size
+
+        let h = max(2, size.height)
         let r = h * 0.5
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -161,12 +170,14 @@ final class NonLinearHorizontalProgressBar: UIView {
         secondaryBarLayer.cornerRadius = r
         CATransaction.commit()
 
-        guard bounds.width > 4 else { return }
+        guard size.width > 4 else { return }
         switch mode {
         case .idle:
             break
         case .indeterminate:
-            restartLayerAnimations()
+            if window != nil {
+                restartLayerAnimations()
+            }
         case .determinate(let fraction):
             updateDeterminateBar(fraction: fraction, animated: false)
         }
@@ -305,6 +316,7 @@ final class NonLinearHorizontalProgressBar: UIView {
         switch style {
         case .spotlight:
             let accent = AppleThemeTokens.pixivBlue
+            let resolvedCyan = UIColor.systemCyan.resolvedColor(with: traitCollection)
             let softTrack = UIColor { trait in
                 trait.userInterfaceStyle == .dark
                     ? UIColor.white.withAlphaComponent(0.12)
@@ -314,13 +326,13 @@ final class NonLinearHorizontalProgressBar: UIView {
             if isDeterminate {
                 primaryBarLayer.colors = [
                     accent.cgColor,
-                    UIColor.systemCyan.cgColor,
+                    resolvedCyan.cgColor,
                 ]
             } else {
                 primaryBarLayer.colors = [
                     accent.withAlphaComponent(0.35).cgColor,
                     accent.cgColor,
-                    UIColor.systemCyan.cgColor,
+                    resolvedCyan.cgColor,
                     accent.withAlphaComponent(0.55).cgColor,
                 ]
             }
@@ -516,22 +528,112 @@ struct ArtworkDynamicPalette: Equatable {
     }
 
     var followAccentBackground: UIColor {
-        if isMonochrome {
-            return AppleThemeTokens.pixivBlue
-        }
-        let h = hue
-        let s = min(max(saturation, 0.50), 0.76)
-        return UIColor { trait in
-            if trait.userInterfaceStyle == .dark {
-                return UIColor(hue: h, saturation: s * 0.88, brightness: 0.76, alpha: 1.0)
-            } else {
-                return UIColor(hue: h, saturation: s * 0.92, brightness: 0.68, alpha: 1.0)
-            }
+        UIColor { trait in
+            self.resolvedFollowAccent(isDark: trait.userInterfaceStyle == .dark).background
         }
     }
 
     var followAccentForeground: UIColor {
-        return .white
+        UIColor { trait in
+            self.resolvedFollowAccent(isDark: trait.userInterfaceStyle == .dark).foreground
+        }
+    }
+
+    // MARK: - WCAG 2.1 sRGB Luminance & Contrast Self-Correction
+
+    private static func linearizeSRGBChannel(_ channel: CGFloat) -> CGFloat {
+        let clamped = min(max(channel, 0), 1)
+        if clamped <= 0.04045 {
+            return clamped / 12.92
+        }
+        return pow((clamped + 0.055) / 1.055, 2.4)
+    }
+
+    static func relativeLuminance(r: CGFloat, g: CGFloat, b: CGFloat) -> CGFloat {
+        0.2126 * linearizeSRGBChannel(r)
+            + 0.7152 * linearizeSRGBChannel(g)
+            + 0.0722 * linearizeSRGBChannel(b)
+    }
+
+    static func relativeLuminance(of color: UIColor) -> CGFloat {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return relativeLuminance(r: r, g: g, b: b)
+        }
+        var white: CGFloat = 0
+        if color.getWhite(&white, alpha: &a) {
+            return relativeLuminance(r: white, g: white, b: white)
+        }
+        return 0
+    }
+
+    static func contrastRatio(between first: UIColor, and second: UIColor) -> CGFloat {
+        let l1 = relativeLuminance(of: first)
+        let l2 = relativeLuminance(of: second)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    /// Resolves a WCAG AA (>= 4.5:1) background/foreground pair for the Follow CTA.
+    /// Prefers smoothly lowering perceived background brightness until white text
+    /// clears 4.5:1; for ultra-bright hues (e.g. yellow/lime in Dark mode) where
+    /// darkening would turn muddy, preserves a luminous accent with deep dark ink.
+    private func resolvedFollowAccent(isDark: Bool) -> (background: UIColor, foreground: UIColor) {
+        let targetContrast: CGFloat = 4.55
+        let h: CGFloat
+        let s: CGFloat
+        let initialBri: CGFloat
+
+        if isMonochrome {
+            var mh: CGFloat = 204.0 / 360.0
+            var ms: CGFloat = 1.0
+            var mb: CGFloat = 250.0 / 255.0
+            var ma: CGFloat = 1.0
+            _ = AppleThemeTokens.pixivBlue.getHue(&mh, saturation: &ms, brightness: &mb, alpha: &ma)
+            h = mh
+            s = ms
+            initialBri = mb
+        } else {
+            h = hue
+            let baseSat = min(max(saturation, 0.50), 0.76)
+            s = isDark ? baseSat * 0.88 : baseSat * 0.92
+            initialBri = isDark ? 0.76 : 0.68
+        }
+
+        let initialColor = UIColor(hue: h, saturation: s, brightness: initialBri, alpha: 1.0)
+        if Self.contrastRatio(between: initialColor, and: .white) >= targetContrast {
+            return (initialColor, .white)
+        }
+
+        // Binary-search brightness downward to smoothly meet >= 4.55:1 against white.
+        let adjustedSat = isMonochrome ? s : min(0.92, s * 1.06)
+        var lo: CGFloat = 0.22
+        var hi: CGFloat = initialBri
+        for _ in 0..<18 {
+            let mid = (lo + hi) * 0.5
+            let probe = UIColor(hue: h, saturation: adjustedSat, brightness: mid, alpha: 1.0)
+            if Self.contrastRatio(between: probe, and: .white) >= targetContrast {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        let darkenedColor = UIColor(hue: h, saturation: adjustedSat, brightness: lo, alpha: 1.0)
+        let minHealthyBrightness: CGFloat = isDark ? 0.48 : 0.44
+        if lo >= minHealthyBrightness && Self.contrastRatio(between: darkenedColor, and: .white) >= 4.5 {
+            return (darkenedColor, .white)
+        }
+
+        // Ultra-bright hue fallback: keep vibrant bright surface with high-contrast dark ink.
+        let luminousBri = max(initialBri, isDark ? 0.80 : 0.76)
+        let luminousBg = UIColor(hue: h, saturation: s, brightness: luminousBri, alpha: 1.0)
+        let darkInk = UIColor(hue: h, saturation: min(0.35, s * 0.40), brightness: 0.10, alpha: 1.0)
+        if Self.contrastRatio(between: luminousBg, and: darkInk) >= 4.5 {
+            return (luminousBg, darkInk)
+        }
+        return (darkenedColor, .white)
     }
 
     /// Extracts a harmonious dominant theme hue from `image` off the main thread.
@@ -573,6 +675,8 @@ struct ArtworkDynamicPalette: Equatable {
         var binHueCos = Array(repeating: 0.0, count: binCount)
         var binSatSum = Array(repeating: 0.0, count: binCount)
         var totalVibrantWeight = 0.0
+        var highSatPixelCount = 0
+        let totalPixels = sampleSide * sampleSide
 
         for i in stride(from: 0, to: pixels.count, by: 4) {
             let r = Double(pixels[i]) / 255.0
@@ -587,6 +691,9 @@ struct ArtworkDynamicPalette: Equatable {
 
             // Skip washed-out whites, pure blacks, and near-neutral grays
             guard saturation > 0.14, brightness > 0.14, brightness < 0.97 else { continue }
+            if saturation >= 0.20 {
+                highSatPixelCount += 1
+            }
 
             var hue = 0.0
             if delta > 0.0001 {
@@ -613,8 +720,12 @@ struct ArtworkDynamicPalette: Equatable {
             totalVibrantWeight += weight
         }
 
-        // Monochrome / grayscale manga fallback
-        guard totalVibrantWeight > 2.5,
+        // Monochrome / grayscale manga fallback: require both meaningful total chromatic
+        // weight (>= 18.0) and >= 3% high-saturation pixels so a tiny red stamp or logo
+        // on a B&W manga page never tints the entire card.
+        let highSatRatio = Double(highSatPixelCount) / Double(max(1, totalPixels))
+        guard totalVibrantWeight >= 18.0,
+              highSatRatio >= 0.03,
               let bestBin = binWeights.enumerated().max(by: { $0.element < $1.element })?.offset else {
             return .neutralDefault
         }

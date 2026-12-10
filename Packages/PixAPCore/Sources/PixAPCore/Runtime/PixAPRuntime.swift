@@ -1,19 +1,127 @@
 import Foundation
-import os
+#if canImport(Darwin)
+import Darwin
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
 
+/// Immutable, thread-safe snapshot of active mute rules, 4-dimension content filters, and account email
+/// for zero-hop batch filtering of feed pages (eliminating N+1 `AuthSessionManager` actor hops).
+public struct MuteFilterSnapshot: Sendable {
+    public let r18Rule: ContentFilterRule
+    public let r18gRule: ContentFilterRule
+    public let spoilerRule: ContentFilterRule
+    public let aiRule: ContentFilterRule
+    public let banAIEnabled: Bool
+    public let muteSnapshot: MuteStore.MuteSnapshot
+    public let accountEmail: String?
+
+    public init(
+        r18Rule: ContentFilterRule,
+        r18gRule: ContentFilterRule,
+        spoilerRule: ContentFilterRule,
+        aiRule: ContentFilterRule,
+        banAIEnabled: Bool,
+        muteSnapshot: MuteStore.MuteSnapshot,
+        accountEmail: String?
+    ) {
+        self.r18Rule = r18Rule
+        self.r18gRule = r18gRule
+        self.spoilerRule = spoilerRule
+        self.aiRule = aiRule
+        self.banAIEnabled = banAIEnabled
+        self.muteSnapshot = muteSnapshot
+        self.accountEmail = accountEmail
+    }
+
+    public func evaluateContentFilter(for illust: PixivIllust, allowAI: Bool = false) -> ContentFilterDecision {
+        illust.evaluateContentFilter(
+            r18Rule: r18Rule,
+            r18gRule: r18gRule,
+            spoilerRule: spoilerRule,
+            aiRule: aiRule,
+            allowAI: allowAI
+        )
+    }
+
+    public func isMuted(_ illust: PixivIllust, allowAI: Bool = false) -> Bool {
+        if evaluateContentFilter(for: illust, allowAI: allowAI) == .hide {
+            return true
+        }
+        return muteSnapshot.isMuted(
+            illustId: illust.id,
+            userId: illust.user.id,
+            tags: illust.tags.map { ($0.name, $0.translatedName) },
+            isAI: illust.isAI,
+            banAIEnabled: banAIEnabled && !allowAI
+        )
+    }
+
+    public func isUserMuted(userId: Int) -> Bool {
+        muteSnapshot.isUserMuted(userId: userId)
+    }
+
+    public func isTagMuted(name: String, translatedName: String? = nil) -> Bool {
+        muteSnapshot.isTagMuted(name: name, translatedName: translatedName)
+    }
+
+    public func filterMuted(_ illusts: [PixivIllust], allowAI: Bool = false) -> [PixivIllust] {
+        illusts.filter { !isMuted($0, allowAI: allowAI) }
+    }
+}
+
 /// Central pure-Swift application runtime coordinating storage, network, auth, API,
 /// image pipeline, downloads, Ugoira, Widget publishing, and DemoMode isolation.
-public final class PixAPRuntime: Sendable {
-    private static let sharedState = OSAllocatedUnfairLock<PixAPRuntime?>(initialState: nil)
+public final class PixAPRuntime: @unchecked Sendable {
+    // Use `NSLock` instead of `OSAllocatedUnfairLock` because runtime initialization performs
+    // directory setup, SQLite/UserDefaults migrations, and Keychain/network wiring.
+    private static let sharedLock = NSLock()
+    nonisolated(unsafe) private static var _shared: PixAPRuntime?
+
+    private static let deviceIdiomLock = NSLock()
+    nonisolated(unsafe) private static var cachedIsPadDevice: Bool?
+
+    private static func resolveIsPadDevice() -> Bool {
+        #if targetEnvironment(macCatalyst)
+        return true
+        #elseif canImport(UIKit)
+        if let cached = deviceIdiomLock.withLock({ cachedIsPadDevice }) {
+            return cached
+        }
+        if Thread.isMainThread {
+            let isPad = MainActor.assumeIsolated {
+                let idiom = UIDevice.current.userInterfaceIdiom
+                return idiom == .pad || idiom == .mac
+            }
+            deviceIdiomLock.withLock { cachedIsPadDevice = isPad }
+            return isPad
+        }
+        // Safe non-MainActor fallback (avoids calling @MainActor `UIDevice.current` off-main or deadlocking on `DispatchQueue.main.sync`).
+        if let simModel = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+            return simModel.hasPrefix("iPad") || simModel.hasPrefix("Mac")
+        }
+        #if canImport(Darwin)
+        var size: size_t = 0
+        if sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 0 {
+            var machine = [CChar](repeating: 0, count: size)
+            if sysctlbyname("hw.machine", &machine, &size, nil, 0) == 0 {
+                let model = String(cString: machine)
+                return model.hasPrefix("iPad") || model.hasPrefix("Mac")
+            }
+        }
+        #endif
+        return false
+        #else
+        return true
+        #endif
+    }
 
     public static var shared: PixAPRuntime {
-        sharedState.withLock { current in
-            if let existing = current { return existing }
+        sharedLock.withLock {
+            if let existing = _shared { return existing }
             let instance = PixAPRuntime()
-            current = instance
+            _shared = instance
             return instance
         }
     }
@@ -22,15 +130,21 @@ public final class PixAPRuntime: Sendable {
     /// `<Documents>/` + `flutter.*` and `<Documents>/demo/` + `pixap.demo.*`).
     @discardableResult
     public static func resetShared(demoMode: Bool? = nil) -> PixAPRuntime {
-        let (old, next): (PixAPRuntime?, PixAPRuntime) = sharedState.withLock { current in
-            let previous = current
-            let replacement = PixAPRuntime(demoModeOverride: demoMode)
-            current = replacement
-            return (previous, replacement)
+        let replacement = PixAPRuntime(demoModeOverride: demoMode)
+        let old: PixAPRuntime? = sharedLock.withLock {
+            let previous = _shared
+            _shared = replacement
+            return previous
         }
-        old?.closeAllDatabases()
-        next.bootstrap()
-        return next
+        if let old {
+            old.closeAllDatabases()
+            Task.detached(priority: .utility) {
+                await old.downloads.cancelAllActive()
+                await old.network.invalidateConnections()
+            }
+        }
+        replacement.bootstrap()
+        return replacement
     }
 
     public let locations: StorageLocations
@@ -69,14 +183,10 @@ public final class PixAPRuntime: Sendable {
         documentsDirectory: URL? = nil,
         appGroupDirectory: URL? = nil,
         cachesDirectory: URL? = nil,
-        credentialVault: (any AccountCredentialVault)? = nil
+        credentialVault: (any AccountCredentialVault)? = nil,
+        isPadDevice: Bool? = nil
     ) {
-        #if canImport(UIKit)
-        let idiom = UIDevice.current.userInterfaceIdiom
-        let isPad = idiom == .pad || idiom == .mac
-        #else
-        let isPad = true
-        #endif
+        let isPad = isPadDevice ?? Self.resolveIsPadDevice()
         let demoActive = demoModeOverride ?? AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         self.locations = StorageLocations(
             documentsDirectory: documentsDirectory,
@@ -148,6 +258,9 @@ public final class PixAPRuntime: Sendable {
             Task.detached(priority: .utility) { [hoster, network] in
                 await hoster.refreshImageHostsIfNeeded(using: network)
             }
+            Task.detached(priority: .utility) { [downloads] in
+                await downloads.restorePersistedQueueIfNeeded()
+            }
             Task.detached(priority: .background) { [imagePipeline] in
                 await imagePipeline.pruneDiskCacheIfNeeded()
             }
@@ -176,39 +289,58 @@ public final class PixAPRuntime: Sendable {
 
     // MARK: - High-Level Actions Used Across All Native Screens
 
+    /// Explicitly sets bookmark state for an artwork.
+    /// When `bookmarked == true`:
+    /// - `forcePrivate == true` strictly bookmarks privately;
+    /// - `forcePrivate == false` strictly bookmarks publicly (never falls back to `settings.defaultPrivateLike`);
+    /// - `forcePrivate == nil` follows `settings.defaultPrivateLike`.
+    @discardableResult
+    public func setBookmarked(
+        illustId: Int,
+        bookmarked: Bool,
+        forcePrivate: Bool? = nil
+    ) async throws -> Bool {
+        if !bookmarked {
+            try await api.postUnlikeIllust(id: illustId)
+            return false
+        }
+        let cached = await api.cachedIllust(id: illustId)
+        let isPrivate = forcePrivate ?? settings.defaultPrivateLike
+        let restrict = isPrivate ? "private" : "public"
+        let tags: [String]? = settings.autoTagWhenStar ? cached?.tags.map(\.name) : nil
+        try await api.postLikeIllust(id: illustId, restrict: restrict, tags: tags)
+        if settings.followAfterStar, let authorId = cached?.user.id, authorId > 0 {
+            try? await api.postFollowUser(userId: authorId, restrict: restrict)
+        }
+        if settings.saveAfterStar {
+            _ = try? await saveArtwork(illustId: illustId, pageIndex: 0)
+        }
+        return true
+    }
+
     /// Toggles bookmark state for an artwork (respecting `defaultPrivateLike`, `autoTagWhenStar`,
     /// `saveAfterStar`, and `followAfterStar`). Returns the new `isBookmarked` state.
+    /// Passing an explicit `forcePrivate: false` strictly sets a public bookmark without falling back
+    /// to `settings.defaultPrivateLike`.
     @discardableResult
     public func toggleBookmark(
         illustId: Int,
         currentlyBookmarked: Bool? = nil,
         forcePrivate: Bool? = nil
     ) async throws -> Bool {
-        let cached = await api.cachedIllust(id: illustId)
         let wasBookmarked: Bool
         if let currentlyBookmarked {
             wasBookmarked = currentlyBookmarked
         } else if settings.isDemoMode {
             wasBookmarked = await demo.isBookmarked(illustId)
         } else {
-            wasBookmarked = cached?.isBookmarked ?? false
+            wasBookmarked = (await api.cachedIllust(id: illustId))?.isBookmarked ?? false
         }
 
         if wasBookmarked && forcePrivate == nil {
-            try await api.postUnlikeIllust(id: illustId)
-            return false
+            return try await setBookmarked(illustId: illustId, bookmarked: false, forcePrivate: nil)
         } else {
-            let isPrivate = forcePrivate ?? settings.defaultPrivateLike
-            let restrict = isPrivate ? "private" : "public"
-            let tags: [String]? = settings.autoTagWhenStar ? cached?.tags.map(\.name) : nil
-            try await api.postLikeIllust(id: illustId, restrict: restrict, tags: tags)
-            if settings.followAfterStar, let authorId = cached?.user.id, authorId > 0 {
-                try? await api.postFollowUser(userId: authorId, restrict: restrict)
-            }
-            if settings.saveAfterStar {
-                _ = try? await saveArtwork(illustId: illustId, pageIndex: 0)
-            }
-            return true
+            return try await setBookmarked(illustId: illustId, bookmarked: true, forcePrivate: forcePrivate)
         }
     }
 
@@ -239,7 +371,10 @@ public final class PixAPRuntime: Sendable {
             pictureUrl: illust.imageUrls.squareMedium.isEmpty ? illust.imageUrls.medium : illust.imageUrls.squareMedium,
             title: illust.title,
             userName: illust.user.name,
-            time: Int64(Date().timeIntervalSince1970 * 1000)
+            time: Int64(Date().timeIntervalSince1970 * 1000),
+            xRestrict: illust.xRestrict,
+            illustAIType: illust.illustAIType,
+            sanityLevel: illust.sanityLevel
         )
         Task.detached(priority: .utility) { [historyStore] in
             _ = try? historyStore.insert(record)
@@ -330,17 +465,31 @@ public final class PixAPRuntime: Sendable {
         )
     }
 
-    public func isIllustMuted(_ illust: PixivIllust, allowAI: Bool = false) async -> Bool {
-        if evaluateContentFilter(for: illust, allowAI: allowAI) == .hide {
-            return true
-        }
+    /// Captures active account email, 4-dimension content filter rules, and `MuteStore` hash-set snapshot once
+    /// so callers can synchronously filter entire feed pages without N+1 actor hops.
+    public func makeMuteFilterSnapshot() async -> MuteFilterSnapshot {
         let email = await auth.activeAccount()?.mailAddress
-        return illust.isHiddenByMute(
-            store: muteStore,
+        let muteSnap = muteStore.snapshot()
+        return MuteFilterSnapshot(
+            r18Rule: settings.r18FilterRule,
+            r18gRule: settings.r18gFilterRule,
+            spoilerRule: settings.spoilerFilterRule,
+            aiRule: settings.aiFilterRule,
             banAIEnabled: settings.banAIIllust,
-            allowAI: allowAI,
+            muteSnapshot: muteSnap,
             accountEmail: email
         )
+    }
+
+    public func filterMuted(_ illusts: [PixivIllust], allowAI: Bool = false) async -> [PixivIllust] {
+        guard !illusts.isEmpty else { return [] }
+        let snapshot = await makeMuteFilterSnapshot()
+        return snapshot.filterMuted(illusts, allowAI: allowAI)
+    }
+
+    public func isIllustMuted(_ illust: PixivIllust, allowAI: Bool = false) async -> Bool {
+        let snapshot = await makeMuteFilterSnapshot()
+        return snapshot.isMuted(illust, allowAI: allowAI)
     }
 
     /// Syncs Pixiv official mute list (`/v1/mute/list`) into local `MuteStore` (additive, never destroys local rules).

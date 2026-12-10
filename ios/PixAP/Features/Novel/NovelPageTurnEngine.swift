@@ -197,6 +197,22 @@ private final class NovelCurlPageViewController: UIPageViewController {
     }
 }
 
+/// Coordinates prose long-press action popovers with surrounding page-turn / chrome-toggle tap zones
+/// so releasing a long-press never triggers an accidental page turn or toolbar toggle.
+// 用户决策：小说段落长按采用原位悬浮气泡菜单，严禁使用会触发整页缩小预览的 `.contextMenu`。
+@MainActor
+enum NovelProseMenuCoordinator {
+    private static var lastLongPressTimestamp: CFAbsoluteTime = 0
+
+    static func markLongPressTriggered() {
+        lastLongPressTimestamp = CFAbsoluteTimeGetCurrent()
+    }
+
+    static var wasRecentlyTriggered: Bool {
+        CFAbsoluteTimeGetCurrent() - lastLongPressTimestamp < 0.45
+    }
+}
+
 private struct NovelCurlSlotTapWrapper<Content: View>: View {
     let slotIndex: Int
     let isTwoColumn: Bool
@@ -215,7 +231,7 @@ private struct NovelCurlSlotTapWrapper<Content: View>: View {
                 .frame(width: safeW, height: safeH)
                 .contentShape(Rectangle())
                 .onTapGesture { location in
-                    guard allowsTapZones else { return }
+                    guard allowsTapZones, !NovelProseMenuCoordinator.wasRecentlyTriggered else { return }
                     let width = max(safeW, 1)
                     let fullRatio: CGFloat
                     if isTwoColumn {

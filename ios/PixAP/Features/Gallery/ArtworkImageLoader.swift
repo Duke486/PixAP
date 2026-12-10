@@ -3,11 +3,13 @@ import ImageIO
 import PixAPCore
 import UIKit
 
-/// Lightweight image cache used by the native waterfall feed and detail screens.
+/// Native image cache and decoding pipeline used by waterfall feeds, detail screens,
+/// and zoom viewers.
 ///
-/// Local Flutter assets and absolute file paths are preferred. Network images
-/// are fetched only when no local representation is available and can be
-/// cancelled through the returned token when a cell is reused.
+/// Local bundle/disk paths are decoded via ImageIO downsampling when available;
+/// remote URLs flow through `PixAPRuntime.shared.imagePipeline` with bounded
+/// concurrency (`OperationQueue`), per-request in-flight coalescing, and full
+/// cancellation across download, decode, blur, and effect stages.
 final class NativeArtworkImageLoader: @unchecked Sendable {
     static let shared = NativeArtworkImageLoader()
 
@@ -16,22 +18,112 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         init(_ palette: ArtworkDynamicPalette) { self.palette = palette }
     }
 
+    private struct RequestCoalescingKey: Hashable, Sendable {
+        let storageKey: String
+        let blurred: Bool
+        let maxPixelBucket: Int?
+    }
+
+    private final class SubscriberCancellationFlag: @unchecked Sendable {
+        var isCancelled = false
+    }
+
+    private struct ImageSubscriber: @unchecked Sendable {
+        let token: UUID
+        let flag: SubscriberCancellationFlag
+        let onProgress: ((Double?) -> Void)?
+        let completion: (UIImage?) -> Void
+    }
+
+    private final class InFlightImageRequest: @unchecked Sendable {
+        let key: RequestCoalescingKey
+        var subscribers: [UUID: ImageSubscriber] = [:]
+        var swiftTask: Task<Void, Never>?
+        var urlSessionTask: URLSessionDataTask?
+        var progressObservation: NSKeyValueObservation?
+        var decodeOperation: BlockOperation?
+        var blurOperation: BlockOperation?
+        var isCancelled = false
+        var isFinished = false
+
+        init(key: RequestCoalescingKey) {
+            self.key = key
+        }
+
+        func detachAllWorkForCancel() -> (
+            Task<Void, Never>?,
+            URLSessionDataTask?,
+            NSKeyValueObservation?,
+            BlockOperation?,
+            BlockOperation?
+        ) {
+            isCancelled = true
+            isFinished = true
+            let sTask = swiftTask
+            swiftTask = nil
+            let uTask = urlSessionTask
+            urlSessionTask = nil
+            let obs = progressObservation
+            progressObservation = nil
+            let dOp = decodeOperation
+            decodeOperation = nil
+            let bOp = blurOperation
+            blurOperation = nil
+            return (sTask, uTask, obs, dOp, bOp)
+        }
+    }
+
+    private struct EffectOperationEntry {
+        let operation: BlockOperation
+        let flag: SubscriberCancellationFlag
+    }
+
     private let cache = NSCache<NSString, UIImage>()
     private let blurCache = NSCache<NSString, UIImage>()
     private let footerGlowCache = NSCache<NSString, UIImage>()
     private let edgeReflectionCache = NSCache<NSString, UIImage>()
     private let ambientBackdropCache = NSCache<NSString, UIImage>()
     private let paletteCache = NSCache<NSString, PaletteBox>()
+
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private let blurQueue = DispatchQueue(label: "pixez.image.blur", qos: .utility, attributes: .concurrent)
-    private let highPriorityDecodeQueue = DispatchQueue(label: "pixez.image.high", qos: .userInitiated, attributes: .concurrent)
-    private let effectQueue = DispatchQueue(label: "pixez.image.effects", qos: .utility)
-    private let decodeLimiter = DispatchSemaphore(value: 3)
+    private let softwareCIContext = CIContext(options: [.useSoftwareRenderer: true])
+
+    /// Bounded queues replacing concurrent `DispatchQueue` + `DispatchSemaphore` to
+    /// prevent thread explosion and QoS priority inversion under rapid scrolling.
+    private let decodeOperationQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "pixez.image.decode"
+        q.maxConcurrentOperationCount = 3
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    private let blurOperationQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "pixez.image.blur"
+        q.maxConcurrentOperationCount = 2
+        q.qualityOfService = .utility
+        return q
+    }()
+
+    /// Fast visual effects (`extractArtworkPalette`, `loadAmbientBackdropGlow`).
+    private let effectQueue = DispatchQueue(label: "pixez.image.effects", qos: .userInitiated)
+
+    /// Dedicated low-priority queue for `makeBottomEdgeReflection` so edge reflections
+    /// never block palette extraction or ambient backdrop generation.
+    private let reflectionOperationQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "pixez.image.reflection"
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .utility
+        return q
+    }()
+
     private let stateLock = NSLock()
-    private var tasks: [UUID: URLSessionDataTask] = [:]
-    private var progressObservations: [UUID: NSKeyValueObservation] = [:]
-    private var swiftTasks: [UUID: Task<Void, Never>] = [:]
-    private var activeTokens = Set<UUID>()
+    private var inFlightRequests: [RequestCoalescingKey: InFlightImageRequest] = [:]
+    private var tokenToRequestKey: [UUID: RequestCoalescingKey] = [:]
+    private var activeCancellationFlags: [UUID: SubscriberCancellationFlag] = [:]
+    private var effectOperations: [UUID: EffectOperationEntry] = [:]
 
     private var memoryWarningObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
@@ -190,6 +282,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
     /// Returns an in-memory cached image or decodes a local file/asset synchronously once
     /// (used by zoom-transition anchors so frame 0 renders the exact artwork immediately).
+    ///
+    /// Safety invariant: when `blurred == true`, NEVER returns an unblurred original image
+    /// or writes an unblurred image into `blurCache` if blur rendering fails.
     func cachedOrLocalImage(
         path: String?,
         url: String?,
@@ -205,15 +300,27 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             }
             let cachedBase = cache.object(forKey: baseKey as NSString)
                 ?? (bucket != nil ? cache.object(forKey: storageKey as NSString) : nil)
-            if let base = cachedBase ?? ((path != nil && !path!.isEmpty) ? localImage(at: path!, maxPixelBucket: bucket) : nil) {
-                cache.setObject(base, forKey: storageKey as NSString, cost: Self.imageByteCost(base))
-                if let rendered = makeGaussianBlur(from: base) {
-                    blurCache.setObject(rendered, forKey: baseKey as NSString, cost: Self.imageByteCost(rendered))
-                    return rendered
-                }
-                return base
+            let localDecoded = cachedBase == nil && path != nil && !path!.isEmpty
+                ? localImage(at: path!, maxPixelBucket: bucket)
+                : nil
+            guard let base = cachedBase ?? localDecoded else {
+                return nil
             }
-            return nil
+            // P0 safety invariant: blur directly from `base` BEFORE calling
+            // `preparingForDisplay()` so bitmap `CGImage` is preserved intact.
+            guard let rendered = makeGaussianBlur(from: base) else {
+                if localDecoded != nil {
+                    let prepared = base.preparingForDisplay() ?? base
+                    cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+                }
+                return nil
+            }
+            if localDecoded != nil {
+                let prepared = base.preparingForDisplay() ?? base
+                cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+            }
+            blurCache.setObject(rendered, forKey: baseKey as NSString, cost: Self.imageByteCost(rendered))
+            return rendered
         }
         if let existing = cachedImage(path: path, url: url, blurred: false, maxPixelDimension: maxPixelDimension) {
             return existing
@@ -249,8 +356,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
     /// Loads `path` when possible, otherwise fetches `url`. The completion and
     /// optional progress callback are always delivered on the main queue. The
-    /// returned token identifies the in-flight task, if any, and is safe
-    /// to pass to `cancel(_:)`.
+    /// returned token identifies the subscriber's handle on the coalesced in-flight
+    /// task (including asynchronous blur work) and is safe to pass to `cancel(_:)`.
     @discardableResult
     func loadImage(
         path: String?,
@@ -264,6 +371,12 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         let baseKey = cacheKey(path: path, url: url)
         let bucket = Self.quantizedPixelBucket(for: maxPixelDimension)
         let storageKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+        let coalescingKey = RequestCoalescingKey(
+            storageKey: storageKey,
+            blurred: blurred,
+            maxPixelBucket: bucket
+        )
+
         if blurred, let cachedBlur = blurCache.object(forKey: baseKey as NSString) {
             DispatchQueue.main.async {
                 onProgress?(1.0)
@@ -271,48 +384,45 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             }
             return nil
         }
+
         if let cached = cachedImage(path: path, url: url, blurred: false, maxPixelDimension: maxPixelDimension) {
             if blurred {
-                deliverBlurred(cached, forKey: baseKey, priority: priority, completion: completion)
+                let (token, request, shouldStart) = enrollSubscriber(
+                    for: coalescingKey,
+                    priority: priority,
+                    onProgress: onProgress,
+                    completion: completion
+                )
+                if shouldStart {
+                    enqueueBlur(for: request, source: cached, baseKey: baseKey, priority: priority)
+                }
+                return token
             } else {
                 DispatchQueue.main.async {
                     onProgress?(1.0)
                     completion(cached)
                 }
+                return nil
             }
-            return nil
         }
 
         if let localPath = path, !localPath.isEmpty {
-            let token = UUID()
-            registerActiveToken(token)
-
-            let decodeQueue = priority ? highPriorityDecodeQueue : blurQueue
-            decodeQueue.async { [weak self] in
-                guard let self, self.isTokenActive(token) else { return }
-                self.decodeLimiter.wait()
-                defer { self.decodeLimiter.signal() }
-
-                guard self.isTokenActive(token) else { return }
-
-                guard let decoded = self.localImage(at: localPath, maxPixelBucket: bucket) else {
-                    if self.consumeActiveToken(token) {
-                        DispatchQueue.main.async { completion(nil) }
-                    }
-                    return
-                }
-                let prepared = decoded.preparingForDisplay() ?? decoded
-                self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
-                guard self.consumeActiveToken(token) else { return }
-
-                if blurred {
-                    self.deliverBlurred(prepared, forKey: baseKey, priority: priority, completion: completion)
-                } else {
-                    DispatchQueue.main.async {
-                        onProgress?(1.0)
-                        completion(prepared)
-                    }
-                }
+            let (token, request, shouldStart) = enrollSubscriber(
+                for: coalescingKey,
+                priority: priority,
+                onProgress: onProgress,
+                completion: completion
+            )
+            if shouldStart {
+                enqueueLocalDecode(
+                    for: request,
+                    localPath: localPath,
+                    baseKey: baseKey,
+                    storageKey: storageKey,
+                    maxPixelBucket: bucket,
+                    blurred: blurred,
+                    priority: priority
+                )
             }
             return token
         }
@@ -322,109 +432,83 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             return nil
         }
 
-        let token = UUID()
-        registerActiveToken(token)
-
-        let decodeQueue = priority ? highPriorityDecodeQueue : blurQueue
-        let pipelineProgress: (@Sendable (Int64, Int64?) -> Void)? = onProgress.map { progressCallback in
-            { [weak self] received, expected in
-                guard let self, self.isTokenActive(token) else { return }
-                let fraction: Double?
-                if let expected, expected > 0 {
-                    fraction = min(max(Double(received) / Double(expected), 0.0), 1.0)
-                } else {
-                    fraction = nil
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isTokenActive(token) else { return }
-                    progressCallback(fraction)
-                }
-            }
+        let (token, request, shouldStart) = enrollSubscriber(
+            for: coalescingKey,
+            priority: priority,
+            onProgress: onProgress,
+            completion: completion
+        )
+        if shouldStart {
+            startRemoteFetch(
+                for: request,
+                urlString: urlString,
+                remoteURL: remoteURL,
+                baseKey: baseKey,
+                storageKey: storageKey,
+                maxPixelBucket: bucket,
+                blurred: blurred,
+                priority: priority
+            )
         }
-
-        // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + `PixivImageSource` mirror +
-        // `compat` SNI-less direct IP + Referer headers + zero `MethodChannel` round-trips).
-        let fetchTask = Task<Void, Never> { [weak self] in
-            guard let self else { return }
-            do {
-                let fileURL = try await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(
-                    for: urlString,
-                    onProgress: pipelineProgress
-                )
-                guard self.removeSwiftTaskAndCheckActive(token) else { return }
-
-                decodeQueue.async { [weak self] in
-                    guard let self, self.isTokenActive(token) else { return }
-                    self.decodeLimiter.wait()
-                    defer { self.decodeLimiter.signal() }
-
-                    guard self.isTokenActive(token) else { return }
-
-                    if let decoded = self.localImage(at: fileURL.path, maxPixelBucket: bucket) {
-                        let image = decoded.preparingForDisplay() ?? decoded
-                        guard self.consumeActiveToken(token) else { return }
-
-                        self.cache.setObject(image, forKey: storageKey as NSString, cost: Self.imageByteCost(image))
-                        if blurred {
-                            self.deliverBlurred(image, forKey: baseKey, priority: priority, completion: completion)
-                        } else {
-                            DispatchQueue.main.async { completion(image) }
-                        }
-                    } else {
-                        if self.consumeActiveToken(token) {
-                            DispatchQueue.main.async { completion(nil) }
-                        }
-                    }
-                }
-            } catch {
-                guard self.removeSwiftTaskAndCheckActive(token) else { return }
-
-                guard self.canUseURLSessionFallback(for: remoteURL) else {
-                    if self.consumeActiveToken(token) {
-                        DispatchQueue.main.async { completion(nil) }
-                    }
-                    return
-                }
-
-                self.fallbackURLSessionLoad(
-                    remoteURL: remoteURL,
-                    token: token,
-                    baseKey: baseKey,
-                    storageKey: storageKey,
-                    maxPixelBucket: bucket,
-                    blurred: blurred,
-                    priority: priority,
-                    onProgress: onProgress,
-                    completion: completion
-                )
-            }
-        }
-        storeSwiftTask(fetchTask, for: token)
         return token
     }
 
     /// Generates a subtle ambient light/color glow strip from the bottom edge of
     /// `source` for `ArtworkGridCell`'s footer area, matching the original
     /// luminous reflection aesthetic without using `CAGradientLayer`.
+    /// Returns a cancellable token (`@discardableResult`) that can be passed to `cancel(_:)`.
+    @discardableResult
     func loadAmbientFooterGlow(
         from source: UIImage,
         path: String?,
         url: String?,
         completion: @escaping (UIImage?) -> Void
-    ) {
+    ) -> UUID? {
         let keyString = cacheKey(path: path, url: url)
         if let cached = footerGlowCache.object(forKey: keyString as NSString) {
             completion(cached)
-            return
+            return nil
         }
-        blurQueue.async { [weak self] in
-            guard let self else { return }
+
+        let token = UUID()
+        let flag = SubscriberCancellationFlag()
+        let op = BlockOperation()
+        op.queuePriority = .low
+        op.qualityOfService = .utility
+        op.addExecutionBlock { [weak self, weak op] in
+            guard let self, let op, !op.isCancelled else {
+                self?.removeEffectEntry(for: token)
+                return
+            }
+            if self.isFlagCancelled(flag) {
+                self.removeEffectEntry(for: token)
+                return
+            }
+            if let cached = self.footerGlowCache.object(forKey: keyString as NSString) {
+                self.finishEffectOperation(token: token, flag: flag) {
+                    completion(cached)
+                }
+                return
+            }
             let rendered = self.makeAmbientFooterGlow(from: source)
             if let rendered {
                 self.footerGlowCache.setObject(rendered, forKey: keyString as NSString, cost: Self.imageByteCost(rendered))
             }
-            DispatchQueue.main.async { completion(rendered) }
+            guard !op.isCancelled else {
+                self.removeEffectEntry(for: token)
+                return
+            }
+            self.finishEffectOperation(token: token, flag: flag) {
+                completion(rendered)
+            }
         }
+
+        stateLock.withLock {
+            effectOperations[token] = EffectOperationEntry(operation: op, flag: flag)
+            activeCancellationFlags[token] = flag
+        }
+        blurOperationQueue.addOperation(op)
+        return token
     }
 
     func cachedArtworkPalette(cacheIdentifier: String) -> ArtworkDynamicPalette? {
@@ -443,6 +527,10 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
         effectQueue.async { [weak self] in
             guard let self else { return }
+            if let cached = self.paletteCache.object(forKey: keyString as NSString) {
+                DispatchQueue.main.async { completion(cached.palette) }
+                return
+            }
             let extracted = ArtworkDynamicPalette.extract(from: source)
             self.paletteCache.setObject(PaletteBox(extracted), forKey: keyString as NSString)
             DispatchQueue.main.async { completion(extracted) }
@@ -463,146 +551,20 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             completion(cached)
             return
         }
-        effectQueue.async { [weak self] in
+        let op = BlockOperation { [weak self] in
             guard let self else { return }
+            if let cached = self.edgeReflectionCache.object(forKey: keyString as NSString) {
+                DispatchQueue.main.async { completion(cached) }
+                return
+            }
             let rendered = self.makeBottomEdgeReflection(from: source)
             if let rendered {
                 self.edgeReflectionCache.setObject(rendered, forKey: keyString as NSString, cost: Self.imageByteCost(rendered))
             }
             DispatchQueue.main.async { completion(rendered) }
         }
-    }
-
-    private static func isPixivHost(_ host: String) -> Bool {
-        let lower = host.lowercased()
-        return lower == "pximg.net"
-            || lower.hasSuffix(".pximg.net")
-            || lower == "pixiv.net"
-            || lower.hasSuffix(".pixiv.net")
-            || lower == "pixiv.cat"
-            || lower.hasSuffix(".pixiv.cat")
-    }
-
-    /// Network hygiene: never bypass `PixAPRuntime.shared.imagePipeline` (SNI-less direct IP
-    /// and custom image mirror) with a naked `URLSession.shared` request for Pixiv/pximg hosts.
-    /// Fallback is permitted only for non-Pixiv external hosts (e.g. GitHub avatars / external
-    /// thumbnails), or for Pixiv hosts strictly in `.standard` mode with the default host.
-    private func canUseURLSessionFallback(for url: URL) -> Bool {
-        guard let host = url.host?.lowercased(), !host.isEmpty else {
-            return false
-        }
-        guard Self.isPixivHost(host) else {
-            return true
-        }
-        let settings = PixAPRuntime.shared.settings
-        let effectiveHost = settings.effectivePictureSource
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        return settings.networkMode == .standard && effectiveHost == AppSettingsStore.defaultImageHost
-    }
-
-    private func fallbackURLSessionLoad(
-        remoteURL: URL,
-        token: UUID,
-        baseKey: String,
-        storageKey: String,
-        maxPixelBucket: Int?,
-        blurred: Bool,
-        priority: Bool,
-        onProgress: ((Double?) -> Void)? = nil,
-        completion: @escaping (UIImage?) -> Void
-    ) {
-        guard canUseURLSessionFallback(for: remoteURL) else {
-            if consumeActiveToken(token) {
-                DispatchQueue.main.async { completion(nil) }
-            }
-            return
-        }
-
-        var request = URLRequest(url: remoteURL)
-        if let host = remoteURL.host, Self.isPixivHost(host) {
-            request.setValue("https://app-api.pixiv.net/", forHTTPHeaderField: "Referer")
-        }
-        request.cachePolicy = .returnCacheDataElseLoad
-
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
-            guard let self else { return }
-            guard self.detachURLSessionTaskIfActive(token) else { return }
-
-            guard let data else {
-                if self.consumeActiveToken(token) {
-                    DispatchQueue.main.async { completion(nil) }
-                }
-                return
-            }
-            if let onProgress {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isTokenActive(token) else { return }
-                    onProgress(1.0)
-                }
-            }
-            let decodeQueue = priority ? self.highPriorityDecodeQueue : self.blurQueue
-            decodeQueue.async { [weak self] in
-                guard let self, self.isTokenActive(token) else { return }
-                self.decodeLimiter.wait()
-                defer { self.decodeLimiter.signal() }
-
-                guard self.isTokenActive(token) else { return }
-                guard let decoded = self.decodedImage(from: data, maxPixelBucket: maxPixelBucket) else {
-                    if self.consumeActiveToken(token) {
-                        DispatchQueue.main.async { completion(nil) }
-                    }
-                    return
-                }
-                let image = decoded.preparingForDisplay() ?? decoded
-                guard self.consumeActiveToken(token) else { return }
-
-                self.cache.setObject(image, forKey: storageKey as NSString, cost: Self.imageByteCost(image))
-                if blurred {
-                    self.deliverBlurred(image, forKey: baseKey, priority: priority, completion: completion)
-                } else {
-                    DispatchQueue.main.async { completion(image) }
-                }
-            }
-        }
-        task.priority = priority ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
-
-        let observation: NSKeyValueObservation? = onProgress.map { progressCallback in
-            task.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
-                guard let self, self.isTokenActive(token) else { return }
-                let fraction: Double?
-                if progress.totalUnitCount > 0 {
-                    fraction = min(max(Double(progress.completedUnitCount) / Double(progress.totalUnitCount), 0.0), 1.0)
-                } else {
-                    fraction = nil
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isTokenActive(token) else { return }
-                    progressCallback(fraction)
-                }
-            }
-        }
-
-        if storeURLSessionTaskIfActive(task, observation: observation, for: token) {
-            task.resume()
-        } else {
-            observation?.invalidate()
-        }
-    }
-
-    private func deliverBlurred(
-        _ source: UIImage,
-        forKey keyString: String,
-        priority: Bool,
-        completion: @escaping (UIImage?) -> Void
-    ) {
-        let queue = priority ? highPriorityDecodeQueue : blurQueue
-        queue.async { [weak self] in
-            guard let self else { return }
-            let result = self.makeGaussianBlur(from: source) ?? source
-            self.blurCache.setObject(result, forKey: keyString as NSString, cost: Self.imageByteCost(result))
-            DispatchQueue.main.async { completion(result) }
-        }
+        op.qualityOfService = .utility
+        reflectionOperationQueue.addOperation(op)
     }
 
     /// Generates a heavily diffused, slightly saturated YouTube-Ambient-Mode-style
@@ -623,6 +585,10 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
         effectQueue.async { [weak self] in
             guard let self else { return }
+            if let cached = self.ambientBackdropCache.object(forKey: keyString as NSString) {
+                DispatchQueue.main.async { completion(cached) }
+                return
+            }
             let rendered = self.makeAmbientBackdropGlow(from: source)
             if let rendered {
                 self.ambientBackdropCache.setObject(rendered, forKey: keyString as NSString, cost: Self.imageByteCost(rendered))
@@ -631,8 +597,543 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
     }
 
+    /// Cancels an in-flight image load, blur, or footer-glow token.
+    /// For coalesced requests, only the caller's subscription is removed; the
+    /// underlying network/decode/blur task is cancelled once all subscribers cancel.
+    func cancel(_ token: UUID?) {
+        guard let token else { return }
+
+        var cancelledSwiftTask: Task<Void, Never>?
+        var cancelledURLTask: URLSessionDataTask?
+        var invalidatedObservation: NSKeyValueObservation?
+        var cancelledDecodeOp: BlockOperation?
+        var cancelledBlurOp: BlockOperation?
+        var cancelledEffectOp: BlockOperation?
+
+        stateLock.withLock {
+            if let flag = activeCancellationFlags.removeValue(forKey: token) {
+                flag.isCancelled = true
+            }
+
+            if let effectEntry = effectOperations.removeValue(forKey: token) {
+                effectEntry.flag.isCancelled = true
+                cancelledEffectOp = effectEntry.operation
+            }
+
+            if let key = tokenToRequestKey.removeValue(forKey: token),
+               let request = inFlightRequests[key] {
+                if let sub = request.subscribers.removeValue(forKey: token) {
+                    sub.flag.isCancelled = true
+                }
+                if request.subscribers.isEmpty && !request.isFinished {
+                    inFlightRequests.removeValue(forKey: key)
+                    let detached = request.detachAllWorkForCancel()
+                    cancelledSwiftTask = detached.0
+                    cancelledURLTask = detached.1
+                    invalidatedObservation = detached.2
+                    cancelledDecodeOp = detached.3
+                    cancelledBlurOp = detached.4
+                }
+            }
+        }
+
+        invalidatedObservation?.invalidate()
+        cancelledURLTask?.cancel()
+        cancelledSwiftTask?.cancel()
+        cancelledDecodeOp?.cancel()
+        cancelledBlurOp?.cancel()
+        cancelledEffectOp?.cancel()
+    }
+
+    // MARK: - Coalescing & Task Orchestration
+
+    private func enrollSubscriber(
+        for key: RequestCoalescingKey,
+        priority: Bool,
+        onProgress: ((Double?) -> Void)?,
+        completion: @escaping (UIImage?) -> Void
+    ) -> (token: UUID, request: InFlightImageRequest, shouldStart: Bool) {
+        let token = UUID()
+        let flag = SubscriberCancellationFlag()
+        let subscriber = ImageSubscriber(
+            token: token,
+            flag: flag,
+            onProgress: onProgress,
+            completion: completion
+        )
+
+        return stateLock.withLock {
+            activeCancellationFlags[token] = flag
+            tokenToRequestKey[token] = key
+            if let existing = inFlightRequests[key], !existing.isCancelled, !existing.isFinished {
+                existing.subscribers[token] = subscriber
+                if priority {
+                    existing.decodeOperation?.queuePriority = .high
+                    existing.blurOperation?.queuePriority = .high
+                    existing.urlSessionTask?.priority = URLSessionTask.highPriority
+                }
+                return (token, existing, false)
+            }
+            let created = InFlightImageRequest(key: key)
+            created.subscribers[token] = subscriber
+            inFlightRequests[key] = created
+            return (token, created, true)
+        }
+    }
+
+    private func isRequestActive(_ request: InFlightImageRequest) -> Bool {
+        stateLock.withLock {
+            !request.isCancelled && !request.isFinished && !request.subscribers.isEmpty
+        }
+    }
+
+    private func isFlagCancelled(_ flag: SubscriberCancellationFlag) -> Bool {
+        stateLock.withLock { flag.isCancelled }
+    }
+
+    private func removeEffectEntry(for token: UUID) {
+        stateLock.withLock {
+            effectOperations.removeValue(forKey: token)
+            activeCancellationFlags.removeValue(forKey: token)
+        }
+    }
+
+    private func finishEffectOperation(
+        token: UUID,
+        flag: SubscriberCancellationFlag,
+        deliver: @escaping () -> Void
+    ) {
+        let shouldDispatch: Bool = stateLock.withLock {
+            effectOperations.removeValue(forKey: token)
+            return !flag.isCancelled
+        }
+        guard shouldDispatch else {
+            stateLock.withLock { _ = activeCancellationFlags.removeValue(forKey: token) }
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let stillActive: Bool = self.stateLock.withLock {
+                self.activeCancellationFlags.removeValue(forKey: token)
+                return !flag.isCancelled
+            }
+            if stillActive {
+                deliver()
+            }
+        }
+    }
+
+    private func broadcastProgress(_ fraction: Double?, for request: InFlightImageRequest) {
+        let targets: [(SubscriberCancellationFlag, (Double?) -> Void)] = stateLock.withLock {
+            guard !request.isCancelled, !request.isFinished else { return [] }
+            return request.subscribers.values.compactMap { sub in
+                guard let cb = sub.onProgress, !sub.flag.isCancelled else { return nil }
+                return (sub.flag, cb)
+            }
+        }
+        guard !targets.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for (flag, callback) in targets {
+                let active = self.stateLock.withLock { !flag.isCancelled }
+                if active {
+                    callback(fraction)
+                }
+            }
+        }
+    }
+
+    private func completeRequest(
+        _ request: InFlightImageRequest,
+        image: UIImage?,
+        emitFullProgress: Bool = false
+    ) {
+        let (subscribers, observation): ([ImageSubscriber], NSKeyValueObservation?) = stateLock.withLock {
+            guard !request.isFinished else { return ([], nil) }
+            request.isFinished = true
+            if inFlightRequests[request.key] === request {
+                inFlightRequests.removeValue(forKey: request.key)
+            }
+            let subs = Array(request.subscribers.values)
+            for sub in subs {
+                tokenToRequestKey.removeValue(forKey: sub.token)
+            }
+            request.subscribers.removeAll()
+            request.swiftTask = nil
+            request.urlSessionTask = nil
+            let obs = request.progressObservation
+            request.progressObservation = nil
+            request.decodeOperation = nil
+            request.blurOperation = nil
+            return (subs, obs)
+        }
+        observation?.invalidate()
+        guard !subscribers.isEmpty else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for sub in subscribers {
+                let active: Bool = self.stateLock.withLock {
+                    self.activeCancellationFlags.removeValue(forKey: sub.token)
+                    return !sub.flag.isCancelled
+                }
+                guard active else { continue }
+                if emitFullProgress, image != nil {
+                    sub.onProgress?(1.0)
+                }
+                sub.completion(image)
+            }
+        }
+    }
+
+    private func enqueueLocalDecode(
+        for request: InFlightImageRequest,
+        localPath: String,
+        baseKey: String,
+        storageKey: String,
+        maxPixelBucket: Int?,
+        blurred: Bool,
+        priority: Bool
+    ) {
+        let op = BlockOperation()
+        op.queuePriority = priority ? .high : .normal
+        op.qualityOfService = priority ? .userInitiated : .utility
+        op.addExecutionBlock { [weak self, weak op] in
+            guard let self, let op, !op.isCancelled, self.isRequestActive(request) else { return }
+
+            guard let decoded = self.localImage(at: localPath, maxPixelBucket: maxPixelBucket) else {
+                self.completeRequest(request, image: nil)
+                return
+            }
+            guard !op.isCancelled, self.isRequestActive(request) else { return }
+
+            // P0 safety invariant: when `blurred == true`, dispatch blur directly on
+            // the raw bitmap-backed `decoded` BEFORE calling `preparingForDisplay()`.
+            if blurred {
+                self.enqueueBlur(for: request, source: decoded, baseKey: baseKey, priority: priority)
+                let prepared = decoded.preparingForDisplay() ?? decoded
+                self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+            } else {
+                let prepared = decoded.preparingForDisplay() ?? decoded
+                self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+                self.completeRequest(request, image: prepared, emitFullProgress: true)
+            }
+        }
+
+        let attached: Bool = stateLock.withLock {
+            guard !request.isCancelled, !request.isFinished else { return false }
+            request.decodeOperation = op
+            return true
+        }
+        if attached {
+            decodeOperationQueue.addOperation(op)
+        }
+    }
+
+    private func startRemoteFetch(
+        for request: InFlightImageRequest,
+        urlString: String,
+        remoteURL: URL,
+        baseKey: String,
+        storageKey: String,
+        maxPixelBucket: Int?,
+        blurred: Bool,
+        priority: Bool
+    ) {
+        let pipelineProgress: (@Sendable (Int64, Int64?) -> Void) = { [weak self] received, expected in
+            guard let self else { return }
+            let fraction: Double?
+            if let expected, expected > 0 {
+                fraction = min(max(Double(received) / Double(expected), 0.0), 1.0)
+            } else {
+                fraction = nil
+            }
+            self.broadcastProgress(fraction, for: request)
+        }
+
+        // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + `PixivImageSource` mirror +
+        // ECH image host handling + Referer headers).
+        let fetchTask = Task<Void, Never>(priority: priority ? .userInitiated : .utility) { [weak self] in
+            guard let self else { return }
+            do {
+                let fileURL = try await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(
+                    for: urlString,
+                    onProgress: pipelineProgress
+                )
+                let stillActive: Bool = self.stateLock.withLock {
+                    request.swiftTask = nil
+                    return !request.isCancelled && !request.isFinished && !request.subscribers.isEmpty
+                }
+                guard stillActive else { return }
+
+                self.enqueueLocalDecode(
+                    for: request,
+                    localPath: fileURL.path,
+                    baseKey: baseKey,
+                    storageKey: storageKey,
+                    maxPixelBucket: maxPixelBucket,
+                    blurred: blurred,
+                    priority: priority
+                )
+            } catch {
+                let stillActive: Bool = self.stateLock.withLock {
+                    request.swiftTask = nil
+                    return !request.isCancelled && !request.isFinished && !request.subscribers.isEmpty
+                }
+                guard stillActive else { return }
+
+                guard self.canUseURLSessionFallback(for: remoteURL) else {
+                    self.completeRequest(request, image: nil)
+                    return
+                }
+
+                self.fallbackURLSessionLoad(
+                    for: request,
+                    remoteURL: remoteURL,
+                    baseKey: baseKey,
+                    storageKey: storageKey,
+                    maxPixelBucket: maxPixelBucket,
+                    blurred: blurred,
+                    priority: priority
+                )
+            }
+        }
+
+        let shouldCancel: Bool = stateLock.withLock {
+            guard !request.isCancelled, !request.isFinished else { return true }
+            request.swiftTask = fetchTask
+            return false
+        }
+        if shouldCancel {
+            fetchTask.cancel()
+        }
+    }
+
+    private func enqueueBlur(
+        for request: InFlightImageRequest,
+        source: UIImage,
+        baseKey: String,
+        priority: Bool
+    ) {
+        if let cachedBlur = blurCache.object(forKey: baseKey as NSString) {
+            completeRequest(request, image: cachedBlur, emitFullProgress: true)
+            return
+        }
+
+        let op = BlockOperation()
+        op.queuePriority = priority ? .high : .normal
+        op.qualityOfService = priority ? .userInitiated : .utility
+        op.addExecutionBlock { [weak self, weak op] in
+            guard let self, let op, !op.isCancelled, self.isRequestActive(request) else { return }
+
+            if let cachedBlur = self.blurCache.object(forKey: baseKey as NSString) {
+                self.completeRequest(request, image: cachedBlur, emitFullProgress: true)
+                return
+            }
+
+            // P0 safety invariant: NEVER fall back to unblurred `source` and NEVER write
+            // an unblurred image into `blurCache`. If blurring fails even after rasterization
+            // and software CoreImage fallback, deliver `nil`.
+            guard let rendered = self.makeGaussianBlur(from: source) else {
+                self.completeRequest(request, image: nil)
+                return
+            }
+            self.blurCache.setObject(rendered, forKey: baseKey as NSString, cost: Self.imageByteCost(rendered))
+
+            guard !op.isCancelled, self.isRequestActive(request) else { return }
+            self.completeRequest(request, image: rendered, emitFullProgress: true)
+        }
+
+        let attached: Bool = stateLock.withLock {
+            guard !request.isCancelled, !request.isFinished else { return false }
+            request.decodeOperation = nil
+            request.blurOperation = op
+            return true
+        }
+        if attached {
+            blurOperationQueue.addOperation(op)
+        }
+    }
+
+    private static func isPixivHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return lower == "pximg.net"
+            || lower.hasSuffix(".pximg.net")
+            || lower == "pixiv.net"
+            || lower.hasSuffix(".pixiv.net")
+            || lower == "pixiv.cat"
+            || lower.hasSuffix(".pixiv.cat")
+    }
+
+    /// Network hygiene: never bypass `PixAPRuntime.shared.imagePipeline` (ECH image
+    /// host & custom image mirror) with a naked `URLSession.shared` request for
+    /// Pixiv/pximg hosts. Fallback is permitted only for non-Pixiv external hosts
+    /// (e.g. GitHub avatars / external thumbnails), or for Pixiv hosts strictly in
+    /// `.standard` mode with the default host.
+    private func canUseURLSessionFallback(for url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        guard Self.isPixivHost(host) else {
+            return true
+        }
+        let settings = PixAPRuntime.shared.settings
+        let effectiveHost = settings.effectivePictureSource
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return settings.networkMode == .standard && effectiveHost == AppSettingsStore.defaultImageHost
+    }
+
+    private func fallbackURLSessionLoad(
+        for request: InFlightImageRequest,
+        remoteURL: URL,
+        baseKey: String,
+        storageKey: String,
+        maxPixelBucket: Int?,
+        blurred: Bool,
+        priority: Bool
+    ) {
+        guard canUseURLSessionFallback(for: remoteURL) else {
+            completeRequest(request, image: nil)
+            return
+        }
+
+        var urlRequest = URLRequest(url: remoteURL)
+        if let host = remoteURL.host, Self.isPixivHost(host) {
+            urlRequest.setValue("https://app-api.pixiv.net/", forHTTPHeaderField: "Referer")
+        }
+        urlRequest.cachePolicy = .returnCacheDataElseLoad
+
+        let task = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, _, _ in
+            guard let self else { return }
+            let (obs, stillActive): (NSKeyValueObservation?, Bool) = self.stateLock.withLock {
+                request.urlSessionTask = nil
+                let o = request.progressObservation
+                request.progressObservation = nil
+                return (o, !request.isCancelled && !request.isFinished && !request.subscribers.isEmpty)
+            }
+            obs?.invalidate()
+            guard stillActive else { return }
+
+            guard let data else {
+                self.completeRequest(request, image: nil)
+                return
+            }
+            self.broadcastProgress(1.0, for: request)
+
+            let op = BlockOperation()
+            op.queuePriority = priority ? .high : .normal
+            op.qualityOfService = priority ? .userInitiated : .utility
+            op.addExecutionBlock { [weak self, weak op] in
+                guard let self, let op, !op.isCancelled, self.isRequestActive(request) else { return }
+                guard let decoded = self.decodedImage(from: data, maxPixelBucket: maxPixelBucket) else {
+                    self.completeRequest(request, image: nil)
+                    return
+                }
+                guard !op.isCancelled, self.isRequestActive(request) else { return }
+
+                if blurred {
+                    // P0 safety invariant: dispatch blur on pre-`preparingForDisplay()` `decoded` first.
+                    self.enqueueBlur(for: request, source: decoded, baseKey: baseKey, priority: priority)
+                    let prepared = decoded.preparingForDisplay() ?? decoded
+                    self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+                } else {
+                    let prepared = decoded.preparingForDisplay() ?? decoded
+                    self.cache.setObject(prepared, forKey: storageKey as NSString, cost: Self.imageByteCost(prepared))
+                    self.completeRequest(request, image: prepared)
+                }
+            }
+
+            let attached: Bool = self.stateLock.withLock {
+                guard !request.isCancelled, !request.isFinished else { return false }
+                request.decodeOperation = op
+                return true
+            }
+            if attached {
+                self.decodeOperationQueue.addOperation(op)
+            }
+        }
+        task.priority = priority ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
+
+        let observation = task.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
+            guard let self else { return }
+            let fraction: Double?
+            if progress.totalUnitCount > 0 {
+                fraction = min(max(Double(progress.completedUnitCount) / Double(progress.totalUnitCount), 0.0), 1.0)
+            } else {
+                fraction = nil
+            }
+            self.broadcastProgress(fraction, for: request)
+        }
+
+        let stored: Bool = stateLock.withLock {
+            guard !request.isCancelled, !request.isFinished else { return false }
+            request.urlSessionTask = task
+            request.progressObservation = observation
+            return true
+        }
+        if stored {
+            task.resume()
+        } else {
+            observation.invalidate()
+        }
+    }
+
+    // MARK: - CoreImage Rendering & Safe CGImage Extraction
+
+    /// Renders a `CIImage` to a `CGImage`, automatically falling back to the CPU software
+    /// `CIContext` when GPU Metal execution is unavailable (e.g. background transition or
+    /// memory pressure).
+    private func renderCGImage(_ output: CIImage, from extent: CGRect) -> CGImage? {
+        if let gpuImage = ciContext.createCGImage(output, from: extent) {
+            return gpuImage
+        }
+        return softwareCIContext.createCGImage(output, from: extent)
+    }
+
+    /// Safely extracts a bitmap-backed `CGImage` from any `UIImage`, including GPU/IOSurface
+    /// images created by `preparingForDisplay()` whose `.cgImage` property may be `nil`.
+    private func extractCGImage(from image: UIImage, maxPixelSide: CGFloat? = nil) -> CGImage? {
+        if let cg = image.cgImage, cg.width > 0, cg.height > 0 {
+            return cg
+        }
+        if let ci = image.ciImage {
+            let extent = ci.extent
+            if !extent.isEmpty, extent.width > 0, extent.height > 0,
+               let rendered = renderCGImage(ci, from: extent) {
+                return rendered
+            }
+        }
+        let pixelW = image.size.width * image.scale
+        let pixelH = image.size.height * image.scale
+        guard pixelW > 0, pixelH > 0, pixelW.isFinite, pixelH.isFinite else { return nil }
+
+        var targetW = pixelW
+        var targetH = pixelH
+        if let maxPixelSide, maxPixelSide > 0 {
+            let longest = max(targetW, targetH)
+            if longest > maxPixelSide {
+                let ratio = maxPixelSide / longest
+                targetW = max(1, (targetW * ratio).rounded())
+                targetH = max(1, (targetH * ratio).rounded())
+            }
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let rasterized = UIGraphicsImageRenderer(
+            size: CGSize(width: targetW, height: targetH),
+            format: format
+        ).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        }
+        return rasterized.cgImage
+    }
+
     private func makeAmbientBackdropGlow(from image: UIImage) -> UIImage? {
-        guard let cgImage = image.cgImage, cgImage.width > 4, cgImage.height > 4 else { return nil }
+        guard let cgImage = extractCGImage(from: image, maxPixelSide: 256),
+              cgImage.width > 4, cgImage.height > 4 else { return nil }
         let targetSide: CGFloat = 128
         let extent = CGRect(x: 0, y: 0, width: targetSide, height: targetSide)
         var ci = CIImage(cgImage: cgImage)
@@ -653,7 +1154,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         blur.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey)
         blur.setValue(24.0, forKey: kCIInputRadiusKey)
         guard let output = blur.outputImage?.cropped(to: extent),
-              let rendered = ciContext.createCGImage(output, from: extent) else {
+              let rendered = renderCGImage(output, from: extent) else {
             return nil
         }
         let img = UIImage(cgImage: rendered, scale: 1.0, orientation: .up)
@@ -664,7 +1165,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     /// `ui.ImageFilter.blur(sigmaX: 15.638, sigmaY: 15.638)` without the
     /// milky grey wash-out of `UIBlurEffect(.systemThinMaterial)`.
     private func makeGaussianBlur(from image: UIImage) -> UIImage? {
-        guard let cgImage = image.cgImage else { return nil }
+        let hadDirectCGImage = (image.cgImage != nil)
+        guard let cgImage = extractCGImage(from: image, maxPixelSide: 200),
+              cgImage.width > 0, cgImage.height > 0 else { return nil }
         let maxSide = max(cgImage.width, cgImage.height)
         let targetMax: CGFloat = 200
         let scale = maxSide > Int(targetMax) ? targetMax / CGFloat(maxSide) : 1.0
@@ -673,21 +1176,25 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
         let extent = ciImage.extent
+        guard !extent.isEmpty, extent.width > 0, extent.height > 0 else { return nil }
         let radius = max(6.0, min(extent.width, extent.height) * 0.0845)
         let clamped = ciImage.clampedToExtent()
         guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
         filter.setValue(clamped, forKey: kCIInputImageKey)
         filter.setValue(radius, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage?.cropped(to: extent),
-              let rendered = ciContext.createCGImage(output, from: extent) else {
+              let rendered = renderCGImage(output, from: extent) else {
             return nil
         }
-        let blurred = UIImage(cgImage: rendered, scale: image.scale, orientation: image.imageOrientation)
+        // Rasterization via `UIImage.draw` already bakes `imageOrientation` upright.
+        let resolvedOrientation: UIImage.Orientation = hadDirectCGImage ? image.imageOrientation : .up
+        let blurred = UIImage(cgImage: rendered, scale: image.scale, orientation: resolvedOrientation)
         return blurred.preparingForDisplay() ?? blurred
     }
 
     private func makeAmbientFooterGlow(from image: UIImage) -> UIImage? {
-        guard let cgImage = image.cgImage, cgImage.width > 2, cgImage.height > 4 else { return nil }
+        guard let cgImage = extractCGImage(from: image, maxPixelSide: 512),
+              cgImage.width > 2, cgImage.height > 4 else { return nil }
         let sampleH = max(4, Int((Double(cgImage.height) * 0.08).rounded()))
         let cropRect = CGRect(
             x: 0,
@@ -707,7 +1214,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         filter.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey)
         filter.setValue(9.0, forKey: kCIInputRadiusKey)
         guard let blurredOut = filter.outputImage?.cropped(to: extent),
-              let blurredCG = ciContext.createCGImage(blurredOut, from: extent) else {
+              let blurredCG = renderCGImage(blurredOut, from: extent) else {
             return nil
         }
 
@@ -744,17 +1251,14 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
     }
 
-    /// Renders an exact per-pixel progressive bottom-edge reflection matching
-    /// `shaders/artwork_reflection.frag`:
-    /// - Top tuck (`2px`): unblurred exact bottom row of the artwork (`alpha = 1.0`)
-    ///   placed behind the artwork container to eliminate sub-pixel hairline seams.
-    /// - Visible zone (`t` from `0.0` at `container.bottomAnchor` to `1.0` at `+44pt`):
-    ///   - Mirrors `uv.y = 1.0 - depth` directly from the artwork's bottom edge (`t = 0`
-    ///     is the exact bottom row of the artwork, `blur = 0`, `alpha = 1.0` — zero color,
-    ///     position, blur, or alpha step!).
-    ///   - 2D Gaussian blur radius grows smoothly via `smoothstep(0, 1, t)` from `0` to `18px`.
-    ///   - Opacity fades smoothly via `(1 - smoothstep(0, 0.94, t))^1.35`, reaching `0.0`
-    ///     well before the bottom pixel so there is NEVER any visible bottom cutoff edge!
+    /// Renders a seamless progressive blurred bottom-edge reflection matching
+    /// `shaders/artwork_reflection.frag`, accelerated via CoreImage Gaussian mip
+    /// levels (avoiding a 378,000-iteration pure-Swift 5×5 convolution loop) while
+    /// preserving:
+    /// - Top tuck (`4px` / `2pt@2x`): unblurred exact bottom row (`alpha = 1.0`).
+    /// - Visible zone (`84px` / `42pt@2x`): mirrored bottom strip with progressive
+    ///   blur radius (`0.4 -> 17.4px` via `smoothstep`) and opacity fade
+    ///   `1.0 - smoothstep(0.0, 0.96, t)` reaching `0.0` before the bottom edge.
     private func makeBottomEdgeReflection(from image: UIImage) -> UIImage? {
         let imgW = image.size.width * image.scale
         let imgH = image.size.height * image.scale
@@ -765,59 +1269,76 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         let visPx = 84 // 42pt at 2x scale visible progressive reflection
         let outH = tuckPx + visPx
 
-        // Normalize ANY UIImage (including `preparingForDisplay()` GPU-backed images where
-        // `image.cgImage` may be nil!) via `UIGraphicsImageRenderer`, drawing the bottom
-        // `sampleH` rows at 1:1 aspect scale into a standard RGBA buffer.
+        // Normalize ANY UIImage (including `preparingForDisplay()` GPU-backed images)
+        // by drawing the bottom `mirroredH` rows vertically flipped so row `0` is the
+        // exact bottom row of the artwork and row `k` mirrors `bottomRow - k`.
         let scale = CGFloat(outW) / imgW
         let scaledTotalH = max(16, Int((imgH * scale).rounded()))
-        let sampleH = min(scaledTotalH, visPx + 44)
+        let mirroredH = max(1, min(scaledTotalH, visPx))
 
         let renderFormat = UIGraphicsImageRendererFormat()
         renderFormat.scale = 1.0
         renderFormat.opaque = true
-        let bottomSliceImage = UIGraphicsImageRenderer(
-            size: CGSize(width: outW, height: sampleH),
+        let mirroredSliceImage = UIGraphicsImageRenderer(
+            size: CGSize(width: outW, height: mirroredH),
             format: renderFormat
-        ).image { _ in
-            // In UIKit coordinates (origin top-left), drawing the full scaled image at
-            // `y = -(scaledTotalH - sampleH)` places the bottom `sampleH` rows cleanly
-            // into `[0 ..< sampleH]`, where `y = sampleH - 1` is the exact bottom row!
+        ).image { ctx in
+            let cg = ctx.cgContext
+            cg.saveGState()
+            cg.translateBy(x: 0, y: CGFloat(mirroredH))
+            cg.scaleBy(x: 1, y: -1)
             image.draw(in: CGRect(
                 x: 0,
-                y: CGFloat(sampleH - scaledTotalH),
+                y: CGFloat(mirroredH - scaledTotalH),
                 width: CGFloat(outW),
                 height: CGFloat(scaledTotalH)
             ))
+            cg.restoreGState()
         }
-        guard let sliceCG = bottomSliceImage.cgImage else { return nil }
+        guard let mirroredCG = mirroredSliceImage.cgImage else { return nil }
 
+        let extent = CGRect(x: 0, y: 0, width: outW, height: mirroredH)
+        let baseCI = CIImage(cgImage: mirroredCG)
+
+        // Generate 4 CoreImage Gaussian blur levels (`0, 3.5, 9.0, 17.4`) on GPU (with CPU fallback).
+        let radii: [CGFloat] = [0.0, 3.5, 9.0, 17.4]
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        var srcBuf = [UInt8](repeating: 0, count: outW * sampleH * 4)
-        let drewSource = srcBuf.withUnsafeMutableBytes { rawPtr -> Bool in
-            guard let base = rawPtr.baseAddress,
-                  let ctx = CGContext(
-                      data: base,
-                      width: outW,
-                      height: sampleH,
-                      bitsPerComponent: 8,
-                      bytesPerRow: outW * 4,
-                      space: colorSpace,
-                      bitmapInfo: bitmapInfo
-                  ) else { return false }
-            ctx.draw(sliceCG, in: CGRect(x: 0, y: 0, width: outW, height: sampleH))
-            return true
-        }
-        guard drewSource else { return nil }
+        let bytesPerImage = outW * mirroredH * 4
 
-        // Precompute 5x5 Gaussian kernel weights `exp(-0.65 * (dx^2 + dy^2))` matching `artwork_reflection.frag`.
-        var kernel = [(dx: Int, dy: Int, w: Double)]()
-        kernel.reserveCapacity(25)
-        for ky in -2...2 {
-            for kx in -2...2 {
-                let w = exp(-0.65 * Double(kx * kx + ky * ky))
-                kernel.append((kx, ky, w))
+        var levelBuffers: [[UInt8]] = []
+        levelBuffers.reserveCapacity(radii.count)
+        for radius in radii {
+            let levelCG: CGImage
+            if radius <= 0.01 {
+                levelCG = mirroredCG
+            } else {
+                guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+                filter.setValue(baseCI.clampedToExtent(), forKey: kCIInputImageKey)
+                filter.setValue(radius, forKey: kCIInputRadiusKey)
+                guard let blurredOut = filter.outputImage?.cropped(to: extent),
+                      let rendered = renderCGImage(blurredOut, from: extent) else {
+                    return nil
+                }
+                levelCG = rendered
             }
+            var buf = [UInt8](repeating: 0, count: bytesPerImage)
+            let ok = buf.withUnsafeMutableBytes { rawPtr -> Bool in
+                guard let base = rawPtr.baseAddress,
+                      let ctx = CGContext(
+                          data: base,
+                          width: outW,
+                          height: mirroredH,
+                          bitsPerComponent: 8,
+                          bytesPerRow: outW * 4,
+                          space: colorSpace,
+                          bitmapInfo: bitmapInfo
+                      ) else { return false }
+                ctx.draw(levelCG, in: extent)
+                return true
+            }
+            guard ok else { return nil }
+            levelBuffers.append(buf)
         }
 
         func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
@@ -826,57 +1347,46 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
 
         var dstBuf = [UInt8](repeating: 0, count: outW * outH * 4)
-        let bottomSrcRow = sampleH - 1 // Exact bottom-most row of the artwork in top-down buffer coordinates
+        let sharpBuf = levelBuffers[0]
+        let maxLevelIdx = Double(levelBuffers.count - 1)
 
-        for y in 0..<outH {
-            if y < tuckPx {
-                // Exact unblurred bottom row (`alpha = 1.0`) tucked behind `container.bottomAnchor`
-                let srcRowOffset = bottomSrcRow * outW * 4
-                let dstRowOffset = y * outW * 4
-                for i in 0..<(outW * 4) {
-                    dstBuf[dstRowOffset + i] = srcBuf[srcRowOffset + i]
-                }
-                continue
-            }
-
-            let distPx = Double(y - tuckPx)
-            let t = min(max(distPx / Double(visPx - 1), 0.0), 1.0)
-            // Exact `1.0 - smoothstep(0.0, 0.96, t)` matching `shaders/artwork_reflection.frag`!
-            let opacity = 1.0 - smoothstep(0.0, 0.96, t)
-            if opacity <= 0.001 {
-                continue
-            }
-
-            // Exact mirror depth `uv.y = 1.0 - depth` & `radius = 0.4 + 17.0 * smoothstep(0, 1, t)`
-            // matching `shaders/artwork_reflection.frag`!
-            let centerSrcY = Double(bottomSrcRow) - distPx
-            let radiusPx = 0.4 + 17.0 * smoothstep(0.0, 1.0, t)
-            let stepPx = radiusPx * 0.42
+        // Top tuck (`0..<tuckPx`): unblurred exact bottom row (`row 0` of mirrored strip).
+        for y in 0..<tuckPx {
             let dstRowOffset = y * outW * 4
+            for i in 0..<(outW * 4) {
+                dstBuf[dstRowOffset + i] = sharpBuf[i]
+            }
+        }
+
+        // Visible zone (`tuckPx..<outH`): continuous interpolation across CoreImage blur levels.
+        for distPx in 0..<visPx {
+            let t = min(max(Double(distPx) / Double(visPx - 1), 0.0), 1.0)
+            let opacity = 1.0 - smoothstep(0.0, 0.96, t)
+            if opacity <= 0.001 { continue }
+
+            let blurPos = smoothstep(0.0, 1.0, t) * maxLevelIdx
+            let loIdx = min(levelBuffers.count - 1, max(0, Int(floor(blurPos))))
+            let hiIdx = min(levelBuffers.count - 1, loIdx + 1)
+            let frac = blurPos - Double(loIdx)
+            let invFrac = 1.0 - frac
+
+            let loBuf = levelBuffers[loIdx]
+            let hiBuf = levelBuffers[hiIdx]
+            let srcRow = min(distPx, mirroredH - 1)
+            let srcRowOffset = srcRow * outW * 4
+            let dstRowOffset = (tuckPx + distPx) * outW * 4
 
             for x in 0..<outW {
-                var accR = 0.0
-                var accG = 0.0
-                var accB = 0.0
-                var accA = 0.0
-                var wSum = 0.0
-                for k in kernel {
-                    let sx = min(max(Int((Double(x) + Double(k.dx) * stepPx).rounded()), 0), outW - 1)
-                    let sy = min(max(Int((centerSrcY + Double(k.dy) * stepPx).rounded()), 0), bottomSrcRow)
-                    let sIdx = (sy * outW + sx) * 4
-                    let w = k.w
-                    accR += Double(srcBuf[sIdx + 0]) * w
-                    accG += Double(srcBuf[sIdx + 1]) * w
-                    accB += Double(srcBuf[sIdx + 2]) * w
-                    accA += Double(srcBuf[sIdx + 3]) * w
-                    wSum += w
-                }
-                let inv = opacity / wSum
+                let sIdx = srcRowOffset + x * 4
                 let dIdx = dstRowOffset + x * 4
-                dstBuf[dIdx + 0] = UInt8(min(255.0, max(0.0, (accR * inv).rounded())))
-                dstBuf[dIdx + 1] = UInt8(min(255.0, max(0.0, (accG * inv).rounded())))
-                dstBuf[dIdx + 2] = UInt8(min(255.0, max(0.0, (accB * inv).rounded())))
-                dstBuf[dIdx + 3] = UInt8(min(255.0, max(0.0, (accA * inv).rounded())))
+                let r = (Double(loBuf[sIdx + 0]) * invFrac + Double(hiBuf[sIdx + 0]) * frac) * opacity
+                let g = (Double(loBuf[sIdx + 1]) * invFrac + Double(hiBuf[sIdx + 1]) * frac) * opacity
+                let b = (Double(loBuf[sIdx + 2]) * invFrac + Double(hiBuf[sIdx + 2]) * frac) * opacity
+                let a = (Double(loBuf[sIdx + 3]) * invFrac + Double(hiBuf[sIdx + 3]) * frac) * opacity
+                dstBuf[dIdx + 0] = UInt8(min(255.0, max(0.0, r.rounded())))
+                dstBuf[dIdx + 1] = UInt8(min(255.0, max(0.0, g.rounded())))
+                dstBuf[dIdx + 2] = UInt8(min(255.0, max(0.0, b.rounded())))
+                dstBuf[dIdx + 3] = UInt8(min(255.0, max(0.0, a.rounded())))
             }
         }
 
@@ -898,84 +1408,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         return uiImage.preparingForDisplay() ?? uiImage
     }
 
-    /// Cancels an in-flight network request. Its completion will not be called.
-    func cancel(_ token: UUID?) {
-        guard let token else { return }
-        let (task, observation, sTask): (URLSessionDataTask?, NSKeyValueObservation?, Task<Void, Never>?) = stateLock.withLock {
-            activeTokens.remove(token)
-            return (
-                tasks.removeValue(forKey: token),
-                progressObservations.removeValue(forKey: token),
-                swiftTasks.removeValue(forKey: token)
-            )
-        }
-        observation?.invalidate()
-        task?.cancel()
-        sTask?.cancel()
-    }
-
-    private func registerActiveToken(_ token: UUID) {
-        stateLock.withLock {
-            _ = activeTokens.insert(token)
-        }
-    }
-
-    private func isTokenActive(_ token: UUID) -> Bool {
-        stateLock.withLock {
-            activeTokens.contains(token)
-        }
-    }
-
-    private func consumeActiveToken(_ token: UUID) -> Bool {
-        stateLock.withLock {
-            activeTokens.remove(token) != nil
-        }
-    }
-
-    private func removeSwiftTaskAndCheckActive(_ token: UUID) -> Bool {
-        stateLock.withLock {
-            swiftTasks.removeValue(forKey: token)
-            return activeTokens.contains(token)
-        }
-    }
-
-    private func storeSwiftTask(_ task: Task<Void, Never>, for token: UUID) {
-        let shouldCancel = stateLock.withLock { () -> Bool in
-            guard activeTokens.contains(token) else { return true }
-            swiftTasks[token] = task
-            return false
-        }
-        if shouldCancel {
-            task.cancel()
-        }
-    }
-
-    /// Detaches URLSession task/progress state while keeping `token` in `activeTokens`
-    /// so post-download off-main-thread decoding can still observe `cancel(_:)`.
-    private func detachURLSessionTaskIfActive(_ token: UUID) -> Bool {
-        let (observation, isActive): (NSKeyValueObservation?, Bool) = stateLock.withLock {
-            tasks.removeValue(forKey: token)
-            let obs = progressObservations.removeValue(forKey: token)
-            return (obs, activeTokens.contains(token))
-        }
-        observation?.invalidate()
-        return isActive
-    }
-
-    private func storeURLSessionTaskIfActive(
-        _ task: URLSessionDataTask,
-        observation: NSKeyValueObservation?,
-        for token: UUID
-    ) -> Bool {
-        stateLock.withLock {
-            guard activeTokens.contains(token) else { return false }
-            tasks[token] = task
-            if let observation {
-                progressObservations[token] = observation
-            }
-            return true
-        }
-    }
+    // MARK: - Keys & ImageIO Decoding
 
     private func cacheKey(path: String?, url: String?) -> String {
         if let path, !path.isEmpty {

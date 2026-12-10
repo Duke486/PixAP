@@ -58,7 +58,14 @@ public enum FilenameFormatter {
         singleFolder: Bool,
         overSanityLevelFolder: Bool
     ) -> String {
-        let ext = url.lowercased().contains(".png") ? ".png" : ".jpg"
+        let rawExt = URL(string: url)?.pathExtension.lowercased() ?? ""
+        let ext: String
+        switch rawExt {
+        case "png", "jpg", "jpeg", "webp", "gif":
+            ext = ".\(rawExt)"
+        default:
+            ext = url.lowercased().contains(".png") ? ".png" : ".jpg"
+        }
         let template = formatTemplate.isEmpty ? AppSettingsStore.defaultSaveFormat : formatTemplate
         var base = template
             .replacingOccurrences(of: "{illust_id}", with: String(illust.id))
@@ -94,6 +101,7 @@ public actor DownloadManager {
     private var activeTasks: [Int: Task<Void, Never>] = [:]
     private var progressByTaskId: [Int: Double] = [:]
     private var pendingQueue: [DownloadTaskRecord] = []
+    private var didRestorePersistedQueue = false
 
     /// Optional custom saver hook for unit tests or macOS Finder export (P4).
     public var customSaveHandler: (@Sendable (Data, String, Int) async throws -> Void)?
@@ -112,6 +120,52 @@ public actor DownloadManager {
         self.settings = settings
         self.network = network
         self.imagePipeline = imagePipeline
+        if !settings.isDemoMode {
+            Task { [weak self] in
+                await self?.restorePersistedQueueIfNeeded()
+            }
+        }
+    }
+
+    /// Restores unfinished `.queued` and interrupted `.running` records from `task1.db` on cold start
+    /// so tasks left behind by a killed process never get permanently wedged.
+    public func restorePersistedQueueIfNeeded() {
+        guard !didRestorePersistedQueue else { return }
+        didRestorePersistedQueue = true
+        guard !settings.isDemoMode else { return }
+
+        let interruptedRunning = (try? taskStore.query(status: DownloadTaskStatus.running.rawValue, asc: true)) ?? []
+        let persistedQueued = (try? taskStore.query(status: DownloadTaskStatus.queued.rawValue, asc: true)) ?? []
+
+        var existingIds = Set(pendingQueue.compactMap(\.id))
+        for var rec in interruptedRunning {
+            guard let id = rec.id, activeTasks[id] == nil else { continue }
+            rec.status = DownloadTaskStatus.queued.rawValue
+            try? taskStore.updateStatus(id: id, status: .queued)
+            if existingIds.insert(id).inserted {
+                pendingQueue.append(rec)
+            }
+        }
+        for rec in persistedQueued {
+            guard let id = rec.id, activeTasks[id] == nil else { continue }
+            if existingIds.insert(id).inserted {
+                pendingQueue.append(rec)
+            }
+        }
+        if !pendingQueue.isEmpty {
+            pumpQueue()
+        }
+    }
+
+    /// Cancels all in-memory download tasks (e.g. during runtime teardown / DemoMode switch)
+    /// without deleting persisted task rows.
+    public func cancelAllActive() {
+        for (_, task) in activeTasks {
+            task.cancel()
+        }
+        activeTasks.removeAll()
+        progressByTaskId.removeAll()
+        pendingQueue.removeAll()
     }
 
     public func enqueue(
@@ -157,6 +211,9 @@ public actor DownloadManager {
             return .demoSimulated
         }
 
+        if !settings.isDemoMode {
+            restorePersistedQueueIfNeeded()
+        }
         if let existing = try taskStore.find(byURL: url) {
             if !forceRetry {
                 return .alreadyInQueue(existing)
@@ -196,6 +253,9 @@ public actor DownloadManager {
     }
 
     public func jobs(status: Int = DownloadTaskStatus.allFilter.rawValue, asc: Bool = false) -> [DownloadJobSnapshot] {
+        if !settings.isDemoMode {
+            restorePersistedQueueIfNeeded()
+        }
         let allRecords = (try? taskStore.all(asc: asc)) ?? []
         var snapshots: [DownloadJobSnapshot] = []
         for rec in allRecords {
@@ -291,7 +351,12 @@ public actor DownloadManager {
     }
 
     private func updateProgress(taskId: Int, value: Double) {
-        progressByTaskId[taskId] = min(max(0, value), 1)
+        guard activeTasks[taskId] != nil else { return }
+        let clamped = min(max(0, value), 1)
+        let current = progressByTaskId[taskId] ?? 0
+        if clamped >= current {
+            progressByTaskId[taskId] = clamped
+        }
     }
 
     private func runDownload(record: DownloadTaskRecord, taskId: Int) async {
@@ -301,7 +366,10 @@ public actor DownloadManager {
             pumpQueue()
         }
 
+        try? taskStore.updateStatus(id: taskId, status: .running)
+
         do {
+            try Task.checkCancellation()
             let data: Data
             if let cached = imagePipeline.cachedFileURLIfPresent(for: record.url) {
                 data = try Data(contentsOf: cached)
@@ -316,11 +384,12 @@ public actor DownloadManager {
                     let pct = Double(received) / Double(total)
                     Task { await self.updateProgress(taskId: taskId, value: pct) }
                 }
+                try Task.checkCancellation()
                 guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
                     throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
                 }
                 data = resp.data
-                // Warm disk cache too
+                // Warm disk cache atomically
                 let cacheDest = imagePipeline.diskCacheURL(for: record.url)
                 try? FileManager.default.createDirectory(at: cacheDest.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? data.write(to: cacheDest, options: .atomic)
@@ -329,14 +398,16 @@ public actor DownloadManager {
             if let custom = customSaveHandler {
                 try await custom(data, record.fileName, record.sanityLevel ?? 2)
             } else {
-                let album = (record.fileName.contains("sanity") || (settings.overSanityLevelFolder && (record.sanityLevel ?? 0) > 2))
+                let album = (record.fileName.hasPrefix("sanity/") || (settings.overSanityLevelFolder && (record.sanityLevel ?? 0) > 2))
                     ? "pxez_sanity" : "pxez"
                 try await PhotosAlbumSaver.saveImageData(data, fileName: record.fileName, albumName: album)
             }
 
             try? taskStore.updateStatus(id: taskId, status: .completed)
         } catch {
-            if !Task.isCancelled {
+            if Task.isCancelled || error is CancellationError {
+                try? taskStore.updateStatus(id: taskId, status: .queued)
+            } else {
                 try? taskStore.updateStatus(id: taskId, status: .failed)
             }
         }
@@ -357,11 +428,58 @@ public enum PhotosSaveError: Error, LocalizedError, Sendable {
     }
 }
 
+#if canImport(Photos)
+private actor PhotosAlbumRegistry {
+    static let shared = PhotosAlbumRegistry()
+
+    /// Serializes album lookup and creation so concurrent downloads never create duplicate albums.
+    func findOrCreateAlbumLocalIdentifier(named name: String) async throws -> String {
+        if let existing = Self.findAlbum(named: name) {
+            return existing.localIdentifier
+        }
+        let createdLocalId = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String?, Error>) in
+            final class PlaceholderBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var _id: String?
+                var id: String? {
+                    get { lock.withLock { _id } }
+                    set { lock.withLock { _id = newValue } }
+                }
+            }
+            let box = PlaceholderBox()
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
+                box.id = req.placeholderForCreatedAssetCollection.localIdentifier
+            }) { success, error in
+                if success {
+                    cont.resume(returning: box.id)
+                } else {
+                    cont.resume(throwing: PhotosSaveError.writeFailed(error?.localizedDescription ?? "Album creation failed"))
+                }
+            }
+        }
+        if let createdLocalId, !createdLocalId.isEmpty {
+            return createdLocalId
+        }
+        if let created = Self.findAlbum(named: name) {
+            return created.localIdentifier
+        }
+        throw PhotosSaveError.writeFailed("Unable to locate created album \(name)")
+    }
+
+    private static func findAlbum(named name: String) -> PHAssetCollection? {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "title = %@", name)
+        return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
+    }
+}
+#endif
+
 public enum PhotosAlbumSaver {
     public static func saveImageData(_ data: Data, fileName: String, albumName: String) async throws {
         #if canImport(Photos)
         try await ensureAuthorization()
-        let album = try await findOrCreateAlbum(named: albumName)
+        let albumLocalId = try await PhotosAlbumRegistry.shared.findOrCreateAlbumLocalIdentifier(named: albumName)
 
         // Safely flatten any `/` directory prefix (e.g. `sanity/...` or `artist_123/...`) so staging NEVER fails!
         let ext = URL(fileURLWithPath: fileName).pathExtension
@@ -372,7 +490,7 @@ public enum PhotosAlbumSaver {
         try data.write(to: stagedURL, options: .atomic)
         defer { try? FileManager.default.removeItem(at: stagedURL) }
 
-        try await saveFileURL(stagedURL, to: album)
+        try await saveFileURL(stagedURL, albumLocalIdentifier: albumLocalId)
         #else
         throw PhotosSaveError.writeFailed("Photos framework unavailable")
         #endif
@@ -381,8 +499,8 @@ public enum PhotosAlbumSaver {
     public static func saveFileURL(_ fileURL: URL, albumName: String) async throws {
         #if canImport(Photos)
         try await ensureAuthorization()
-        let album = try await findOrCreateAlbum(named: albumName)
-        try await saveFileURL(fileURL, to: album)
+        let albumLocalId = try await PhotosAlbumRegistry.shared.findOrCreateAlbumLocalIdentifier(named: albumName)
+        try await saveFileURL(fileURL, albumLocalIdentifier: albumLocalId)
         #else
         throw PhotosSaveError.writeFailed("Photos framework unavailable")
         #endif
@@ -398,44 +516,31 @@ public enum PhotosAlbumSaver {
         }
     }
 
-    private static func findOrCreateAlbum(named name: String) async throws -> PHAssetCollection {
-        if let existing = findAlbum(named: name) {
-            return existing
-        }
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
-            }) { success, error in
-                if success {
-                    cont.resume(returning: ())
-                } else {
-                    cont.resume(throwing: PhotosSaveError.writeFailed(error?.localizedDescription ?? "Album creation failed"))
-                }
+    private static func saveFileURL(_ fileURL: URL, albumLocalIdentifier: String) async throws {
+        final class CreationState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _didCreateAsset = false
+            var didCreateAsset: Bool {
+                get { lock.withLock { _didCreateAsset } }
+                set { lock.withLock { _didCreateAsset = newValue } }
             }
         }
-        if let created = findAlbum(named: name) {
-            return created
-        }
-        throw PhotosSaveError.writeFailed("Unable to locate created album \(name)")
-    }
-
-    private static func findAlbum(named name: String) -> PHAssetCollection? {
-        let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "title = %@", name)
-        return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options).firstObject
-    }
-
-    private static func saveFileURL(_ fileURL: URL, to album: PHAssetCollection) async throws {
+        let state = CreationState()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             PHPhotoLibrary.shared().performChanges({
                 guard let req = PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: fileURL),
                       let placeholder = req.placeholderForCreatedAsset else {
                     return
                 }
-                PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSFastEnumeration)
+                state.didCreateAsset = true
+                if let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumLocalIdentifier], options: nil).firstObject {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSFastEnumeration)
+                }
             }) { success, error in
-                if success {
+                if success && state.didCreateAsset {
                     cont.resume(returning: ())
+                } else if !state.didCreateAsset {
+                    cont.resume(throwing: PhotosSaveError.writeFailed(error?.localizedDescription ?? "Failed to create photo asset from image data"))
                 } else {
                     cont.resume(throwing: PhotosSaveError.writeFailed(error?.localizedDescription ?? "Asset write failed"))
                 }

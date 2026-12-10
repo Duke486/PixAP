@@ -64,7 +64,9 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var totalCommentsCount: Int?
     private var isLoadingInitial = false
     private var isLoadingMore = false
+    private var isSendingComment = false
     private var isSendingStamp = false
+    private var pendingTableHeightUpdateWorkItem: DispatchWorkItem?
 
     private var repliesByParentID: [Int: [CommentDisplayItem]] = [:]
     private var repliesNextUrlByParentID: [Int: String] = [:]
@@ -98,6 +100,7 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     deinit {
         keyboardObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        pendingTableHeightUpdateWorkItem?.cancel()
         fetchCommentsTask?.cancel()
         loadMoreCommentsTask?.cancel()
         replyTasksByParentID.values.forEach { $0.cancel() }
@@ -106,6 +109,8 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pendingTableHeightUpdateWorkItem?.cancel()
+        pendingTableHeightUpdateWorkItem = nil
         activeTranslationHandles.values.forEach { $0.cancel() }
         activeTranslationHandles.removeAll()
     }
@@ -184,6 +189,33 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     var isTableAtTop: Bool {
         tableView.contentOffset.y <= -tableView.adjustedContentInset.top + 1.5
+    }
+
+    func isPointInsideStampTray(_ point: CGPoint, in referenceView: UIView) -> Bool {
+        guard isViewLoaded, !stampTray.isHidden, stampTray.window != nil else { return false }
+        let localPoint = stampTray.convert(point, from: referenceView)
+        return stampTray.bounds.contains(localPoint)
+    }
+
+    func isGestureInsideStampTray(_ gesture: UIGestureRecognizer) -> Bool {
+        guard isViewLoaded, !stampTray.isHidden, let targetView = gesture.view else { return false }
+        return targetView === stampTray || targetView.isDescendant(of: stampTray)
+    }
+
+    private func expandSheetToLargeDetentIfNeeded() {
+        if let padPresentation = navigationController?.presentationController as? PadBottomGlassSheetPresentationController
+            ?? presentationController as? PadBottomGlassSheetPresentationController {
+            padPresentation.expandToLargeDetentIfNeeded(animated: true)
+        } else if let sheet = navigationController?.sheetPresentationController ?? sheetPresentationController,
+                  sheet.selectedDetentIdentifier != .large {
+            if UIAccessibility.isReduceMotionEnabled {
+                sheet.selectedDetentIdentifier = .large
+            } else {
+                sheet.animateChanges {
+                    sheet.selectedDetentIdentifier = .large
+                }
+            }
+        }
     }
 
     private func configureGlassChrome() {
@@ -420,9 +452,11 @@ final class ArtworkCommentsSheetController: UIViewController,
         let curveRaw = (userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? UInt(UIView.AnimationCurve.easeInOut.rawValue)
 
         let keyboardOverlap: CGFloat
+        var endFrameHeight: CGFloat = 0
         if isHiding {
             keyboardOverlap = 0
         } else if let endFrameScreen = (userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            endFrameHeight = endFrameScreen.height
             let endFrameInView: CGRect
             if let window = view.window {
                 let frameInWindow = window.convert(endFrameScreen, from: nil)
@@ -435,6 +469,10 @@ final class ArtworkCommentsSheetController: UIViewController,
             keyboardOverlap = isBottomDocked ? max(0, view.bounds.maxY - intersection.minY) : 0
         } else {
             keyboardOverlap = 0
+        }
+
+        if !isHiding && textField.isFirstResponder && (keyboardOverlap > 0 || endFrameHeight > 80) {
+            expandSheetToLargeDetentIfNeeded()
         }
 
         let applyInset = {
@@ -553,6 +591,8 @@ final class ArtworkCommentsSheetController: UIViewController,
             isLoadingMore = false
             updatePaginationFooter(loading: false)
             errorStateView.hide()
+            pendingTableHeightUpdateWorkItem?.cancel()
+            pendingTableHeightUpdateWorkItem = nil
             activeTranslationHandles.values.forEach { $0.cancel() }
             activeTranslationHandles.removeAll()
             if parentComments.isEmpty {
@@ -721,7 +761,7 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     @objc private func handleTextChanged() {
         let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        sendButton.isEnabled = hasText
+        sendButton.isEnabled = hasText && !isSendingComment
     }
 
     private func beginReply(to item: CommentDisplayItem, parentThreadId: Int?) {
@@ -750,8 +790,10 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     @objc private func handleSend() {
+        guard !isSendingComment else { return }
         let trimmed = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return }
+        isSendingComment = true
         sendButton.isEnabled = false
         let parentId = replyingToID
         let threadId = replyingParentThreadID
@@ -767,14 +809,16 @@ final class ArtworkCommentsSheetController: UIViewController,
                 stampId: nil
             )
             guard let self else { return }
+            self.isSendingComment = false
             if ok {
                 self.textField.text = ""
+                self.handleTextChanged()
                 self.textField.resignFirstResponder()
                 self.clearReplyTarget()
                 PixAPHaptics.notification(.success)
                 self.refreshAfterPosting(threadId: threadId)
             } else {
-                self.sendButton.isEnabled = true
+                self.handleTextChanged()
                 NativeHUD.showError(self.l10n("comment_send_failed", fallback: "发送评论失败"))
             }
         }
@@ -812,8 +856,18 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     private func refreshAfterPosting(threadId: Int?) {
         fetchComments(reset: true)
-        if let threadId, expandedParentIDs.contains(threadId) {
-            fetchReplies(for: threadId, nextUrl: nil)
+        if let threadId {
+            // Unconditionally clear cached replies for the target thread so re-expanding a
+            // collapsed thread always fetches fresh replies including the newly posted one.
+            repliesByParentID.removeValue(forKey: threadId)
+            repliesNextUrlByParentID.removeValue(forKey: threadId)
+            if expandedParentIDs.contains(threadId) {
+                fetchReplies(for: threadId, nextUrl: nil)
+            } else {
+                replyGenerationByParentID[threadId] = (replyGenerationByParentID[threadId] ?? 0) + 1
+                replyTasksByParentID.removeValue(forKey: threadId)?.cancel()
+                loadingReplyParentIDs.remove(threadId)
+            }
         }
     }
 
@@ -839,6 +893,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         if !stampTray.isHidden {
             setStampTrayVisible(false, animated: true)
         }
+        expandSheetToLargeDetentIfNeeded()
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -897,9 +952,13 @@ final class ArtworkCommentsSheetController: UIViewController,
                     }
                     let nowOriginal = self.showingOriginalIDs.contains(item.id)
                     let targetText = nowOriginal ? item.comment : (self.translatedComments[item.id] ?? item.comment)
+                    let beforeHeight = cell?.measuredContentHeight() ?? 0
                     cell?.applyTranslatedText(targetText, showingOriginal: nowOriginal, animated: true)
-                    self.tableView.beginUpdates()
-                    self.tableView.endUpdates()
+                    let afterHeight = cell?.measuredContentHeight() ?? beforeHeight
+                    if abs(afterHeight - beforeHeight) > 0.5 {
+                        self.tableView.beginUpdates()
+                        self.tableView.endUpdates()
+                    }
                 },
                 onReply: { [weak self] in
                     self?.beginReply(to: item, parentThreadId: parentId)
@@ -917,6 +976,25 @@ final class ArtworkCommentsSheetController: UIViewController,
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         if indexPath.row >= max(0, displayRows.count - 3) {
             loadMoreCommentsIfNeeded()
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        let commentID: Int?
+        if let commentCell = cell as? CommentTableCell, let id = commentCell.displayedCommentID {
+            commentID = id
+        } else if displayRows.indices.contains(indexPath.row),
+                  case .comment(let item, _, _) = displayRows[indexPath.row] {
+            commentID = item.id
+        } else {
+            commentID = nil
+        }
+        guard let commentID else { return }
+        let stillVisible = tableView.visibleCells
+            .compactMap { $0 as? CommentTableCell }
+            .contains { $0 !== cell && $0.displayedCommentID == commentID }
+        if !stillVisible {
+            activeTranslationHandles.removeValue(forKey: commentID)?.cancel()
         }
     }
 
@@ -1075,15 +1153,33 @@ final class ArtworkCommentsSheetController: UIViewController,
             }
             visibleCell.setHasTranslation(true, showingOriginal: showOrig)
             if !showOrig {
+                let beforeHeight = visibleCell.measuredContentHeight()
                 visibleCell.applyTranslatedText(out, showingOriginal: false, animated: !fromCache)
-                self.tableView.beginUpdates()
-                self.tableView.endUpdates()
+                let afterHeight = visibleCell.measuredContentHeight()
+                if abs(afterHeight - beforeHeight) > 0.5 {
+                    self.scheduleCoalescedTableHeightUpdate()
+                }
             }
         }
         isSyncCall = false
         if !completedSynchronously {
             activeTranslationHandles[item.id] = handle
         }
+    }
+
+    private func scheduleCoalescedTableHeightUpdate() {
+        guard pendingTableHeightUpdateWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingTableHeightUpdateWorkItem = nil
+            guard self.isViewLoaded, self.view.window != nil else { return }
+            UIView.performWithoutAnimation {
+                self.tableView.beginUpdates()
+                self.tableView.endUpdates()
+            }
+        }
+        pendingTableHeightUpdateWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 }
 
@@ -1110,6 +1206,7 @@ private final class CommentTableCell: UITableViewCell {
     private var avatarWidthConstraint: NSLayoutConstraint!
     private var avatarHeightConstraint: NSLayoutConstraint!
 
+    private(set) var displayedCommentID: Int?
     private var avatarToken: UUID?
     private var stampToken: UUID?
     private var onReply: (() -> Void)?
@@ -1128,6 +1225,7 @@ private final class CommentTableCell: UITableViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        displayedCommentID = nil
         TranslationRevealAnimator.cancelAnimations(on: bodyLabel)
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         NativeArtworkImageLoader.shared.cancel(stampToken)
@@ -1159,6 +1257,7 @@ private final class CommentTableCell: UITableViewCell {
         onToggleReplies: @escaping () -> Void
     ) {
         let lang = PixAPRuntime.shared.settings.language
+        self.displayedCommentID = item.id
         self.onReply = onReply
         self.onToggleTranslation = onToggleTranslation
         self.onToggleReplies = onToggleReplies
@@ -1261,6 +1360,16 @@ private final class CommentTableCell: UITableViewCell {
     func applyTranslatedText(_ text: String, showingOriginal: Bool, animated: Bool) {
         TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
         TranslationRevealAnimator.applyMagicSweep(to: bodyLabel, newText: text, animated: animated)
+    }
+
+    func measuredContentHeight() -> CGFloat {
+        let width = contentView.bounds.width > 1 ? contentView.bounds.width : bounds.width
+        guard width > 1 else { return bounds.height }
+        return contentView.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
     }
 
     private func buildView() {
@@ -1738,11 +1847,34 @@ private final class PadBottomGlassSheetPresentationController: UIPresentationCon
         presentedViewController.dismiss(animated: true)
     }
 
+    func expandToLargeDetentIfNeeded(animated: Bool = true) {
+        guard currentDetent != .large else { return }
+        currentDetent = .large
+        guard let presentedView else { return }
+        let targetFrame = frameOfPresentedViewInContainerView
+        guard targetFrame.height > 1 else { return }
+        let apply = {
+            presentedView.transform = .identity
+            presentedView.frame = targetFrame
+            presentedView.layoutIfNeeded()
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(springDuration: 0.34, bounce: 0.06, animations: apply)
+        } else {
+            apply()
+        }
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === panGesture,
               let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let presentedView = presentedView else { return true }
         let location = pan.location(in: presentedView)
+        if let nav = presentedViewController as? UINavigationController,
+           let commentsVC = nav.topViewController as? ArtworkCommentsSheetController,
+           commentsVC.isPointInsideStampTray(location, in: presentedView) {
+            return false
+        }
         let vel = pan.velocity(in: presentedView)
         let tr = pan.translation(in: presentedView)
         let dy = abs(vel.y) > 1 ? vel.y : tr.y
@@ -1768,6 +1900,11 @@ private final class PadBottomGlassSheetPresentationController: UIPresentationCon
         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === panGesture else { return false }
+        if let nav = presentedViewController as? UINavigationController,
+           let commentsVC = nav.topViewController as? ArtworkCommentsSheetController,
+           commentsVC.isGestureInsideStampTray(otherGestureRecognizer) {
+            return false
+        }
         return otherGestureRecognizer is UIPanGestureRecognizer
     }
 
@@ -1812,19 +1949,23 @@ private final class PadBottomGlassSheetPresentationController: UIPresentationCon
                 let fadeProgress = min(1, max(0, drop / (mediumH * 0.65)))
                 dimmingView.alpha = 1 - fadeProgress * 0.8
             }
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
             let currentDrop = presentedView.transform.ty
             let currentH = presentedView.frame.height
-            if currentDrop > 100 || (currentDrop > 16 && velocityY > 550) || (currentDetent == .medium && velocityY > 900) {
+            let shouldDismiss = pan.state == .ended
+                && (currentDrop > 100 || (currentDrop > 16 && velocityY > 550) || (currentDetent == .medium && velocityY > 900))
+            if shouldDismiss {
                 presentedViewController.dismiss(animated: true)
                 return
             }
-            if velocityY > 420 && currentDetent == .large {
-                currentDetent = .medium
-            } else if velocityY < -420 || currentH > (mediumH + largeH) * 0.5 {
-                currentDetent = .large
-            } else {
-                currentDetent = .medium
+            if pan.state == .ended {
+                if velocityY > 420 && currentDetent == .large {
+                    currentDetent = .medium
+                } else if velocityY < -420 || currentH > (mediumH + largeH) * 0.5 {
+                    currentDetent = .large
+                } else {
+                    currentDetent = .medium
+                }
             }
             let targetFrame = frameOfPresentedViewInContainerView
             UIView.animate(springDuration: 0.36, bounce: 0.08) {

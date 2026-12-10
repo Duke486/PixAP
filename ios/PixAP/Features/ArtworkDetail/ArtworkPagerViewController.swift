@@ -56,7 +56,8 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     // 用户决策：多图详情页「下翻直达简介」聚光引导显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导；
-    // 同时必须遵守 UIKit 默认的 `context.willBegin`，并确保纵向手势仅在详情页滚动视图位于顶部时才允许下滑关闭。
+    // 同时必须遵守 UIKit 默认的 `context.willBegin`，仅放行明确的左边缘右滑返回，其余一切方向（含斜拖、慢拖）
+    // 均严格校验触摸点所在滚动视图位于顶部，禁止页面未在顶部时下滑直接关闭。
     func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak self] context in
@@ -65,11 +66,14 @@ final class ArtworkPagerViewController: UIViewController,
             if detail.isShowingMultiPageJumpGuide {
                 return false
             }
-            if context.velocity.dy > 0 && abs(context.velocity.dy) > abs(context.velocity.dx) {
-                let pointInDetail = detail.view.convert(context.location, from: self.view)
-                return detail.isScrolledToTop(at: pointInDetail)
+            let isLeftEdgeSwipeBack = context.location.x <= 44
+                && context.velocity.dx > 0
+                && abs(context.velocity.dx) > abs(context.velocity.dy)
+            if isLeftEdgeSwipeBack {
+                return true
             }
-            return true
+            let pointInDetail = detail.view.convert(context.location, from: self.view)
+            return detail.isScrolledToTop(at: pointInDetail)
         }
         return options
     }
@@ -182,7 +186,31 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     @objc func dismissPagerCommand() {
+        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
         dismiss(animated: true)
+    }
+
+    override func present(
+        _ viewControllerToPresent: UIViewController,
+        animated flag: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        let coversScreen = viewControllerToPresent.modalPresentationStyle == .fullScreen
+            || viewControllerToPresent.modalPresentationStyle == .overFullScreen
+        if coversScreen {
+            activeDetailController?.pauseUgoiraForLifecycle()
+        }
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        let wasDismissingChildModal = presentedViewController != nil
+        super.dismiss(animated: flag) { [weak self] in
+            completion?()
+            if wasDismissingChildModal {
+                self?.activeDetailController?.syncUgoiraPlaybackState()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -285,8 +313,10 @@ final class ArtworkPagerViewController: UIViewController,
             return shouldActivateLeftEdgeDismiss()
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
-            guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return false }
-            guard activeDetailController?.isScrolledToTop == true else { return false }
+            guard let detail = activeDetailController,
+                  !detail.isShowingMultiPageJumpGuide else { return false }
+            let pointInDetail = detail.view.convert(pan.location(in: view), from: view)
+            guard detail.isScrolledToTop(at: pointInDetail) else { return false }
             let vel = pan.velocity(in: view)
             let tr = pan.translation(in: view)
             let dy = abs(vel.y) > 1 ? vel.y : tr.y
@@ -320,7 +350,7 @@ final class ArtworkPagerViewController: UIViewController,
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        gestureRecognizer === pullDownPan
+        false
     }
 
     @objc private func handleFallbackDismissPan(_ pan: UIPanGestureRecognizer) {
@@ -338,8 +368,9 @@ final class ArtworkPagerViewController: UIViewController,
             pageVC.view.clipsToBounds = true
             view.backgroundColor = UIColor.pixapGroupedBackground.withAlphaComponent(max(0, 1 - progress * 1.15))
 
-        case .ended, .cancelled:
-            if dy > 110 || velocity.y > 750 {
+        case .ended, .cancelled, .failed:
+            let shouldDismiss = pan.state == .ended && (dy > 110 || velocity.y > 750)
+            if shouldDismiss {
                 UIView.animate(springDuration: 0.28, bounce: 0.0) {
                     self.pageVC.view.alpha = 0
                     self.pageVC.view.transform = CGAffineTransform(translationX: translation.x * 0.4, y: self.view.bounds.height * 0.35)
@@ -353,6 +384,8 @@ final class ArtworkPagerViewController: UIViewController,
                     self.pageVC.view.transform = .identity
                     self.pageVC.view.layer.cornerRadius = 0
                     self.view.backgroundColor = .pixapGroupedBackground
+                } completion: { _ in
+                    self.pageVC.view.clipsToBounds = false
                 }
             }
         default:
@@ -377,9 +410,10 @@ final class ArtworkPagerViewController: UIViewController,
             pageVC.view.clipsToBounds = true
             view.backgroundColor = UIColor.pixapGroupedBackground.withAlphaComponent(max(0, 1 - progress * 1.1))
 
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
             let fast = isLeft ? velocity.x > 650 : velocity.x < -650
-            if absDx > view.bounds.width * 0.28 || fast {
+            let shouldDismiss = pan.state == .ended && (absDx > view.bounds.width * 0.28 || fast)
+            if shouldDismiss {
                 let targetX = isLeft ? view.bounds.width : -view.bounds.width
                 UIView.animate(springDuration: 0.26, bounce: 0.0) {
                     self.pageVC.view.transform = CGAffineTransform(translationX: targetX, y: 0)
@@ -393,6 +427,8 @@ final class ArtworkPagerViewController: UIViewController,
                     self.pageVC.view.transform = .identity
                     self.pageVC.view.layer.cornerRadius = 0
                     self.view.backgroundColor = .pixapGroupedBackground
+                } completion: { _ in
+                    self.pageVC.view.clipsToBounds = false
                 }
             }
         default:
@@ -505,7 +541,12 @@ final class ArtworkPagerViewController: UIViewController,
                 firstPagePath = resolved.path ?? neighbor.imagePath
                 firstPageUrl = resolved.url ?? neighbor.imageUrl
             } else {
-                let payload = await NativeCoreService.shared.fetchArtworkDetail(id: targetID)
+                // 用户决策：详情页邻页预取严禁写入浏览历史、严禁预载 Ugoira 动图整包，仅轻量获取首图元数据。
+                let payload = await NativeCoreService.shared.fetchArtworkDetail(
+                    id: targetID,
+                    recordHistory: false,
+                    includeUgoiraFrames: false
+                )
                 guard !Task.isCancelled else { return }
                 firstPagePath = payload?.pages.first?.previewPath ?? neighbor.imagePath
                 firstPageUrl = payload?.pages.first?.previewUrl ?? neighbor.imageUrl
@@ -521,11 +562,14 @@ final class ArtworkPagerViewController: UIViewController,
             }
 
             self.prefetchedNeighborArtworkID = targetID
-            // Strictly prefetch ONLY 1 first-page preview image at low priority (never preload multi-page neighbors).
+            // Strictly prefetch ONLY 1 first-page preview image at low priority (never preload multi-page neighbors)
+            // with bounded downsampling so prefetch never exhausts RAM or decode slots.
+            let prefetchMaxPx: CGFloat = 1440
             guard NativeArtworkImageLoader.shared.cachedImage(
                 path: firstPagePath,
                 url: firstPageUrl,
-                blurred: false
+                blurred: false,
+                maxPixelDimension: prefetchMaxPx
             ) == nil else {
                 return
             }
@@ -533,7 +577,8 @@ final class ArtworkPagerViewController: UIViewController,
                 path: firstPagePath,
                 url: firstPageUrl,
                 blurred: false,
-                priority: false
+                priority: false,
+                maxPixelDimension: prefetchMaxPx
             ) { [weak self] _ in
                 self?.neighborPrefetchImageToken = nil
             }
@@ -557,24 +602,7 @@ final class ArtworkPagerViewController: UIViewController,
             },
             onBookmarkChanged: { [weak self] id, bookmarked in
                 guard let self, let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
-                let old = self.items[idx]
-                self.items[idx] = ArtworkCardItem(
-                    id: old.id,
-                    title: old.title,
-                    authorName: old.authorName,
-                    authorId: old.authorId,
-                    imagePath: old.imagePath,
-                    imageUrl: old.imageUrl,
-                    width: old.width,
-                    height: old.height,
-                    pageCount: old.pageCount,
-                    isBookmarked: bookmarked,
-                    isAI: old.isAI,
-                    isUgoira: old.isUgoira,
-                    isMuted: old.isMuted,
-                    isNsfw: old.isNsfw,
-                    tags: old.tags
-                )
+                self.items[idx] = self.items[idx].withBookmarked(bookmarked)
             }
         )
         detail.onMultiPageJumpGuideVisibilityChanged = { [weak self] _ in

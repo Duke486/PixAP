@@ -24,6 +24,22 @@ struct TranslationBatchResponse: Sendable {
     let translationsByID: [Int: String]
     let refusedIDs: Set<Int>
     let usage: TranslationUsageMetrics
+    /// IDs within `translationsByID` that were produced by Apple's on-device offline translation engine
+    /// (either in offline-only mode or as an automatic fallback from Custom AI), so callers never
+    /// write offline fallback results into the `"ai"` 30-day cache tier.
+    let appleFallbackIDs: Set<Int>
+
+    init(
+        translationsByID: [Int: String],
+        refusedIDs: Set<Int>,
+        usage: TranslationUsageMetrics,
+        appleFallbackIDs: Set<Int> = []
+    ) {
+        self.translationsByID = translationsByID
+        self.refusedIDs = refusedIDs
+        self.usage = usage
+        self.appleFallbackIDs = appleFallbackIDs
+    }
 }
 
 struct TranslationConnectionTestResult: Sendable {
@@ -143,7 +159,12 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                 targetLanguage: targetLanguage,
                 onPartialItem: onPartialItem
             )
-            return TranslationBatchResponse(translationsByID: translated, refusedIDs: [], usage: .zero)
+            return TranslationBatchResponse(
+                translationsByID: translated,
+                refusedIDs: [],
+                usage: .zero,
+                appleFallbackIDs: Set(translated.keys)
+            )
         }
 
         guard let endpoint = config.resolvedEndpointURL else {
@@ -151,10 +172,15 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                 let fallback = await AppleNativeTranslationEngine.shared.translateBatch(
                     items: items,
                     targetLanguage: targetLanguage,
-                    onPartialItem: onPartialItem
+                    onPartialItem: nil
                 )
                 if !fallback.isEmpty {
-                    return TranslationBatchResponse(translationsByID: fallback, refusedIDs: [], usage: .zero)
+                    return TranslationBatchResponse(
+                        translationsByID: fallback,
+                        refusedIDs: [],
+                        usage: .zero,
+                        appleFallbackIDs: Set(fallback.keys)
+                    )
                 }
             }
             throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
@@ -165,10 +191,15 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                 let fallback = await AppleNativeTranslationEngine.shared.translateBatch(
                     items: items,
                     targetLanguage: targetLanguage,
-                    onPartialItem: onPartialItem
+                    onPartialItem: nil
                 )
                 if !fallback.isEmpty {
-                    return TranslationBatchResponse(translationsByID: fallback, refusedIDs: [], usage: .zero)
+                    return TranslationBatchResponse(
+                        translationsByID: fallback,
+                        refusedIDs: [],
+                        usage: .zero,
+                        appleFallbackIDs: Set(fallback.keys)
+                    )
                 }
             }
             throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
@@ -215,13 +246,18 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             let fallbackMap = await AppleNativeTranslationEngine.shared.translateBatch(
                 items: remaining,
                 targetLanguage: targetLanguage,
-                onPartialItem: onPartialItem
+                onPartialItem: nil
             )
             if !fallbackMap.isEmpty {
                 for (id, text) in fallbackMap {
                     streamedTranslations[id] = text
                 }
-                return TranslationBatchResponse(translationsByID: streamedTranslations, refusedIDs: [], usage: .zero)
+                return TranslationBatchResponse(
+                    translationsByID: streamedTranslations,
+                    refusedIDs: [],
+                    usage: .zero,
+                    appleFallbackIDs: Set(fallbackMap.keys)
+                )
             }
             throw clientError
         }
@@ -231,8 +267,12 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if TranslationRefusalDetector.looksLikeRefusal(original: item.text, output: text) {
                 if config.appleNativeFallbackEnabled,
                    let fallbackText = await AppleNativeTranslationEngine.shared.translateText(item.text, targetLanguage: targetLanguage) {
-                    onPartialItem?(item.id, fallbackText)
-                    return TranslationBatchResponse(translationsByID: [item.id: fallbackText], refusedIDs: [], usage: raw.usage)
+                    return TranslationBatchResponse(
+                        translationsByID: [item.id: fallbackText],
+                        refusedIDs: [],
+                        usage: raw.usage,
+                        appleFallbackIDs: [item.id]
+                    )
                 }
                 return TranslationBatchResponse(translationsByID: [:], refusedIDs: [item.id], usage: raw.usage)
             }
@@ -266,23 +306,26 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         }
 
         // Mode B: Seamless uncensored Apple on-device fallback for any refused items
+        var appleFallbackIDs: Set<Int> = []
         if !streamedRefused.isEmpty && config.appleNativeFallbackEnabled {
             let refusedItems = items.filter { streamedRefused.contains($0.id) }
             let appleRecovered = await AppleNativeTranslationEngine.shared.translateBatch(
                 items: refusedItems,
                 targetLanguage: targetLanguage,
-                onPartialItem: onPartialItem
+                onPartialItem: nil
             )
             for (id, text) in appleRecovered {
                 streamedTranslations[id] = text
                 streamedRefused.remove(id)
+                appleFallbackIDs.insert(id)
             }
         }
 
         return TranslationBatchResponse(
             translationsByID: streamedTranslations,
             refusedIDs: streamedRefused,
-            usage: raw.usage
+            usage: raw.usage,
+            appleFallbackIDs: appleFallbackIDs
         )
     }
 
@@ -294,14 +337,14 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         config: TranslationConfigSnapshot,
         temperature: Double = 0.3,
         onDelta: @Sendable (String) -> Void
-    ) async throws -> (content: String, usage: TranslationUsageMetrics) {
+    ) async throws -> (content: String, usage: TranslationUsageMetrics, usedAppleOffline: Bool) {
         let excerpt = Self.extractNovelExcerpt(from: userPrompt)
 
         // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
         if config.usesAppleNativeOnly {
             if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
-                return (local, .zero)
+                return (local, .zero, true)
             }
             throw TranslationClientError.invalidConfiguration("Apple 系统离线语言包未安装")
         }
@@ -310,7 +353,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if config.appleNativeFallbackEnabled,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
-                return (local, .zero)
+                return (local, .zero, true)
             }
             throw TranslationClientError.invalidConfiguration("无效的 API Base URL")
         }
@@ -319,7 +362,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if config.appleNativeFallbackEnabled,
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
-                return (local, .zero)
+                return (local, .zero, true)
             }
             throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API Key")
         }
@@ -337,14 +380,12 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if config.appleNativeFallbackEnabled,
                TranslationRefusalDetector.looksLikeRefusal(original: excerpt, output: res.content),
                let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
-                onDelta(local)
-                return (local, res.usage)
+                return (local, res.usage, true)
             }
-            return (res.content, res.usage)
+            return (res.content, res.usage, false)
         } catch let clientError as TranslationClientError where config.appleNativeFallbackEnabled && Self.shouldFallbackToAppleNative(for: clientError) {
             if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
-                onDelta(local)
-                return (local, .zero)
+                return (local, .zero, true)
             }
             throw clientError
         }
@@ -353,22 +394,50 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
     func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult {
         let start = CFAbsoluteTimeGetCurrent()
         let sample = "雨後の風景"
+        let isCustomAI = !config.usesAppleNativeOnly && !config.usesDemoMock
+        // 用户决策：测试自定义 AI 连接时强制禁用 Apple 离线兜底，避免错误地址/模型或断网被离线翻译掩盖为虚假成功。
+        let probeConfig: TranslationConfigSnapshot
+        if isCustomAI {
+            probeConfig = TranslationConfigSnapshot(
+                isEnabled: config.isEnabled,
+                translateComments: config.translateComments,
+                novelAdvancedTranslationEnabled: config.novelAdvancedTranslationEnabled,
+                novelMemoryRetentionDays: config.novelMemoryRetentionDays,
+                baseURL: config.baseURL,
+                model: config.model,
+                maxConcurrency: config.maxConcurrency,
+                targetLanguage: config.targetLanguage,
+                apiKey: config.apiKey,
+                isDemoMode: false,
+                appleNativeFallbackEnabled: false,
+                hasInstalledAppleOfflinePack: false
+            )
+        } else {
+            probeConfig = config
+        }
+
         let res = try await translateBatch(
             items: [(id: 0, text: sample)],
-            targetLanguage: config.targetLanguage.isJapanese ? .zhCN : config.targetLanguage,
+            targetLanguage: probeConfig.targetLanguage.isJapanese ? .zhCN : probeConfig.targetLanguage,
             context: .none,
-            config: config,
+            config: probeConfig,
             onPartialItem: nil
         )
+        guard res.refusedIDs.isEmpty else {
+            throw TranslationClientError.contentFiltered("接口拒绝了测试文本")
+        }
+        guard let out = res.translationsByID[0]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !out.isEmpty else {
+            throw TranslationClientError.invalidResponse("接口未返回有效译文")
+        }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())
-        let out = res.translationsByID[0] ?? sample
         let modelLabel: String
         if config.usesDemoMock {
             modelLabel = "Demo Mock (deepseek-flash)"
         } else if config.usesAppleNativeOnly {
             modelLabel = "Apple 系统离线翻译"
         } else {
-            modelLabel = config.model
+            modelLabel = resolvedModelName(config)
         }
         return TranslationConnectionTestResult(
             latencyMs: max(1, elapsedMs),
@@ -579,6 +648,8 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         var fullContent = ""
         var rawNonSSEFallback = ""
         var sawAnySSEData = false
+        var sawDoneMarker = false
+        var finishReason: String?
         var finalUsage: TranslationUsageMetrics?
         var thinkFilter = StreamingThinkTagFilter()
 
@@ -591,7 +662,10 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                 if line.hasPrefix("data:") {
                     sawAnySSEData = true
                     let payloadStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    if payloadStr == "[DONE]" { break }
+                    if payloadStr == "[DONE]" {
+                        sawDoneMarker = true
+                        break
+                    }
                     guard let jsonData = payloadStr.data(using: .utf8),
                           let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
                         continue
@@ -600,8 +674,11 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                         finalUsage = u
                     }
                     if let choices = root["choices"] as? [[String: Any]], let first = choices.first {
-                        if (first["finish_reason"] as? String) == "content_filter" {
-                            throw TranslationClientError.contentFiltered("content_filter")
+                        if let fr = first["finish_reason"] as? String, !fr.isEmpty {
+                            if fr == "content_filter" {
+                                throw TranslationClientError.contentFiltered("content_filter")
+                            }
+                            finishReason = fr
                         }
                         if let delta = first["delta"] as? [String: Any],
                            let piece = delta["content"] as? String,
@@ -625,11 +702,6 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                     rawNonSSEFallback.append(line)
                 }
             }
-            let remaining = thinkFilter.flush()
-            if !remaining.isEmpty {
-                fullContent.append(remaining)
-                onDelta(remaining)
-            }
         } catch is CancellationError {
             throw CancellationError()
         } catch let urlError as URLError where urlError.code == .cancelled {
@@ -637,9 +709,8 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         } catch let clientErr as TranslationClientError {
             throw clientErr
         } catch {
-            if fullContent.isEmpty {
-                throw TranslationClientError.transientNetwork(error.localizedDescription)
-            }
+            // 用户决策：SSE 流式传输中途抛非取消异常时绝不吞错，严禁将半截残缺译文当作成功结果写入 30 天缓存。
+            throw TranslationClientError.transientNetwork(error.localizedDescription)
         }
 
         // Some proxies omit `Content-Type: application/json` while still returning non-SSE JSON body
@@ -649,10 +720,30 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if parsed.finishReason == "content_filter" {
                 throw TranslationClientError.contentFiltered("content_filter")
             }
+            if parsed.finishReason == "length" {
+                throw TranslationClientError.invalidResponse("模型输出因长度限制被截断")
+            }
             if !parsed.content.isEmpty {
                 onDelta(parsed.content)
             }
             return StreamedResult(content: parsed.content, usage: parsed.usage)
+        }
+
+        // Verify the SSE stream terminated cleanly with `[DONE]` or a non-empty `finish_reason`
+        // so silent premature EOFs never poison the 30-day cache with truncated translations.
+        if sawAnySSEData {
+            if finishReason == "length" {
+                throw TranslationClientError.invalidResponse("模型输出因长度限制被截断")
+            }
+            if !sawDoneMarker && finishReason == nil {
+                throw TranslationClientError.transientNetwork("SSE 流提前中断，未收到结束标记")
+            }
+        }
+
+        let remaining = thinkFilter.flush()
+        if !remaining.isEmpty {
+            fullContent.append(remaining)
+            onDelta(remaining)
         }
 
         let usage = finalUsage ?? TranslationUsageMetrics(

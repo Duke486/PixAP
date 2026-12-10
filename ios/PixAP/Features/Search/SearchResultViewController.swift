@@ -751,7 +751,8 @@ final class SearchResultViewController: UIViewController,
     UICollectionViewDataSource,
     UICollectionViewDelegate,
     WaterfallLayoutDelegate,
-    ArtworkZoomSourceProviding
+    ArtworkZoomSourceProviding,
+    UITextFieldDelegate
 {
     private var queryWord: String
     private let sessionKey = UUID().uuidString
@@ -816,10 +817,14 @@ final class SearchResultViewController: UIViewController,
     private let scrollToTopButton = UIButton(type: .system)
     private var scrollToTopVisible = false
 
-    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面；手动逐字输入时不中途劫持。
     private var lastAutoNavigatedURL: String?
     private var lastAutoNavigatedAt: CFTimeInterval = 0
     private weak var standaloneEditAlert: UIAlertController?
+    private weak var standaloneSearchField: UITextField?
+    private var pendingStandalonePasteAutoJump = false
+    private var lastLayoutSafeAreaInsets: UIEdgeInsets = .zero
+    private var lastLayoutContainerWidth: CGFloat = 0
 
     private let filterScrollView = SearchFilterScrollView()
     private let filterStack = UIStackView()
@@ -928,6 +933,11 @@ final class SearchResultViewController: UIViewController,
         )
         illustCollectionView.reloadData()
         artistCollectionView.reloadData()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyLayoutMetrics()
     }
 
     override func viewDidLayoutSubviews() {
@@ -1254,25 +1264,61 @@ final class SearchResultViewController: UIViewController,
     private func applyLayoutMetrics() {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
-        let targetFilterLeading = view.safeAreaInsets.left + side
+        let safe = view.safeAreaInsets
+        let targetFilterLeading = safe.left + side
         if let leading = filterStackLeadingConstraint, abs(leading.constant - targetFilterLeading) > 0.5 {
             leading.constant = targetFilterLeading
         }
-        let targetFilterTrailing = -(view.safeAreaInsets.right + side)
+        let targetFilterTrailing = -(safe.right + side)
         if let trailing = filterStackTrailingConstraint, abs(trailing.constant - targetFilterTrailing) > 0.5 {
             trailing.constant = targetFilterTrailing
         }
-        waterfallLayout.columnSpacing = pad ? 14 : 10
-        waterfallLayout.rowSpacing = pad ? 14 : 10
-        waterfallLayout.sectionInsets = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+
+        let wfSpacing: CGFloat = pad ? 14 : 10
+        let wfInset = illustCollectionView.adjustedContentInset
+        let wfLeft = side + max(0, safe.left - wfInset.left)
+        let wfRight = side + max(0, safe.right - wfInset.right) + wfInset.left + wfInset.right
+        let targetWaterfallInsets = UIEdgeInsets(top: 10, left: wfLeft, bottom: 20, right: wfRight)
+        if waterfallLayout.columnSpacing != wfSpacing
+            || waterfallLayout.rowSpacing != wfSpacing
+            || waterfallLayout.sectionInsets != targetWaterfallInsets {
+            waterfallLayout.columnSpacing = wfSpacing
+            waterfallLayout.rowSpacing = wfSpacing
+            waterfallLayout.sectionInsets = targetWaterfallInsets
+            waterfallLayout.invalidateLayout()
+        }
 
         let topChromeWithFilters: CGFloat = 94
         let topChromeNoFilters: CGFloat = 50
         applyTopInset(topChromeWithFilters, to: illustCollectionView)
         applyTopInset(topChromeWithFilters, to: novelCollectionView)
         applyTopInset(topChromeNoFilters, to: artistCollectionView)
-        novelLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
-        artistLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+
+        let novelAdjusted = novelCollectionView.adjustedContentInset
+        let targetNovelInset = UIEdgeInsets(
+            top: 10,
+            left: side + max(0, safe.left - novelAdjusted.left),
+            bottom: 20,
+            right: side + max(0, safe.right - novelAdjusted.right)
+        )
+        let artistAdjusted = artistCollectionView.adjustedContentInset
+        let targetArtistInset = UIEdgeInsets(
+            top: 10,
+            left: side + max(0, safe.left - artistAdjusted.left),
+            bottom: 20,
+            right: side + max(0, safe.right - artistAdjusted.right)
+        )
+        let geometryChanged = lastLayoutSafeAreaInsets != safe || abs(lastLayoutContainerWidth - view.bounds.width) > 0.5
+        if novelLayout.sectionInset != targetNovelInset || geometryChanged {
+            novelLayout.sectionInset = targetNovelInset
+            novelLayout.invalidateLayout()
+        }
+        if artistLayout.sectionInset != targetArtistInset || geometryChanged {
+            artistLayout.sectionInset = targetArtistInset
+            artistLayout.invalidateLayout()
+        }
+        lastLayoutSafeAreaInsets = safe
+        lastLayoutContainerWidth = view.bounds.width
     }
 
     private func applyTopInset(_ targetTop: CGFloat, to scrollView: UIScrollView) {
@@ -1592,6 +1638,25 @@ final class SearchResultViewController: UIViewController,
         filterScrollView.setNeedsLayout()
     }
 
+    private func normalizeSortForCurrentTab() {
+        guard selectedTab == 2 else { return }
+        if filterState.popularPreview {
+            filterState.popularPreview = false
+        }
+        switch filterState.sort {
+        case "date_desc", "date_asc":
+            break
+        case "popular_desc":
+            if !isPremium {
+                filterState.sort = "date_desc"
+            }
+        case "popular_male_desc", "popular_female_desc":
+            filterState.sort = isPremium ? "popular_desc" : "date_desc"
+        default:
+            filterState.sort = "date_desc"
+        }
+    }
+
     private func buildSortMenu() -> UIMenu {
         var actions: [UIAction] = [
             UIAction(
@@ -1606,24 +1671,36 @@ final class SearchResultViewController: UIViewController,
             ) { [weak self] _ in
                 self?.applyQuickFilter { $0.sort = "date_asc"; $0.popularPreview = false }
             },
-            UIAction(
-                title: "热度估算（免会员）",
-                state: (!filterState.popularPreview && filterState.sort == "estimated") ? .on : .off
-            ) { [weak self] _ in
-                self?.applyQuickFilter { $0.sort = "estimated"; $0.popularPreview = false }
-            },
-            UIAction(
-                title: isPremium ? "按热度排序" : "热门预览（非会员）",
-                state: (filterState.popularPreview || filterState.sort == "popular_desc") ? .on : .off
-            ) { [weak self] _ in
-                guard let self else { return }
-                if self.isPremium {
-                    self.applyQuickFilter { $0.sort = "popular_desc"; $0.popularPreview = false }
-                } else {
-                    self.applyQuickFilter { $0.popularPreview = true }
-                }
-            },
         ]
+        if selectedTab == 2 {
+            // Novel search API only supports date_desc, date_asc, and (for premium) popular_desc.
+            if isPremium {
+                actions.append(UIAction(
+                    title: "按热度排序",
+                    state: (!filterState.popularPreview && filterState.sort == "popular_desc") ? .on : .off
+                ) { [weak self] _ in
+                    self?.applyQuickFilter { $0.sort = "popular_desc"; $0.popularPreview = false }
+                })
+            }
+            return UIMenu(title: "排序方式", children: actions)
+        }
+        actions.append(UIAction(
+            title: "热度估算（免会员）",
+            state: (!filterState.popularPreview && filterState.sort == "estimated") ? .on : .off
+        ) { [weak self] _ in
+            self?.applyQuickFilter { $0.sort = "estimated"; $0.popularPreview = false }
+        })
+        actions.append(UIAction(
+            title: isPremium ? "按热度排序" : "热门预览（非会员）",
+            state: (filterState.popularPreview || filterState.sort == "popular_desc") ? .on : .off
+        ) { [weak self] _ in
+            guard let self else { return }
+            if self.isPremium {
+                self.applyQuickFilter { $0.sort = "popular_desc"; $0.popularPreview = false }
+            } else {
+                self.applyQuickFilter { $0.popularPreview = true }
+            }
+        })
         if isPremium {
             actions.append(UIAction(
                 title: "男性热门",
@@ -1786,12 +1863,28 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: Bool = false) {
+        illustArtworks = []
+        illustNextUrl = nil
         hasLoadedIllusts = false
+        illustError = nil
+
+        mangaArtworks = []
+        mangaNextUrl = nil
         hasLoadedManga = false
+        mangaError = nil
+
+        novels = []
+        novelsNextUrl = nil
         hasLoadedNovels = false
+        novelsError = nil
+
         illustAutoFillRemaining = 1
         mangaAutoFillRemaining = 1
         novelAutoFillRemaining = 1
+
+        illustCollectionView.reloadData()
+        waterfallLayout.invalidateLayout()
+        novelCollectionView.reloadData()
         resetActiveScrollPositionToTop()
         switch selectedTab {
         case 0:
@@ -1849,11 +1942,14 @@ final class SearchResultViewController: UIViewController,
         // Standalone modal presentation (opened from ArtworkDetail / Spotlight / deep link)
         let alert = UIAlertController(title: "调整搜索词", message: nil, preferredStyle: .alert)
         standaloneEditAlert = alert
+        pendingStandalonePasteAutoJump = false
         alert.addTextField { [weak self] tf in
             tf.text = self?.queryWord
             tf.clearButtonMode = .whileEditing
             tf.returnKeyType = .search
             if let self {
+                self.standaloneSearchField = tf
+                tf.delegate = self
                 tf.addTarget(self, action: #selector(self.handleStandaloneSearchFieldChanged(_:)), for: .editingChanged)
             }
         }
@@ -1876,7 +1972,53 @@ final class SearchResultViewController: UIViewController,
         present(alert, animated: true)
     }
 
+    func textField(
+        _ textField: UITextField,
+        shouldChangeCharactersIn range: NSRange,
+        replacementString string: String
+    ) -> Bool {
+        if textField === standaloneSearchField,
+           string.count >= 8,
+           Self.containsPixivLinkHint(string) {
+            pendingStandalonePasteAutoJump = true
+        }
+        return true
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        guard textField === standaloneSearchField else { return true }
+        let next = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.isEmpty else { return true }
+        if tryHandleStandalonePixivLink(next, dismissAlert: standaloneEditAlert, ignoreCooldown: true) {
+            return true
+        }
+        if let alert = standaloneEditAlert, alert.presentingViewController != nil {
+            alert.dismiss(animated: true) { [weak self] in
+                guard let self else { return }
+                if DeepLinkRouter.handle(urlString: next) {
+                    return
+                }
+                guard next != self.queryWord else { return }
+                self.queryWord = next
+                self.queryLabel.text = next
+                self.resetAllTabsForNewQuery()
+            }
+        }
+        return true
+    }
+
+    private static func containsPixivLinkHint(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("pixiv")
+            || lower.contains("pximg")
+            || lower.contains("pixivision")
+            || lower.contains("pixez://")
+    }
+
     @objc private func handleStandaloneSearchFieldChanged(_ textField: UITextField) {
+        let allowAutoJump = pendingStandalonePasteAutoJump && textField.markedTextRange == nil
+        pendingStandalonePasteAutoJump = false
+        guard allowAutoJump else { return }
         let text = textField.text ?? ""
         _ = tryHandleStandalonePixivLink(text, dismissAlert: standaloneEditAlert, ignoreCooldown: false)
     }
@@ -1886,31 +2028,58 @@ final class SearchResultViewController: UIViewController,
         dismissAlert alert: UIAlertController?,
         ignoreCooldown: Bool
     ) -> Bool {
-        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
-        guard let target = PixivLinkParser.parse(text) else { return false }
-        let normalizedKey = PixivLinkParser.extractCandidateURLString(from: text)
-            ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let now = CACurrentMediaTime()
-        if !ignoreCooldown,
-           lastAutoNavigatedURL == normalizedKey,
-           now - lastAutoNavigatedAt < 1.2 {
+        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面；手打输入不中途劫持。
+        if let target = PixivLinkParser.parse(text) {
+            let normalizedKey = PixivLinkParser.extractCandidateURLString(from: text)
+                ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let now = CACurrentMediaTime()
+            if !ignoreCooldown,
+               lastAutoNavigatedURL == normalizedKey,
+               now - lastAutoNavigatedAt < 1.2 {
+                return true
+            }
+            lastAutoNavigatedURL = normalizedKey
+            lastAutoNavigatedAt = now
+
+            let dispatch: () -> Void = {
+                PixAPHaptics.impact(.light)
+                NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+                DeepLinkRouter.route(target)
+            }
+            if let alert, alert.presentingViewController != nil {
+                alert.textFields?.first?.text = ""
+                alert.dismiss(animated: true, completion: dispatch)
+            } else {
+                dispatch()
+            }
             return true
         }
-        lastAutoNavigatedURL = normalizedKey
-        lastAutoNavigatedAt = now
+        if let candidate = PixivLinkParser.extractCandidateURLString(from: text),
+           let url = URL(string: candidate),
+           let host = url.host?.lowercased(),
+           host == "pixiv.me" || host == "www.pixiv.me" {
+            let now = CACurrentMediaTime()
+            if !ignoreCooldown,
+               lastAutoNavigatedURL == candidate,
+               now - lastAutoNavigatedAt < 1.2 {
+                return true
+            }
+            lastAutoNavigatedURL = candidate
+            lastAutoNavigatedAt = now
 
-        let dispatch: () -> Void = {
-            PixAPHaptics.impact(.light)
-            NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
-            DeepLinkRouter.route(target)
+            let dispatch: () -> Void = {
+                PixAPHaptics.impact(.light)
+                _ = DeepLinkRouter.handle(urlString: candidate)
+            }
+            if let alert, alert.presentingViewController != nil {
+                alert.textFields?.first?.text = ""
+                alert.dismiss(animated: true, completion: dispatch)
+            } else {
+                dispatch()
+            }
+            return true
         }
-        if let alert, alert.presentingViewController != nil {
-            alert.textFields?.first?.text = ""
-            alert.dismiss(animated: true, completion: dispatch)
-        } else {
-            dispatch()
-        }
-        return true
+        return false
     }
 
     private func resetAllTabsForNewQuery() {
@@ -1950,12 +2119,16 @@ final class SearchResultViewController: UIViewController,
         guard clamped != selectedTab else { return }
         PixAPHaptics.selection()
         selectedTab = clamped
+        normalizeSortForCurrentTab()
         updateDomainMenuAppearance()
         updateFilterPillsAppearance()
         updateTabVisibility()
 
         switch selectedTab {
         case 0:
+            if !isLoadingIllusts && illustRefresh.isRefreshing {
+                illustRefresh.endRefreshing()
+            }
             illustCollectionView.reloadData()
             waterfallLayout.invalidateLayout()
             illustCollectionView.setContentOffset(CGPoint(x: 0, y: -illustCollectionView.adjustedContentInset.top), animated: false)
@@ -1965,6 +2138,9 @@ final class SearchResultViewController: UIViewController,
                 scheduleShortContentAutoFillIfNeeded(forTab: 0)
             }
         case 1:
+            if !isLoadingManga && illustRefresh.isRefreshing {
+                illustRefresh.endRefreshing()
+            }
             illustCollectionView.reloadData()
             waterfallLayout.invalidateLayout()
             illustCollectionView.setContentOffset(CGPoint(x: 0, y: -illustCollectionView.adjustedContentInset.top), animated: false)
@@ -2128,6 +2304,7 @@ final class SearchResultViewController: UIViewController,
                 self.filterState.ugoiraFilter = snapshot.ugoiraFilter
                 self.filterState.searchAIType = snapshot.searchAIType
             }
+            self.normalizeSortForCurrentTab()
             self.updateFilterPillsAppearance()
             switch self.selectedTab {
             case 0:
@@ -2213,8 +2390,10 @@ final class SearchResultViewController: UIViewController,
             } else {
                 self.isLoadingIllusts = false
             }
-            self.loadingIndicator.stopAnimating()
-            self.illustRefresh.endRefreshing()
+            if self.selectedTab == tab {
+                self.loadingIndicator.stopAnimating()
+                self.illustRefresh.endRefreshing()
+            }
 
             self.isPremium = snapshot.isPremium
             let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
@@ -2226,18 +2405,24 @@ final class SearchResultViewController: UIViewController,
             )
 
             if let err = snapshot.error, !err.isEmpty {
+                let isEmpty = isManga ? self.mangaArtworks.isEmpty : self.illustArtworks.isEmpty
                 if reset {
                     if isManga {
                         self.mangaError = err
-                        if self.mangaArtworks.isEmpty { self.mangaNextUrl = nil }
+                        if isEmpty { self.mangaNextUrl = nil }
                     } else {
                         self.illustError = err
-                        if self.illustArtworks.isEmpty { self.illustNextUrl = nil }
+                        if isEmpty { self.illustNextUrl = nil }
                     }
-                } else {
+                    if !isEmpty && self.selectedTab == tab {
+                        NativeHUD.showError(err)
+                    }
+                } else if self.selectedTab == tab {
                     NativeHUD.showError(err)
                 }
-                self.updateStatusViews()
+                if self.selectedTab == tab {
+                    self.updateStatusViews()
+                }
                 return
             }
 
@@ -2403,8 +2588,10 @@ final class SearchResultViewController: UIViewController,
 
                 guard self.novelRequestToken == token else { return }
                 self.isLoadingNovels = false
-                self.loadingIndicator.stopAnimating()
                 self.novelRefresh.endRefreshing()
+                if self.selectedTab == 2 {
+                    self.loadingIndicator.stopAnimating()
+                }
                 self.novelsError = nil
                 self.novelsNextUrl = cursor
 
@@ -2418,20 +2605,30 @@ final class SearchResultViewController: UIViewController,
                 if reset && self.selectedTab == 2 {
                     self.updateFloatingChromeForActiveScrollView(animated: false)
                 }
-                self.updateStatusViews()
+                if self.selectedTab == 2 {
+                    self.updateStatusViews()
+                }
                 self.scheduleShortContentAutoFillIfNeeded(forTab: 2)
             } catch {
                 guard self.novelRequestToken == token else { return }
                 self.isLoadingNovels = false
-                self.loadingIndicator.stopAnimating()
                 self.novelRefresh.endRefreshing()
+                if self.selectedTab == 2 {
+                    self.loadingIndicator.stopAnimating()
+                }
                 if reset {
                     self.novelsError = error.localizedDescription
-                    if self.novels.isEmpty { self.novelsNextUrl = nil }
-                } else {
+                    if self.novels.isEmpty {
+                        self.novelsNextUrl = nil
+                    } else if self.selectedTab == 2 {
+                        NativeHUD.showError(error.localizedDescription)
+                    }
+                } else if self.selectedTab == 2 {
                     NativeHUD.showError(error.localizedDescription)
                 }
-                self.updateStatusViews()
+                if self.selectedTab == 2 {
+                    self.updateStatusViews()
+                }
             }
         }
     }
@@ -2457,8 +2654,10 @@ final class SearchResultViewController: UIViewController,
             let snapshot = await NativeCoreService.shared.searchUsers(word: word, nextUrl: cursor)
             guard self.artistRequestToken == token else { return }
             self.isLoadingArtists = false
-            self.loadingIndicator.stopAnimating()
             self.artistRefresh.endRefreshing()
+            if self.selectedTab == 3 {
+                self.loadingIndicator.stopAnimating()
+            }
 
             let resolvedNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
             self.config = FeedDisplayConfig(
@@ -2471,11 +2670,17 @@ final class SearchResultViewController: UIViewController,
             if let err = snapshot.error, !err.isEmpty {
                 if reset {
                     self.artistsError = err
-                    if self.artists.isEmpty { self.artistsNextUrl = nil }
-                } else {
+                    if self.artists.isEmpty {
+                        self.artistsNextUrl = nil
+                    } else if self.selectedTab == 3 {
+                        NativeHUD.showError(err)
+                    }
+                } else if self.selectedTab == 3 {
                     NativeHUD.showError(err)
                 }
-                self.updateStatusViews()
+                if self.selectedTab == 3 {
+                    self.updateStatusViews()
+                }
                 return
             }
 
@@ -2488,7 +2693,9 @@ final class SearchResultViewController: UIViewController,
                 self.artists.append(contentsOf: snapshot.users.filter { !existing.contains($0.id) })
             }
             self.artistCollectionView.reloadData()
-            self.updateStatusViews()
+            if self.selectedTab == 3 {
+                self.updateStatusViews()
+            }
         }
     }
 
@@ -2755,9 +2962,12 @@ final class SearchResultViewController: UIViewController,
                 Task {
                     await NativeCoreService.shared.muteAuthor(id: item.authorId)
                 }
-                self?.illustArtworks.removeAll { $0.authorId == item.authorId }
-                self?.mangaArtworks.removeAll { $0.authorId == item.authorId }
-                self?.illustCollectionView.reloadData()
+                guard let self else { return }
+                self.illustArtworks.removeAll { $0.authorId == item.authorId }
+                self.mangaArtworks.removeAll { $0.authorId == item.authorId }
+                self.illustCollectionView.reloadData()
+                self.activePager?.updateItems(self.displayedArtworks)
+                self.updateStatusViews()
             }
         )
     }
@@ -2838,37 +3048,52 @@ final class SearchResultViewController: UIViewController,
         let list = isManga ? mangaArtworks : illustArtworks
         guard list.indices.contains(index) else { return }
         let current = list[index]
-        let updated = ArtworkCardItem(
-            id: current.id,
-            title: current.title,
-            authorName: current.authorName,
-            authorId: current.authorId,
-            imagePath: current.imagePath,
-            imageUrl: current.imageUrl,
-            width: current.width,
-            height: current.height,
-            pageCount: current.pageCount,
-            isBookmarked: !current.isBookmarked,
-            isAI: current.isAI,
-            isUgoira: current.isUgoira,
-            isMuted: current.isMuted,
-            isNsfw: current.isNsfw,
-            tags: current.tags,
-            maskMode: current.maskMode,
-            totalBookmarks: current.totalBookmarks
-        )
-        if isManga {
-            mangaArtworks[index] = updated
-        } else {
-            illustArtworks[index] = updated
-        }
-        if let cell = illustCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
-            cell.configure(with: updated, config: config) { [weak self] in
-                self?.toggleBookmark(at: index)
+        let artworkId = current.id
+        let previousBookmarked = current.isBookmarked
+        let optimistic = current.withBookmarked(!previousBookmarked)
+        applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: optimistic.isBookmarked)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: artworkId,
+                currentlyBookmarked: previousBookmarked
+            )
+            if let actual = result {
+                self.applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: actual)
+            } else {
+                self.applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: previousBookmarked)
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
             }
         }
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: current.id, isPrivate: false)
+    }
+
+    private func applyArtworkBookmarkUpdate(artworkId: Int, isManga: Bool, isBookmarked: Bool) {
+        if isManga {
+            guard let idx = mangaArtworks.firstIndex(where: { $0.id == artworkId }) else { return }
+            let updated = mangaArtworks[idx].withBookmarked(isBookmarked)
+            mangaArtworks[idx] = updated
+            if selectedTab == 1 {
+                if let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
+                    cell.configure(with: updated, config: config) { [weak self] in
+                        self?.toggleBookmark(at: idx)
+                    }
+                }
+                activePager?.updateItems(mangaArtworks)
+            }
+        } else {
+            guard let idx = illustArtworks.firstIndex(where: { $0.id == artworkId }) else { return }
+            let updated = illustArtworks[idx].withBookmarked(isBookmarked)
+            illustArtworks[idx] = updated
+            if selectedTab == 0 {
+                if let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
+                    cell.configure(with: updated, config: config) { [weak self] in
+                        self?.toggleBookmark(at: idx)
+                    }
+                }
+                activePager?.updateItems(illustArtworks)
+            }
         }
     }
 
@@ -2877,7 +3102,7 @@ final class SearchResultViewController: UIViewController,
         let current = novels[index]
         let next = !current.isBookmarked
         novels[index].isBookmarked = next
-        novels[index].totalBookmarks += next ? 1 : -1
+        novels[index].totalBookmarks = max(0, novels[index].totalBookmarks + (next ? 1 : -1))
         if let cell = novelCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? NativeNovelSearchResultCell {
             cell.configure(with: novels[index])
             cell.onToggleBookmark = { [weak self] in
@@ -2898,7 +3123,7 @@ final class SearchResultViewController: UIViewController,
                 await MainActor.run { [weak self] in
                     guard let self, let idx = self.novels.firstIndex(where: { $0.id == current.id }) else { return }
                     self.novels[idx].isBookmarked = !next
-                    self.novels[idx].totalBookmarks += next ? -1 : 1
+                    self.novels[idx].totalBookmarks = max(0, self.novels[idx].totalBookmarks + (next ? -1 : 1))
                     self.novelCollectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
                     NativeHUD.showError(error.localizedDescription)
                 }
@@ -2921,11 +3146,14 @@ final class SearchResultViewController: UIViewController,
             guard let idx = mangaArtworks.firstIndex(where: { $0.id == id }) else { return }
             mangaArtworks.remove(at: idx)
             illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
+            activePager?.updateItems(mangaArtworks)
         } else {
             guard let idx = illustArtworks.firstIndex(where: { $0.id == id }) else { return }
             illustArtworks.remove(at: idx)
             illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
+            activePager?.updateItems(illustArtworks)
         }
+        updateStatusViews()
     }
 
     private func openArtistProfile(_ artist: UserPreviewItem) {
@@ -2961,16 +3189,26 @@ final class SearchResultViewController: UIViewController,
 
     private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
         guard artists.indices.contains(index) else { return }
-        let nextFollowed = forcePrivate ? true : !artists[index].isFollowed
+        let previousFollowed = artists[index].isFollowed
+        let nextFollowed = forcePrivate ? true : !previousFollowed
         let userId = artists[index].id
         artists[index].isFollowed = nextFollowed
         artistCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
-        Task {
-            await NativeCoreService.shared.followAuthor(
-                userId: userId,
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await NativeCoreService.shared.followAuthorWithResult(
+                id: userId,
                 follow: nextFollowed,
                 isPrivate: forcePrivate
             )
+            if !ok {
+                if let idx = self.artists.firstIndex(where: { $0.id == userId }) {
+                    self.artists[idx].isFollowed = previousFollowed
+                    self.artistCollectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+                }
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 
@@ -3003,7 +3241,17 @@ extension SearchResultViewController: UICollectionViewDelegateFlowLayout {
         let pad = isPad
         let side: CGFloat = pad ? 16 : 12
         let spacing: CGFloat = 12
-        let rawWidth = max(200, collectionView.bounds.width - side * 2)
+        let adjusted = collectionView.adjustedContentInset
+        let sectionInset = (collectionViewLayout as? UICollectionViewFlowLayout)?.sectionInset
+            ?? UIEdgeInsets(top: 10, left: side, bottom: 20, right: side)
+        let rawWidth = max(
+            160,
+            collectionView.bounds.width
+                - adjusted.left
+                - adjusted.right
+                - sectionInset.left
+                - sectionInset.right
+        )
         if collectionView === novelCollectionView {
             let cols: CGFloat = pad ? 2 : 1
             let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
@@ -3054,12 +3302,13 @@ private struct SearchResultFilterSheetView: View {
 
                 if showsUgoiraFilter {
                     Section("动图筛选") {
-                        Picker("动图筛选", selection: $draft.ugoiraFilter) {
-                            Text("全部").tag(0)
-                            Text("仅动图").tag(1)
-                            Text("排除动图").tag(2)
-                        }
-                        .pickerStyle(.segmented)
+                        // 用户决策：所有分段切换器统一采用单层真液态玻璃 `LiquidGlassSegmentedControl`（此处复用 `LiquidGlassSegmentBar` 桥接），严禁使用裸 SwiftUI 分段样式 Picker。
+                        LiquidGlassSegmentBar(
+                            titles: ["全部", "仅动图", "排除动图"],
+                            selectedIndex: $draft.ugoiraFilter
+                        )
+                        .frame(height: 38)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     }
                     .listRowBackground(Color.pixapCardBackground)
                 }

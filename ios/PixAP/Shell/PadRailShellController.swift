@@ -1,3 +1,4 @@
+import ImageIO
 import PixAPCore
 import UIKit
 
@@ -9,6 +10,22 @@ import UIKit
 /// finger gets genuine Liquid Glass inflation, refraction, elastic stretch, and
 /// continuous tracking across tabs — identical to iPhone's `UITabBar`.
 private final class NativeLiquidGlassRailView: UIView {
+    private final class RailItemAccessibilityElement: UIAccessibilityElement {
+        let tabIndex: Int
+        weak var rail: NativeLiquidGlassRailView?
+
+        init(accessibilityContainer container: NativeLiquidGlassRailView, tabIndex: Int) {
+            self.tabIndex = tabIndex
+            self.rail = container
+            super.init(accessibilityContainer: container)
+        }
+
+        override func accessibilityActivate() -> Bool {
+            guard let rail else { return false }
+            return rail.activateTabFromAccessibility(at: tabIndex)
+        }
+    }
+
     private let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
     private let filledSymbols = ["house.fill", "chart.bar.fill", "heart.fill", "magnifyingglass", "ellipsis"]
 
@@ -23,6 +40,7 @@ private final class NativeLiquidGlassRailView: UIView {
     private let restingPillView = UIView()
     private let activeGlassLens: UIVisualEffectView
     private var iconViews: [UIImageView] = []
+    private var tabAccessibilityElements: [RailItemAccessibilityElement] = []
 
     private let avatarGlassView: UIVisualEffectView
     private let avatarButton = UIButton(type: .custom)
@@ -30,12 +48,17 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private let feedback = UISelectionFeedbackGenerator()
     private var selectedIndex: Int = 0
+    private var trackedIndex: Int = 0
     private var titles: [String] = Array(repeating: "", count: 5)
     private var hasAccount = false
     private var isFingerDown = false
-    private var didChangeSelectionDuringTouch = false
+    private var didGlideToAnotherTab = false
     private var continuousBubbleCenterY: CGFloat?
     private var lastTouchY: CGFloat = 0
+
+    private var displayedIndex: Int {
+        isFingerDown ? trackedIndex : selectedIndex
+    }
 
     var onSelectTab: ((Int) -> Void)?
     var onTapProfile: (() -> Void)?
@@ -77,9 +100,70 @@ private final class NativeLiquidGlassRailView: UIView {
         updateVisualState(animated: false)
     }
 
+    // MARK: - Accessibility (VoiceOver)
+
+    override var accessibilityElements: [Any]? {
+        get {
+            if tabAccessibilityElements.count != symbols.count {
+                tabAccessibilityElements = symbols.indices.map {
+                    RailItemAccessibilityElement(accessibilityContainer: self, tabIndex: $0)
+                }
+            }
+            syncAccessibilityElements()
+            var elements: [Any] = tabAccessibilityElements
+            if hasAccount && !avatarGlassView.isHidden {
+                elements.append(avatarButton)
+            }
+            return elements
+        }
+        set {
+            // Dynamically managed from `titles`, `selectedIndex`, and `hasAccount`.
+        }
+    }
+
+    private func syncAccessibilityElements() {
+        guard tabAccessibilityElements.count == symbols.count else { return }
+        let fallbackLabels = PixAPL10n.tabLabels(language: PixAPRuntime.shared.settings.language)
+        for idx in symbols.indices {
+            let elem = tabAccessibilityElements[idx]
+            let title = titles.indices.contains(idx) && !titles[idx].isEmpty
+                ? titles[idx]
+                : (fallbackLabels.indices.contains(idx) ? fallbackLabels[idx] : "")
+            elem.accessibilityLabel = title
+            var traits: UIAccessibilityTraits = [.button]
+            if idx == selectedIndex {
+                traits.insert(.selected)
+            }
+            elem.accessibilityTraits = traits
+            elem.accessibilityFrameInContainerSpace = trackGlassView.convert(itemRect(at: idx), to: self)
+        }
+    }
+
+    private func notifyAccessibilityLayoutIfNeeded() {
+        if UIAccessibility.isVoiceOverRunning && window != nil {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
+    }
+
+    private func activateTabFromAccessibility(at index: Int) -> Bool {
+        guard symbols.indices.contains(index) else { return false }
+        let changed = index != selectedIndex
+        if changed {
+            selectedIndex = index
+            trackedIndex = index
+            if PixAPHaptics.isEnabled { feedback.selectionChanged() }
+            updateVisualState(animated: true)
+        }
+        syncAccessibilityElements()
+        onSelectTab?(index)
+        return true
+    }
+
     private func buildHierarchy() {
         backgroundColor = .clear
         clipsToBounds = false
+        isAccessibilityElement = false
+        shouldGroupAccessibilityChildren = true
 
         glassContainer.frame = bounds
         glassContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -99,8 +183,12 @@ private final class NativeLiquidGlassRailView: UIView {
             let iv = UIImageView()
             iv.contentMode = .center
             iv.isUserInteractionEnabled = false
+            iv.isAccessibilityElement = false
             iconViews.append(iv)
             trackGlassView.contentView.addSubview(iv)
+        }
+        tabAccessibilityElements = symbols.indices.map {
+            RailItemAccessibilityElement(accessibilityContainer: self, tabIndex: $0)
         }
 
         // Genuine floating Liquid Glass refracting bubble lens that inflates and
@@ -123,6 +211,7 @@ private final class NativeLiquidGlassRailView: UIView {
         avatarImageView.tintColor = .secondaryLabel
         avatarImageView.image = UIImage(systemName: "person.crop.circle")
         avatarImageView.isUserInteractionEnabled = false
+        avatarImageView.isAccessibilityElement = false
         avatarGlassView.contentView.addSubview(avatarImageView)
 
         avatarButton.backgroundColor = .clear
@@ -132,6 +221,7 @@ private final class NativeLiquidGlassRailView: UIView {
 
         addInteraction(UIPointerInteraction(delegate: self))
         updateVisualState(animated: false)
+        syncAccessibilityElements()
     }
 
     override func layoutSubviews() {
@@ -159,6 +249,7 @@ private final class NativeLiquidGlassRailView: UIView {
         let inset: CGFloat = 5
         avatarImageView.frame = avatarGlassView.bounds.insetBy(dx: inset, dy: inset)
         avatarImageView.layer.cornerRadius = (Self.avatarSize - inset * 2) / 2
+        syncAccessibilityElements()
     }
 
     private func itemRect(at index: Int) -> CGRect {
@@ -200,12 +291,18 @@ private final class NativeLiquidGlassRailView: UIView {
         let clamped = min(max(0, index), symbols.count - 1)
         guard clamped != selectedIndex else { return }
         selectedIndex = clamped
+        if !isFingerDown {
+            trackedIndex = clamped
+        }
         updateVisualState(animated: animated)
+        syncAccessibilityElements()
     }
 
     func configureAccount(name: String?, avatar: UIImage?, labels: [String]?) {
-        if let labels, labels.count == symbols.count {
+        var accessibilityChanged = false
+        if let labels, labels.count == symbols.count, titles != labels {
             titles = labels
+            accessibilityChanged = true
         }
         let showAccount = (name != nil && !(name?.isEmpty ?? true))
         if showAccount != hasAccount {
@@ -213,6 +310,7 @@ private final class NativeLiquidGlassRailView: UIView {
             avatarGlassView.isHidden = !showAccount
             invalidateIntrinsicContentSize()
             setNeedsLayout()
+            accessibilityChanged = true
         }
         avatarButton.accessibilityLabel = name
         if let avatar {
@@ -222,6 +320,10 @@ private final class NativeLiquidGlassRailView: UIView {
             avatarImageView.image = UIImage(systemName: "person.crop.circle")
             avatarImageView.contentMode = .scaleAspectFit
         }
+        syncAccessibilityElements()
+        if accessibilityChanged {
+            notifyAccessibilityLayoutIfNeeded()
+        }
     }
 
     private func updateVisualState(animated: Bool) {
@@ -230,12 +332,13 @@ private final class NativeLiquidGlassRailView: UIView {
             lensEffect.tintColor = accent.withAlphaComponent(0.18)
         }
 
+        let activeIdx = displayedIndex
         let applyBlock = {
             self.restingPillView.backgroundColor = accent.withAlphaComponent(self.isFingerDown ? 0.06 : 0.16)
             self.activeGlassLens.alpha = self.isFingerDown ? 1.0 : 0.0
 
             for (i, iv) in self.iconViews.enumerated() {
-                let isSelected = (i == self.selectedIndex)
+                let isSelected = (i == activeIdx)
                 let symbolName = isSelected ? self.filledSymbols[i] : self.symbols[i]
                 let weight: UIImage.SymbolWeight = isSelected ? .semibold : .regular
                 let ptSize: CGFloat = (isSelected && self.isFingerDown) ? 20 : 18
@@ -286,7 +389,8 @@ private final class NativeLiquidGlassRailView: UIView {
         let loc = touch.location(in: trackGlassView)
         lastTouchY = loc.y
         isFingerDown = true
-        didChangeSelectionDuringTouch = false
+        trackedIndex = selectedIndex
+        didGlideToAnotherTab = false
         feedback.prepare()
         updateTouchLocation(loc, velocityY: 0, animated: true)
     }
@@ -300,20 +404,25 @@ private final class NativeLiquidGlassRailView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let finalIndex: Int
         if let touch = touches.first {
             let loc = touch.location(in: trackGlassView)
-            let idx = indexForY(loc.y)
-            if idx != selectedIndex {
-                selectedIndex = idx
-                if PixAPHaptics.isEnabled { feedback.selectionChanged() }
-                onSelectTab?(idx)
-            } else if !didChangeSelectionDuringTouch {
-                // Only notify on release when tapping the already-selected tab
-                // without gliding to another tab, matching iPhone's UITabBar reselect.
-                onSelectTab?(selectedIndex)
+            finalIndex = indexForY(loc.y)
+        } else {
+            finalIndex = trackedIndex
+        }
+        let shouldSwitch = finalIndex != selectedIndex
+        let shouldReselect = !shouldSwitch && !didGlideToAnotherTab
+        if shouldSwitch {
+            if PixAPHaptics.isEnabled && finalIndex != trackedIndex {
+                feedback.selectionChanged()
             }
+            selectedIndex = finalIndex
         }
         finishTouchInteraction()
+        if shouldSwitch || shouldReselect {
+            onSelectTab?(selectedIndex)
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -332,15 +441,19 @@ private final class NativeLiquidGlassRailView: UIView {
         continuousBubbleCenterY = clampedY
 
         let hovered = indexForY(loc.y)
-        let indexChanged = hovered != selectedIndex
-        if indexChanged {
-            selectedIndex = hovered
-            didChangeSelectionDuringTouch = true
+        let hoveredChanged = hovered != trackedIndex
+        if hoveredChanged {
+            trackedIndex = hovered
+            if hovered != selectedIndex {
+                didGlideToAnotherTab = true
+            }
             if PixAPHaptics.isEnabled { feedback.selectionChanged() }
-            onSelectTab?(hovered)
         }
 
-        if animated || indexChanged {
+        // Only move the refracting lens and highlight during drag; defer committing
+        // `onSelectTab` until `touchesEnded` so gliding across tabs never mounts or
+        // fetches intermediate tab controllers.
+        if animated || hoveredChanged {
             updateVisualState(animated: true)
         } else {
             layoutSelectionIndicators(velocityY: velocityY)
@@ -349,9 +462,11 @@ private final class NativeLiquidGlassRailView: UIView {
 
     private func finishTouchInteraction() {
         isFingerDown = false
-        didChangeSelectionDuringTouch = false
+        didGlideToAnotherTab = false
+        trackedIndex = selectedIndex
         continuousBubbleCenterY = nil
         updateVisualState(animated: true)
+        syncAccessibilityElements()
     }
 
     @objc private func handleProfileTap() {
@@ -395,9 +510,20 @@ extension NativeLiquidGlassRailView: UIPointerInteractionDelegate {
 }
 
 final class PadRailShellController: PhoneTabShellController {
+    private struct AvatarFileSignature: Equatable, Sendable {
+        let path: String
+        let modificationDate: Date?
+        let fileSize: Int?
+    }
+
     private let railView = NativeLiquidGlassRailView()
     private var avatarPath: String?
+    private var avatarSignature: AvatarFileSignature?
     private var cachedAvatarImage: UIImage?
+    private var avatarLoadGeneration = 0
+    private var avatarLoadTask: Task<Void, Never>?
+    private var latestAccountName: String?
+    private var latestTabLabels: [String] = []
     private var railShown = false
     private var compactOverride = false
     private static let railWidth: CGFloat = 58
@@ -438,7 +564,9 @@ final class PadRailShellController: PhoneTabShellController {
                 }
             }
         }
-        railView.setSelection(min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), 4), animated: false)
+        let initialIndex = destinationIndex(for: selectedTab)
+            ?? min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), 4)
+        railView.setSelection(initialIndex, animated: false)
         refreshNavigation(animated: false)
     }
 
@@ -463,9 +591,23 @@ final class PadRailShellController: PhoneTabShellController {
         railView.setSelection(index, animated: view.window != nil)
     }
 
+    override func tabBarController(
+        _ tabBarController: UITabBarController,
+        didSelectTab selectedTab: UITab,
+        previousTab: UITab?
+    ) {
+        super.tabBarController(tabBarController, didSelectTab: selectedTab, previousTab: previousTab)
+        if let index = destinationIndex(for: selectedTab) {
+            railView.setSelection(index, animated: false)
+        }
+    }
+
     override func refreshNavigation(animated: Bool) {
         super.refreshNavigation(animated: animated)
         let visible = usesFloatingRail && chromeVisible
+        if visible, let index = destinationIndex(for: selectedTab) {
+            railView.setSelection(index, animated: false)
+        }
         let steadyInset = usesFloatingRail ? view.safeAreaInsets.left + Self.railWidth + 2 * Self.railMargin : 0
         reserveRailSpace(steadyInset)
         guard visible != railShown else { return }
@@ -491,10 +633,73 @@ final class PadRailShellController: PhoneTabShellController {
     }
 
     override func updateAccount(name: String?, avatarPath: String?, labels: [String]) {
-        if self.avatarPath != avatarPath {
-            self.avatarPath = avatarPath
-            cachedAvatarImage = avatarPath.flatMap(UIImage.init(contentsOfFile:))
+        latestAccountName = name
+        latestTabLabels = labels
+        guard let path = avatarPath, !path.isEmpty else {
+            avatarLoadTask?.cancel()
+            avatarLoadTask = nil
+            avatarLoadGeneration &+= 1
+            self.avatarPath = nil
+            self.avatarSignature = nil
+            self.cachedAvatarImage = nil
+            railView.configureAccount(name: name, avatar: nil, labels: labels)
+            return
+        }
+
+        let reuseCurrentImage = (self.avatarPath == path)
+        self.avatarPath = path
+        if !reuseCurrentImage {
+            cachedAvatarImage = nil
+            avatarSignature = nil
         }
         railView.configureAccount(name: name, avatar: cachedAvatarImage, labels: labels)
+
+        avatarLoadTask?.cancel()
+        avatarLoadGeneration &+= 1
+        let generation = avatarLoadGeneration
+        let existingSignature = avatarSignature
+        let hasCachedImage = (cachedAvatarImage != nil)
+        let maxPixelSize = Int(ceil(50 * max(traitCollection.displayScale, 2.0) * 2.0))
+
+        avatarLoadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+            let newSignature = AvatarFileSignature(
+                path: path,
+                modificationDate: attrs?[.modificationDate] as? Date,
+                fileSize: (attrs?[.size] as? NSNumber)?.intValue
+            )
+            if hasCachedImage && existingSignature == newSignature {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let decoded = Self.decodeAvatarImage(atPath: path, maxPixelSize: maxPixelSize)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.avatarLoadGeneration == generation else { return }
+                self.avatarSignature = newSignature
+                self.cachedAvatarImage = decoded
+                self.railView.configureAccount(
+                    name: self.latestAccountName,
+                    avatar: decoded,
+                    labels: self.latestTabLabels
+                )
+            }
+        }
+    }
+
+    private nonisolated static func decodeAvatarImage(atPath path: String, maxPixelSize: Int) -> UIImage? {
+        let url = URL(fileURLWithPath: path)
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return UIImage(cgImage: cgImage)
+            }
+        }
+        return UIImage(contentsOfFile: path)?.preparingForDisplay()
     }
 }

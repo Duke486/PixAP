@@ -1,6 +1,14 @@
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 import UIKit
+
+enum NovelHistoryLockState: Equatable {
+    case checking
+    case locked
+    case authenticating
+    case unlocked
+}
 
 // MARK: - Novel Hub ViewModel
 
@@ -45,9 +53,170 @@ final class NovelHubViewModel: ObservableObject {
     @Published var watchlistSeries: [PixivNovelWatchlistItem] = []
     @Published var watchlistNextURL: String?
     @Published var historyRecords: [NovelHistoryRecord] = []
+    // 用户决策：轻小说中心「动态 → 历史」与插画历史、统计页一致，有数据时必须经屏锁/Face ID 保护；切换分栏、离开页面或退后台立即清空内存历史并重锁。
+    @Published private(set) var historyLockState: NovelHistoryLockState = .checking
+    @Published private(set) var historyLockStatusMessage: String?
     @Published var loadingQuick = false
     @Published var loadingMoreQuick = false
     private var quickGeneration = 0
+    private var hasStoredNovelHistory = false
+    private var hasAutoPromptedHistoryAuth = false
+    private var isHubVisible = false
+    private var isAppInBackground = false
+    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+
+    init() {
+        let center = NotificationCenter.default
+        let bgObs = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleDidEnterBackground()
+            }
+        }
+        let fgObs = center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleWillEnterForeground()
+            }
+        }
+        lifecycleObservers = [bgObs, fgObs]
+    }
+
+    deinit {
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    var isViewingHistoryTab: Bool {
+        isHubVisible && selectedTab == 2 && selectedQuickSubTab == 4
+    }
+
+    func handleHubAppear() {
+        isHubVisible = true
+        if selectedTab == 2 && selectedQuickSubTab == 4 {
+            evaluateHistoryGateIfNeeded()
+        }
+    }
+
+    func handleHubDisappear() {
+        isHubVisible = false
+        relockHistoryImmediately(keepLockedIfHasData: false)
+    }
+
+    private func handleDidEnterBackground() {
+        isAppInBackground = true
+        relockHistoryImmediately(keepLockedIfHasData: true)
+    }
+
+    private func handleWillEnterForeground() {
+        isAppInBackground = false
+        guard isViewingHistoryTab, historyLockState == .checking else { return }
+        evaluateHistoryGateIfNeeded()
+    }
+
+    func relockHistoryImmediately(keepLockedIfHasData: Bool) {
+        historyRecords = []
+        hasAutoPromptedHistoryAuth = false
+        historyLockStatusMessage = nil
+        if keepLockedIfHasData && hasStoredNovelHistory {
+            historyLockState = .locked
+        } else {
+            historyLockState = .checking
+        }
+    }
+
+    func evaluateHistoryGateIfNeeded() {
+        guard isViewingHistoryTab, !isAppInBackground else { return }
+        if historyLockState == .unlocked {
+            let records = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
+            historyRecords = records
+            hasStoredNovelHistory = !records.isEmpty
+            return
+        }
+        guard historyLockState != .authenticating else { return }
+
+        let records = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
+        let hasData = !records.isEmpty
+        hasStoredNovelHistory = hasData
+
+        // 无小说浏览历史数据时无需验证直接进入。
+        if !hasData {
+            historyRecords = []
+            historyLockStatusMessage = nil
+            historyLockState = .unlocked
+            return
+        }
+
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            historyRecords = records
+            historyLockStatusMessage = nil
+            historyLockState = .unlocked
+            return
+        }
+
+        historyRecords = []
+        historyLockState = .locked
+        if !hasAutoPromptedHistoryAuth {
+            hasAutoPromptedHistoryAuth = true
+            authenticateHistoryToUnlock()
+        }
+    }
+
+    func authenticateHistoryToUnlock() {
+        guard historyLockState != .authenticating else { return }
+        guard isViewingHistoryTab, !isAppInBackground else { return }
+
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            let records = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
+            historyRecords = records
+            hasStoredNovelHistory = !records.isEmpty
+            historyLockStatusMessage = nil
+            historyLockState = .unlocked
+            return
+        }
+
+        historyLockState = .authenticating
+        historyLockStatusMessage = nil
+        let lang = PixAPRuntime.shared.settings.language
+        let reason = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] success, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.historyLockState == .authenticating else { return }
+                if success && self.isViewingHistoryTab && !self.isAppInBackground {
+                    PixAPHaptics.notification(.success)
+                    let records = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
+                    self.historyRecords = records
+                    self.hasStoredNovelHistory = !records.isEmpty
+                    self.historyLockStatusMessage = nil
+                    withAnimation(.spring(duration: 0.34, bounce: 0.08)) {
+                        self.historyLockState = .unlocked
+                    }
+                } else if !self.isViewingHistoryTab || self.isAppInBackground {
+                    self.relockHistoryImmediately(keepLockedIfHasData: self.isAppInBackground)
+                } else {
+                    self.historyRecords = []
+                    self.historyLockState = .locked
+                    self.historyLockStatusMessage = PixAPL10n.text(
+                        "lock_minimal_failed",
+                        language: PixAPRuntime.shared.settings.language,
+                        fallback: "验证未通过，请重试"
+                    )
+                }
+            }
+        }
+    }
 
     // Search
     @Published var searchText: String = ""
@@ -233,7 +402,7 @@ final class NovelHubViewModel: ObservableObject {
                 watchlistNextURL = resp.nextUrl
             }
         case 4:
-            historyRecords = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
+            evaluateHistoryGateIfNeeded()
         default:
             break
         }
@@ -340,11 +509,13 @@ final class NovelHubViewModel: ObservableObject {
     func deleteHistory(novelId: Int) {
         try? PixAPRuntime.shared.novelHistoryStore.delete(novelId: novelId)
         historyRecords.removeAll { $0.novelId == novelId }
+        hasStoredNovelHistory = !historyRecords.isEmpty
     }
 
     func clearHistory() {
         try? PixAPRuntime.shared.novelHistoryStore.deleteAll()
         historyRecords.removeAll()
+        hasStoredNovelHistory = false
     }
 
     func loadTrendTags() async {
@@ -375,7 +546,7 @@ final class NovelHubViewModel: ObservableObject {
         func patch(_ list: inout [PixivNovel]) {
             for idx in list.indices where list[idx].id == novelId {
                 list[idx].isBookmarked = bookmarked
-                list[idx].totalBookmarks += bookmarked ? 1 : -1
+                list[idx].totalBookmarks = max(0, list[idx].totalBookmarks + (bookmarked ? 1 : -1))
             }
         }
         patch(&recommended)
@@ -460,6 +631,12 @@ final class NovelHubViewController: UIViewController {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
         navigationController?.enableSystemEdgeSwipeBack()
+        viewModel.handleHubAppear()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        viewModel.handleHubDisappear()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -550,9 +727,13 @@ private struct NovelHubRootView: View {
             }
         }
         .onAppear {
+            viewModel.handleHubAppear()
             viewModel.loadInitialIfNeeded(for: viewModel.selectedTab)
         }
-        .onChange(of: viewModel.selectedTab) { _, next in
+        .onChange(of: viewModel.selectedTab) { old, next in
+            if old == 2 && next != 2 {
+                viewModel.relockHistoryImmediately(keepLockedIfHasData: false)
+            }
             viewModel.loadInitialIfNeeded(for: next)
         }
     }
@@ -674,7 +855,9 @@ private struct NovelHubRootView: View {
                             height: 36
                         )
                         .frame(width: 112, height: 36)
-                    } else if viewModel.selectedQuickSubTab == 4 && !viewModel.historyRecords.isEmpty {
+                    } else if viewModel.selectedQuickSubTab == 4
+                                && viewModel.historyLockState == .unlocked
+                                && !viewModel.historyRecords.isEmpty {
                         Button("清空") {
                             viewModel.clearHistory()
                         }
@@ -688,7 +871,10 @@ private struct NovelHubRootView: View {
                 .padding(.horizontal, 16)
             }
             .frame(height: 40)
-            .onChange(of: viewModel.selectedQuickSubTab) { _, _ in
+            .onChange(of: viewModel.selectedQuickSubTab) { old, next in
+                if old == 4 && next != 4 {
+                    viewModel.relockHistoryImmediately(keepLockedIfHasData: false)
+                }
                 Task { await viewModel.refreshQuickView() }
             }
             .onChange(of: viewModel.bookmarkPrivate) { _, _ in
@@ -900,40 +1086,94 @@ private struct NovelHubRootView: View {
         .refreshable { await viewModel.refreshQuickView() }
     }
 
+    // 用户决策：小说浏览历史与插画历史、统计页一致，有数据时必须通过屏锁 / Face ID 验证，锁定态采用无背景卡片极简样式。
+    private var historyLockedOverlayView: some View {
+        let lang = PixAPRuntime.shared.settings.language
+        return VStack(spacing: 14) {
+            Spacer()
+
+            Image(systemName: "lock.fill")
+                .font(.system(size: 36, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 2)
+
+            Text(
+                viewModel.historyLockStatusMessage
+                    ?? PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+            )
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+
+            Button {
+                PixAPHaptics.impact(.light)
+                viewModel.authenticateHistoryToUnlock()
+            } label: {
+                HStack(spacing: 6) {
+                    if viewModel.historyLockState == .authenticating {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(PixAPL10n.text("lock_minimal_unlock", language: lang, fallback: "解锁"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .disabled(viewModel.historyLockState == .authenticating)
+            .padding(.top, 4)
+
+            Spacer()
+        }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var historyListView: some View {
         Group {
-            if viewModel.historyRecords.isEmpty {
-                ContentUnavailableView("暂无小说阅读记录", systemImage: "clock")
-            } else {
-                List {
-                    ForEach(viewModel.historyRecords) { rec in
-                        Button {
-                            onOpenNovelId(rec.novelId)
-                        } label: {
-                            HStack(spacing: 12) {
-                                NovelAsyncImageView(source: rec.pictureUrl, contentMode: .fill)
-                                    .frame(width: 52, height: 70)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(rec.title)
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                    Text(rec.userName)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.secondary)
+            switch viewModel.historyLockState {
+            case .checking:
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .locked, .authenticating:
+                historyLockedOverlayView
+            case .unlocked:
+                if viewModel.historyRecords.isEmpty {
+                    ContentUnavailableView("暂无小说阅读记录", systemImage: "clock")
+                } else {
+                    List {
+                        ForEach(viewModel.historyRecords) { rec in
+                            Button {
+                                onOpenNovelId(rec.novelId)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    NovelAsyncImageView(source: rec.pictureUrl, contentMode: .fill)
+                                        .frame(width: 52, height: 70)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(rec.title)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                        Text(rec.userName)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
                                 }
-                                Spacer()
                             }
-                        }
-                        .swipeActions {
-                            Button("删除", role: .destructive) {
-                                viewModel.deleteHistory(novelId: rec.novelId)
+                            .swipeActions {
+                                Button("删除", role: .destructive) {
+                                    viewModel.deleteHistory(novelId: rec.novelId)
+                                }
                             }
                         }
                     }
+                    .listStyle(.insetGrouped)
                 }
-                .listStyle(.insetGrouped)
             }
         }
     }
@@ -942,7 +1182,11 @@ private struct NovelHubRootView: View {
 
     private func handlePastedPixivLinkIfNeeded(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != lastAutoHandledLink else { return }
+        if trimmed.isEmpty {
+            lastAutoHandledLink = ""
+            return
+        }
+        guard trimmed != lastAutoHandledLink else { return }
         guard let target = PixivLinkParser.parse(trimmed) else { return }
 
         lastAutoHandledLink = trimmed
@@ -1337,6 +1581,8 @@ private struct NovelSearchResultRootView: View {
     @State private var nextURL: String?
     @State private var loading = false
     @State private var searchGeneration = 0
+    @FocusState private var isSearchFieldFocused: Bool
+    @State private var lastAutoHandledLink: String = ""
 
     init(
         initialKeyword: String,
@@ -1371,16 +1617,46 @@ private struct NovelSearchResultRootView: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
 
+                // 用户决策：搜索输入框不能套 `.interactive()` 液态玻璃（否则 iPad 上拦截点击导致无法聚焦），并支持清空按钮与粘贴 Pixiv 链接直达。
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("搜索小说", text: $keyword)
                         .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .submitLabel(.search)
-                        .onSubmit { Task { await runSearch() } }
+                        .focused($isSearchFieldFocused)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .onSubmit {
+                            isSearchFieldFocused = false
+                            Task { await runSearch() }
+                        }
+                        .onChange(of: keyword) { _, newValue in
+                            handlePastedPixivLinkIfNeeded(newValue)
+                        }
+                    if !keyword.isEmpty {
+                        Button {
+                            keyword = ""
+                            lastAutoHandledLink = ""
+                            isSearchFieldFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular, in: .capsule)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    isSearchFieldFocused = true
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -1466,6 +1742,25 @@ private struct NovelSearchResultRootView: View {
         case "keyword": return "关键词"
         default: return "标签部分一致"
         }
+    }
+
+    private func handlePastedPixivLinkIfNeeded(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            lastAutoHandledLink = ""
+            return
+        }
+        guard trimmed != lastAutoHandledLink else { return }
+        guard let target = PixivLinkParser.parse(trimmed) else { return }
+
+        lastAutoHandledLink = trimmed
+        isSearchFieldFocused = false
+        PixAPHaptics.impact(.light)
+        NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+        DispatchQueue.main.async {
+            keyword = ""
+        }
+        DeepLinkRouter.route(target)
     }
 
     private func runSearch() async {

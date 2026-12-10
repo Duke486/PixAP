@@ -3,10 +3,8 @@ import UIKit
 
 /// Single-row Liquid Glass header for the ranking screen.
 ///
-/// The ranking titles are rendered by a native `UISegmentedControl` placed inside
-/// a horizontal scroll view: on iOS 26/27 the system control already provides the
-/// full Liquid Glass track plus the interactive pressed/dragged bubble feedback,
-/// so the bar deliberately avoids any hand-built capsule or selection views.
+/// The ranking titles are rendered by the single-layer Liquid Glass
+/// `LiquidGlassSegmentedControl` placed inside a horizontal scroll view.
 /// The trailing actions live in a single circular glass button, and the bar never
 /// grows into a second row, no matter how many ranking modes are supplied or how
 /// narrow the screen is.
@@ -29,6 +27,7 @@ final class RankingHeaderBar: UIView {
 
     var onSelectIndex: ((Int) -> Void)?
     var onPickDate: (() -> Void)?
+    var onResetDate: (() -> Void)?
     var onEditModes: (() -> Void)?
 
     static weak var activeMenuAnchor: UIView?
@@ -40,7 +39,9 @@ final class RankingHeaderBar: UIView {
     private let menuButton = UIButton(type: .system)
 
     private var dateMenuTitle = ""
+    private var resetDateMenuTitle: String?
     private var editModesMenuTitle = ""
+    private var currentTitles: [String] = []
     private var scrollLeadingConstraint: NSLayoutConstraint?
     private var lastLayoutWidth: CGFloat = 0
 
@@ -60,38 +61,57 @@ final class RankingHeaderBar: UIView {
 
     // MARK: - Public API
 
-    func configure(titles: [String], selectedIndex: Int, dateMenuTitle: String, editModesMenuTitle: String) {
+    func configure(
+        titles: [String],
+        selectedIndex: Int,
+        dateMenuTitle: String,
+        editModesMenuTitle: String,
+        resetDateMenuTitle: String? = nil
+    ) {
         self.dateMenuTitle = dateMenuTitle
+        self.resetDateMenuTitle = resetDateMenuTitle
         self.editModesMenuTitle = editModesMenuTitle
         rebuildMenu()
-        // Content is about to be replaced; never leave the old segment's scroll
-        // offset pointing at content that no longer exists.
-        selectedSegmentScrollingEnabled = false
-        defer { selectedSegmentScrollingEnabled = true }
-
-        segmentedControl.removeAllSegments()
-        for (index, title) in titles.enumerated() {
-            segmentedControl.insertSegment(withTitle: title, at: index, animated: false)
-        }
 
         let isEmpty = titles.isEmpty
         scrollView.isHidden = isEmpty
         segmentedControl.isHidden = isEmpty
 
         guard !isEmpty else {
+            currentTitles = []
+            selectedSegmentScrollingEnabled = false
+            segmentedControl.removeAllSegments()
             segmentedControl.selectedSegmentIndex = UISegmentedControl.noSegment
+            selectedSegmentScrollingEnabled = true
             scrollView.setContentOffset(.zero, animated: false)
             return
         }
 
         let clamped = min(max(selectedIndex, 0), titles.count - 1)
-        segmentedControl.selectedSegmentIndex = clamped
+        if titles != currentTitles {
+            currentTitles = titles
+            // Content is about to be replaced; never leave the old segment's scroll
+            // offset pointing at content that no longer exists.
+            selectedSegmentScrollingEnabled = false
+            defer { selectedSegmentScrollingEnabled = true }
 
-        // The control's intrinsic size changes with its segments, so let Auto
-        // Layout settle before centering the selected segment.
-        setNeedsLayout()
-        layoutIfNeeded()
-        scrollToSelectedSegment(animated: false)
+            segmentedControl.removeAllSegments()
+            for (index, title) in titles.enumerated() {
+                segmentedControl.insertSegment(withTitle: title, at: index, animated: false)
+            }
+            segmentedControl.selectedSegmentIndex = clamped
+
+            // The control's intrinsic size changes with its segments, so let Auto
+            // Layout settle before centering the selected segment.
+            setNeedsLayout()
+            layoutIfNeeded()
+            scrollToSelectedSegment(animated: false)
+        } else if segmentedControl.selectedSegmentIndex != clamped {
+            selectedSegmentScrollingEnabled = false
+            segmentedControl.selectedSegmentIndex = clamped
+            selectedSegmentScrollingEnabled = true
+            scrollToSelectedSegment(animated: false)
+        }
     }
 
     func setSelectedIndex(_ index: Int, animated: Bool) {
@@ -178,18 +198,33 @@ final class RankingHeaderBar: UIView {
     }
 
     private func rebuildMenu() {
-        let dateAction = UIAction(title: dateMenuTitle, image: UIImage(systemName: "calendar")) { [weak self] _ in
-            Self.activeMenuAnchor = self?.menuButton
-            self?.onPickDate?()
+        var actions: [UIAction] = [
+            UIAction(title: dateMenuTitle, image: UIImage(systemName: "calendar")) { [weak self] _ in
+                Self.activeMenuAnchor = self?.menuButton
+                self?.onPickDate?()
+            }
+        ]
+        if let resetTitle = resetDateMenuTitle, !resetTitle.isEmpty {
+            actions.append(
+                UIAction(
+                    title: resetTitle,
+                    image: UIImage(systemName: "arrow.uturn.backward.circle")
+                ) { [weak self] _ in
+                    Self.activeMenuAnchor = self?.menuButton
+                    self?.onResetDate?()
+                }
+            )
         }
-        let modesAction = UIAction(
-            title: editModesMenuTitle,
-            image: UIImage(systemName: "slider.horizontal.3")
-        ) { [weak self] _ in
-            Self.activeMenuAnchor = self?.menuButton
-            self?.onEditModes?()
-        }
-        menuButton.menu = UIMenu(children: [dateAction, modesAction])
+        actions.append(
+            UIAction(
+                title: editModesMenuTitle,
+                image: UIImage(systemName: "slider.horizontal.3")
+            ) { [weak self] _ in
+                Self.activeMenuAnchor = self?.menuButton
+                self?.onEditModes?()
+            }
+        )
+        menuButton.menu = UIMenu(children: actions)
         menuButton.accessibilityLabel = PixAPL10n.text("more", language: PixAPRuntime.shared.settings.language, fallback: "更多")
     }
 

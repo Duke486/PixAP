@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import PixAPCore
 import Security
+import UIKit
 
 /// Stores the user's BYOK DeepSeek / OpenAI-compatible API key securely in the iOS Keychain.
 /// Never logs or persists the secret into `UserDefaults`.
@@ -64,9 +65,15 @@ enum TranslationKeychain {
 }
 
 /// Lightweight local usage telemetry accumulated from API responses (`usage` object) & local cache hits.
+/// Uses memory accumulation + 3s throttled persistence into a dedicated `UserDefaults` suite so
+/// L1 cache hits never trigger synchronous `UserDefaults.standard` write storms or observer loops.
+// 用户决策：翻译用量统计采用独立 UserDefaults suite + 内存累加 + 3 秒节流/退后台批量落盘，杜绝 L1 命中触发主线程通知风暴。
 @MainActor
 final class TranslationUsageTracker: ObservableObject {
     static let shared = TranslationUsageTracker()
+
+    private static let dedicatedSuiteName = "com.duke486.pixez.ai_translation_usage"
+    private static let persistThrottleNs: UInt64 = 3_000_000_000
 
     private enum Keys {
         static let promptTokens = "pixap.ai_tr.usage.prompt_tokens"
@@ -74,9 +81,13 @@ final class TranslationUsageTracker: ObservableObject {
         static let completionTokens = "pixap.ai_tr.usage.completion_tokens"
         static let apiRequests = "pixap.ai_tr.usage.api_requests"
         static let localCacheHits = "pixap.ai_tr.usage.local_cache_hits"
+        static let migratedFromStandard = "pixap.ai_tr.usage.migrated_suite_v1"
     }
 
     private let defaults: UserDefaults
+    private var isDirty = false
+    private nonisolated(unsafe) var persistTask: Task<Void, Never>?
+    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
     @Published private(set) var promptTokens: Int
     @Published private(set) var promptCacheHitTokens: Int
@@ -84,13 +95,64 @@ final class TranslationUsageTracker: ObservableObject {
     @Published private(set) var apiRequests: Int
     @Published private(set) var localCacheHits: Int
 
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        self.promptTokens = defaults.integer(forKey: Keys.promptTokens)
-        self.promptCacheHitTokens = defaults.integer(forKey: Keys.cacheHitTokens)
-        self.completionTokens = defaults.integer(forKey: Keys.completionTokens)
-        self.apiRequests = defaults.integer(forKey: Keys.apiRequests)
-        self.localCacheHits = defaults.integer(forKey: Keys.localCacheHits)
+    init(defaults: UserDefaults? = nil) {
+        let resolvedDefaults = defaults
+            ?? UserDefaults(suiteName: Self.dedicatedSuiteName)
+            ?? .standard
+        self.defaults = resolvedDefaults
+
+        // One-time migration from legacy `UserDefaults.standard` into the dedicated usage suite.
+        if resolvedDefaults !== UserDefaults.standard,
+           !resolvedDefaults.bool(forKey: Keys.migratedFromStandard) {
+            let std = UserDefaults.standard
+            let legacyPrompt = std.integer(forKey: Keys.promptTokens)
+            let legacyCacheHit = std.integer(forKey: Keys.cacheHitTokens)
+            let legacyCompletion = std.integer(forKey: Keys.completionTokens)
+            let legacyRequests = std.integer(forKey: Keys.apiRequests)
+            let legacyLocalHits = std.integer(forKey: Keys.localCacheHits)
+            if legacyPrompt > 0 || legacyCacheHit > 0 || legacyCompletion > 0 || legacyRequests > 0 || legacyLocalHits > 0 {
+                resolvedDefaults.set(legacyPrompt, forKey: Keys.promptTokens)
+                resolvedDefaults.set(legacyCacheHit, forKey: Keys.cacheHitTokens)
+                resolvedDefaults.set(legacyCompletion, forKey: Keys.completionTokens)
+                resolvedDefaults.set(legacyRequests, forKey: Keys.apiRequests)
+                resolvedDefaults.set(legacyLocalHits, forKey: Keys.localCacheHits)
+            }
+            resolvedDefaults.set(true, forKey: Keys.migratedFromStandard)
+        }
+
+        self.promptTokens = resolvedDefaults.integer(forKey: Keys.promptTokens)
+        self.promptCacheHitTokens = resolvedDefaults.integer(forKey: Keys.cacheHitTokens)
+        self.completionTokens = resolvedDefaults.integer(forKey: Keys.completionTokens)
+        self.apiRequests = resolvedDefaults.integer(forKey: Keys.apiRequests)
+        self.localCacheHits = resolvedDefaults.integer(forKey: Keys.localCacheHits)
+
+        let center = NotificationCenter.default
+        let bgObserver = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.flushNow()
+            }
+        }
+        let terminateObserver = center.addObserver(
+            forName: UIApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.flushNow()
+            }
+        }
+        self.lifecycleObservers = [bgObserver, terminateObserver]
+    }
+
+    deinit {
+        persistTask?.cancel()
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     var totalTokens: Int {
@@ -107,12 +169,12 @@ final class TranslationUsageTracker: ObservableObject {
         promptCacheHitTokens += max(0, cacheHit)
         completionTokens += max(0, completion)
         apiRequests += 1
-        persist()
+        markDirtyAndSchedulePersist()
     }
 
     func recordLocalCacheHit(count: Int = 1) {
         localCacheHits += max(1, count)
-        persist()
+        markDirtyAndSchedulePersist()
     }
 
     func reset() {
@@ -121,7 +183,26 @@ final class TranslationUsageTracker: ObservableObject {
         completionTokens = 0
         apiRequests = 0
         localCacheHits = 0
+        isDirty = true
+        flushNow()
+    }
+
+    func flushNow() {
+        persistTask?.cancel()
+        persistTask = nil
+        guard isDirty else { return }
+        isDirty = false
         persist()
+    }
+
+    private func markDirtyAndSchedulePersist() {
+        isDirty = true
+        guard persistTask == nil else { return }
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.persistThrottleNs)
+            guard !Task.isCancelled else { return }
+            self?.flushNow()
+        }
     }
 
     private func persist() {
@@ -154,15 +235,23 @@ final class TranslationSettingsStore: ObservableObject {
     static let defaultNovelMemoryRetentionDays = 14
 
     private let defaults: UserDefaults
-    private var observers: [NSObjectProtocol] = []
+    private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+    /// Suppresses re-entrant `UserDefaults.didChangeNotification` handling during own writes.
+    private var isWritingOwnDefaults = false
     /// In-memory mirror of the Keychain API key so `snapshot` never triggers synchronous
     /// Keychain IPC (`SecItemCopyMatching`) on the MainActor hot path.
     private var cachedAPIKey: String
 
+    private func writeDefault(_ value: Any?, forKey key: String) {
+        isWritingOwnDefaults = true
+        defer { isWritingOwnDefaults = false }
+        defaults.set(value, forKey: key)
+    }
+
     @Published var isEnabled: Bool {
         didSet {
             guard oldValue != isEnabled else { return }
-            defaults.set(isEnabled, forKey: Keys.enabled)
+            writeDefault(isEnabled, forKey: Keys.enabled)
             broadcastStateChange()
         }
     }
@@ -170,7 +259,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var translateComments: Bool {
         didSet {
             guard oldValue != translateComments else { return }
-            defaults.set(translateComments, forKey: Keys.translateComments)
+            writeDefault(translateComments, forKey: Keys.translateComments)
             broadcastStateChange()
         }
     }
@@ -178,7 +267,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var novelAdvancedTranslationEnabled: Bool {
         didSet {
             guard oldValue != novelAdvancedTranslationEnabled else { return }
-            defaults.set(novelAdvancedTranslationEnabled, forKey: Keys.novelAdvanced)
+            writeDefault(novelAdvancedTranslationEnabled, forKey: Keys.novelAdvanced)
             broadcastStateChange()
         }
     }
@@ -187,7 +276,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var novelMemoryRetentionDays: Int {
         didSet {
             guard oldValue != novelMemoryRetentionDays else { return }
-            defaults.set(novelMemoryRetentionDays, forKey: Keys.novelMemoryRetentionDays)
+            writeDefault(novelMemoryRetentionDays, forKey: Keys.novelMemoryRetentionDays)
             broadcastStateChange()
         }
     }
@@ -195,7 +284,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var baseURL: String {
         didSet {
             guard oldValue != baseURL else { return }
-            defaults.set(baseURL, forKey: Keys.baseURL)
+            writeDefault(baseURL, forKey: Keys.baseURL)
             broadcastStateChange()
         }
     }
@@ -203,7 +292,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var model: String {
         didSet {
             guard oldValue != model else { return }
-            defaults.set(model, forKey: Keys.model)
+            writeDefault(model, forKey: Keys.model)
             broadcastStateChange()
         }
     }
@@ -216,7 +305,7 @@ final class TranslationSettingsStore: ObservableObject {
                 return
             }
             guard oldValue != clamped else { return }
-            defaults.set(clamped, forKey: Keys.maxConcurrency)
+            writeDefault(clamped, forKey: Keys.maxConcurrency)
             broadcastStateChange()
         }
     }
@@ -225,7 +314,7 @@ final class TranslationSettingsStore: ObservableObject {
     @Published var appleNativeFallbackEnabled: Bool {
         didSet {
             guard oldValue != appleNativeFallbackEnabled else { return }
-            defaults.set(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
+            writeDefault(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
             broadcastStateChange()
         }
     }
@@ -288,7 +377,7 @@ final class TranslationSettingsStore: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.syncExternalDefaultsIfNeeded()
             }
         }
@@ -297,20 +386,28 @@ final class TranslationSettingsStore: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.syncExternalDefaultsIfNeeded()
             }
         }
-        let defaultsObserver = center.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: defaults,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.syncExternalDefaultsIfNeeded()
+        // Only observe `UserDefaults.didChangeNotification` when using a custom/injected non-standard defaults
+        // (standard language & DemoMode changes already fire `.pixapSettingsDidChange` / `.pixapDemoModeRestartRequested`),
+        // avoiding main-thread notification storms from unrelated `UserDefaults.standard` writes.
+        var registeredObservers: [NSObjectProtocol] = [settingsObserver, demoObserver]
+        if defaults !== UserDefaults.standard {
+            let defaultsObserver = center.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: defaults,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isWritingOwnDefaults else { return }
+                    self.syncExternalDefaultsIfNeeded()
+                }
             }
+            registeredObservers.append(defaultsObserver)
         }
-        self.observers = [settingsObserver, demoObserver, defaultsObserver]
+        self.observers = registeredObservers
 
         Task { @MainActor [weak self] in
             await self?.refreshAppleOfflineAvailability()
@@ -368,6 +465,7 @@ final class TranslationSettingsStore: ObservableObject {
             isEnabled = true
         }
         circuitBrokenMessage = nil
+        TranslationCircuitBreaker.shared.reset()
         broadcastStateChange()
     }
 

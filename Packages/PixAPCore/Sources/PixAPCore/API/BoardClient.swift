@@ -17,7 +17,7 @@ public struct BoardNotice: Codable, Equatable, Sendable {
 }
 
 public actor BoardClient {
-    private static let boardURL = URL(string: "https://raw.githubusercontent.com/Notsfsssf/pixez-flutter/refs/heads/master/.github/board/ios.json")!
+    private static let boardURL = URL(string: "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/.github/board/ios.json")!
     private var cached: [BoardNotice]?
     private let settings: AppSettingsStore
 

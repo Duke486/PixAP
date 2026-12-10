@@ -113,6 +113,7 @@ public enum SauceNaoClient {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
     private static let strongSimilarityThreshold: Double = 50.0
     private static let fallbackBestSimilarityThreshold: Double = 35.0
+    private static let maxPixivEnrichConcurrency = 4
 
     // MARK: - Public Search APIs
 
@@ -147,28 +148,50 @@ public enum SauceNaoClient {
         let rawMatches = parseRawMatches(from: data)
         let topMatches = Array(rawMatches.prefix(12))
 
-        return await withTaskGroup(of: (Int, SauceNaoResultItem?).self) { group in
-            for (idx, match) in topMatches.enumerated() {
+        return await withTaskGroup(of: (Int, SauceNaoResultItem).self) { group in
+            var results = Array<SauceNaoResultItem?>(repeating: nil, count: topMatches.count)
+            var nextIndex = 0
+            let initialCount = min(Self.maxPixivEnrichConcurrency, topMatches.count)
+            while nextIndex < initialCount {
+                let idx = nextIndex
+                let match = topMatches[idx]
+                nextIndex += 1
                 group.addTask {
-                    if let detail = try? await apiClient.getIllustDetail(id: match.illustId) {
-                        return (idx, SauceNaoResultItem(similarity: match.similarity, illust: detail))
-                    }
-                    let fallbackUrl = match.fallbackThumbnailUrl ?? ""
-                    let fallback = PixivIllust(
-                        id: match.illustId,
-                        title: match.fallbackTitle ?? "#\(match.illustId)",
-                        imageUrls: PixivImageUrls(squareMedium: fallbackUrl, medium: fallbackUrl, large: fallbackUrl),
-                        user: PixivUser(id: match.fallbackAuthorId ?? 0, name: match.fallbackAuthorName ?? "")
-                    )
-                    return (idx, SauceNaoResultItem(similarity: match.similarity, illust: fallback))
+                    let enriched = await Self.enrichLegacyMatch(match, apiClient: apiClient)
+                    return (idx, enriched)
                 }
             }
-            var ordered: [(Int, SauceNaoResultItem)] = []
             for await (idx, item) in group {
-                if let item { ordered.append((idx, item)) }
+                results[idx] = item
+                if nextIndex < topMatches.count {
+                    let nextIdx = nextIndex
+                    let match = topMatches[nextIdx]
+                    nextIndex += 1
+                    group.addTask {
+                        let enriched = await Self.enrichLegacyMatch(match, apiClient: apiClient)
+                        return (nextIdx, enriched)
+                    }
+                }
             }
-            return ordered.sorted(by: { $0.0 < $1.0 }).map(\.1)
+            return results.compactMap { $0 }
         }
+    }
+
+    private static func enrichLegacyMatch(
+        _ match: SauceNaoMatch,
+        apiClient: PixivAPIClient
+    ) async -> SauceNaoResultItem {
+        if let detail = try? await apiClient.getIllustDetail(id: match.illustId, preferCache: true) {
+            return SauceNaoResultItem(similarity: match.similarity, illust: detail)
+        }
+        let fallbackUrl = match.fallbackThumbnailUrl ?? ""
+        let fallback = PixivIllust(
+            id: match.illustId,
+            title: match.fallbackTitle ?? "#\(match.illustId)",
+            imageUrls: PixivImageUrls(squareMedium: fallbackUrl, medium: fallbackUrl, large: fallbackUrl),
+            user: PixivUser(id: match.fallbackAuthorId ?? 0, name: match.fallbackAuthorName ?? "")
+        )
+        return SauceNaoResultItem(similarity: match.similarity, illust: fallback)
     }
 
     /// Unified multi-engine reverse image search supporting SauceNAO, Ascii2D, and Trace.moe.
@@ -218,17 +241,31 @@ public enum SauceNaoClient {
         return components.url!
     }
 
+    /// Builds multipart POST form fields for SauceNAO requests so `api_key` is transmitted in the
+    /// POST body rather than exposed in URL query strings, error descriptions, or proxy logs.
+    public static func sauceNaoMultipartFormFields(apiKey: String?) -> [String: String] {
+        guard let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return [:]
+        }
+        return ["api_key": trimmed]
+    }
+
     private static func fetchSauceNaoData(jpegData: Data, apiKey: String?) async throws -> Data {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasApiKey = !trimmedKey.isEmpty
+        let secrets = hasApiKey ? [trimmedKey] : []
 
-        let primaryURL = sauceNaoEndpointURL(outputType: 2, apiKey: hasApiKey ? trimmedKey : nil)
+        // Keep `api_key` out of the request URL; pass it strictly inside the multipart POST body.
+        let primaryURL = sauceNaoEndpointURL(outputType: 2, apiKey: nil)
+        let formFields = sauceNaoMultipartFormFields(apiKey: hasApiKey ? trimmedKey : nil)
         let (data, http) = try await uploadMultipartImage(
             to: primaryURL,
             jpegData: jpegData,
             fieldName: "file",
+            formFields: formFields,
             accept: "application/json, text/html;q=0.9, */*;q=0.8",
-            timeout: 25
+            timeout: 25,
+            secretsToRedact: secrets
         )
 
         if let err = extractSauceNaoError(from: data, statusCode: http.statusCode, hasApiKey: hasApiKey) {
@@ -251,7 +288,7 @@ public enum SauceNaoClient {
                 }
                 return htmlData
             }
-            throw err
+            throw redactError(err, secrets: secrets)
         }
 
         if (200..<300).contains(http.statusCode) {
@@ -759,9 +796,10 @@ public enum SauceNaoClient {
         var seenFrames = Set<String>()
 
         for entry in rawResults {
-            let rawSim: Double? = (entry["similarity"] as? Double)
+            let rawSimCandidate: Double? = (entry["similarity"] as? Double)
                 ?? (entry["similarity"] as? NSNumber)?.doubleValue
                 ?? (entry["similarity"] as? String).flatMap(Double.init)
+            let rawSim = rawSimCandidate.flatMap { $0.isFinite ? $0 : nil }
             let pct: Double? = rawSim.map { $0 <= 1.0 ? ($0 * 100.0) : $0 }
             let simText = formatSimilarity(pct, rawFallback: nil)
 
@@ -798,8 +836,10 @@ public enum SauceNaoClient {
                 episodeLabel = nil
             }
 
-            let fromSec = (entry["from"] as? Double) ?? (entry["from"] as? NSNumber)?.doubleValue
-            let toSec = (entry["to"] as? Double) ?? (entry["to"] as? NSNumber)?.doubleValue
+            let rawFromSec = (entry["from"] as? Double) ?? (entry["from"] as? NSNumber)?.doubleValue
+            let rawToSec = (entry["to"] as? Double) ?? (entry["to"] as? NSNumber)?.doubleValue
+            let fromSec = rawFromSec.flatMap { $0.isFinite ? $0 : nil }
+            let toSec = rawToSec.flatMap { $0.isFinite ? $0 : nil }
             let timeRange: String?
             if let fromSec, let toSec {
                 let startStr = formatTimestamp(fromSec)
@@ -817,7 +857,7 @@ public enum SauceNaoClient {
             let previewImage = entry["image"] as? String
             let externalURL = anilistId.flatMap { $0 > 0 ? "https://anilist.co/anime/\($0)" : nil }
 
-            let bucket = Int(((fromSec ?? 0) / 2.0).rounded())
+            let bucket = safeRoundedInt((fromSec ?? 0) / 2.0, min: 0, max: 1_000_000)
             let dedupeKey = "\(anilistId ?? 0)|\(resolvedTitle)|\(episodeLabel ?? "")|\(bucket)"
             guard seenFrames.insert(dedupeKey).inserted else { continue }
 
@@ -843,51 +883,84 @@ public enum SauceNaoClient {
         _ items: [ReverseSearchResultItem],
         apiClient: PixivAPIClient
     ) async -> [ReverseSearchResultItem] {
+        guard !items.isEmpty else { return [] }
+        var results = Array<ReverseSearchResultItem?>(repeating: nil, count: items.count)
+        var pixivJobs: [(idx: Int, item: ReverseSearchResultItem, pixivId: Int)] = []
+        for (idx, item) in items.enumerated() {
+            if let pixivId = item.pixivIllustId, pixivId > 0 {
+                pixivJobs.append((idx, item, pixivId))
+            } else {
+                results[idx] = item
+            }
+        }
+        guard !pixivJobs.isEmpty else {
+            return items
+        }
+
         await withTaskGroup(of: (Int, ReverseSearchResultItem).self) { group in
-            for (idx, item) in items.enumerated() {
+            var nextJob = 0
+            let initialCount = min(Self.maxPixivEnrichConcurrency, pixivJobs.count)
+            while nextJob < initialCount {
+                let job = pixivJobs[nextJob]
+                nextJob += 1
                 group.addTask {
-                    guard let pixivId = item.pixivIllustId, pixivId > 0 else {
-                        return (idx, item)
-                    }
-                    if let detail = try? await apiClient.getIllustDetail(id: pixivId) {
-                        return (idx, ReverseSearchResultItem(
-                            engine: item.engine,
-                            similarity: item.similarity,
-                            similarityValue: item.similarityValue,
-                            title: detail.title.isEmpty ? item.title : detail.title,
-                            subtitle: detail.user.name.isEmpty ? item.subtitle : "\(detail.user.name) · #\(detail.id)",
-                            thumbnailURL: item.thumbnailURL,
-                            externalURL: item.externalURL ?? "https://www.pixiv.net/artworks/\(detail.id)",
-                            pixivIllustId: detail.id,
-                            illust: detail
-                        ))
-                    }
-                    let fallbackUrl = item.thumbnailURL ?? ""
-                    let fallback = PixivIllust(
-                        id: pixivId,
-                        title: item.title,
-                        imageUrls: PixivImageUrls(squareMedium: fallbackUrl, medium: fallbackUrl, large: fallbackUrl),
-                        user: PixivUser(id: 0, name: item.subtitle ?? "")
-                    )
-                    return (idx, ReverseSearchResultItem(
-                        engine: item.engine,
-                        similarity: item.similarity,
-                        similarityValue: item.similarityValue,
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        thumbnailURL: item.thumbnailURL,
-                        externalURL: item.externalURL ?? "https://www.pixiv.net/artworks/\(pixivId)",
-                        pixivIllustId: pixivId,
-                        illust: fallback
-                    ))
+                    let enriched = await Self.enrichSinglePixivItem(job.item, pixivId: job.pixivId, apiClient: apiClient)
+                    return (job.idx, enriched)
                 }
             }
-            var ordered: [(Int, ReverseSearchResultItem)] = []
-            for await pair in group {
-                ordered.append(pair)
+            for await (idx, enriched) in group {
+                results[idx] = enriched
+                if nextJob < pixivJobs.count {
+                    let job = pixivJobs[nextJob]
+                    nextJob += 1
+                    group.addTask {
+                        let enriched = await Self.enrichSinglePixivItem(job.item, pixivId: job.pixivId, apiClient: apiClient)
+                        return (job.idx, enriched)
+                    }
+                }
             }
-            return ordered.sorted(by: { $0.0 < $1.0 }).map(\.1)
         }
+        return results.enumerated().map { idx, item in
+            item ?? items[idx]
+        }
+    }
+
+    private static func enrichSinglePixivItem(
+        _ item: ReverseSearchResultItem,
+        pixivId: Int,
+        apiClient: PixivAPIClient
+    ) async -> ReverseSearchResultItem {
+        if let detail = try? await apiClient.getIllustDetail(id: pixivId, preferCache: true) {
+            return ReverseSearchResultItem(
+                engine: item.engine,
+                similarity: item.similarity,
+                similarityValue: item.similarityValue,
+                title: detail.title.isEmpty ? item.title : detail.title,
+                subtitle: detail.user.name.isEmpty ? item.subtitle : "\(detail.user.name) · #\(detail.id)",
+                thumbnailURL: item.thumbnailURL,
+                externalURL: item.externalURL ?? "https://www.pixiv.net/artworks/\(detail.id)",
+                pixivIllustId: detail.id,
+                illust: detail
+            )
+        }
+        let fallbackUrl = item.thumbnailURL ?? ""
+        let fallback = PixivIllust(
+            id: pixivId,
+            title: item.title,
+            imageUrls: PixivImageUrls(squareMedium: fallbackUrl, medium: fallbackUrl, large: fallbackUrl),
+            user: PixivUser(id: 0, name: item.subtitle ?? "")
+        )
+        return ReverseSearchResultItem(
+            engine: item.engine,
+            similarity: item.similarity,
+            similarityValue: item.similarityValue,
+            title: item.title,
+            subtitle: item.subtitle,
+            thumbnailURL: item.thumbnailURL,
+            externalURL: item.externalURL ?? "https://www.pixiv.net/artworks/\(pixivId)",
+            pixivIllustId: pixivId,
+            illust: fallback
+        )
     }
 
     private static func demoResults(
@@ -971,12 +1044,14 @@ public enum SauceNaoClient {
 
     public static func parseSimilarity(_ text: String?) -> Double? {
         guard let text else { return nil }
-        guard let numStr = firstMatch(in: text, pattern: #"(\d+(?:\.\d+)?)"#) else { return nil }
-        return Double(numStr)
+        guard let numStr = firstMatch(in: text, pattern: #"(\d+(?:\.\d+)?)"#),
+              let value = Double(numStr),
+              value.isFinite else { return nil }
+        return value
     }
 
     public static func formatTimestamp(_ seconds: Double) -> String {
-        let clamped = max(0, Int(seconds.rounded()))
+        let clamped = safeRoundedInt(seconds, min: 0, max: 359_999)
         let hours = clamped / 3600
         let minutes = (clamped % 3600) / 60
         let secs = clamped % 60
@@ -984,6 +1059,12 @@ public enum SauceNaoClient {
             return String(format: "%d:%02d:%02d", hours, minutes, secs)
         }
         return String(format: "%02d:%02d", minutes, secs)
+    }
+
+    private static func safeRoundedInt(_ value: Double, min lowerBound: Int, max upperBound: Int) -> Int {
+        guard value.isFinite else { return lowerBound }
+        let clampedDouble = Swift.min(Swift.max(value, Double(lowerBound)), Double(upperBound))
+        return Int(clampedDouble.rounded())
     }
 
     private static func filterAndSortBySimilarity<T>(
@@ -1050,8 +1131,11 @@ public enum SauceNaoClient {
     }
 
     private static func parseJSONSimilarity(_ raw: Any?) -> Double? {
-        if let d = raw as? Double { return d }
-        if let n = raw as? NSNumber { return n.doubleValue }
+        if let d = raw as? Double { return d.isFinite ? d : nil }
+        if let n = raw as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
         if let s = raw as? String { return parseSimilarity(s) }
         return nil
     }
@@ -1105,11 +1189,19 @@ public enum SauceNaoClient {
         to url: URL,
         jpegData: Data,
         fieldName: String,
+        formFields: [String: String] = [:],
         accept: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        secretsToRedact: [String] = []
     ) async throws -> (Data, HTTPURLResponse) {
         let boundary = "Boundary-\(UUID().uuidString)"
         var body = Data()
+        for (name, value) in formFields.sorted(by: { $0.key < $1.key }) {
+            body.append(Data("--\(boundary)\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
+            body.append(Data(value.utf8))
+            body.append(Data("\r\n".utf8))
+        }
         body.append(Data("--\(boundary)\r\n".utf8))
         body.append(Data("Content-Disposition: form-data; name=\"\(fieldName)\"; filename=\"image.jpg\"\r\n".utf8))
         body.append(Data("Content-Type: image/jpeg\r\n\r\n".utf8))
@@ -1123,11 +1215,54 @@ public enum SauceNaoClient {
         req.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
         req.httpBody = body
 
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            if error is CancellationError {
+                throw error
+            }
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                throw error
+            }
+            let sanitized = sanitizeErrorText(error.localizedDescription, secrets: secretsToRedact)
+            throw ReverseSearchError.serverError(sanitized)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw ReverseSearchError.invalidResponse("服务器返回了无效响应")
         }
         return (data, http)
+    }
+
+    private static func redactError(_ error: ReverseSearchError, secrets: [String]) -> ReverseSearchError {
+        guard !secrets.isEmpty else { return error }
+        switch error {
+        case .rateLimited(let msg):
+            return .rateLimited(sanitizeErrorText(msg, secrets: secrets))
+        case .invalidApiKey(let msg):
+            return .invalidApiKey(sanitizeErrorText(msg, secrets: secrets))
+        case .serverError(let msg):
+            return .serverError(sanitizeErrorText(msg, secrets: secrets))
+        case .invalidResponse(let msg):
+            return .invalidResponse(sanitizeErrorText(msg, secrets: secrets))
+        }
+    }
+
+    public static func sanitizeErrorText(_ raw: String, secrets: [String] = []) -> String {
+        var result = raw.replacingOccurrences(
+            of: #"(?i)(api_key=)[^&\s\"']+"#,
+            with: "$1***",
+            options: .regularExpression
+        )
+        for secret in secrets where !secret.isEmpty {
+            result = result.replacingOccurrences(of: secret, with: "***")
+            if let encoded = secret.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               encoded != secret {
+                result = result.replacingOccurrences(of: encoded, with: "***")
+            }
+        }
+        return result
     }
 
     private static func isCloudflareChallenge(_ html: String) -> Bool {

@@ -13,6 +13,22 @@ import UIKit
 ///    那会导致丑陋的“双重包裹液态玻璃”。
 /// ============================================================================
 final class LiquidGlassSegmentedControl: UIControl {
+    private final class SegmentAccessibilityElement: UIAccessibilityElement {
+        let segmentIndex: Int
+        weak var control: LiquidGlassSegmentedControl?
+
+        init(accessibilityContainer container: LiquidGlassSegmentedControl, segmentIndex: Int) {
+            self.segmentIndex = segmentIndex
+            self.control = container
+            super.init(accessibilityContainer: container)
+        }
+
+        override func accessibilityActivate() -> Bool {
+            guard let control else { return false }
+            return control.activateSegmentFromAccessibility(at: segmentIndex)
+        }
+    }
+
     var apportionsSegmentWidthsByContent: Bool = true {
         didSet {
             guard apportionsSegmentWidthsByContent != oldValue else { return }
@@ -60,6 +76,12 @@ final class LiquidGlassSegmentedControl: UIControl {
         set { setSelectedIndex(newValue, animated: false) }
     }
 
+    override var isEnabled: Bool {
+        didSet {
+            syncAccessibilityElements()
+        }
+    }
+
     private var _selectedIndex: Int = UISegmentedControl.noSegment
     private let glassContainer: UIVisualEffectView
     private let trackGlassView: UIVisualEffectView
@@ -67,10 +89,10 @@ final class LiquidGlassSegmentedControl: UIControl {
     private let activeGlassLens: UIVisualEffectView
     private var titleLabels: [UILabel] = []
     private var segmentFrames: [CGRect] = []
+    private var segmentAccessibilityElements: [SegmentAccessibilityElement] = []
 
     private let feedback = UISelectionFeedbackGenerator()
     private var isFingerDown = false
-    private var dragCenterX: CGFloat?
     private var trackedIndex: Int = UISegmentedControl.noSegment
 
     private let trackInset: CGFloat = 3.5
@@ -100,6 +122,80 @@ final class LiquidGlassSegmentedControl: UIControl {
         fatalError("Use init(items:)")
     }
 
+    // MARK: - Accessibility (VoiceOver)
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard !titles.isEmpty else { return [] }
+            if segmentAccessibilityElements.count != titles.count {
+                rebuildAccessibilityElements()
+            }
+            syncAccessibilityElements()
+            return segmentAccessibilityElements
+        }
+        set {
+            // Dynamically managed from `titles` and `segmentFrames`.
+        }
+    }
+
+    private func rebuildAccessibilityElements() {
+        segmentAccessibilityElements = titles.indices.map { idx in
+            SegmentAccessibilityElement(accessibilityContainer: self, segmentIndex: idx)
+        }
+        syncAccessibilityElements()
+    }
+
+    private func syncAccessibilityElements() {
+        let count = titles.count
+        guard segmentAccessibilityElements.count == count else { return }
+        for idx in 0..<count {
+            let elem = segmentAccessibilityElements[idx]
+            elem.accessibilityLabel = titles[idx]
+            var traits: UIAccessibilityTraits = [.button]
+            if idx == _selectedIndex {
+                traits.insert(.selected)
+            }
+            if !isEnabled {
+                traits.insert(.notEnabled)
+            }
+            elem.accessibilityTraits = traits
+            if segmentFrames.indices.contains(idx) {
+                elem.accessibilityFrameInContainerSpace = segmentFrames[idx]
+            } else if bounds.width > 0, bounds.height > 0, count > 0 {
+                let segW = bounds.width / CGFloat(count)
+                elem.accessibilityFrameInContainerSpace = CGRect(
+                    x: segW * CGFloat(idx),
+                    y: 0,
+                    width: segW,
+                    height: bounds.height
+                )
+            } else {
+                elem.accessibilityFrameInContainerSpace = .zero
+            }
+        }
+    }
+
+    private func notifyAccessibilityLayoutIfNeeded() {
+        if UIAccessibility.isVoiceOverRunning && window != nil {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
+    }
+
+    private func activateSegmentFromAccessibility(at index: Int) -> Bool {
+        guard isEnabled, titles.indices.contains(index) else { return false }
+        let changed = index != _selectedIndex
+        if changed {
+            _selectedIndex = index
+            if PixAPHaptics.isEnabled { feedback.selectionChanged() }
+            updateVisualState(animated: true)
+            syncAccessibilityElements()
+            sendActions(for: .valueChanged)
+        } else {
+            syncAccessibilityElements()
+        }
+        return true
+    }
+
     // MARK: - Public UISegmentedControl-compatible API
 
     func configure(titles newTitles: [String], selectedIndex: Int = 0) {
@@ -114,6 +210,8 @@ final class LiquidGlassSegmentedControl: UIControl {
         setNeedsLayout()
         layoutIfNeeded()
         updateVisualState(animated: false)
+        syncAccessibilityElements()
+        notifyAccessibilityLayoutIfNeeded()
     }
 
     func removeAllSegments() {
@@ -122,6 +220,8 @@ final class LiquidGlassSegmentedControl: UIControl {
         _selectedIndex = UISegmentedControl.noSegment
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+        syncAccessibilityElements()
+        notifyAccessibilityLayoutIfNeeded()
     }
 
     func insertSegment(withTitle title: String, at segment: Int, animated: Bool) {
@@ -133,11 +233,13 @@ final class LiquidGlassSegmentedControl: UIControl {
         }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
-        if animated {
+        if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(springDuration: 0.25, bounce: 0.08) {
                 self.layoutIfNeeded()
             }
         }
+        syncAccessibilityElements()
+        notifyAccessibilityLayoutIfNeeded()
     }
 
     func titleForSegment(at segment: Int) -> String? {
@@ -148,6 +250,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         guard !titles.isEmpty else {
             _selectedIndex = UISegmentedControl.noSegment
             updateVisualState(animated: false)
+            syncAccessibilityElements()
             return
         }
         let clamped = index == UISegmentedControl.noSegment
@@ -156,6 +259,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         guard clamped != _selectedIndex else { return }
         _selectedIndex = clamped
         updateVisualState(animated: animated)
+        syncAccessibilityElements()
     }
 
     func segmentMidX(at index: Int) -> CGFloat? {
@@ -170,6 +274,8 @@ final class LiquidGlassSegmentedControl: UIControl {
         backgroundColor = .clear
         clipsToBounds = false
         isExclusiveTouch = true
+        isAccessibilityElement = false
+        shouldGroupAccessibilityChildren = true
 
         glassContainer.isUserInteractionEnabled = false
         glassContainer.clipsToBounds = false
@@ -212,10 +318,12 @@ final class LiquidGlassSegmentedControl: UIControl {
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
             label.isUserInteractionEnabled = false
+            label.isAccessibilityElement = false
             trackGlassView.contentView.addSubview(label)
             return label
         }
         updateLabelStyles()
+        rebuildAccessibilityElements()
     }
 
     private func naturalSegmentWidths() -> [CGFloat] {
@@ -245,6 +353,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         guard !titles.isEmpty, bounds.width > trackInset * 2, bounds.height > trackInset * 2 else {
             segmentFrames = []
             restingThumbView.isHidden = true
+            syncAccessibilityElements()
             return
         }
 
@@ -274,6 +383,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         if !isFingerDown {
             applyThumbGeometry(forIndex: _selectedIndex)
         }
+        syncAccessibilityElements()
     }
 
     private func updateRestingThumbAppearance() {
@@ -334,7 +444,9 @@ final class LiquidGlassSegmentedControl: UIControl {
         return segmentFrames.count - 1
     }
 
-    private func updateLensFrame(centerX: CGFloat, referenceIndex: Int) {
+    /// Updates `activeGlassLens` strictly via `bounds` + `center` (never `frame`) so
+    /// concurrent scale `transform` animations remain geometrically sound.
+    private func updateLensGeometry(centerX: CGFloat, referenceIndex: Int) {
         guard segmentFrames.indices.contains(referenceIndex) else { return }
         let ref = segmentFrames[referenceIndex]
         let lensW = ref.width + 6
@@ -342,12 +454,8 @@ final class LiquidGlassSegmentedControl: UIControl {
         let minCenter = trackInset + ref.width / 2
         let maxCenter = bounds.width - trackInset - ref.width / 2
         let clampedX = min(max(centerX, minCenter), maxCenter)
-        activeGlassLens.frame = CGRect(
-            x: clampedX - lensW / 2,
-            y: (bounds.height - lensH) / 2,
-            width: lensW,
-            height: lensH
-        )
+        activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+        activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
@@ -359,15 +467,25 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         isFingerDown = true
         trackedIndex = idx
-        dragCenterX = segmentFrames[idx].midX
 
-        updateLensFrame(centerX: segmentFrames[idx].midX, referenceIndex: idx)
-        activeGlassLens.transform = CGAffineTransform(scaleX: 0.94, y: 0.92)
-        UIView.animate(springDuration: 0.24, bounce: 0.18, options: [.allowUserInteraction]) {
-            self.activeGlassLens.alpha = 1
-            self.activeGlassLens.transform = .identity
-            self.restingThumbView.alpha = 0
-            self.updateLabelStyles()
+        updateLensGeometry(centerX: segmentFrames[idx].midX, referenceIndex: idx)
+        if UIAccessibility.isReduceMotionEnabled {
+            activeGlassLens.transform = .identity
+            activeGlassLens.alpha = 1
+            restingThumbView.alpha = 0
+            updateLabelStyles()
+        } else {
+            activeGlassLens.transform = CGAffineTransform(scaleX: 0.94, y: 0.92)
+            UIView.animate(
+                springDuration: 0.24,
+                bounce: 0.18,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.activeGlassLens.alpha = 1
+                self.activeGlassLens.transform = .identity
+                self.restingThumbView.alpha = 0
+                self.updateLabelStyles()
+            }
         }
         return true
     }
@@ -376,14 +494,38 @@ final class LiquidGlassSegmentedControl: UIControl {
         guard isFingerDown, !segmentFrames.isEmpty else { return false }
         let pt = touch.location(in: self)
         let idx = segmentIndex(forX: pt.x)
-        if idx != UISegmentedControl.noSegment && idx != trackedIndex {
+        let segmentChanged = (idx != UISegmentedControl.noSegment && idx != trackedIndex)
+        if segmentChanged {
             trackedIndex = idx
             if PixAPHaptics.isEnabled { feedback.selectionChanged() }
             updateLabelStyles()
         }
         let refIdx = trackedIndex != UISegmentedControl.noSegment ? trackedIndex : max(0, _selectedIndex)
-        UIView.animate(springDuration: 0.18, bounce: 0.08, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.updateLensFrame(centerX: pt.x, referenceIndex: refIdx)
+        guard segmentFrames.indices.contains(refIdx) else { return true }
+
+        let ref = segmentFrames[refIdx]
+        let lensW = ref.width + 6
+        let lensH = bounds.height + 4
+        let minCenter = trackInset + ref.width / 2
+        let maxCenter = bounds.width - trackInset - ref.width / 2
+        let clampedX = min(max(pt.x, minCenter), maxCenter)
+
+        if UIAccessibility.isReduceMotionEnabled {
+            activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+            activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
+        } else if segmentChanged {
+            // Track horizontal center immediately at 120Hz; only spring-animate width
+            // changes when crossing into a differently sized segment.
+            activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
+            UIView.animate(
+                springDuration: 0.18,
+                bounce: 0.08,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+            }
+        } else {
+            activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
         }
         return true
     }
@@ -408,15 +550,28 @@ final class LiquidGlassSegmentedControl: UIControl {
         isFingerDown = false
         trackedIndex = UISegmentedControl.noSegment
 
-        UIView.animate(springDuration: 0.30, bounce: 0.16, options: [.allowUserInteraction]) {
+        let applySettledState = {
             if self.segmentFrames.indices.contains(targetIndex) {
-                self.updateLensFrame(centerX: self.segmentFrames[targetIndex].midX, referenceIndex: targetIndex)
+                self.updateLensGeometry(centerX: self.segmentFrames[targetIndex].midX, referenceIndex: targetIndex)
             }
+            self.activeGlassLens.transform = .identity
             self.activeGlassLens.alpha = 0
             self.restingThumbView.alpha = 1
             self.applyThumbGeometry(forIndex: self._selectedIndex)
             self.updateLabelStyles()
         }
+
+        if UIAccessibility.isReduceMotionEnabled {
+            applySettledState()
+        } else {
+            UIView.animate(
+                springDuration: 0.30,
+                bounce: 0.16,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: applySettledState
+            )
+        }
+        syncAccessibilityElements()
 
         if changed {
             sendActions(for: .valueChanged)

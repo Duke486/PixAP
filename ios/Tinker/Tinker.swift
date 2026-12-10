@@ -126,23 +126,31 @@ struct TinkerEntryView: View {
                 VStack {
                     Spacer()
                     HStack {
-                        VStack(alignment: .leading) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
-                                .font(.title3)
+                                .font(.headline.weight(.semibold))
                                 .foregroundColor(.white)
                                 .lineLimit(1)
-                                .shadow(radius: 5, x: 0, y: 5)
+                                .shadow(color: .black.opacity(0.85), radius: 2, x: 0, y: 1)
                             Text(entry.userName.map { "@" + $0 } ?? "")
-                                .font(.caption2)
-                                .foregroundColor(.white)
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(.white.opacity(0.92))
                                 .lineLimit(1)
-                                .shadow(radius: 5, x: 0, y: 5)
+                                .shadow(color: .black.opacity(0.85), radius: 2, x: 0, y: 1)
                         }
                         Spacer()
                     }
-                    .padding()
+                    .padding(14)
                     .background(
-                        LinearGradient(gradient: Gradient(colors: [.black.opacity(0.0), .black.opacity(0.4)]), startPoint: .top, endPoint: .bottom)
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black.opacity(0.42), location: 0.35),
+                                .init(color: .black.opacity(0.78), location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
                 }
             }.frame(width: red.size.width, height: red.size.height, alignment: .center)
@@ -161,60 +169,122 @@ struct SuperCharge: AppIntent {
     }
 }
 
+@available(iOS 17.0, *)
+private struct TinkerModernEntryView: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    let entry: Provider.Entry
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // In iOS 18/26 transparent/tinted/Liquid Glass Home Screen (`.accented`) mode,
+                // WidgetKit strips `.containerBackground`, so draw the artwork full-bleed inside
+                // the content layer with `.widgetAccentedRenderingMode(.fullColor)`.
+                if renderingMode == .accented, let image = entry.uiImage {
+                    accentedBackgroundImage(image)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                } else {
+                    Color.clear
+                }
+
+                // 用户决策：小组件底部采用四段深色过渡幕布 + 紧凑文字阴影，右上角刷新钮配半透深底圆徽，确保纯白/浅色同色背景画作下文字与图标均清晰可辨。
+                if entry.uiImage != nil {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.34),
+                            .init(color: .black.opacity(0.26), location: 0.56),
+                            .init(color: .black.opacity(0.70), location: 0.80),
+                            .init(color: .black.opacity(0.88), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+                VStack {
+                    HStack(alignment: .top) {
+                        Spacer()
+                        Button(intent: SuperCharge()) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle()
+                                        .fill(Color.black.opacity(0.42))
+                                )
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+                                )
+                                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Refresh artwork")
+                    }
+                    Spacer()
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .shadow(color: .black.opacity(0.88), radius: 2, x: 0, y: 1)
+                            if let userName = entry.userName, !userName.isEmpty {
+                                Text("@" + userName)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                    .shadow(color: .black.opacity(0.88), radius: 2, x: 0, y: 1)
+                            }
+                        }
+                        Spacer()
+                    }
+                }
+                .padding(14)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
+        .containerBackground(for: .widget) {
+            if renderingMode == .accented {
+                Color.clear
+            } else {
+                ZStack {
+                    Color(white: 0.18)
+                    if let image = entry.uiImage {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func accentedBackgroundImage(_ image: UIImage) -> some View {
+        if #available(iOS 18.0, *) {
+            Image(uiImage: image)
+                .resizable()
+                .widgetAccentedRenderingMode(.fullColor)
+                .scaledToFill()
+        } else {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        }
+    }
+}
+
 struct Tinker: Widget {
     let kind: String = "Tinker"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
             if #available(iOS 17.0, *) {
-                ZStack {
-                    Color.clear
-                    if entry.uiImage != nil { LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom) }
-                    VStack {
-                        Spacer()
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
-                                    .font(.title3)
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                    .shadow(radius: 5, x: 0, y: 5)
-                                Text(entry.userName.map { "@" + $0 } ?? "")
-                                    .font(.caption2)
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                    .shadow(radius: 5, x: 0, y: 5)
-                            }
-                            Spacer()
-                        }
-                    }
-                    VStack {
-                        HStack(alignment: .top) {
-                            Spacer()
-                            Button(intent: SuperCharge()) {
-                                Image(systemName: "arrow.clockwise")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 16)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Refresh artwork")
-                            .padding(.horizontal, 4)
-                        }
-                        Spacer()
-                    }
-                }
-                .widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
-                .containerBackground(for: .widget) {
-                    ZStack {
-                        Color(white: 0.18)
-                        if let image = entry.uiImage {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                        }
-                    }
-                }
+                TinkerModernEntryView(entry: entry)
             } else {
                 TinkerEntryView(entry: entry)
                     .padding()
@@ -223,6 +293,7 @@ struct Tinker: Widget {
         }
         .configurationDisplayName("PixAP Artworks")
         .description("Display artwork from your PixAP library.")
+        .contentMarginsDisabled()
     }
 }
 

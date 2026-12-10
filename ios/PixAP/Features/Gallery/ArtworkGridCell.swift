@@ -78,6 +78,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         onToggleBookmark = nil
         titleLabel.text = nil
         authorLabel.text = nil
+        bookmarkButton.layer.removeAllAnimations()
         bookmarkButton.transform = .identity
     }
 
@@ -511,10 +512,10 @@ final class ArtworkGridCell: UICollectionViewCell {
         badgeEffectView.isHidden = true
 
         NSLayoutConstraint.activate([
-            badgeStack.leadingAnchor.constraint(equalTo: badgeEffectView.leadingAnchor, constant: 7),
-            badgeStack.trailingAnchor.constraint(equalTo: badgeEffectView.trailingAnchor, constant: -7),
-            badgeStack.topAnchor.constraint(equalTo: badgeEffectView.topAnchor, constant: 4),
-            badgeStack.bottomAnchor.constraint(equalTo: badgeEffectView.bottomAnchor, constant: -4)
+            badgeStack.leadingAnchor.constraint(equalTo: badgeEffectView.contentView.leadingAnchor, constant: 7),
+            badgeStack.trailingAnchor.constraint(equalTo: badgeEffectView.contentView.trailingAnchor, constant: -7),
+            badgeStack.topAnchor.constraint(equalTo: badgeEffectView.contentView.topAnchor, constant: 4),
+            badgeStack.bottomAnchor.constraint(equalTo: badgeEffectView.contentView.bottomAnchor, constant: -4)
         ])
     }
 
@@ -538,16 +539,22 @@ final class ArtworkGridCell: UICollectionViewCell {
             : PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
     }
 
-    @objc private func toggleBookmark() {
-        bookmarked.toggle()
+    /// Lightweight in-place bookmark state update that avoids triggering
+    /// `prepareForReuse()`, image reloading, or title translation cancellation.
+    func updateBookmarked(_ bookmarked: Bool, animated: Bool) {
+        self.bookmarked = bookmarked
         updateBookmarkAppearance()
-        PixAPHaptics.notification(.success)
+        bookmarkButton.layer.removeAllAnimations()
+        guard animated && !UIAccessibility.isReduceMotionEnabled else {
+            bookmarkButton.transform = .identity
+            return
+        }
         UIView.animate(
             springDuration: 0.32,
             bounce: 0.25,
             initialSpringVelocity: 0,
             delay: 0,
-            options: [],
+            options: [.beginFromCurrentState, .allowUserInteraction],
             animations: {
                 self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
             },
@@ -557,7 +564,7 @@ final class ArtworkGridCell: UICollectionViewCell {
                     bounce: 0.25,
                     initialSpringVelocity: 0,
                     delay: 0,
-                    options: [],
+                    options: [.beginFromCurrentState, .allowUserInteraction],
                     animations: {
                         self.bookmarkButton.transform = .identity
                     },
@@ -565,6 +572,11 @@ final class ArtworkGridCell: UICollectionViewCell {
                 )
             }
         )
+    }
+
+    @objc private func toggleBookmark() {
+        // Defer visual state mutation & haptics to the owning feed controller so guests
+        // are routed to login first and failed requests roll back cleanly.
         onToggleBookmark?()
     }
 

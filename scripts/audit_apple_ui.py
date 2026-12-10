@@ -26,6 +26,12 @@ RULES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
         "*.swift",
         ("LiquidGlassSegmentedControl.swift",),
     ),
+    "swiftui_segmented_picker": (
+        r"\.pickerStyle\(\s*\.segmented\s*\)",
+        ("ios/PixAP", "Packages/PixAPCore/Sources"),
+        "*.swift",
+        (),
+    ),
     "raw_flutter_defaults_in_ui": (
         r'UserDefaults\.standard\.\w+\(forKey:\s*"flutter\.',
         ("ios/PixAP",),

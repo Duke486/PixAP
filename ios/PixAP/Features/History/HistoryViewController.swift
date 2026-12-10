@@ -1,4 +1,3 @@
-import Combine
 import LocalAuthentication
 import PixAPCore
 import SwiftUI
@@ -21,6 +20,7 @@ final class HistoryViewController: UIViewController,
     private struct HistoryGroup {
         let title: String
         let items: [HistoryEntry]
+        let cards: [ArtworkCardItem]
     }
 
     private var collectionView: UICollectionView!
@@ -29,13 +29,18 @@ final class HistoryViewController: UIViewController,
     // 用户决策：历史记录锁定界面移除背景卡片，极简呈现图标、单行提示与液态玻璃解锁按钮。
     private let lockStack = UIStackView()
     private var didApplyInitialOffset = false
+    private var lastSafeAreaInsets: UIEdgeInsets = .zero
+    private var privacyOverlayView: UIView?
 
     private var lastHistoryItems: [HistoryEntry] = []
     private var groups: [HistoryGroup] = []
     private var flatCards: [ArtworkCardItem] = []
+    private var bookmarkedOverrides: [Int: Bool] = [:]
+    private var pendingBookmarkIds: Set<Int> = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var searchQuery: String = ""
     private var searchDebounce: DispatchWorkItem?
+    private var fetchGeneration: Int = 0
     // Requirement #13: ALWAYS start locked (fail-closed) until Face ID / biometric auth succeeds!
     private var isUnlocked: Bool = false
     private var isAuthenticating: Bool = false
@@ -53,6 +58,12 @@ final class HistoryViewController: UIViewController,
     }
 
     deinit {
+        searchDebounce?.cancel()
+        if let overlay = privacyOverlayView {
+            DispatchQueue.main.async {
+                overlay.removeFromSuperview()
+            }
+        }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -84,10 +95,23 @@ final class HistoryViewController: UIViewController,
             object: nil
         )
 
+        // 用户决策：历史记录隐私防线与统计页对齐，退后台立即重锁并关闭顶层模态页；失活期间仅叠加临时防窥模糊，避免拉通知中心误锁。
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(handleAppResignActive),
+            selector: #selector(handleAppDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppWillResignActive),
             name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAppDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
     }
@@ -98,6 +122,7 @@ final class HistoryViewController: UIViewController,
 
     @objc private func handleSettingsDidChange() {
         guard isViewLoaded else { return }
+        config = NativeCoreService.shared.currentDisplayConfig(containerSize: view.bounds.size)
         applyLocalizedChrome()
         if isUnlocked {
             rebuildGroups(from: lastHistoryItems)
@@ -130,11 +155,19 @@ final class HistoryViewController: UIViewController,
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyScrollInsets()
+        if lastSafeAreaInsets != view.safeAreaInsets {
+            lastSafeAreaInsets = view.safeAreaInsets
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyScrollInsets()
+        if lastSafeAreaInsets != view.safeAreaInsets {
+            lastSafeAreaInsets = view.safeAreaInsets
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         if !didApplyInitialOffset && collectionView.contentInset.top > 0 {
             didApplyInitialOffset = true
             collectionView.contentOffset = CGPoint(x: 0, y: -collectionView.contentInset.top)
@@ -156,12 +189,46 @@ final class HistoryViewController: UIViewController,
         // Re-lock whenever the user navigates away from History (but keep unlocked
         // while presenting an artwork detail modal on top of History).
         if presentedViewController == nil {
+            removeTemporaryPrivacyBlur()
             lockHistory(clearData: true)
         }
     }
 
-    @objc private func handleAppResignActive() {
+    @objc private func handleAppWillResignActive() {
+        guard isUnlocked, !isAuthenticating else { return }
+        installTemporaryPrivacyBlur()
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        removeTemporaryPrivacyBlur()
+    }
+
+    @objc private func handleAppDidEnterBackground() {
+        removeTemporaryPrivacyBlur()
+        // Dismiss any presented artwork pager / artist profile immediately so
+        // returning from background can never resume browsing unlocked history.
+        if let presented = presentedViewController {
+            presented.dismiss(animated: false)
+        }
         lockHistory(clearData: true)
+    }
+
+    private func installTemporaryPrivacyBlur() {
+        guard privacyOverlayView == nil, let host = view.window ?? view else { return }
+        let cover = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+        cover.frame = host.bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        let veil = UIView(frame: cover.bounds)
+        veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        veil.backgroundColor = UIColor.pixapGroupedBackground.withAlphaComponent(0.72)
+        cover.contentView.addSubview(veil)
+        host.addSubview(cover)
+        privacyOverlayView = cover
+    }
+
+    private func removeTemporaryPrivacyBlur() {
+        privacyOverlayView?.removeFromSuperview()
+        privacyOverlayView = nil
     }
 
     private func applyScrollInsets() {
@@ -177,9 +244,9 @@ final class HistoryViewController: UIViewController,
         }
         collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
             top: safe.top + 54,
-            left: 0,
+            left: safe.left,
             bottom: safe.bottom,
-            right: 0
+            right: safe.right
         )
     }
 
@@ -227,18 +294,22 @@ final class HistoryViewController: UIViewController,
     private func buildCollectionView() {
         let layout = UICollectionViewCompositionalLayout { [weak self] _, env in
             let width = env.container.effectiveContentSize.width
+            let safe = self?.view.safeAreaInsets ?? .zero
             let isPad = UIDevice.current.isPadOrMac
+            let baseHorizontalInset: CGFloat = 14
+            let leadingInset = baseHorizontalInset + safe.left
+            let trailingInset = baseHorizontalInset + safe.right
+            let usableWidth = max(120, width - leadingInset - trailingInset)
             let cols: Int
-            if width >= 880 {
+            if usableWidth >= 852 {
                 cols = 4
-            } else if width >= 580 {
+            } else if usableWidth >= 552 {
                 cols = 3
             } else {
                 cols = isPad ? 3 : 2
             }
             let spacing: CGFloat = isPad ? 14 : 10
-            let horizontalInset: CGFloat = 14
-            let available = max(120, width - horizontalInset * 2 - CGFloat(cols - 1) * spacing)
+            let available = max(120, usableWidth - CGFloat(cols - 1) * spacing)
             let cardW = floor(available / CGFloat(cols))
             let cardH = floor(cardW * 1.06 + 54)
 
@@ -259,9 +330,9 @@ final class HistoryViewController: UIViewController,
             section.interGroupSpacing = spacing
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: 6,
-                leading: horizontalInset,
+                leading: leadingInset,
                 bottom: 18,
-                trailing: horizontalInset
+                trailing: trailingInset
             )
 
             let headerSize = NSCollectionLayoutSize(
@@ -347,6 +418,9 @@ final class HistoryViewController: UIViewController,
     }
 
     private func lockHistory(clearData: Bool) {
+        removeTemporaryPrivacyBlur()
+        fetchGeneration &+= 1
+        searchDebounce?.cancel()
         isUnlocked = false
         isShowingAuthFailedHint = false
         collectionView.isHidden = true
@@ -359,6 +433,8 @@ final class HistoryViewController: UIViewController,
             lastHistoryItems = []
             groups = []
             flatCards = []
+            bookmarkedOverrides.removeAll()
+            pendingBookmarkIds.removeAll()
             collectionView.reloadData()
         }
     }
@@ -374,35 +450,16 @@ final class HistoryViewController: UIViewController,
         isAuthenticating = true
 
         let ctx = LAContext()
-        var bioError: NSError?
         var ownerError: NSError?
         let lang = PixAPRuntime.shared.settings.language
+        let reason = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
         let failHint = PixAPL10n.text("lock_minimal_failed", language: lang, fallback: "验证未通过，请重试")
 
-        // Requirement #13: Strictly enforce Face ID / Biometrics (fail-closed!).
-        // Never bypass authentication when biometry fails, is cancelled, or is unavailable.
-        if ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioError) {
-            ctx.localizedFallbackTitle = ""
-            ctx.evaluatePolicy(
-                .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
-            ) { [weak self] ok, _ in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.isAuthenticating = false
-                    if ok {
-                        self.isShowingAuthFailedHint = false
-                        self.unlockAndLoad()
-                    } else {
-                        self.isShowingAuthFailedHint = true
-                        self.lockHintLabel.text = failHint
-                    }
-                }
-            }
-        } else if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerError) {
+        // 用户决策：历史记录统一使用 `.deviceOwnerAuthentication`（自动优先 Face ID / Touch ID 并支持回退设备锁屏密码），不可用时严格 fail-closed。
+        if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerError) {
             ctx.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+                localizedReason: reason
             ) { [weak self] ok, _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -427,11 +484,12 @@ final class HistoryViewController: UIViewController,
             }
             #endif
             isShowingAuthFailedHint = false
-            lockHintLabel.text = PixAPL10n.text("lock_minimal_hint", language: lang, fallback: "使用屏锁即可查看")
+            lockHintLabel.text = reason
         }
     }
 
     private func unlockAndLoad() {
+        removeTemporaryPrivacyBlur()
         isUnlocked = true
         lockStack.isHidden = true
         searchCapsule.isHidden = false
@@ -462,10 +520,12 @@ final class HistoryViewController: UIViewController,
 
     private func fetchHistory(word: String) {
         guard isUnlocked else { return }
+        fetchGeneration &+= 1
+        let generation = fetchGeneration
         Task { @MainActor [weak self] in
             guard let self, self.isUnlocked else { return }
             let snapshot = await NativeCoreService.shared.fetchHistory(query: word)
-            guard self.isUnlocked else { return }
+            guard self.isUnlocked, self.fetchGeneration == generation else { return }
             self.config = snapshot.config
             self.lastHistoryItems = snapshot.items
             self.rebuildGroups(from: snapshot.items)
@@ -475,24 +535,36 @@ final class HistoryViewController: UIViewController,
     }
 
     private func rebuildGroups(from items: [HistoryEntry]) {
-        flatCards = items.map(\.asCardItem)
         guard !items.isEmpty else {
             groups = []
+            flatCards = []
             return
         }
         let cal = Calendar.current
-        var today: [HistoryEntry] = []
-        var yesterday: [HistoryEntry] = []
-        var earlier: [HistoryEntry] = []
+        let todayStart = cal.startOfDay(for: Date())
+        let yesterdayStart = cal.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart.addingTimeInterval(-86_400)
+        let todayStartMs = Int64(todayStart.timeIntervalSince1970 * 1000.0)
+        let yesterdayStartMs = Int64(yesterdayStart.timeIntervalSince1970 * 1000.0)
+
+        var todayItems: [HistoryEntry] = []
+        var todayCards: [ArtworkCardItem] = []
+        var yesterdayItems: [HistoryEntry] = []
+        var yesterdayCards: [ArtworkCardItem] = []
+        var earlierItems: [HistoryEntry] = []
+        var earlierCards: [ArtworkCardItem] = []
 
         for item in items {
-            let date = Date(timeIntervalSince1970: TimeInterval(item.visitedAtMs) / 1000.0)
-            if cal.isDateInToday(date) {
-                today.append(item)
-            } else if cal.isDateInYesterday(date) {
-                yesterday.append(item)
+            let visitedMs = Int64(item.visitedAtMs)
+            let card = item.asCardItem(isBookmarked: bookmarkedOverrides[item.id] ?? false)
+            if visitedMs >= todayStartMs {
+                todayItems.append(item)
+                todayCards.append(card)
+            } else if visitedMs >= yesterdayStartMs {
+                yesterdayItems.append(item)
+                yesterdayCards.append(card)
             } else {
-                earlier.append(item)
+                earlierItems.append(item)
+                earlierCards.append(card)
             }
         }
 
@@ -500,10 +572,84 @@ final class HistoryViewController: UIViewController,
         let yesterdayLabel = l10n("history_group_yesterday", fallback: "昨天")
         let earlierLabel = l10n("history_group_earlier", fallback: "更早")
         var built: [HistoryGroup] = []
-        if !today.isEmpty { built.append(HistoryGroup(title: "\(todayLabel) · \(today.count)", items: today)) }
-        if !yesterday.isEmpty { built.append(HistoryGroup(title: "\(yesterdayLabel) · \(yesterday.count)", items: yesterday)) }
-        if !earlier.isEmpty { built.append(HistoryGroup(title: "\(earlierLabel) · \(earlier.count)", items: earlier)) }
+        var orderedCards: [ArtworkCardItem] = []
+        orderedCards.reserveCapacity(items.count)
+        if !todayItems.isEmpty {
+            built.append(HistoryGroup(title: "\(todayLabel) · \(todayItems.count)", items: todayItems, cards: todayCards))
+            orderedCards.append(contentsOf: todayCards)
+        }
+        if !yesterdayItems.isEmpty {
+            built.append(HistoryGroup(title: "\(yesterdayLabel) · \(yesterdayItems.count)", items: yesterdayItems, cards: yesterdayCards))
+            orderedCards.append(contentsOf: yesterdayCards)
+        }
+        if !earlierItems.isEmpty {
+            built.append(HistoryGroup(title: "\(earlierLabel) · \(earlierItems.count)", items: earlierItems, cards: earlierCards))
+            orderedCards.append(contentsOf: earlierCards)
+        }
         groups = built
+        flatCards = orderedCards
+    }
+
+    private func handleToggleBookmark(artworkId: Int) {
+        guard !pendingBookmarkIds.contains(artworkId) else { return }
+        pendingBookmarkIds.insert(artworkId)
+        let previous = bookmarkedOverrides[artworkId] ?? false
+        let optimistic = !previous
+        applyBookmarkedState(artworkId: artworkId, isBookmarked: optimistic)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.pendingBookmarkIds.remove(artworkId) }
+            let result = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: artworkId,
+                currentlyBookmarked: previous
+            )
+            if let actual = result {
+                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: actual)
+                PixAPHaptics.impact(.light)
+            } else {
+                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: previous)
+                NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
+            }
+        }
+    }
+
+    private func applyBookmarkedState(artworkId: Int, isBookmarked: Bool) {
+        bookmarkedOverrides[artworkId] = isBookmarked
+        var updatedIndexPaths: [IndexPath] = []
+        for secIdx in groups.indices {
+            var cards = groups[secIdx].cards
+            var changed = false
+            for itemIdx in cards.indices where cards[itemIdx].id == artworkId {
+                cards[itemIdx] = cards[itemIdx].withBookmarked(isBookmarked)
+                updatedIndexPaths.append(IndexPath(item: itemIdx, section: secIdx))
+                changed = true
+            }
+            if changed {
+                groups[secIdx] = HistoryGroup(
+                    title: groups[secIdx].title,
+                    items: groups[secIdx].items,
+                    cards: cards
+                )
+            }
+        }
+        for idx in flatCards.indices where flatCards[idx].id == artworkId {
+            flatCards[idx] = flatCards[idx].withBookmarked(isBookmarked)
+        }
+        for ip in updatedIndexPaths {
+            if let cell = collectionView.cellForItem(at: ip) as? ArtworkGridCell {
+                let card = groups[ip.section].cards[ip.item]
+                cell.configure(
+                    with: card,
+                    pureImageMode: false,
+                    showAIBadge: config.showAIBadge,
+                    nsfwMode: config.effectiveNsfwMode,
+                    translationPriority: .high,
+                    translationDebounceMs: 25
+                ) { [weak self] in
+                    self?.handleToggleBookmark(artworkId: card.id)
+                }
+            }
+        }
     }
 
     private func updateEmptyState() {
@@ -533,23 +679,21 @@ final class HistoryViewController: UIViewController,
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let raw = groups[indexPath.section].items[indexPath.item]
-        let card = raw.asCardItem
+        let card = groups[indexPath.section].cards[indexPath.item]
         let cell = collectionView.dequeueReusableCell(
             withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
             for: indexPath
         ) as! ArtworkGridCell
+        // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示全部历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
         cell.configure(
             with: card,
             pureImageMode: false,
             showAIBadge: config.showAIBadge,
-            nsfwMode: config.effectiveNsfwMode,
+            nsfwMode: "show",
             translationPriority: .high,
             translationDebounceMs: 25
-        ) {
-            Task {
-                await NativeCoreService.shared.bookmarkArtwork(id: card.id, isPrivate: false)
-            }
+        ) { [weak self] in
+            self?.handleToggleBookmark(artworkId: card.id)
         }
         return cell
     }
@@ -576,7 +720,7 @@ final class HistoryViewController: UIViewController,
         let pager = ArtworkPagerViewController(
             items: flatCards,
             initialIndex: flatIdx,
-            nsfwMode: config.effectiveNsfwMode,
+            nsfwMode: "show",
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -613,21 +757,25 @@ final class HistoryViewController: UIViewController,
         let authorActionTitle = l10n("history_view_artist_profile", fallback: "查看画师主页")
         let deleteActionTitle = l10n("history_remove_item", fallback: "从历史记录移除")
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            let authorAction = UIAction(
-                title: authorActionTitle,
-                image: UIImage(systemName: "person.crop.circle")
-            ) { _ in
-                guard let self, raw.authorId > 0 else { return }
-                let vc = UserProfileViewController(
-                    userId: raw.authorId,
-                    initialName: raw.authorName
-                )
-                let nav = UINavigationController(rootViewController: vc)
-                nav.setNavigationBarHidden(true, animated: false)
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                nav.enableSystemEdgeSwipeBack()
-                self.present(nav, animated: true)
+            var actions: [UIAction] = []
+            if raw.authorId > 0 {
+                let authorAction = UIAction(
+                    title: authorActionTitle,
+                    image: UIImage(systemName: "person.crop.circle")
+                ) { _ in
+                    guard let self else { return }
+                    let vc = UserProfileViewController(
+                        userId: raw.authorId,
+                        initialName: raw.authorName
+                    )
+                    let nav = UINavigationController(rootViewController: vc)
+                    nav.setNavigationBarHidden(true, animated: false)
+                    nav.modalPresentationStyle = .overFullScreen
+                    nav.modalPresentationCapturesStatusBarAppearance = true
+                    nav.enableSystemEdgeSwipeBack()
+                    self.present(nav, animated: true)
+                }
+                actions.append(authorAction)
             }
             let deleteAction = UIAction(
                 title: deleteActionTitle,
@@ -639,7 +787,8 @@ final class HistoryViewController: UIViewController,
                 PixAPHaptics.notification(.success)
                 self.fetchHistory(word: self.searchQuery)
             }
-            return UIMenu(title: "", children: [authorAction, deleteAction])
+            actions.append(deleteAction)
+            return UIMenu(title: "", children: actions)
         }
     }
 
@@ -681,7 +830,15 @@ final class HistoryViewController: UIViewController,
 
 private extension HistoryEntry {
     var asCardItem: ArtworkCardItem {
-        ArtworkCardItem(
+        asCardItem(isBookmarked: false)
+    }
+
+    func asCardItem(isBookmarked: Bool) -> ArtworkCardItem {
+        let isNsfw = xRestrict > 0
+        let isR18G = xRestrict >= 2
+        let isAI = illustAIType == 2
+        // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
+        return ArtworkCardItem(
             id: id,
             title: title.isEmpty ? "#\(id)" : title,
             authorName: authorName,
@@ -691,12 +848,14 @@ private extension HistoryEntry {
             width: 1000,
             height: 1080,
             pageCount: 1,
-            isBookmarked: false,
-            isAI: false,
+            isBookmarked: isBookmarked,
+            isAI: isAI,
             isUgoira: false,
             isMuted: false,
-            isNsfw: false,
-            tags: []
+            isNsfw: isNsfw,
+            tags: [],
+            maskMode: "show",
+            isR18G: isR18G
         )
     }
 }

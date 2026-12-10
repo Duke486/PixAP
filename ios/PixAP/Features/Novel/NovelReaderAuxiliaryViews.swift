@@ -299,36 +299,206 @@ struct NovelInTextSearchSheet: View {
 
 // MARK: - 2. Immersive Status Bar Info
 // 用户决策：沉浸阅读状态栏信息（时间、电量、章节名）支持自由开关。
+// 用户决策：时间与电量统一收敛至单一共享 ObservableObject（NovelStatusClockMonitor），由持有者与 VC 生命周期安全启停并由 deinit 兜底关闭电池监听，彻底消除仿真翻页第 2 页时钟冻结与离屏页定时器/电池监听泄漏。
 
+@MainActor
+final class NovelStatusClockMonitor: ObservableObject {
+    static let shared = NovelStatusClockMonitor()
+
+    @Published private(set) var timeString: String
+    @Published private(set) var batteryLevel: Float = -1
+    @Published private(set) var batteryState: UIDevice.BatteryState = .unknown
+
+    private static let clockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private var activeTokens: Set<UUID> = []
+    private nonisolated(unsafe) var clockTimer: Timer?
+    private nonisolated(unsafe) var didBecomeActiveObserver: NSObjectProtocol?
+    #if !targetEnvironment(macCatalyst)
+    private var priorBatteryMonitoringEnabled: Bool = false
+    private nonisolated(unsafe) var batteryLevelObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var batteryStateObserver: NSObjectProtocol?
+    #endif
+
+    private init() {
+        self.timeString = Self.clockFormatter.string(from: Date())
+    }
+
+    @discardableResult
+    func acquire(token: UUID = UUID()) -> UUID {
+        let wasEmpty = activeTokens.isEmpty
+        activeTokens.insert(token)
+        if wasEmpty {
+            startMonitoring()
+        } else {
+            refreshNow()
+        }
+        return token
+    }
+
+    func release(token: UUID) {
+        guard activeTokens.remove(token) != nil else { return }
+        if activeTokens.isEmpty {
+            stopMonitoring()
+        }
+    }
+
+    func refreshNow() {
+        let nextTime = Self.clockFormatter.string(from: Date())
+        if nextTime != timeString {
+            timeString = nextTime
+        }
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.isBatteryMonitoringEnabled {
+            let lvl = UIDevice.current.batteryLevel
+            let st = UIDevice.current.batteryState
+            if lvl != batteryLevel { batteryLevel = lvl }
+            if st != batteryState { batteryState = st }
+        } else if batteryLevel != -1 || batteryState != .unknown {
+            batteryLevel = -1
+            batteryState = .unknown
+        }
+        #endif
+    }
+
+    private func startMonitoring() {
+        let center = NotificationCenter.default
+        didBecomeActiveObserver = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNow() }
+        }
+        #if !targetEnvironment(macCatalyst)
+        priorBatteryMonitoringEnabled = UIDevice.current.isBatteryMonitoringEnabled
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        batteryLevelObserver = center.addObserver(
+            forName: UIDevice.batteryLevelDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNow() }
+        }
+        batteryStateObserver = center.addObserver(
+            forName: UIDevice.batteryStateDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshNow() }
+        }
+        #endif
+        refreshNow()
+        clockTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNow()
+            }
+        }
+        timer.tolerance = 5
+        clockTimer = timer
+    }
+
+    private func stopMonitoring() {
+        clockTimer?.invalidate()
+        clockTimer = nil
+        if let obs = didBecomeActiveObserver {
+            NotificationCenter.default.removeObserver(obs)
+            didBecomeActiveObserver = nil
+        }
+        #if !targetEnvironment(macCatalyst)
+        if let obs = batteryLevelObserver {
+            NotificationCenter.default.removeObserver(obs)
+            batteryLevelObserver = nil
+        }
+        if let obs = batteryStateObserver {
+            NotificationCenter.default.removeObserver(obs)
+            batteryStateObserver = nil
+        }
+        UIDevice.current.isBatteryMonitoringEnabled = priorBatteryMonitoringEnabled
+        batteryLevel = -1
+        batteryState = .unknown
+        #endif
+    }
+}
+
+/// RAII lease ensuring `NovelStatusClockMonitor.shared` always stops monitoring on `deinit`
+/// even if a host view controller or SwiftUI container tears down unexpectedly.
+final class NovelStatusClockLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: UUID?
+
+    @MainActor
+    func setActive(_ active: Bool) {
+        if active {
+            let needsAcquire: Bool = lock.withLock { token == nil }
+            guard needsAcquire else { return }
+            let newToken = NovelStatusClockMonitor.shared.acquire()
+            lock.withLock { token = newToken }
+        } else {
+            release()
+        }
+    }
+
+    @MainActor
+    func release() {
+        let existing: UUID? = lock.withLock {
+            defer { token = nil }
+            return token
+        }
+        if let existing {
+            NovelStatusClockMonitor.shared.release(token: existing)
+        }
+    }
+
+    deinit {
+        let existing: UUID? = lock.withLock {
+            defer { token = nil }
+            return token
+        }
+        if let existing {
+            Task { @MainActor in
+                NovelStatusClockMonitor.shared.release(token: existing)
+            }
+        }
+    }
+}
+
+/// `@StateObject` wrapper around `NovelStatusClockLease` for SwiftUI screens such as `NovelReaderSettingsView`.
+@MainActor
+final class NovelStatusClockLeaseHolder: ObservableObject {
+    private let lease = NovelStatusClockLease()
+
+    func setActive(_ active: Bool) {
+        lease.setActive(active)
+    }
+
+    func release() {
+        lease.release()
+    }
+}
+
+/// Kept for source compatibility; delegates to `NovelStatusClockMonitor.shared`.
 @MainActor
 final class NovelBatteryMonitorCoordinator {
     static let shared = NovelBatteryMonitorCoordinator()
 
-    private var activeCount: Int = 0
-    #if !targetEnvironment(macCatalyst)
-    private var priorSystemEnabled: Bool = false
-    #endif
+    private var tokens: [UUID] = []
 
     private init() {}
 
     func acquire() {
-        #if !targetEnvironment(macCatalyst)
-        if activeCount == 0 {
-            priorSystemEnabled = UIDevice.current.isBatteryMonitoringEnabled
-            UIDevice.current.isBatteryMonitoringEnabled = true
-        }
-        activeCount += 1
-        #endif
+        tokens.append(NovelStatusClockMonitor.shared.acquire())
     }
 
     func release() {
-        #if !targetEnvironment(macCatalyst)
-        guard activeCount > 0 else { return }
-        activeCount -= 1
-        if activeCount == 0 {
-            UIDevice.current.isBatteryMonitoringEnabled = priorSystemEnabled
-        }
-        #endif
+        guard let token = tokens.popLast() else { return }
+        NovelStatusClockMonitor.shared.release(token: token)
     }
 }
 
@@ -338,17 +508,7 @@ struct NovelImmersiveStatusInfoView: View {
     let trailingText: String?
     let isLive: Bool
 
-    @State private var batteryLevel: Float = -1
-    @State private var batteryState: UIDevice.BatteryState = .unknown
-    @State private var isMonitoringBattery = false
-
-    @MainActor
-    private static let clockFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
+    @ObservedObject private var monitor = NovelStatusClockMonitor.shared
 
     init(
         fontFamily: String,
@@ -365,28 +525,6 @@ struct NovelImmersiveStatusInfoView: View {
     private var statusFont: Font {
         let name = NovelTypography.resolvedFontName(for: fontFamily, bold: false)
         return .custom(name, fixedSize: 11).monospacedDigit()
-    }
-
-    private var resolvedBatteryLevel: Float {
-        #if !targetEnvironment(macCatalyst)
-        if isLive {
-            return batteryLevel
-        }
-        return UIDevice.current.isBatteryMonitoringEnabled ? UIDevice.current.batteryLevel : -1
-        #else
-        return -1
-        #endif
-    }
-
-    private var resolvedBatteryState: UIDevice.BatteryState {
-        #if !targetEnvironment(macCatalyst)
-        if isLive {
-            return batteryState
-        }
-        return UIDevice.current.isBatteryMonitoringEnabled ? UIDevice.current.batteryState : .unknown
-        #else
-        return .unknown
-        #endif
     }
 
     private func batteryPercent(for level: Float) -> Int {
@@ -406,11 +544,11 @@ struct NovelImmersiveStatusInfoView: View {
         }
     }
 
-    private func statusRow(for date: Date) -> some View {
-        let level = resolvedBatteryLevel
-        let state = resolvedBatteryState
-        return HStack(spacing: 6) {
-            Text(Self.clockFormatter.string(from: date))
+    var body: some View {
+        let level = monitor.batteryLevel
+        let state = monitor.batteryState
+        HStack(spacing: 6) {
+            Text(monitor.timeString)
 
             #if !targetEnvironment(macCatalyst)
             if level >= 0 {
@@ -430,67 +568,6 @@ struct NovelImmersiveStatusInfoView: View {
         .foregroundStyle(textColor)
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    var body: some View {
-        Group {
-            if isLive {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    statusRow(for: context.date)
-                }
-                .observeNovelReaderBatteryNotifications {
-                    refreshBatteryState()
-                }
-            } else {
-                statusRow(for: Date())
-            }
-        }
-        .onAppear {
-            syncBatteryMonitoring(shouldMonitor: isLive)
-        }
-        .onChange(of: isLive) { _, live in
-            syncBatteryMonitoring(shouldMonitor: live)
-        }
-        .onDisappear {
-            syncBatteryMonitoring(shouldMonitor: false)
-        }
-    }
-
-    private func syncBatteryMonitoring(shouldMonitor: Bool) {
-        #if !targetEnvironment(macCatalyst)
-        if shouldMonitor && !isMonitoringBattery {
-            isMonitoringBattery = true
-            NovelBatteryMonitorCoordinator.shared.acquire()
-            refreshBatteryState()
-        } else if !shouldMonitor && isMonitoringBattery {
-            isMonitoringBattery = false
-            NovelBatteryMonitorCoordinator.shared.release()
-        }
-        #endif
-    }
-
-    private func refreshBatteryState() {
-        #if !targetEnvironment(macCatalyst)
-        batteryLevel = UIDevice.current.batteryLevel
-        batteryState = UIDevice.current.batteryState
-        #endif
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func observeNovelReaderBatteryNotifications(onUpdate: @escaping () -> Void) -> some View {
-        #if !targetEnvironment(macCatalyst)
-        self
-            .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
-                onUpdate()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
-                onUpdate()
-            }
-        #else
-        self
-        #endif
     }
 }
 

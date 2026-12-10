@@ -13,6 +13,13 @@ const GITHUB_ATOM_URL = `https://github.com/${GITHUB_REPO}/releases.atom`;
 const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const CACHE_KEY = "latest_release_v1";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
+const UPSTREAM_TIMEOUT_MS = 4000;
+const REFRESH_FAILURE_BACKOFF_SECONDS = 30;
+
+// Isolate-level memory cache & single-flight promise to prevent D1/upstream cache stampedes.
+let memoryReleaseCache = null; // { payload: string, etag: string, fetchedAt: number }
+let inFlightRefreshPromise = null;
+let lastRefreshFailedAt = 0;
 
 export default {
   async fetch(request, env, ctx) {
@@ -49,20 +56,13 @@ export default {
 // MARK: - /latest.json (Cached Release Metadata + Optional Zero-ID Counter)
 
 async function handleLatest(request, url, env, ctx) {
-  const isDebugPing = request.method === "GET" && url.searchParams.get("debug") === "1";
+  const hasPeriodParam = url.searchParams.has("f");
+  const hasDebugParam = url.searchParams.has("debug");
+  const isDebugRequested = request.method === "GET" && url.searchParams.get("debug") === "1";
+  const isAuthorizedDebug = isDebugRequested && isAuthorizedStatsRequest(request, url, env);
+  const disableCache = hasPeriodParam || hasDebugParam;
 
-  if (isDebugPing && env.DB) {
-    // Debug pings increment an isolated counter only and never touch real DAU/WAU/MAU rows.
-    await incrementDebugCount(env.DB);
-  } else if (request.method === "GET") {
-    // Only count on explicit GET requests carrying `?f=` with a whitelist of {'d', 'w', 'm'}.
-    const periods = parsePeriodFlags(url.searchParams.get("f"));
-    if (periods.size > 0 && env.DB) {
-      const bucket = getUTCBucket(new Date());
-      ctx.waitUntil(incrementPeriods(env.DB, periods, bucket));
-    }
-  }
-
+  // Fetch release FIRST so 502 upstream failures never inflate D1 counters on client retries.
   const release = await getLatestReleaseCached(env, ctx);
   if (!release) {
     return jsonResponse({ error: "upstream_unavailable" }, 502, {
@@ -70,9 +70,22 @@ async function handleLatest(request, url, env, ctx) {
     });
   }
 
+  if (isAuthorizedDebug && env.DB) {
+    // Authenticated debug pings increment an isolated counter only and never touch real DAU/WAU/MAU rows.
+    await incrementDebugCount(env.DB);
+  } else if (!hasDebugParam && request.method === "GET" && hasPeriodParam) {
+    // Only count on explicit GET requests carrying `?f=` with a whitelist of {'d', 'w', 'm'}
+    // and passing basic non-cross-site subresource header validation.
+    const periods = parsePeriodFlags(url.searchParams.get("f"));
+    if (periods.size > 0 && env.DB && shouldCountAnonymousRequest(request)) {
+      const bucket = getUTCBucket(new Date());
+      ctx.waitUntil(incrementPeriods(env.DB, periods, bucket));
+    }
+  }
+
   const etag = release.etag;
   const ifNoneMatch = request.headers.get("If-None-Match");
-  if (!isDebugPing && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
+  if (!disableCache && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
     return new Response(null, {
       status: 304,
       headers: {
@@ -87,9 +100,32 @@ async function handleLatest(request, url, env, ctx) {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ETag: etag,
-      "Cache-Control": isDebugPing ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`,
+      "Cache-Control": disableCache ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`,
     },
   });
+}
+
+function shouldCountAnonymousRequest(request) {
+  const accept = (request.headers.get("Accept") || "").toLowerCase();
+  if (!accept.includes("application/json")) return false;
+  const secFetchSite = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+  if (secFetchSite === "cross-site" || secFetchSite === "same-site") return false;
+  const secFetchMode = (request.headers.get("Sec-Fetch-Mode") || "").toLowerCase();
+  if (secFetchMode === "no-cors" || secFetchMode === "navigate") return false;
+  const secFetchDest = (request.headers.get("Sec-Fetch-Dest") || "").toLowerCase();
+  if (secFetchDest && secFetchDest !== "empty") return false;
+  if (request.headers.get("Origin")) return false;
+  return true;
+}
+
+function isAuthorizedStatsRequest(request, url, env) {
+  const expectedToken = env.STATS_TOKEN;
+  if (!expectedToken) return false;
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const queryToken = url.searchParams.get("token") || "";
+  const provided = bearerToken || queryToken;
+  return Boolean(provided && timingSafeEqualString(provided, expectedToken));
 }
 
 function parsePeriodFlags(raw) {
@@ -162,8 +198,27 @@ async function incrementDebugCount(db) {
 
 async function getLatestReleaseCached(env, ctx) {
   const nowSec = Math.floor(Date.now() / 1000);
-  let cachedRow = null;
 
+  // 1) Fast path: Isolate memory cache
+  if (memoryReleaseCache) {
+    const age = nowSec - memoryReleaseCache.fetchedAt;
+    if (age < CACHE_TTL_SECONDS) {
+      return {
+        payload: memoryReleaseCache.payload,
+        etag: memoryReleaseCache.etag,
+      };
+    }
+    if (age < CACHE_TTL_SECONDS * 12) {
+      ctx.waitUntil(refreshReleaseCacheSingleFlight(env));
+      return {
+        payload: memoryReleaseCache.payload,
+        etag: memoryReleaseCache.etag,
+      };
+    }
+  }
+
+  // 2) Persistent D1 cache fallback
+  let cachedRow = null;
   if (env.DB) {
     try {
       cachedRow = await env.DB.prepare(
@@ -176,23 +231,31 @@ async function getLatestReleaseCached(env, ctx) {
     }
   }
 
-  if (cachedRow && nowSec - Number(cachedRow.fetched_at) < CACHE_TTL_SECONDS) {
-    return {
+  if (cachedRow) {
+    const fetchedAt = Number(cachedRow.fetched_at) || 0;
+    memoryReleaseCache = {
       payload: cachedRow.payload,
       etag: cachedRow.etag,
+      fetchedAt,
     };
+    if (nowSec - fetchedAt < CACHE_TTL_SECONDS) {
+      return {
+        payload: cachedRow.payload,
+        etag: cachedRow.etag,
+      };
+    }
+    // Serve slightly stale D1 cache immediately while refreshing in background via single-flight.
+    if (nowSec - fetchedAt < CACHE_TTL_SECONDS * 12) {
+      ctx.waitUntil(refreshReleaseCacheSingleFlight(env));
+      return {
+        payload: cachedRow.payload,
+        etag: cachedRow.etag,
+      };
+    }
   }
 
-  // If we have a slightly stale cache, serve it immediately while refreshing in background.
-  if (cachedRow && nowSec - Number(cachedRow.fetched_at) < CACHE_TTL_SECONDS * 12) {
-    ctx.waitUntil(refreshReleaseCache(env));
-    return {
-      payload: cachedRow.payload,
-      etag: cachedRow.etag,
-    };
-  }
-
-  const fresh = await refreshReleaseCache(env);
+  // 3) Single-flight upstream refresh
+  const fresh = await refreshReleaseCacheSingleFlight(env);
   if (fresh) return fresh;
 
   // Ultimate fallback: return last known cached release even if older.
@@ -202,7 +265,44 @@ async function getLatestReleaseCached(env, ctx) {
       etag: cachedRow.etag,
     };
   }
+  if (memoryReleaseCache) {
+    return {
+      payload: memoryReleaseCache.payload,
+      etag: memoryReleaseCache.etag,
+    };
+  }
   return null;
+}
+
+async function refreshReleaseCacheSingleFlight(env) {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (lastRefreshFailedAt > 0 && nowSec - lastRefreshFailedAt < REFRESH_FAILURE_BACKOFF_SECONDS) {
+    return null;
+  }
+  const promise = (async () => {
+    try {
+      const fresh = await refreshReleaseCache(env);
+      if (fresh) {
+        lastRefreshFailedAt = 0;
+      } else {
+        lastRefreshFailedAt = Math.floor(Date.now() / 1000);
+      }
+      return fresh;
+    } catch (err) {
+      console.error("Upstream release refresh failed:", err);
+      lastRefreshFailedAt = Math.floor(Date.now() / 1000);
+      return null;
+    } finally {
+      if (inFlightRefreshPromise === promise) {
+        inFlightRefreshPromise = null;
+      }
+    }
+  })();
+  inFlightRefreshPromise = promise;
+  return promise;
 }
 
 async function refreshReleaseCache(env) {
@@ -219,8 +319,10 @@ async function refreshReleaseCache(env) {
     body: releaseObj.body || "",
     published_at: releaseObj.published_at || null,
   });
-  const etag = `"pixap-${releaseObj.tag_name}"`;
+  const etag = await computePayloadETag(releaseObj.tag_name, payload);
   const nowSec = Math.floor(Date.now() / 1000);
+
+  memoryReleaseCache = { payload, etag, fetchedAt: nowSec };
 
   if (env.DB) {
     try {
@@ -242,6 +344,29 @@ async function refreshReleaseCache(env) {
   return { payload, etag };
 }
 
+async function computePayloadETag(tagName, payload) {
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+    const hex = Array.from(new Uint8Array(digest).slice(0, 8))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return `"pixap-${tagName}-${hex}"`;
+  } catch {
+    return `"pixap-${tagName}"`;
+  }
+}
+
+function isPrereleaseTag(tag) {
+  if (!tag || typeof tag !== "string") return false;
+  const trimmed = tag.trim().replace(/^v/i, "");
+  const withoutBuild = trimmed.split("+")[0];
+  if (withoutBuild.includes("-")) {
+    const suffix = withoutBuild.slice(withoutBuild.indexOf("-") + 1).trim();
+    if (suffix.length > 0) return true;
+  }
+  return /(?:^|[-_.])(alpha|beta|rc|pre|preview|dev|nightly|canary)(?:[-_.\d]|$)/i.test(withoutBuild);
+}
+
 async function fetchFromGitHubAPI(env) {
   try {
     const headers = {
@@ -251,10 +376,14 @@ async function fetchFromGitHubAPI(env) {
     if (env.GITHUB_TOKEN) {
       headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
     }
-    const resp = await fetch(GITHUB_API_LATEST, { headers });
+    const resp = await fetch(GITHUB_API_LATEST, {
+      headers,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
     if (!resp.ok) return null;
     const data = await resp.json();
     if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
+    if (data.prerelease || data.draft) return null;
     return {
       tag_name: data.tag_name.trim(),
       html_url: data.html_url || GITHUB_WEB_LATEST,
@@ -273,31 +402,37 @@ async function fetchFromGitHubAtom() {
         Accept: "application/atom+xml, application/xml, text/xml",
         "User-Agent": "PixAP-Update-Mirror",
       },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
     if (!resp.ok) return null;
     const xml = await resp.text();
-    const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
-    if (!entryMatch) return null;
-    const entry = entryMatch[1];
+    for (const entryMatch of xml.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
+      const entry = entryMatch[1];
+      const hrefMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
+      const href = hrefMatch ? decodeXMLEntities(hrefMatch[1]) : "";
+      const tagMatch = href.match(/\/releases\/tag\/([^/?#]+)/i);
+      if (!tagMatch) continue;
+      let tag = "";
+      try {
+        tag = decodeURIComponent(tagMatch[1]).trim();
+      } catch {
+        tag = tagMatch[1].trim();
+      }
+      if (!tag || isPrereleaseTag(tag)) continue;
 
-    const hrefMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
-    const href = hrefMatch ? decodeXMLEntities(hrefMatch[1]) : "";
-    const tagMatch = href.match(/\/releases\/tag\/([^/?#]+)/i);
-    if (!tagMatch) return null;
-    const tag = decodeURIComponent(tagMatch[1]).trim();
-    if (!tag) return null;
+      const updatedMatch = entry.match(/<updated>([^<]+)<\/updated>/i);
+      const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+      const rawHtml = contentMatch ? decodeXMLEntities(contentMatch[1]) : "";
+      const plainBody = htmlToMarkdownLite(rawHtml);
 
-    const updatedMatch = entry.match(/<updated>([^<]+)<\/updated>/i);
-    const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
-    const rawHtml = contentMatch ? decodeXMLEntities(contentMatch[1]) : "";
-    const plainBody = htmlToMarkdownLite(rawHtml);
-
-    return {
-      tag_name: tag,
-      html_url: href.startsWith("http") ? href : `https://github.com${href}`,
-      body: plainBody,
-      published_at: updatedMatch ? updatedMatch[1].trim() : null,
-    };
+      return {
+        tag_name: tag,
+        html_url: href.startsWith("http") ? href : `https://github.com${href}`,
+        body: plainBody,
+        published_at: updatedMatch ? updatedMatch[1].trim() : null,
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -311,11 +446,13 @@ async function fetchFromGitHubWebJSON() {
         "User-Agent": "PixAP-Update-Mirror",
       },
       redirect: "follow",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
     if (!resp.ok) return null;
     const data = await resp.json();
     if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
     const tag = data.tag_name.trim();
+    if (isPrereleaseTag(tag)) return null;
     const htmlUrl =
       typeof data.update_url === "string" && data.update_url.startsWith("/")
         ? `https://github.com${data.update_url}`
@@ -358,43 +495,53 @@ function stripWeakETag(tag) {
 // MARK: - /stats (Protected Read-Only Aggregate Dashboard)
 
 async function handleStats(request, url, env) {
-  const expectedToken = env.STATS_TOKEN;
-  if (!expectedToken) {
-    return jsonResponse({ error: "stats_token_not_configured" }, 503);
+  if (!env.STATS_TOKEN) {
+    return jsonResponse({ error: "stats_token_not_configured" }, 503, {
+      "Cache-Control": "no-store",
+    });
   }
 
-  const authHeader = request.headers.get("Authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  const queryToken = url.searchParams.get("token") || "";
-  const provided = bearerToken || queryToken;
-
-  if (!provided || !timingSafeEqualString(provided, expectedToken)) {
+  if (!isAuthorizedStatsRequest(request, url, env)) {
     return jsonResponse({ error: "unauthorized" }, 401, {
       "Cache-Control": "no-store",
     });
   }
 
-  const bucket = getUTCBucket(new Date());
-  const [dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes] = await Promise.all([
-    env.DB.prepare(
-      "SELECT period_key, count FROM active_counts WHERE period_type = 'd' ORDER BY period_key DESC LIMIT 30"
-    ).all(),
-    env.DB.prepare(
-      "SELECT period_key, count FROM active_counts WHERE period_type = 'w' ORDER BY period_key DESC LIMIT 12"
-    ).all(),
-    env.DB.prepare(
-      "SELECT period_key, count FROM active_counts WHERE period_type = 'm' ORDER BY period_key DESC LIMIT 12"
-    ).all(),
-    env.DB.prepare(
-      "SELECT count FROM active_counts WHERE period_type = 'debug' AND period_key = 'total'"
-    ).first(),
-    env.DB.prepare(
-      "SELECT payload, fetched_at FROM release_cache WHERE cache_key = ?1"
-    )
-      .bind(CACHE_KEY)
-      .first(),
-  ]);
+  if (!env.DB) {
+    return jsonResponse({ error: "database_not_configured" }, 503, {
+      "Cache-Control": "no-store",
+    });
+  }
 
+  let dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes;
+  try {
+    [dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes] = await Promise.all([
+      env.DB.prepare(
+        "SELECT period_key, count FROM active_counts WHERE period_type = 'd' ORDER BY period_key DESC LIMIT 30"
+      ).all(),
+      env.DB.prepare(
+        "SELECT period_key, count FROM active_counts WHERE period_type = 'w' ORDER BY period_key DESC LIMIT 12"
+      ).all(),
+      env.DB.prepare(
+        "SELECT period_key, count FROM active_counts WHERE period_type = 'm' ORDER BY period_key DESC LIMIT 12"
+      ).all(),
+      env.DB.prepare(
+        "SELECT count FROM active_counts WHERE period_type = 'debug' AND period_key = 'total'"
+      ).first(),
+      env.DB.prepare(
+        "SELECT payload, fetched_at FROM release_cache WHERE cache_key = ?1"
+      )
+        .bind(CACHE_KEY)
+        .first(),
+    ]);
+  } catch (err) {
+    console.error("Failed to query stats from D1:", err);
+    return jsonResponse({ error: "stats_query_failed" }, 500, {
+      "Cache-Control": "no-store",
+    });
+  }
+
+  const bucket = getUTCBucket(new Date());
   const daily = dailyRes.results || [];
   const weekly = weeklyRes.results || [];
   const monthly = monthlyRes.results || [];
@@ -437,6 +584,9 @@ async function handleStats(request, url, env) {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }

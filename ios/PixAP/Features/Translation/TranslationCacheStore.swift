@@ -104,17 +104,22 @@ actor TranslationCacheStore {
         }
     }
 
-    /// Computes a deterministic cross-model cache key in the unified shared cache pool.
-    /// Pass `contextFingerprint: ""` (default) for the global shared pool used by feeds, details,
-    /// tags, comments, bios, spotlights, search, and standard novel prose. Only Story-Bible
-    /// advanced novel mode passes a work/series namespace to preserve locked character names.
+    /// Computes a deterministic cache key scoped by target language, prompt version, optional context,
+    /// and engine `sourceTier` (`ai` / `apple_offline` / `demo_memory`) so offline or demo outputs
+    /// never pollute custom AI's 30-day cache.
     nonisolated static func cacheKey(
         text: String,
         targetLanguage: AppLanguagePolicy,
-        contextFingerprint: String = ""
+        contextFingerprint: String = "",
+        sourceTier: TranslationSourceTier = .legacy
     ) -> String {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = "\(normalized)|\(targetLanguage.code)|\(TranslationConfigSnapshot.promptVersion)|\(contextFingerprint)"
+        let raw: String
+        if sourceTier == .legacy {
+            raw = "\(normalized)|\(targetLanguage.code)|\(TranslationConfigSnapshot.promptVersion)|\(contextFingerprint)"
+        } else {
+            raw = "\(normalized)|\(targetLanguage.code)|\(TranslationConfigSnapshot.promptVersion)|\(contextFingerprint)|\(sourceTier.rawValue)"
+        }
         let digest = SHA256.hash(data: Data(raw.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
@@ -124,11 +129,16 @@ actor TranslationCacheStore {
         l1.get(key: key, now: now) ?? .miss
     }
 
-    func lookup(key: String, now: TimeInterval = Date().timeIntervalSince1970) -> TranslationCacheHit {
+    func lookup(
+        key: String,
+        includeDisk: Bool = true,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> TranslationCacheHit {
         // 1) L1 memory check
         if let hit = l1.get(key: key, now: now) {
             return hit
         }
+        guard includeDisk else { return .miss }
 
         // 2) L2 SQLite check (read-only on hot path; access touches batched asynchronously)
         openDatabaseIfNeeded()
@@ -176,11 +186,17 @@ actor TranslationCacheStore {
         return .miss
     }
 
-    func storePositive(key: String, translatedText: String, now: TimeInterval = Date().timeIntervalSince1970) {
+    func storePositive(
+        key: String,
+        translatedText: String,
+        persistToDisk: Bool = true,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) {
         let trimmed = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         l1.put(key: key, value: .positive(trimmed), expiresAt: nil)
+        guard persistToDisk else { return }
 
         openDatabaseIfNeeded()
         guard let db else { return }

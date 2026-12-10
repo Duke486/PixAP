@@ -2,10 +2,11 @@ import UIKit
 
 // MARK: - NSFW mask (GPU-composited tileable starry dust matching `lib/component/nsfw_artwork.dart`)
 
-/// Pre-bakes seamless periodic Voronoi-ridge starry dust textures once per app
-/// session so every visible `NsfwStarMaskView` shares the exact same GPU
-/// texture via `CAReplicatorLayer` with zero `CADisplayLink`, zero `draw(_:)`,
-/// and zero main-thread CPU cost per frame.
+/// Pre-bakes seamless periodic Voronoi-ridge starry dust textures lazily on first
+/// `"mask"` presentation so every visible `NsfwStarMaskView` shares the exact same
+/// GPU texture via `CAReplicatorLayer` with zero `CADisplayLink`, zero `draw(_:)`,
+/// and zero main-thread CPU cost per frame. Pure SFW (`"show"`) and `"replace"`
+/// cards never instantiate the library or allocate GPU textures.
 private final class NsfwStarTileLibrary {
     static let shared = NsfwStarTileLibrary()
 
@@ -25,17 +26,16 @@ private final class NsfwStarTileLibrary {
     func tilePair(forSeed seed: Int) -> TilePair {
         lock.lock()
         if !variants.isEmpty {
-            let idx = abs(seed) % variants.count
+            let idx = Int(seed.magnitude % UInt(variants.count))
             let pair = variants[idx]
             lock.unlock()
             return pair
         }
         lock.unlock()
 
-        // Generate the primary seamless pair synchronously once (~2ms with 3x3
-        // periodic neighborhood lookup) so frame 0 on first presentation / zoom
-        // dismiss renders the starry mask with zero delay, then prewarm variant 2
-        // in the background.
+        // Generate the primary seamless pair once (~2ms with 3x3 periodic neighborhood
+        // lookup) so frame 0 on first `"mask"` presentation renders with zero delay,
+        // then prewarm variant 2 in the background.
         let primary = Self.renderTilePair(seed: 1337)
         lock.lock()
         if variants.isEmpty {
@@ -206,31 +206,38 @@ private final class NsfwStarTileLibrary {
 private final class NsfwDustCanvasView: UIView {
     private let nearPlane = TiledStarPlaneLayer()
     private let farPlane = TiledStarPlaneLayer()
-    private var appliedSeed: Int = Int.min
     private var lastLayoutSize: CGSize = .zero
     private var animationsActive = false
+    private var isAppActive = true
 
-    var seed: Int = 0 {
+    var seed: Int {
         didSet {
             guard seed != oldValue else { return }
             applySeedTexturesAndOffsets()
         }
     }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(seed: Int) {
+        self.seed = seed
+        super.init(frame: .zero)
         isOpaque = false
         backgroundColor = .clear
         isUserInteractionEnabled = false
         clipsToBounds = true
+        isAppActive = UIApplication.shared.applicationState != .background
         layer.addSublayer(farPlane)
         layer.addSublayer(nearPlane)
         applySeedTexturesAndOffsets()
+        registerLifecycleObservers()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     override var isHidden: Bool {
@@ -253,7 +260,15 @@ private final class NsfwDustCanvasView: UIView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let pad = NsfwStarTileLibrary.tileSide
-            let expanded = CGRect(x: -pad, y: -pad, width: size.width + pad * 2, height: size.height + pad * 2)
+            // Base origin starts in [-pad, -0.28 * pad) and drifts by at most ±8.5pt,
+            // so `size + pad + 24` guarantees zero exposed edges on all four borders while
+            // eliminating >50% clipped overdraw tiles on the right and bottom.
+            let expanded = CGRect(
+                x: -pad,
+                y: -pad,
+                width: size.width + pad + 24,
+                height: size.height + pad + 24
+            )
             nearPlane.configureLayout(bounds: expanded)
             farPlane.configureLayout(bounds: expanded)
             applyPlaneBasePositions()
@@ -262,8 +277,47 @@ private final class NsfwDustCanvasView: UIView {
         updateAnimationState()
     }
 
+    func refreshAnimationState() {
+        updateAnimationState()
+    }
+
+    private func registerLifecycleObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(
+            self,
+            selector: #selector(handleWillResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleReduceMotionChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleWillResignActive() {
+        isAppActive = false
+        updateAnimationState()
+    }
+
+    @objc private func handleDidBecomeActive() {
+        isAppActive = true
+        updateAnimationState()
+    }
+
+    @objc private func handleReduceMotionChanged() {
+        updateAnimationState()
+    }
+
     private func applySeedTexturesAndOffsets() {
-        appliedSeed = seed
         let pair = NsfwStarTileLibrary.shared.tilePair(forSeed: seed)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -275,21 +329,27 @@ private final class NsfwDustCanvasView: UIView {
 
     private func applyPlaneBasePositions() {
         let side = NsfwStarTileLibrary.tileSide
-        let u = abs(seed &* 2654435761)
+        let u = Int((seed &* 2654435761).magnitude & 0x7FFF_FFFF)
         let offX1 = CGFloat(u % 199) / 199.0 * (side * 0.72)
         let offY1 = CGFloat((u / 199) % 197) / 197.0 * (side * 0.72)
         let offX2 = CGFloat((u / 39203) % 193) / 193.0 * (side * 0.72)
         let offY2 = CGFloat((u / 7) % 191) / 191.0 * (side * 0.72)
-        nearPlane.frame.origin = CGPoint(x: -side + offX1, y: -side + offY1)
-        farPlane.frame.origin = CGPoint(x: -side + offX2, y: -side + offY2)
+        nearPlane.position = CGPoint(x: -side + offX1, y: -side + offY1)
+        farPlane.position = CGPoint(x: -side + offX2, y: -side + offY2)
     }
 
     private func updateAnimationState() {
-        let shouldAnimate = window != nil && !isHidden && !UIAccessibility.isReduceMotionEnabled && bounds.width > 1
+        let parentHidden = superview?.isHidden ?? false
+        let shouldAnimate = isAppActive
+            && window != nil
+            && !isHidden
+            && !parentHidden
+            && !UIAccessibility.isReduceMotionEnabled
+            && bounds.width > 1
         if shouldAnimate {
             guard !animationsActive else { return }
             animationsActive = true
-            let phase = Double(abs(seed) % 37) * 0.19
+            let phase = Double(seed.magnitude % 37) * 0.19
 
             nearPlane.startDrift(
                 dx: 8.5,
@@ -326,6 +386,7 @@ private final class TiledStarPlaneLayer: CALayer {
 
     override init() {
         super.init()
+        anchorPoint = .zero
         let side = NsfwStarTileLibrary.tileSide
         tileLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         tileLayer.anchorPoint = .zero
@@ -412,6 +473,10 @@ private final class TiledStarPlaneLayer: CALayer {
 }
 
 /// Starry privacy mask for NSFW artwork, 1:1 matching `lib/component/nsfw_artwork.dart`.
+///
+/// Subviews and starry Voronoi GPU textures are lazily materialized on first entry into
+/// `"mask"` or `"replace"`, keeping ordinary SFW (`"show"`) cells at 0 extra layers,
+/// 0 Voronoi math, and 0 texture memory.
 final class NsfwStarMaskView: UIView {
     private enum Mode: String {
         case show
@@ -419,20 +484,28 @@ final class NsfwStarMaskView: UIView {
         case replace
     }
 
-    private let tintView = UIView()
-    private let dustCanvas = NsfwDustCanvasView()
-    private let replacementBackground = UIView()
-    private let placeholderImageView = UIImageView()
-    private var currentMode: Mode = .show
+    private var tintView: UIView?
+    private var dustCanvas: NsfwDustCanvasView?
+    private var replacementBackground: UIView?
+    private var placeholderImageView: UIImageView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        buildView()
+        isHidden = true
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        backgroundColor = .clear
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            dustCanvas?.refreshAnimationState()
+        }
     }
 
     func reset() {
@@ -441,68 +514,106 @@ final class NsfwStarMaskView: UIView {
 
     func apply(mode: String, seed: Int = 0) {
         let resolved = Mode(rawValue: mode) ?? .show
-        currentMode = resolved
         isHidden = resolved == .show
-        guard resolved != .show else {
-            dustCanvas.isHidden = true
-            return
+        switch resolved {
+        case .show:
+            tintView?.isHidden = true
+            dustCanvas?.isHidden = true
+            replacementBackground?.isHidden = true
+            placeholderImageView?.isHidden = true
+        case .mask:
+            let tint = ensureTintView()
+            let dust = ensureDustCanvas(initialSeed: seed)
+            tint.isHidden = false
+            dust.seed = seed
+            dust.isHidden = false
+            replacementBackground?.isHidden = true
+            placeholderImageView?.isHidden = true
+            setNeedsLayout()
+        case .replace:
+            tintView?.isHidden = true
+            dustCanvas?.isHidden = true
+            let (bg, icon) = ensureReplacementViews()
+            bg.isHidden = false
+            icon.isHidden = false
+            setNeedsLayout()
         }
-
-        let isReplace = resolved == .replace
-        tintView.isHidden = isReplace
-        dustCanvas.seed = seed
-        dustCanvas.isHidden = isReplace
-        replacementBackground.isHidden = !isReplace
-        placeholderImageView.isHidden = !isReplace
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        tintView.frame = bounds
-        dustCanvas.frame = bounds
-        replacementBackground.frame = bounds
+        tintView?.frame = bounds
+        dustCanvas?.frame = bounds
+        replacementBackground?.frame = bounds
 
-        let symbolSide = max(24, min(bounds.width, bounds.height) * 0.28)
-        placeholderImageView.frame = CGRect(
-            x: (bounds.width - symbolSide) / 2,
-            y: (bounds.height - symbolSide) / 2,
-            width: symbolSide,
-            height: symbolSide
-        )
+        if let placeholderImageView {
+            let symbolSide = max(24, min(bounds.width, bounds.height) * 0.28)
+            placeholderImageView.frame = CGRect(
+                x: (bounds.width - symbolSide) / 2,
+                y: (bounds.height - symbolSide) / 2,
+                width: symbolSide,
+                height: symbolSide
+            )
+        }
     }
 
-    private func buildView() {
-        isHidden = true
-        isUserInteractionEnabled = false
-        clipsToBounds = true
-        backgroundColor = .clear
-
-        tintView.isUserInteractionEnabled = false
-        tintView.backgroundColor = UIColor(
+    private func ensureTintView() -> UIView {
+        if let tintView {
+            return tintView
+        }
+        let view = UIView(frame: bounds)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = UIColor(
             red: 0x28 / 255.0,
             green: 0x28 / 255.0,
             blue: 0x30 / 255.0,
             alpha: 0.056
         )
-        tintView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(tintView)
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        insertSubview(view, at: 0)
+        tintView = view
+        return view
+    }
 
-        dustCanvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(dustCanvas)
+    private func ensureDustCanvas(initialSeed: Int) -> NsfwDustCanvasView {
+        if let dustCanvas {
+            return dustCanvas
+        }
+        let canvas = NsfwDustCanvasView(seed: initialSeed)
+        canvas.frame = bounds
+        canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if let tintView {
+            insertSubview(canvas, aboveSubview: tintView)
+        } else {
+            addSubview(canvas)
+        }
+        dustCanvas = canvas
+        return canvas
+    }
 
-        replacementBackground.backgroundColor = .secondarySystemGroupedBackground
-        replacementBackground.isHidden = true
-        replacementBackground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(replacementBackground)
+    private func ensureReplacementViews() -> (UIView, UIImageView) {
+        if let replacementBackground, let placeholderImageView {
+            return (replacementBackground, placeholderImageView)
+        }
+        let bg = UIView(frame: bounds)
+        bg.isUserInteractionEnabled = false
+        bg.backgroundColor = .pixapCardBackground
+        bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(bg)
 
-        placeholderImageView.image = UIImage(systemName: "eye.slash.fill")
-        placeholderImageView.tintColor = .secondaryLabel
-        placeholderImageView.contentMode = .scaleAspectFit
-        placeholderImageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+        let icon = UIImageView()
+        icon.isUserInteractionEnabled = false
+        icon.image = UIImage(systemName: "eye.slash.fill")
+        icon.tintColor = .secondaryLabel
+        icon.contentMode = .scaleAspectFit
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
             pointSize: 30,
             weight: .semibold
         )
-        placeholderImageView.isHidden = true
-        addSubview(placeholderImageView)
+        addSubview(icon)
+
+        replacementBackground = bg
+        placeholderImageView = icon
+        return (bg, icon)
     }
 }

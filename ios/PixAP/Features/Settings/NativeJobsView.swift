@@ -38,6 +38,17 @@ struct NativeJobsView: View {
         }
     }
 
+    private var hasActiveJobs: Bool {
+        jobs.contains { job in
+            job.status == DownloadTaskStatus.running.rawValue
+                || job.status == DownloadTaskStatus.queued.rawValue
+        }
+    }
+
+    private var shouldPollActiveJobs: Bool {
+        (filterIndex == 0 || filterIndex == 1) && hasActiveJobs
+    }
+
     var body: some View {
         List {
             Section {
@@ -82,51 +93,61 @@ struct NativeJobsView: View {
             } else {
                 Section {
                     ForEach(jobs, id: \.stableKey) { job in
-                        Button {
-                            openArtwork(job)
-                        } label: {
-                            HStack(spacing: 12) {
-                                statusIcon(for: job)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(job.title.isEmpty ? job.fileName : job.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                    if !job.userName.isEmpty {
-                                        Text(job.userName)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
+                        HStack(spacing: 12) {
+                            Button {
+                                openArtwork(job)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    statusIcon(for: job)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(job.title.isEmpty ? job.fileName : job.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                        if !job.userName.isEmpty {
+                                            Text(job.userName)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        if !job.fileName.isEmpty && job.fileName != job.title {
+                                            Text(job.fileName)
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(1)
+                                        }
+                                        if job.status == DownloadTaskStatus.running.rawValue,
+                                           let p = job.progress, p > 0, p < 1 {
+                                            ProgressView(value: p)
+                                                .progressViewStyle(.linear)
+                                                .padding(.top, 2)
+                                        }
                                     }
-                                    if !job.fileName.isEmpty && job.fileName != job.title {
-                                        Text(job.fileName)
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
-                                            .lineLimit(1)
-                                    }
-                                    if job.status == DownloadTaskStatus.running.rawValue,
-                                       let p = job.progress, p > 0, p < 1 {
-                                        ProgressView(value: p)
-                                            .progressViewStyle(.linear)
-                                            .padding(.top, 2)
-                                    }
+                                    Spacer(minLength: 4)
                                 }
-                                Spacer(minLength: 4)
-                                if job.status == DownloadTaskStatus.failed.rawValue {
-                                    Button {
-                                        retry(job)
-                                    } label: {
-                                        Image(systemName: "arrow.clockwise")
-                                            .font(.footnote.weight(.semibold))
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                    .accessibilityLabel(l10n("retry", fallback: "重试"))
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.borderless)
+
+                            if job.status == DownloadTaskStatus.failed.rawValue {
+                                Button {
+                                    retry(job)
+                                } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            Color.accentColor.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(l10n("retry", fallback: "重试"))
+                            }
                         }
-                        .buttonStyle(.plain)
                         .listRowBackground(Color.pixapCardBackground)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if job.id > 0 {
@@ -159,7 +180,6 @@ struct NativeJobsView: View {
                 Menu {
                     Button {
                         ascending.toggle()
-                        loadJobs()
                     } label: {
                         Label(
                             ascending
@@ -209,11 +229,13 @@ struct NativeJobsView: View {
         }
         .task(id: "\(filterIndex)_\(ascending)") {
             await loadJobsAsync()
-            while !Task.isCancelled && filterIndex == 1 {
+        }
+        .task(id: "\(filterIndex)_\(ascending)_\(shouldPollActiveJobs)") {
+            guard shouldPollActiveJobs else { return }
+            while !Task.isCancelled && shouldPollActiveJobs {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if !Task.isCancelled && filterIndex == 1 {
-                    await loadJobsAsync(silent: true)
-                }
+                guard !Task.isCancelled && shouldPollActiveJobs else { break }
+                await loadJobsAsync(silent: true)
             }
         }
     }
@@ -238,10 +260,6 @@ struct NativeJobsView: View {
                 .foregroundStyle(.orange)
                 .frame(width: 24)
         }
-    }
-
-    private func loadJobs() {
-        Task { await loadJobsAsync() }
     }
 
     @MainActor
@@ -394,6 +412,12 @@ struct NativeBoardView: View {
         loading = false
     }
 
+    private static let linkRegex = try? NSRegularExpression(
+        pattern: #"(?is)<a\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#
+    )
+    private static let hexEntityRegex = try? NSRegularExpression(pattern: #"&#x([0-9a-fA-F]+);"#)
+    private static let decimalEntityRegex = try? NSRegularExpression(pattern: #"&#(\d+);"#)
+
     /// Pure-Swift HTML-to-AttributedString parser (zero WebKit / zero RunLoop re-entrancy).
     private func renderedAttributedText(from html: String) -> AttributedString {
         let normalized = html
@@ -401,11 +425,10 @@ struct NativeBoardView: View {
             .replacingOccurrences(of: #"(?i)</p\s*>"#, with: "\n\n", options: .regularExpression)
             .replacingOccurrences(of: #"(?i)<p[^>]*>"#, with: "", options: .regularExpression)
 
-        let linkPattern = #"(?is)<a\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#
         var result = AttributedString()
         var cursor = normalized.startIndex
 
-        if let regex = try? NSRegularExpression(pattern: linkPattern) {
+        if let regex = Self.linkRegex {
             let nsText = normalized as NSString
             let matches = regex.matches(in: normalized, range: NSRange(location: 0, length: nsText.length))
             for match in matches {
@@ -419,7 +442,10 @@ struct NativeBoardView: View {
                 let href = decodeEntities(String(normalized[hrefRange])).trimmingCharacters(in: .whitespacesAndNewlines)
                 let label = stripHtmlTags(String(normalized[labelRange]))
                 var linkAttr = AttributedString(label.isEmpty ? href : label)
-                if let url = URL(string: href) {
+                if let url = URL(string: href),
+                   let scheme = url.scheme?.lowercased(),
+                   (scheme == "http" || scheme == "https"),
+                   let host = url.host, !host.isEmpty {
                     linkAttr.link = url
                     linkAttr.foregroundColor = .accentColor
                 }
@@ -441,13 +467,34 @@ struct NativeBoardView: View {
     }
 
     private func decodeEntities(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "&amp;", with: "&")
+        var result = replaceNumericEntities(in: text, regex: Self.hexEntityRegex, radix: 16)
+        result = replaceNumericEntities(in: result, regex: Self.decimalEntityRegex, radix: 10)
+        // Decode &amp; last so double-encoded entities like &amp;lt; become &lt; instead of <.
+        return result
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private func replaceNumericEntities(in text: String, regex: NSRegularExpression?, radix: Int) -> String {
+        guard let regex else { return text }
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        guard !matches.isEmpty else { return text }
+        var output = text
+        for match in matches.reversed() {
+            guard match.numberOfRanges >= 2,
+                  let fullRange = Range(match.range(at: 0), in: output),
+                  let codeRange = Range(match.range(at: 1), in: output),
+                  let codePoint = UInt32(output[codeRange], radix: radix),
+                  let scalar = UnicodeScalar(codePoint) else { continue }
+            output.replaceSubrange(fullRange, with: String(scalar))
+        }
+        return output
     }
 }
 

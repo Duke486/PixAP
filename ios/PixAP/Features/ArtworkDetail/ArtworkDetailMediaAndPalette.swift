@@ -1,4 +1,513 @@
+import ImageIO
+import PixAPCore
 import UIKit
+
+/// Shared 60fps `CADisplayLink`-driven Ugoira player with bounded sliding-window downsampled caching.
+///
+/// Design invariants:
+/// - True 60fps+ playback via monotonic `CADisplayLink.timestamp` accumulator (supports 16ms delays; no 33fps clamp).
+/// - Strict 1:1 pairing between each frame and its original `delayMs` so a failed frame never misaligns subsequent delays.
+/// - Bounded `NSCache` (72 MB cost limit) + ±8 frame sliding-window decode on a dedicated single-lane background queue
+///   with ImageIO downsampling, avoiding 600-900 MB full-array RAM spikes and never starving同屏 avatars/related cards.
+/// - Weak `DisplayLinkProxy` prevents retain cycles; memory warnings clear the frame cache immediately.
+@MainActor
+final class UgoiraFramePlayer {
+    struct FrameItem: Sendable, Equatable {
+        let path: String?
+        let url: String?
+        let delay: TimeInterval
+
+        init(path: String?, url: String?, delayMs: Int) {
+            self.path = path
+            self.url = url
+            // Preserve true 60fps (16ms) and high-rate delays; only clamp corrupt non-positive metadata to 10ms.
+            self.delay = max(0.01, TimeInterval(delayMs) / 1000.0)
+        }
+
+        init(path: String?, url: String?, delay: TimeInterval) {
+            self.path = path
+            self.url = url
+            self.delay = max(0.01, delay)
+        }
+    }
+
+    private final class DisplayLinkProxy: NSObject {
+        weak var target: UgoiraFramePlayer?
+        init(_ target: UgoiraFramePlayer) {
+            self.target = target
+        }
+        @objc func handleTick(_ link: CADisplayLink) {
+            MainActor.assumeIsolated {
+                target?.handleDisplayLinkTick(link)
+            }
+        }
+    }
+
+    private(set) var frames: [FrameItem] = []
+    private(set) var currentIndex: Int = 0
+    private(set) var isPlaying: Bool = false
+    var maxPixelDimension: CGFloat
+
+    var onFrame: ((_ image: UIImage, _ index: Int, _ total: Int) -> Void)?
+    var onAllFramesFailed: (() -> Void)?
+    var shouldContinuePlaying: (() -> Bool)?
+
+    private let frameCache: NSCache<NSNumber, UIImage> = {
+        let cache = NSCache<NSNumber, UIImage>()
+        cache.totalCostLimit = 72 * 1024 * 1024
+        cache.countLimit = 48
+        return cache
+    }()
+
+    private let decodeQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "pixap.ugoira.frame.decode"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    private var cachedIndices: Set<Int> = []
+    private var preloadedImages: [Int: UIImage] = [:]
+    private var inFlightIndices: Set<Int> = []
+    private var failedIndices: Set<Int> = []
+    private var decodeOperations: [Int: BlockOperation] = [:]
+    private var remoteTokens: [Int: UUID] = [:]
+    private var generation: UInt64 = 0
+
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    private var lastTickTimestamp: CFTimeInterval = 0
+    private var accumulatedElapsed: CFTimeInterval = 0
+    private var displayedIndex: Int = -1
+
+    private let windowRadius = 8
+    private let evictionRadius = 10
+
+    var frameCount: Int { frames.count }
+    var hasFrames: Bool { frames.count >= 2 }
+    var currentFrameImage: UIImage? { cachedImage(at: currentIndex) }
+
+    init(maxPixelDimension: CGFloat = 1440) {
+        self.maxPixelDimension = max(320, maxPixelDimension)
+    }
+
+    deinit {
+        decodeQueue.cancelAllOperations()
+        if let dl = displayLink {
+            if Thread.isMainThread {
+                dl.invalidate()
+            } else {
+                DispatchQueue.main.async {
+                    dl.invalidate()
+                }
+            }
+        }
+    }
+
+    func configure(frames rawFrames: [ArtworkDetailPayload.UgoiraFrame], maxPixelDimension: CGFloat? = nil) {
+        if let maxPixelDimension {
+            self.maxPixelDimension = max(320, maxPixelDimension)
+        }
+        let mapped = rawFrames.map { FrameItem(path: $0.path, url: $0.url, delayMs: $0.delayMs) }
+        if mapped == self.frames && !mapped.isEmpty {
+            return
+        }
+        resetState()
+        self.frames = mapped
+        guard !mapped.isEmpty else { return }
+        prefetchWindow(around: 0)
+    }
+
+    /// Backwards-compatible seeding when callers supply pre-decoded `(images, delays)` pairs.
+    func configure(predecodedImages images: [UIImage], delays: [TimeInterval]) {
+        resetState()
+        guard images.count >= 2 else { return }
+        let pairedFrames: [FrameItem] = images.enumerated().map { idx, _ in
+            let delay = delays.indices.contains(idx) ? delays[idx] : 0.1
+            return FrameItem(path: nil, url: nil, delay: delay)
+        }
+        self.frames = pairedFrames
+        for (idx, img) in images.enumerated() {
+            let cost = Self.imageByteCost(img)
+            frameCache.setObject(img, forKey: NSNumber(value: idx), cost: cost)
+            cachedIndices.insert(idx)
+            preloadedImages[idx] = img
+        }
+        if let first = images.first {
+            displayedIndex = 0
+            onFrame?(first, 0, images.count)
+        }
+    }
+
+    func updateMaxPixelDimension(_ nextMaxPx: CGFloat) {
+        let clamped = max(320, nextMaxPx)
+        guard abs(clamped - maxPixelDimension) > 120 else { return }
+        maxPixelDimension = clamped
+    }
+
+    func play() {
+        guard frames.count >= 2 else { return }
+        if let shouldContinue = shouldContinuePlaying, !shouldContinue() {
+            pause()
+            return
+        }
+        isPlaying = true
+        lastTickTimestamp = 0
+        accumulatedElapsed = 0
+
+        if displayLink == nil {
+            let proxy = DisplayLinkProxy(self)
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleTick(_:)))
+            let minDelay = frames.map(\.delay).min() ?? 0.033
+            if minDelay < 0.015 {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+            } else {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            }
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        if displayedIndex != currentIndex, let img = cachedImage(at: currentIndex) {
+            displayedIndex = currentIndex
+            onFrame?(img, currentIndex, frames.count)
+        }
+        prefetchWindow(around: currentIndex)
+    }
+
+    func pause() {
+        isPlaying = false
+        displayLink?.invalidate()
+        displayLink = nil
+        lastTickTimestamp = 0
+        accumulatedElapsed = 0
+    }
+
+    func seek(to index: Int) {
+        guard frames.indices.contains(index) else { return }
+        currentIndex = index
+        accumulatedElapsed = 0
+        lastTickTimestamp = 0
+        if let img = cachedImage(at: index) {
+            displayedIndex = index
+            onFrame?(img, index, frames.count)
+        } else {
+            displayedIndex = -1
+        }
+        prefetchWindow(around: index)
+    }
+
+    func handleMemoryWarning() {
+        frameCache.removeAllObjects()
+        cachedIndices.removeAll()
+        if preloadedImages.isEmpty {
+            if isPlaying && frames.indices.contains(currentIndex) {
+                prefetchWindow(around: currentIndex)
+            }
+        }
+    }
+
+    func stopAndRelease() {
+        resetState()
+        frames.removeAll(keepingCapacity: false)
+    }
+
+    private func resetState() {
+        pause()
+        generation &+= 1
+        decodeQueue.cancelAllOperations()
+        decodeOperations.removeAll()
+        remoteTokens.values.forEach { NativeArtworkImageLoader.shared.cancel($0) }
+        remoteTokens.removeAll()
+        inFlightIndices.removeAll()
+        failedIndices.removeAll()
+        frameCache.removeAllObjects()
+        cachedIndices.removeAll()
+        preloadedImages.removeAll(keepingCapacity: false)
+        currentIndex = 0
+        displayedIndex = -1
+    }
+
+    private func cachedImage(at index: Int) -> UIImage? {
+        if let cached = frameCache.object(forKey: NSNumber(value: index)) {
+            return cached
+        }
+        return preloadedImages[index]
+    }
+
+    private func circularDistance(from a: Int, to b: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let direct = abs(a - b)
+        return min(direct, count - direct)
+    }
+
+    private func nextNonFailedIndex(after start: Int) -> Int? {
+        let count = frames.count
+        guard count > 0 else { return nil }
+        for offset in 1...count {
+            let candidate = (start + offset) % count
+            if !failedIndices.contains(candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        guard isPlaying, frames.count >= 2 else {
+            pause()
+            return
+        }
+        if let shouldContinue = shouldContinuePlaying, !shouldContinue() {
+            pause()
+            return
+        }
+
+        if displayedIndex != currentIndex {
+            if let img = cachedImage(at: currentIndex) {
+                displayedIndex = currentIndex
+                onFrame?(img, currentIndex, frames.count)
+                prefetchWindow(around: currentIndex)
+            } else if failedIndices.contains(currentIndex) {
+                if let nextValid = nextNonFailedIndex(after: currentIndex) {
+                    currentIndex = nextValid
+                    prefetchWindow(around: currentIndex)
+                } else {
+                    pause()
+                    onAllFramesFailed?()
+                    return
+                }
+            } else {
+                prefetchWindow(around: currentIndex)
+                lastTickTimestamp = link.timestamp
+                return
+            }
+        }
+
+        if lastTickTimestamp <= 0 {
+            lastTickTimestamp = link.timestamp
+            accumulatedElapsed = 0
+            return
+        }
+
+        let dt = min(max(0, link.timestamp - lastTickTimestamp), 0.25)
+        lastTickTimestamp = link.timestamp
+        accumulatedElapsed += dt
+
+        var steps = 0
+        let maxSteps = min(frames.count, 8)
+        while steps < maxSteps {
+            let currentDelay = frames[currentIndex].delay
+            guard accumulatedElapsed >= currentDelay else { break }
+
+            let nextIndex = (currentIndex + 1) % frames.count
+            if let nextImage = cachedImage(at: nextIndex) {
+                accumulatedElapsed -= currentDelay
+                currentIndex = nextIndex
+                displayedIndex = nextIndex
+                onFrame?(nextImage, nextIndex, frames.count)
+                prefetchWindow(around: nextIndex)
+                steps += 1
+            } else if failedIndices.contains(nextIndex) {
+                // Keep previous valid visual frame on screen while consuming the failed frame's
+                // own exact delay so all subsequent frames stay 100% aligned with their delays.
+                accumulatedElapsed -= currentDelay
+                currentIndex = nextIndex
+                displayedIndex = nextIndex
+                prefetchWindow(around: nextIndex)
+                steps += 1
+                if failedIndices.count >= frames.count {
+                    pause()
+                    onAllFramesFailed?()
+                    return
+                }
+            } else {
+                // Frame still decoding: cap accumulator and wait for decode completion.
+                accumulatedElapsed = min(accumulatedElapsed, currentDelay)
+                prefetchWindow(around: currentIndex)
+                break
+            }
+        }
+    }
+
+    private func prefetchWindow(around center: Int) {
+        let count = frames.count
+        guard count > 0, preloadedImages.isEmpty else { return }
+
+        var ordered: [Int] = []
+        var desiredSet = Set<Int>()
+        var forwardSet = Set<Int>()
+        ordered.reserveCapacity(min(count, windowRadius * 2 + 1))
+
+        let appendIfNeeded: (Int, Bool) -> Void = { idx, isForward in
+            if desiredSet.insert(idx).inserted {
+                ordered.append(idx)
+                if isForward {
+                    forwardSet.insert(idx)
+                }
+            }
+        }
+
+        appendIfNeeded(center, true)
+        let maxForward = min(windowRadius, count - 1)
+        if maxForward >= 1 {
+            for offset in 1...maxForward {
+                appendIfNeeded((center + offset) % count, true)
+            }
+        }
+        let maxBackward = min(windowRadius, count - 1)
+        if maxBackward >= 1 {
+            for offset in 1...maxBackward {
+                let idx = (center - offset + count) % count
+                appendIfNeeded(idx, false)
+            }
+        }
+
+        // Cancel decode work outside the active sliding window
+        for (idx, op) in Array(decodeOperations) where !desiredSet.contains(idx) {
+            op.cancel()
+            decodeOperations.removeValue(forKey: idx)
+            inFlightIndices.remove(idx)
+        }
+        for (idx, token) in Array(remoteTokens) where !desiredSet.contains(idx) {
+            NativeArtworkImageLoader.shared.cancel(token)
+            remoteTokens.removeValue(forKey: idx)
+            inFlightIndices.remove(idx)
+        }
+
+        // Evict distant frames on long animations so NSCache never thrashes upcoming frames
+        if count > 24 {
+            for idx in Array(cachedIndices) where circularDistance(from: center, to: idx, count: count) > evictionRadius {
+                frameCache.removeObject(forKey: NSNumber(value: idx))
+                cachedIndices.remove(idx)
+            }
+        }
+
+        let gen = generation
+        let targetMaxPx = maxPixelDimension
+
+        for idx in ordered {
+            guard cachedImage(at: idx) == nil,
+                  !inFlightIndices.contains(idx),
+                  !failedIndices.contains(idx) else {
+                continue
+            }
+            let frame = frames[idx]
+            inFlightIndices.insert(idx)
+
+            if let path = frame.path, !path.isEmpty {
+                let op = BlockOperation()
+                if idx == center {
+                    op.queuePriority = .veryHigh
+                } else if forwardSet.contains(idx) {
+                    op.queuePriority = .high
+                } else {
+                    op.queuePriority = .normal
+                }
+                op.addExecutionBlock { [weak self, weak op] in
+                    guard let op, !op.isCancelled else { return }
+                    let decoded = Self.decodeLocalFrame(path: path, maxPixelDimension: targetMaxPx)
+                    guard !op.isCancelled else { return }
+                    let cost = decoded.map { Self.imageByteCost($0) } ?? 0
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == gen else { return }
+                        self.decodeOperations.removeValue(forKey: idx)
+                        self.inFlightIndices.remove(idx)
+                        if let decoded {
+                            self.storeDecodedImage(decoded, cost: cost, at: idx)
+                        } else {
+                            self.handleFrameDecodeFailure(at: idx)
+                        }
+                    }
+                }
+                decodeOperations[idx] = op
+                decodeQueue.addOperation(op)
+            } else if let url = frame.url, !url.isEmpty {
+                let token = NativeArtworkImageLoader.shared.loadImage(
+                    path: nil,
+                    url: url,
+                    blurred: false,
+                    priority: idx == center,
+                    maxPixelDimension: targetMaxPx
+                ) { [weak self] decoded in
+                    guard let self, self.generation == gen else { return }
+                    self.remoteTokens.removeValue(forKey: idx)
+                    self.inFlightIndices.remove(idx)
+                    if let decoded {
+                        let cost = Self.imageByteCost(decoded)
+                        self.storeDecodedImage(decoded, cost: cost, at: idx)
+                    } else {
+                        self.handleFrameDecodeFailure(at: idx)
+                    }
+                }
+                if let token {
+                    remoteTokens[idx] = token
+                } else {
+                    inFlightIndices.remove(idx)
+                }
+            } else {
+                inFlightIndices.remove(idx)
+                handleFrameDecodeFailure(at: idx)
+            }
+        }
+    }
+
+    private func storeDecodedImage(_ image: UIImage, cost: Int, at idx: Int) {
+        frameCache.setObject(image, forKey: NSNumber(value: idx), cost: cost)
+        cachedIndices.insert(idx)
+        if idx == currentIndex && displayedIndex != idx {
+            displayedIndex = idx
+            onFrame?(image, idx, frames.count)
+        }
+    }
+
+    private func handleFrameDecodeFailure(at idx: Int) {
+        failedIndices.insert(idx)
+        if failedIndices.count >= frames.count {
+            pause()
+            onAllFramesFailed?()
+        }
+    }
+
+    private nonisolated static func decodeLocalFrame(path: String, maxPixelDimension: CGFloat) -> UIImage? {
+        if FileManager.default.fileExists(atPath: path) {
+            let fileURL = URL(fileURLWithPath: path)
+            if let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) {
+                let maxPx = max(64, Int(ceil(maxPixelDimension)))
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPx,
+                ]
+                if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                    let img = UIImage(cgImage: cgImage)
+                    return img.preparingForDisplay() ?? img
+                }
+                if let cgImage = CGImageSourceCreateImageAtIndex(
+                    source,
+                    0,
+                    [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                ) {
+                    let img = UIImage(cgImage: cgImage)
+                    return img.preparingForDisplay() ?? img
+                }
+            }
+        }
+        if let bundled = UIImage(named: path) {
+            return bundled.preparingForDisplay() ?? bundled
+        }
+        return nil
+    }
+
+    private nonisolated static func imageByteCost(_ image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        let pixels = max(1, Int(image.size.width * image.scale) * Int(image.size.height * image.scale))
+        return pixels * 4
+    }
+}
 
 extension ArtworkDetailViewController {
 
@@ -14,15 +523,14 @@ extension ArtworkDetailViewController {
             ? [ArtworkDetailPayload.PageImage(previewPath: nil, previewUrl: nil, originalPath: nil, originalUrl: nil, width: detail.width, height: detail.height)]
             : detail.pages
 
-        let newSig = pagesSignature(for: pages) + (detail.isUgoira ? "|u\(detail.ugoiraFrames?.count ?? 0)" : "")
+        let newSig = pagesSignature(for: pages) + (detail.isUgoira ? "|u1" : "|u0")
         if newSig == renderedPagesKey && pageImageViews.count == pages.count {
             return
         }
         renderedPagesKey = newSig
         isPrimaryMediaIdle = false
 
-        stopUgoira()
-        ugoiraLoadGeneration += 1
+        pauseUgoiraForLifecycle()
         var preservedImages: [Int: UIImage] = [:]
         for (i, iv) in pageImageViews.enumerated() {
             if let img = iv.image {
@@ -34,6 +542,8 @@ extension ArtworkDetailViewController {
         mediaImageTokens.removeAll()
         pageLoadTokens.values.flatMap { $0 }.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         pageLoadTokens.removeAll()
+        pageFailedIndices.removeAll()
+        pageRetryButtons.removeAll()
         renderedPages = pages
         lastViewportWindowY = -.greatestFiniteMagnitude
         wasInDetailsZone = false
@@ -220,8 +730,13 @@ extension ArtworkDetailViewController {
             }
         }
 
-        if detail.isUgoira, let frames = detail.ugoiraFrames, !frames.isEmpty {
-            loadUgoiraFrames(frames)
+        if detail.isUgoira {
+            if !loadedUgoiraFrames.isEmpty {
+                configureUgoiraPlayer(with: loadedUgoiraFrames)
+            } else if let frames = detail.ugoiraFrames, !frames.isEmpty {
+                loadedUgoiraFrames = frames
+                configureUgoiraPlayer(with: frames)
+            }
         }
         padLoadStage = isTwoColumnActive ? .stage1PrimaryPages : .stage3FullViewport
         schedulePadStageFallbackIfNeeded()
@@ -262,7 +777,7 @@ extension ArtworkDetailViewController {
                 return
             }
             let ready = (0..<primaryCount).allSatisfy { idx in
-                (pageLoadedTiers[idx] ?? 0) >= 2
+                (pageLoadedTiers[idx] ?? 0) >= 2 || pageFailedIndices.contains(idx)
             }
             if ready {
                 transitionPadLoadStage(to: .stage2LeadRelated)
@@ -438,6 +953,8 @@ extension ArtworkDetailViewController {
                 pageLoadingBars[idx]?.isHidden = true
             }
             if !keepResident.contains(idx) {
+                pageFailedIndices.remove(idx)
+                hidePageRetryButton(at: idx)
                 let iv = pageImageViews[idx]
                 if iv.image != nil {
                     iv.image = nil
@@ -500,8 +1017,12 @@ extension ArtworkDetailViewController {
         if currentTier >= 3 && imageView.image != nil {
             return
         }
-        // Already fetching this page
-        if !(pageLoadTokens[index]?.isEmpty ?? true) && imageView.image != nil {
+        // Already fetching this page (regardless of whether a preview image is visible yet)
+        if !(pageLoadTokens[index]?.isEmpty ?? true) {
+            return
+        }
+        // Wait for explicit user retry tap if target load failed on this page
+        if pageFailedIndices.contains(index) {
             return
         }
 
@@ -517,6 +1038,8 @@ extension ArtworkDetailViewController {
         )
         if let targetCached {
             cancelPageLoads(at: index)
+            pageFailedIndices.remove(index)
+            hidePageRetryButton(at: index)
             applyLoadedImage(targetCached, at: index, tier: 3, tag: "target", animated: false)
             return
         }
@@ -532,20 +1055,25 @@ extension ArtworkDetailViewController {
             : nil
 
         if let lowerCached, currentTier < 2 {
+            hidePageRetryButton(at: index)
             applyLoadedImage(lowerCached, at: index, tier: 2, tag: "low", animated: false)
         } else if index == 0, currentTier < 1,
                   let thumb = NativeArtworkImageLoader.shared.cachedBestAvailableImage(
                     path: initialCard.imagePath,
                     url: initialCard.imageUrl
                   ) {
+            hidePageRetryButton(at: index)
             applyLoadedImage(thumb, at: index, tier: 1, tag: "thumb", animated: false)
         } else if imageView.image == nil {
+            hidePageRetryButton(at: index)
             loadingBar?.isHidden = false
             loadingBar?.startAnimating()
         }
 
         guard pageLoadTokens[index]?.isEmpty ?? true else { return }
         var tokens: [UUID] = []
+        var lowTokenRef: UUID?
+        var targetCompletedSynchronously = false
 
         let targetEqualsLower = (page.lowPreviewPath == page.previewPath && page.lowPreviewUrl == page.previewUrl)
         if hasLowerTier && !targetEqualsLower && (pageLoadedTiers[index] ?? 0) < 2 {
@@ -557,13 +1085,16 @@ extension ArtworkDetailViewController {
                 maxPixelDimension: 1024,
                 completion: { [weak self] image in
                     guard let self, let image else { return }
+                    self.hidePageRetryButton(at: index)
                     self.applyLoadedImage(image, at: index, tier: 2, tag: "low", animated: true)
                 }
             ) {
+                lowTokenRef = lowToken
                 tokens.append(lowToken)
             }
         }
 
+        var isSyncCall = true
         if let targetToken = NativeArtworkImageLoader.shared.loadImage(
             path: page.previewPath,
             url: page.previewUrl,
@@ -571,21 +1102,97 @@ extension ArtworkDetailViewController {
             priority: highPriority,
             maxPixelDimension: pageMaxPx,
             completion: { [weak self] image in
+                if isSyncCall {
+                    targetCompletedSynchronously = true
+                }
                 guard let self else { return }
-                self.pageLoadTokens.removeValue(forKey: index)
+                // Cancel any residual lower-tier load token before applying final result.
+                self.cancelPageLoads(at: index)
                 if let image {
+                    self.pageFailedIndices.remove(index)
+                    self.hidePageRetryButton(at: index)
                     self.applyLoadedImage(image, at: index, tier: 3, tag: "target", animated: true)
+                } else {
+                    self.pageLoadingBars[index]?.stopAnimating(animated: false)
+                    self.pageLoadingBars[index]?.isHidden = true
+                    self.pageFailedIndices.insert(index)
+                    if self.pageImageViews.indices.contains(index),
+                       self.pageImageViews[index].image == nil {
+                        self.showPageRetryButton(at: index)
+                    }
+                    if self.isTwoColumnActive && index < 2 && self.padLoadStage == .stage1PrimaryPages {
+                        self.advancePadLoadStageIfReady()
+                    }
                 }
                 self.evaluatePrimaryMediaIdleIfNeeded()
             }
         ) {
             tokens.append(targetToken)
         }
+        isSyncCall = false
 
-        if !tokens.isEmpty {
+        if targetCompletedSynchronously {
+            if let lowTokenRef {
+                NativeArtworkImageLoader.shared.cancel(lowTokenRef)
+            }
+            pageLoadTokens.removeValue(forKey: index)
+        } else if !tokens.isEmpty {
             isPrimaryMediaIdle = false
             pageLoadTokens[index] = tokens
         }
+    }
+
+    private func showPageRetryButton(at index: Int) {
+        guard let container = pageContainers[index] else { return }
+        if let existing = pageRetryButtons[index] {
+            existing.isHidden = false
+            container.bringSubviewToFront(existing)
+            return
+        }
+        let button = UIButton(type: .system)
+        var cfg = UIButton.Configuration.glass()
+        cfg.cornerStyle = .capsule
+        cfg.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        cfg.title = PixAPL10n.text(
+            "retry",
+            language: PixAPRuntime.shared.settings.language,
+            fallback: "重试"
+        )
+        cfg.imagePadding = 6
+        cfg.baseForegroundColor = .label
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            return out
+        }
+        button.configuration = cfg
+        button.applyLiquidGlassButtonStyle()
+        button.tag = index
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(handleRetryMediaPage(_:)), for: .touchUpInside)
+        container.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        pageRetryButtons[index] = button
+    }
+
+    private func hidePageRetryButton(at index: Int) {
+        pageRetryButtons[index]?.isHidden = true
+    }
+
+    @objc private func handleRetryMediaPage(_ sender: UIButton) {
+        let index = sender.tag
+        guard renderedPages.indices.contains(index) else { return }
+        PixAPHaptics.selection()
+        pageFailedIndices.remove(index)
+        hidePageRetryButton(at: index)
+        ensurePageLoaded(at: index, highPriority: true)
     }
 
     // 用户决策：详情页邻页预取严格让位于本页（尤其多图作品），仅在本页首屏/可见图片加载空闲后轻量预取 1 个邻页的首图预览，禁止过度预载。
@@ -596,20 +1203,23 @@ extension ArtworkDetailViewController {
               count >= expectedCount,
               pageImageViews.count == count,
               pageLoadTokens.isEmpty,
-              mediaImageTokens.isEmpty else {
+              mediaImageTokens.isEmpty,
+              !isFetchingUgoiraFrames else {
             isPrimaryMediaIdle = false
             return
         }
 
         let settled: Bool
         if count == 1 {
-            settled = (pageLoadedTiers[0] ?? 0) >= 3 && pageImageViews[0].image != nil
+            settled = ((pageLoadedTiers[0] ?? 0) >= 3 && pageImageViews[0].image != nil)
+                || pageFailedIndices.contains(0)
         } else {
             let visibleIndices = currentVisibleMediaPageIndices()
             let requiredIndices = visibleIndices.isEmpty ? [count - 1] : visibleIndices
             settled = requiredIndices.allSatisfy { idx in
                 guard pageImageViews.indices.contains(idx) else { return false }
-                return (pageLoadedTiers[idx] ?? 0) >= 3 && pageImageViews[idx].image != nil
+                return ((pageLoadedTiers[idx] ?? 0) >= 3 && pageImageViews[idx].image != nil)
+                    || pageFailedIndices.contains(idx)
             }
         }
 
@@ -769,60 +1379,107 @@ extension ArtworkDetailViewController {
         }
     }
 
-    private func loadUgoiraFrames(_ frames: [ArtworkDetailPayload.UgoiraFrame]) {
-        ugoiraLoadGeneration += 1
-        let gen = ugoiraLoadGeneration
-        var loaded = Array<UIImage?>(repeating: nil, count: frames.count)
-        var remaining = frames.count
-        let frameMaxPx: CGFloat = 1440
+    // MARK: - Ugoira Async Loading & 60fps Sliding-Window Playback
 
-        for (i, frame) in frames.enumerated() {
-            if let token = NativeArtworkImageLoader.shared.loadImage(
-                path: frame.path,
-                url: frame.url,
-                priority: true,
-                maxPixelDimension: frameMaxPx,
-                completion: { [weak self] image in
-                    guard let self, self.ugoiraLoadGeneration == gen else { return }
-                    loaded[i] = image
-                    remaining -= 1
-                    guard remaining == 0 else { return }
-                    self.mediaImageTokens.removeAll()
-                    let images = loaded.compactMap { $0 }
-                    guard images.count >= 2 else {
-                        self.evaluatePrimaryMediaIdleIfNeeded()
-                        return
-                    }
-                    self.ugoiraImages = images
-                    self.ugoiraDelays = frames.prefix(images.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
-                    self.ugoiraIndex = 0
-                    if self.ugoiraPlaying && self.view.window != nil {
-                        self.scheduleNextUgoiraFrame()
-                    }
-                    self.evaluatePrimaryMediaIdleIfNeeded()
-                }
-            ) {
-                mediaImageTokens.append(token)
+    var isUgoiraPlaybackAllowed: Bool {
+        isViewCurrentlyVisible
+            && view.window != nil
+            && !hasActiveModalPresentation
+            && UIApplication.shared.applicationState == .active
+    }
+
+    func ugoiraDetailMaxPixelDimension() -> CGFloat {
+        let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
+        let fallbackColW: CGFloat = isTwoColumnActive
+            ? max(360, view.bounds.width * 0.56)
+            : max(360, view.bounds.width)
+        let colW = activeScroll.bounds.width > 20 ? activeScroll.bounds.width : fallbackColW
+        let scale = max(traitCollection.displayScale, 2.0)
+        let firstPage = renderedPages.first ?? ArtworkDetailPayload.PageImage(
+            previewPath: nil,
+            previewUrl: nil,
+            originalPath: nil,
+            originalUrl: nil,
+            width: detail.width,
+            height: detail.height
+        )
+        let ratio = resolvedRatioForPage(at: 0, page: firstPage)
+        let maxSidePt = max(colW, colW * min(ratio, 1.5))
+        return min(1440, max(720, ceil(maxSidePt * scale)))
+    }
+
+    /// Asynchronously fetches Ugoira ZIP frames without blocking initial detail metadata or cover image.
+    func fetchUgoiraFramesAsyncIfNeeded() {
+        guard detail.isUgoira || initialCard.isUgoira else { return }
+        guard loadedUgoiraFrames.isEmpty, ugoiraFetchTask == nil else { return }
+        let id = artworkID
+        isFetchingUgoiraFrames = true
+        ugoiraFetchTask = Task { @MainActor [weak self] in
+            let frames = await NativeCoreService.shared.fetchUgoiraFrames(illustId: id)
+            guard let self, !Task.isCancelled else { return }
+            self.ugoiraFetchTask = nil
+            self.isFetchingUgoiraFrames = false
+            guard frames.count >= 2 else {
+                self.evaluatePrimaryMediaIdleIfNeeded()
+                return
             }
+            self.loadedUgoiraFrames = frames
+            self.configureUgoiraPlayer(with: frames)
+            self.evaluatePrimaryMediaIdleIfNeeded()
         }
     }
 
-    func scheduleNextUgoiraFrame() {
-        ugoiraTimer?.invalidate()
-        guard ugoiraPlaying, !ugoiraImages.isEmpty, let firstImageView = pageImageViews.first else { return }
-        firstImageView.image = ugoiraImages[ugoiraIndex]
-        let delay = ugoiraDelays.indices.contains(ugoiraIndex) ? ugoiraDelays[ugoiraIndex] : 0.1
-        ugoiraIndex = (ugoiraIndex + 1) % ugoiraImages.count
-        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            self?.scheduleNextUgoiraFrame()
+    func configureUgoiraPlayer(with frames: [ArtworkDetailPayload.UgoiraFrame]) {
+        guard frames.count >= 2 else { return }
+        let maxPx = ugoiraDetailMaxPixelDimension()
+        let player: UgoiraFramePlayer
+        if let existing = ugoiraPlayer {
+            player = existing
+        } else {
+            player = UgoiraFramePlayer(maxPixelDimension: maxPx)
+            player.onFrame = { [weak self] image, _, _ in
+                guard let self, let firstImageView = self.pageImageViews.first else { return }
+                firstImageView.image = image
+                firstImageView.alpha = 1
+                self.pageContainers[0]?.backgroundColor = .clear
+                self.pageLoadingBars[0]?.stopAnimating(animated: false)
+                self.pageLoadingBars[0]?.isHidden = true
+                self.hidePageRetryButton(at: 0)
+            }
+            player.shouldContinuePlaying = { [weak self] in
+                guard let self else { return false }
+                return self.ugoiraPlaying && self.isUgoiraPlaybackAllowed
+            }
+            ugoiraPlayer = player
         }
-        RunLoop.main.add(timer, forMode: .common)
-        ugoiraTimer = timer
+        player.configure(frames: frames, maxPixelDimension: maxPx)
+        syncUgoiraPlaybackState()
     }
 
-    func stopUgoira() {
-        ugoiraTimer?.invalidate()
-        ugoiraTimer = nil
+    // 用户决策：动图默认自动播放（无手动播放偏好开关），退后台、失活或被 .overFullScreen 画师主页遮盖时立即停播，回到前景可见时自动续播。
+    func syncUgoiraPlaybackState() {
+        guard detail.isUgoira, let player = ugoiraPlayer, player.hasFrames else { return }
+        player.updateMaxPixelDimension(ugoiraDetailMaxPixelDimension())
+        if ugoiraPlaying && isUgoiraPlaybackAllowed {
+            if !player.isPlaying {
+                player.play()
+            }
+        } else {
+            player.pause()
+        }
+    }
+
+    func pauseUgoiraForLifecycle() {
+        ugoiraPlayer?.pause()
+    }
+
+    func stopAndReleaseUgoira() {
+        ugoiraFetchTask?.cancel()
+        ugoiraFetchTask = nil
+        isFetchingUgoiraFrames = false
+        ugoiraPlayer?.stopAndRelease()
+        ugoiraPlayer = nil
+        loadedUgoiraFrames.removeAll(keepingCapacity: false)
     }
 
     @objc private func toggleUgoiraPlayback() {
@@ -830,10 +1487,6 @@ extension ArtworkDetailViewController {
         var cfg = ugoiraPlayBadge?.configuration
         cfg?.image = UIImage(systemName: ugoiraPlaying ? "pause.fill" : "play.fill")
         ugoiraPlayBadge?.configuration = cfg
-        if ugoiraPlaying {
-            scheduleNextUgoiraFrame()
-        } else {
-            stopUgoira()
-        }
+        syncUgoiraPlaybackState()
     }
 }

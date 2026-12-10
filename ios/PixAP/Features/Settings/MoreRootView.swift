@@ -1,3 +1,4 @@
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 import UIKit
@@ -108,6 +109,7 @@ final class MoreSettingsModel: ObservableObject {
     @Published var settingsRevision: Int = 0
     @Published var cacheSizeText: String?
     @Published var isSyncingOfficialMute = false
+    @Published var isPerformingBackupTransfer = false
 
     private let presenter = SettingsSystemPresenter()
     private var observers: [NSObjectProtocol] = []
@@ -561,96 +563,304 @@ final class MoreSettingsModel: ObservableObject {
 
     // MARK: - Data Backup & Cache Actions
 
-    func exportBackup(_ kind: DataBackupKind) {
-        do {
-            let (data, fileName): (Data, String)
-            switch kind {
-            case .illustHistory:
-                data = try runtime.historyStore.exportJSON()
-                fileName = "illustpersist.json"
-            case .novelHistory:
-                data = try runtime.novelHistoryStore.exportJSON()
-                fileName = "novelpersist.json"
-            case .browsingStats:
-                data = try runtime.browsingStatsStore.exportJSON()
-                fileName = "browsing_stats.json"
+    private var isSimulatorDemoAuthBypass: Bool {
+        #if targetEnvironment(simulator)
+        return runtime.isDemoMode
+        #else
+        return false
+        #endif
+    }
+
+    private func sensitiveExportAuthReason(language: AppLanguage) -> String {
+        switch language {
+        case .zhCN:
+            return "验证身份以导出浏览历史或统计数据"
+        case .zhTW:
+            return "驗證身分以匯出瀏覽歷史或統計資料"
+        case .enUS:
+            return "Authenticate to export browsing history or statistics"
+        case .ja:
+            return "閲覧履歴または統計データを書き出すため認証してください"
+        case .ko:
+            return "열람 기록 또는 통계 데이터를 내보내려면 인증해 주세요"
+        }
+    }
+
+    private func importedAppLockSkippedMessage(language: AppLanguage) -> String {
+        switch language {
+        case .zhCN:
+            return "本机尚未设置系统密码或面容 ID，导入备份时已自动关闭应用锁。"
+        case .zhTW:
+            return "本機尚未設定系統密碼或 Face ID，匯入備份時已自動關閉應用程式鎖。"
+        case .enUS:
+            return "App Lock was turned off automatically during import because this device has no passcode or Face ID set up."
+        case .ja:
+            return "この端末にはパスコードまたは Face ID が設定されていないため、インポート時にアプリロックを自動的にオフにしました。"
+        case .ko:
+            return "이 기기에 암호 또는 Face ID가 설정되어 있지 않아 가져오기 시 앱 잠금을 자동으로 껐습니다."
+        }
+    }
+
+    // 用户决策：导出包含非空插画历史、小说历史或统计数据的备份前，若设备支持系统密码/面容 ID（模拟器 DemoMode 除外），
+    // 必须强制通过设备主人身份认证，防止经由「应用数据」绕过历史记录与统计页面的隐私屏锁门控。
+    private func requiresSensitiveExportAuth(
+        includeIllustHistory: Bool,
+        includeNovelHistory: Bool,
+        includeBrowsingStats: Bool,
+        runtime rt: PixAPRuntime
+    ) async -> Bool {
+        guard includeIllustHistory || includeNovelHistory || includeBrowsingStats else {
+            return false
+        }
+        guard !isSimulatorDemoAuthBypass else {
+            return false
+        }
+
+        let accounts = includeBrowsingStats ? await rt.auth.allAccounts() : []
+        let hasSensitiveData = await Task.detached(priority: .userInitiated) { () -> Bool in
+            if includeIllustHistory {
+                // Fail closed on read error so sensitive history is never exported unauthenticated.
+                let hasIllust = (try? !rt.historyStore.all(newestFirst: false).isEmpty) ?? true
+                if hasIllust { return true }
             }
-            presenter.shareExportedData(data, fileName: fileName)
+            if includeNovelHistory {
+                let hasNovel = (try? !rt.novelHistoryStore.all().isEmpty) ?? true
+                if hasNovel { return true }
+            }
+            if includeBrowsingStats {
+                var candidateKeys = Set<String>([BrowsingStatsAccountScope.guestKey])
+                for account in accounts {
+                    candidateKeys.insert(BrowsingStatsAccountScope.key(forUserId: account.userId))
+                }
+                for key in candidateKeys {
+                    if (try? rt.browsingStatsStore.hasAnyData(accountKey: key)) == true {
+                        return true
+                    }
+                }
+                // Check full SQLite archive as fallback for deleted/former accounts or hidden tags.
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                if let exported = try? rt.browsingStatsStore.exportJSON(),
+                   let payload = try? decoder.decode(BrowsingStatsExportPayload.self, from: exported) {
+                    if !payload.events.isEmpty || !payload.sessions.isEmpty || !payload.hiddenTags.isEmpty {
+                        return true
+                    }
+                } else {
+                    return true
+                }
+            }
+            return false
+        }.value
+
+        guard hasSensitiveData else { return false }
+        let context = LAContext()
+        var authError: NSError?
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
+    }
+
+    private func authenticateForSensitiveExport() async -> Bool {
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            return true
+        }
+        let reason = sensitiveExportAuthReason(language: runtime.settings.language)
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch let laError as LAError {
+            switch laError.code {
+            case .userCancel, .systemCancel, .appCancel:
+                break
+            default:
+                NativeHUD.showError(l10n("lock_minimal_failed", fallback: "验证未通过，请重试"))
+            }
+            return false
         } catch {
-            NativeHUD.showError(error.localizedDescription)
+            NativeHUD.showError(l10n("lock_minimal_failed", fallback: "验证未通过，请重试"))
+            return false
+        }
+    }
+
+    func exportBackup(_ kind: DataBackupKind) {
+        guard !isPerformingBackupTransfer else { return }
+        let rt = self.runtime
+        isPerformingBackupTransfer = true
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isPerformingBackupTransfer = false }
+
+            let needsAuth = await self.requiresSensitiveExportAuth(
+                includeIllustHistory: kind == .illustHistory,
+                includeNovelHistory: kind == .novelHistory,
+                includeBrowsingStats: kind == .browsingStats,
+                runtime: rt
+            )
+            guard rt === self.runtime else { return }
+            if needsAuth {
+                let authenticated = await self.authenticateForSensitiveExport()
+                guard authenticated, rt === self.runtime else { return }
+            }
+
+            do {
+                let (data, fileName): (Data, String) = try await Task.detached(priority: .userInitiated) {
+                    switch kind {
+                    case .illustHistory:
+                        return (try rt.historyStore.exportJSON(), "illustpersist.json")
+                    case .novelHistory:
+                        return (try rt.novelHistoryStore.exportJSON(), "novelpersist.json")
+                    case .browsingStats:
+                        return (try rt.browsingStatsStore.exportJSON(), "browsing_stats.json")
+                    }
+                }.value
+                guard rt === self.runtime else { return }
+                self.runWhenPresentationReady { [weak self] in
+                    self?.presenter.shareExportedData(data, fileName: fileName)
+                }
+            } catch {
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 
     func importBackup(_ kind: DataBackupKind) {
+        guard !isPerformingBackupTransfer else { return }
         presenter.pickJSONFile { [weak self] data in
-            guard let self else { return }
-            do {
-                switch kind {
-                case .illustHistory:
-                    try self.runtime.historyStore.importJSON(data)
-                case .novelHistory:
-                    try self.runtime.novelHistoryStore.importJSON(data)
-                case .browsingStats:
-                    try self.runtime.browsingStatsStore.importJSON(data)
-                    NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+            guard let self, !self.isPerformingBackupTransfer else { return }
+            let rt = self.runtime
+            self.isPerformingBackupTransfer = true
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isPerformingBackupTransfer = false }
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        switch kind {
+                        case .illustHistory:
+                            try rt.historyStore.importJSON(data)
+                        case .novelHistory:
+                            try rt.novelHistoryStore.importJSON(data)
+                        case .browsingStats:
+                            try rt.browsingStatsStore.importJSON(data)
+                        }
+                    }.value
+                    guard rt === self.runtime else { return }
+                    if kind == .browsingStats {
+                        NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+                    }
+                    NativeHUD.showSuccess(self.l10n("import_title"))
+                    self.bumpRevision()
+                } catch {
+                    NativeHUD.showError(error.localizedDescription)
                 }
-                NativeHUD.showSuccess(self.l10n("import_title"))
-                self.bumpRevision()
-            } catch {
-                NativeHUD.showError(error.localizedDescription)
             }
         }
     }
 
     // 用户决策：完整设置备份导出时允许弹窗勾选附带插画历史、小说历史与统计数据；完整导入自动适配全部备份格式。
     func exportSettingsBackup(options: AppSettingsStore.FullBackupExportOptions = .init()) {
-        do {
-            let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-            let data = try runtime.settings.exportFullBackupJSON(
-                muteStore: runtime.muteStore,
-                tagHistoryStore: runtime.tagHistoryStore,
-                illustHistoryStore: runtime.historyStore,
-                novelHistoryStore: runtime.novelHistoryStore,
-                browsingStatsStore: runtime.browsingStatsStore,
-                options: options
+        guard !isPerformingBackupTransfer else { return }
+        let rt = self.runtime
+        isPerformingBackupTransfer = true
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isPerformingBackupTransfer = false }
+
+            let needsAuth = await self.requiresSensitiveExportAuth(
+                includeIllustHistory: options.includeIllustHistory,
+                includeNovelHistory: options.includeNovelHistory,
+                includeBrowsingStats: options.includeBrowsingStats,
+                runtime: rt
             )
-            presenter.shareExportedData(data, fileName: "pixap_full_backup_\(iso).json")
-        } catch {
-            NativeHUD.showError(error.localizedDescription)
+            guard rt === self.runtime else { return }
+            if needsAuth {
+                let authenticated = await self.authenticateForSensitiveExport()
+                guard authenticated, rt === self.runtime else { return }
+            }
+
+            do {
+                let (data, fileName): (Data, String) = try await Task.detached(priority: .userInitiated) {
+                    let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                    let payload = try rt.settings.exportFullBackupJSON(
+                        muteStore: rt.muteStore,
+                        tagHistoryStore: rt.tagHistoryStore,
+                        illustHistoryStore: rt.historyStore,
+                        novelHistoryStore: rt.novelHistoryStore,
+                        browsingStatsStore: rt.browsingStatsStore,
+                        options: options
+                    )
+                    return (payload, "pixap_full_backup_\(iso).json")
+                }.value
+                guard rt === self.runtime else { return }
+                self.runWhenPresentationReady { [weak self] in
+                    self?.presenter.shareExportedData(data, fileName: fileName)
+                }
+            } catch {
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 
     func importSettingsBackup() {
+        guard !isPerformingBackupTransfer else { return }
         presenter.pickJSONFile { [weak self] data in
-            guard let self else { return }
-            do {
-                let summary = try self.runtime.settings.importFullBackupJSON(
-                    data,
-                    muteStore: self.runtime.muteStore,
-                    tagHistoryStore: self.runtime.tagHistoryStore,
-                    illustHistoryStore: self.runtime.historyStore,
-                    novelHistoryStore: self.runtime.novelHistoryStore,
-                    browsingStatsStore: self.runtime.browsingStatsStore
-                )
-                if summary.importedSettings {
-                    PixAPNavigationBus.postRefreshShellAppearance()
+            guard let self, !self.isPerformingBackupTransfer else { return }
+            let rt = self.runtime
+            self.isPerformingBackupTransfer = true
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.isPerformingBackupTransfer = false }
+                do {
+                    let summary = try await Task.detached(priority: .userInitiated) {
+                        try rt.settings.importFullBackupJSON(
+                            data,
+                            muteStore: rt.muteStore,
+                            tagHistoryStore: rt.tagHistoryStore,
+                            illustHistoryStore: rt.historyStore,
+                            novelHistoryStore: rt.novelHistoryStore,
+                            browsingStatsStore: rt.browsingStatsStore
+                        )
+                    }.value
+                    guard rt === self.runtime else { return }
+
+                    if summary.importedSettings {
+                        PixAPNavigationBus.postRefreshShellAppearance()
+                        self.refreshNetworkHosts()
+                        AppDelegate.refreshSupportedInterfaceOrientations(
+                            forcePortraitIfLocked: !rt.settings.allowPhoneLandscape
+                        )
+                    }
+                    let toast: String
+                    if summary.importedSettings {
+                        toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
+                    } else if summary.importedBrowsingStats {
+                        toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
+                    } else if summary.importedIllustHistory {
+                        toast = self.l10n("illust_history_imported", fallback: "已导入插画浏览历史")
+                    } else if summary.importedNovelHistory {
+                        toast = self.l10n("novel_history_imported", fallback: "已导入小说浏览历史")
+                    } else {
+                        toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
+                    }
+                    NativeHUD.showSuccess(toast)
+                    if summary.skippedAppLockDueToUnsupportedDevice {
+                        let alertTitle = self.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）")
+                        let alertMessage = self.importedAppLockSkippedMessage(language: rt.settings.language)
+                        let okTitle = self.l10n("ok", fallback: "好")
+                        self.runWhenPresentationReady { [weak self] in
+                            self?.presenter.presentAlert(
+                                title: alertTitle,
+                                message: alertMessage,
+                                okTitle: okTitle
+                            )
+                        }
+                    }
+                    self.bumpRevision()
+                } catch {
+                    NativeHUD.showError(error.localizedDescription)
                 }
-                let toast: String
-                if summary.importedSettings {
-                    toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
-                } else if summary.importedBrowsingStats {
-                    toast = self.l10n("stats_backup_imported", fallback: "已导入统计数据")
-                } else if summary.importedIllustHistory {
-                    toast = self.l10n("illust_history_imported", fallback: "已导入插画浏览历史")
-                } else if summary.importedNovelHistory {
-                    toast = self.l10n("novel_history_imported", fallback: "已导入小说浏览历史")
-                } else {
-                    toast = self.l10n("full_settings_backup_imported", fallback: "已导入完整设置与数据备份")
-                }
-                NativeHUD.showSuccess(toast)
-                self.bumpRevision()
-            } catch {
-                NativeHUD.showError(error.localizedDescription)
             }
         }
     }
@@ -763,6 +973,46 @@ final class MoreSettingsModel: ObservableObject {
             return
         }
         presenter.openExternalURL(urlString)
+    }
+
+    private func runWhenPresentationReady(
+        attempt: Int = 0,
+        action: @escaping @MainActor () -> Void
+    ) {
+        if attempt == 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.runWhenPresentationReady(attempt: 1, action: action)
+            }
+            return
+        }
+        guard let visible = AppRootCoordinator.visibleViewController() else {
+            if attempt < 25 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.runWhenPresentationReady(attempt: attempt + 1, action: action)
+                }
+            }
+            return
+        }
+        let transition = presentationTransitionState(around: visible)
+        if transition.isBusy {
+            guard attempt < 25 else {
+                action()
+                return
+            }
+            if let coordinator = transition.coordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.runWhenPresentationReady(attempt: attempt + 1, action: action)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.runWhenPresentationReady(attempt: attempt + 1, action: action)
+                }
+            }
+            return
+        }
+        action()
     }
 
     private func presentationTransitionState(
@@ -1379,12 +1629,58 @@ struct MoreMenuListView: View {
 
 // MARK: - Account Switcher Sheets
 
+private func accountDeleteConfirmTitle(language: AppLanguage) -> String {
+    switch language {
+    case .zhCN: return "删除账号"
+    case .zhTW: return "刪除帳號"
+    case .enUS: return "Remove Account"
+    case .ja: return "アカウントを削除"
+    case .ko: return "계정 삭제"
+    }
+}
+
+private func accountDeleteConfirmMessage(for account: AccountSheetEntry, language: AppLanguage) -> String {
+    if account.active {
+        switch language {
+        case .zhCN:
+            return "确定要删除当前正在使用的账号「\(account.name)」吗？删除后将自动切换至其他账号或退出当前登录状态。"
+        case .zhTW:
+            return "確定要刪除目前正在使用的帳號「\(account.name)」嗎？刪除後將自動切換至其他帳號或登出目前登入狀態。"
+        case .enUS:
+            return "Remove the active account \"\(account.name)\"? You will be switched to another saved account or signed out."
+        case .ja:
+            return "現在使用中のアカウント「\(account.name)」を削除しますか？削除すると別のアカウントに切り替わるか、ログアウトします。"
+        case .ko:
+            return "현재 사용 중인 계정 '\(account.name)'을(를) 삭제하시겠습니까? 삭제하면 다른 계정으로 전환되거나 로그아웃됩니다."
+        }
+    } else {
+        switch language {
+        case .zhCN:
+            return "确定要从本机移除账号「\(account.name)」吗？"
+        case .zhTW:
+            return "確定要從本機移除帳號「\(account.name)」嗎？"
+        case .enUS:
+            return "Remove account \"\(account.name)\" from this device?"
+        case .ja:
+            return "この端末からアカウント「\(account.name)」を削除しますか？"
+        case .ko:
+            return "이 기기에서 계정 '\(account.name)'을(를) 삭제하시겠습니까?"
+        }
+    }
+}
+
 /// Pure translucent Liquid Glass account switcher for iPad (Requirement #14).
 /// Avoids opaque `NavigationStack`/`List` backgrounds so the `.glassEffect(.regular)`
 /// refraction & translucency shine cleanly through, and anchors flush near the bottom edge.
 private struct PadLiquidGlassAccountSheet: View {
     let sheet: AccountsSheetModel
     let complete: (AccountSheetOutcome?) -> Void
+
+    @State private var pendingDeleteAccount: AccountSheetEntry?
+
+    private var language: AppLanguage {
+        PixAPRuntime.shared.settings.language
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1450,8 +1746,9 @@ private struct PadLiquidGlassAccountSheet: View {
                                                     .font(.body.weight(.medium))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
+                                                // 用户决策：账号切换弹窗统一脱敏展示邮箱，防止多账号切换或录屏时明文暴露全部账号邮箱。
                                                 if !account.email.isEmpty {
-                                                    Text(account.email)
+                                                    Text(MoreSettingsModel.maskedEmail(account.email))
                                                         .font(.caption)
                                                         .foregroundStyle(.secondary)
                                                         .lineLimit(1)
@@ -1470,7 +1767,7 @@ private struct PadLiquidGlassAccountSheet: View {
 
                                     if !account.active {
                                         Button(role: .destructive) {
-                                            complete(.delete(id: account.id))
+                                            pendingDeleteAccount = account
                                         } label: {
                                             Image(systemName: "trash")
                                                 .font(.subheadline)
@@ -1515,6 +1812,27 @@ private struct PadLiquidGlassAccountSheet: View {
             .frame(maxHeight: 360)
         }
         .background(Color.clear)
+        .alert(
+            accountDeleteConfirmTitle(language: language),
+            isPresented: Binding(
+                get: { pendingDeleteAccount != nil },
+                set: { if !$0 { pendingDeleteAccount = nil } }
+            ),
+            presenting: pendingDeleteAccount
+        ) { target in
+            Button(sheet.cancelTitle, role: .cancel) {
+                pendingDeleteAccount = nil
+            }
+            Button(
+                PixAPL10n.text("delete", language: language, fallback: "删除"),
+                role: .destructive
+            ) {
+                pendingDeleteAccount = nil
+                complete(.delete(id: target.id))
+            }
+        } message: { target in
+            Text(accountDeleteConfirmMessage(for: target, language: language))
+        }
     }
 }
 
@@ -1522,6 +1840,12 @@ private struct NativeAccountSwitcherSheet: View {
     let sheet: AccountsSheetModel
     var preferredColorScheme: ColorScheme? = nil
     let complete: (AccountSheetOutcome?) -> Void
+
+    @State private var pendingDeleteAccount: AccountSheetEntry?
+
+    private var language: AppLanguage {
+        PixAPRuntime.shared.settings.language
+    }
 
     var body: some View {
         NavigationStack {
@@ -1540,8 +1864,11 @@ private struct NativeAccountSwitcherSheet: View {
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(account.name).font(.body)
+                                        // 用户决策：账号切换弹窗统一脱敏展示邮箱，防止多账号切换或录屏时明文暴露全部账号邮箱。
                                         if !account.email.isEmpty {
-                                            Text(account.email).font(.caption).foregroundStyle(.secondary)
+                                            Text(MoreSettingsModel.maskedEmail(account.email))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
                                         }
                                     }
                                     Spacer()
@@ -1553,12 +1880,12 @@ private struct NativeAccountSwitcherSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .swipeActions(edge: .trailing) {
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    complete(.delete(id: account.id))
+                                    pendingDeleteAccount = account
                                 } label: {
                                     Label(
-                                        PixAPL10n.text("delete", language: PixAPRuntime.shared.settings.language, fallback: "删除"),
+                                        PixAPL10n.text("delete", language: language, fallback: "删除"),
                                         systemImage: "trash"
                                     )
                                 }
@@ -1600,6 +1927,27 @@ private struct NativeAccountSwitcherSheet: View {
                         Image(systemName: "plus")
                     }
                 }
+            }
+            .alert(
+                accountDeleteConfirmTitle(language: language),
+                isPresented: Binding(
+                    get: { pendingDeleteAccount != nil },
+                    set: { if !$0 { pendingDeleteAccount = nil } }
+                ),
+                presenting: pendingDeleteAccount
+            ) { target in
+                Button(sheet.cancelTitle, role: .cancel) {
+                    pendingDeleteAccount = nil
+                }
+                Button(
+                    PixAPL10n.text("delete", language: language, fallback: "删除"),
+                    role: .destructive
+                ) {
+                    pendingDeleteAccount = nil
+                    complete(.delete(id: target.id))
+                }
+            } message: { target in
+                Text(accountDeleteConfirmMessage(for: target, language: language))
             }
         }
     }

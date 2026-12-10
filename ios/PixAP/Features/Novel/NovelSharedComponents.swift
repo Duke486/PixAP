@@ -322,6 +322,34 @@ enum NovelCoreTextEngine {
         return ceil(max(0, usedFromTop)) + 1
     }
 
+    /// Measures the exact remaining vertical height from `offset` using an already-constructed `CTFramesetter`,
+    /// avoiding redundant `CTFramesetterCreateWithAttributedString` allocations during multi-page splits.
+    static func measureRemainingHeight(
+        framesetter: CTFramesetter,
+        totalLength: Int,
+        offset: Int,
+        width: CGFloat
+    ) -> CGFloat {
+        guard offset >= 0, offset < totalLength, width.isFinite, width > 1 else { return 0 }
+        let safeW = max(40, floor(width))
+        let tallHeight: CGFloat = 100_000
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: safeW, height: tallHeight), transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else {
+            return 0
+        }
+        var origins = Array(repeating: CGPoint.zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
+        let lastIdx = lines.count - 1
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        CTLineGetTypographicBounds(lines[lastIdx], &ascent, &descent, &leading)
+        let usedFromTop = tallHeight - (origins[lastIdx].y - descent)
+        guard usedFromTop.isFinite else { return 0 }
+        return ceil(max(0, usedFromTop)) + 1
+    }
+
     /// Convenience height measurement for plain text using exact CoreText metrics.
     static func measurePlainTextHeight(
         _ text: String,
@@ -949,6 +977,28 @@ final class NovelFontManager: ObservableObject {
     private nonisolated(unsafe) static var coverageCache: [String: Bool] = [:]
     /// Simplified Chinese + CJK probe scalars absent from Japanese-only fonts like Hiragino Mincho.
     private nonisolated static let simplifiedChineseProbeScalars: [UTF32Char] = "这说们为个国学书时来".unicodeScalars.map(\.value)
+    private var pendingCompletions: [NovelFontChoice: [@MainActor (Bool) -> Void]] = [:]
+
+    /// Thread-safe mutable callback state for CoreText's background progress handler closure.
+    private final class CoreTextMatchCallbackState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var didComplete = false
+        private var didActuallyDownload = false
+
+        func markDownloaded() {
+            lock.withLock {
+                didActuallyDownload = true
+            }
+        }
+
+        func markCompletedOnce() -> (shouldProceed: Bool, didDownload: Bool) {
+            lock.withLock {
+                guard !didComplete else { return (false, didActuallyDownload) }
+                didComplete = true
+                return (true, didActuallyDownload)
+            }
+        }
+    }
 
     private init() {
         persistedDownloadedChoices = loadPersistedDownloadedChoices()
@@ -969,6 +1019,14 @@ final class NovelFontManager: ObservableObject {
         }
     }
 
+    private func drainPendingCompletions(for choice: NovelFontChoice, success: Bool) {
+        let callbacks = pendingCompletions.removeValue(forKey: choice) ?? []
+        for cb in callbacks {
+            cb(success)
+        }
+    }
+
+    // 用户决策：同步缓存正/负 CJK 字体覆盖探测结果（在刷新或下载完成时失效负缓存），消除未安装字体导致的主线程高频 CoreText 查询。
     nonisolated static func hasFullCJKCoverage(postScriptName: String) -> Bool {
         coverageCacheLock.lock()
         if let cached = coverageCache[postScriptName] {
@@ -976,6 +1034,13 @@ final class NovelFontManager: ObservableObject {
             return cached
         }
         coverageCacheLock.unlock()
+
+        func storeAndReturn(_ value: Bool) -> Bool {
+            coverageCacheLock.lock()
+            coverageCache[postScriptName] = value
+            coverageCacheLock.unlock()
+            return value
+        }
 
         // Verify the font is actually registered/installed (not a synthetic fallback descriptor).
         let attrs = [kCTFontNameAttribute: postScriptName] as CFDictionary
@@ -986,7 +1051,7 @@ final class NovelFontManager: ObservableObject {
         } else if let uiFont = UIFont(name: postScriptName, size: 16) {
             ctFont = uiFont as CTFont
         } else {
-            return false
+            return storeAndReturn(false)
         }
         let actualName = CTFontCopyPostScriptName(ctFont) as String
         let normalizedExpected = postScriptName.lowercased().replacingOccurrences(of: "-", with: "")
@@ -994,17 +1059,11 @@ final class NovelFontManager: ObservableObject {
         guard actualName.caseInsensitiveCompare(postScriptName) == .orderedSame
                 || normalizedActual == normalizedExpected
                 || normalizedActual.contains(normalizedExpected) else {
-            return false
+            return storeAndReturn(false)
         }
         let charset = CTFontCopyCharacterSet(ctFont)
         let covered = simplifiedChineseProbeScalars.allSatisfy { CFCharacterSetIsLongCharacterMember(charset, $0) }
-
-        if covered {
-            coverageCacheLock.lock()
-            coverageCache[postScriptName] = true
-            coverageCacheLock.unlock()
-        }
-        return covered
+        return storeAndReturn(covered)
     }
 
     nonisolated static func resolveInstalledFontName(for choice: NovelFontChoice, bold: Bool) -> String? {
@@ -1023,7 +1082,14 @@ final class NovelFontManager: ObservableObject {
         }
     }
 
+    private nonisolated static func clearNegativeCoverageCache() {
+        coverageCacheLock.withLock {
+            coverageCache = coverageCache.filter { $0.value }
+        }
+    }
+
     func refreshInstalledChoices() {
+        Self.clearNegativeCoverageCache()
         var next: Set<NovelFontChoice> = [.system]
         for choice in NovelFontChoice.allCases where choice != .system {
             if Self.resolveInstalledFontName(for: choice, bold: false) != nil {
@@ -1076,40 +1142,56 @@ final class NovelFontManager: ObservableObject {
             CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
         } as CFArray
 
-        var didComplete = false
+        let callbackState = CoreTextMatchCallbackState()
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
             let dict = progressParameter as NSDictionary
             let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
             switch state {
             case .downloading:
+                callbackState.markDownloaded()
                 Task { @MainActor in
                     self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
                 }
             case .didFinishDownloading:
+                callbackState.markDownloaded()
                 Task { @MainActor in
                     if self.downloadingProgress[choice] != nil {
                         self.downloadingProgress[choice] = 0.98
                     }
                 }
             case .didFailWithError:
-                guard !didComplete else { return true }
-                didComplete = true
+                let (shouldProceed, _) = callbackState.markCompletedOnce()
+                guard shouldProceed else { return true }
                 Task { @MainActor in
                     self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
+                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
+                    if hadWaiters {
+                        NativeHUD.showError("「\(choice.title)」字体下载失败，请检查网络连接")
+                    }
+                    self.drainPendingCompletions(for: choice, success: false)
                 }
             case .didFinish:
-                guard !didComplete else { return true }
-                didComplete = true
+                let (shouldProceed, downloaded) = callbackState.markCompletedOnce()
+                guard shouldProceed else { return true }
                 Task { @MainActor in
                     self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
                     Self.clearCoverageCache(for: choice)
                     self.refreshInstalledChoices()
-                    if self.isInstalled(choice) {
+                    let ok = self.isInstalled(choice)
+                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
+                    if ok {
                         self.markPersistedDownloaded(choice)
                         self.fontRevision &+= 1
+                        if hadWaiters {
+                            PixAPHaptics.notification(.success)
+                            NativeHUD.showSuccess(downloaded ? "已下载并切换为\(choice.title)" : "已切换为\(choice.title)")
+                        }
+                    } else if hadWaiters {
+                        NativeHUD.showError("当前系统暂不可用「\(choice.title)」字体")
                     }
+                    self.drainPendingCompletions(for: choice, success: ok)
                 }
             default:
                 break
@@ -1119,8 +1201,8 @@ final class NovelFontManager: ObservableObject {
     }
 
     /// Downloads an Apple-hosted Simplified Chinese font on demand via CoreText if not yet present.
+    /// Merges concurrent requests (including taps while `reactivateIfNeeded` is running) so callbacks never drop.
     func ensureInstalled(_ choice: NovelFontChoice, completion: @escaping @MainActor (Bool) -> Void) {
-        refreshInstalledChoices()
         if isInstalled(choice) {
             markPersistedDownloaded(choice)
             completion(true)
@@ -1131,15 +1213,30 @@ final class NovelFontManager: ObservableObject {
             completion(false)
             return
         }
-        guard downloadingProgress[choice] == nil else { return }
+        // Merge with any already in-flight download or cold-start reactivation instead of dropping the callback.
+        if downloadingProgress[choice] != nil || reactivatingChoices.contains(choice) {
+            pendingCompletions[choice, default: []].append(completion)
+            if downloadingProgress[choice] == nil {
+                downloadingProgress[choice] = 0.05
+            }
+            return
+        }
+
+        refreshInstalledChoices()
+        if isInstalled(choice) {
+            markPersistedDownloaded(choice)
+            completion(true)
+            return
+        }
+
+        pendingCompletions[choice, default: []].append(completion)
         downloadingProgress[choice] = 0.05
 
         let descriptors = names.map { name in
             CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
         } as CFArray
 
-        var didComplete = false
-        var didActuallyDownload = false
+        let callbackState = CoreTextMatchCallbackState()
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
             let dict = progressParameter as NSDictionary
             let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
@@ -1149,28 +1246,27 @@ final class NovelFontManager: ObservableObject {
                     self.downloadingProgress[choice] = max(0.08, percent / 100.0)
                 }
             case .downloading:
-                didActuallyDownload = true
+                callbackState.markDownloaded()
                 Task { @MainActor in
                     self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
                 }
             case .didFinishDownloading:
-                didActuallyDownload = true
+                callbackState.markDownloaded()
                 Task { @MainActor in
                     self.downloadingProgress[choice] = 0.98
                 }
             case .didFailWithError:
-                guard !didComplete else { return true }
-                didComplete = true
+                let (shouldProceed, _) = callbackState.markCompletedOnce()
+                guard shouldProceed else { return true }
                 Task { @MainActor in
                     self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
                     NativeHUD.showError("「\(choice.title)」字体下载失败，请检查网络连接")
-                    completion(false)
+                    self.drainPendingCompletions(for: choice, success: false)
                 }
             case .didFinish:
-                guard !didComplete else { return true }
-                didComplete = true
-                let downloaded = didActuallyDownload
+                let (shouldProceed, downloaded) = callbackState.markCompletedOnce()
+                guard shouldProceed else { return true }
                 Task { @MainActor in
                     self.reactivatingChoices.remove(choice)
                     self.downloadingProgress.removeValue(forKey: choice)
@@ -1185,7 +1281,7 @@ final class NovelFontManager: ObservableObject {
                     } else {
                         NativeHUD.showError("当前系统暂不可用「\(choice.title)」字体")
                     }
-                    completion(ok)
+                    self.drainPendingCompletions(for: choice, success: ok)
                 }
             default:
                 break
@@ -1339,6 +1435,20 @@ enum NovelTypography {
         return UIFont.systemFont(ofSize: pt, weight: weight)
     }
 
+    /// Returns `true` when a paragraph line should receive 2em CJK first-line indentation,
+    /// skipping lines that already start with full-width space (`\u{3000}`) or CJK dialogue quotes (`「`, `『`, `“`).
+    private static func shouldApplyFirstLineIndent(toParagraph line: Substring) -> Bool {
+        let trimmedLead = line.drop(while: { $0 == " " || $0 == "\t" })
+        guard !trimmedLead.isEmpty else { return false }
+        if trimmedLead.hasPrefix("\u{3000}")
+            || trimmedLead.hasPrefix("「")
+            || trimmedLead.hasPrefix("『")
+            || trimmedLead.hasPrefix("“") {
+            return false
+        }
+        return true
+    }
+
     /// Formats paragraphs consistently with optional two-em CJK first-line indentation (`　　`).
     static func formatProse(_ raw: String, firstLineIndent: Bool) -> String {
         let normalized = raw
@@ -1349,7 +1459,7 @@ enum NovelTypography {
         return lines.map { line in
             let trimmedLead = line.drop(while: { $0 == " " || $0 == "\t" })
             guard !trimmedLead.isEmpty else { return "" }
-            if trimmedLead.hasPrefix("\u{3000}") || trimmedLead.hasPrefix("「") || trimmedLead.hasPrefix("『") || trimmedLead.hasPrefix("“") {
+            if !shouldApplyFirstLineIndent(toParagraph: trimmedLead) {
                 return String(trimmedLead)
             }
             return "\u{3000}\u{3000}" + String(trimmedLead)
@@ -1377,9 +1487,6 @@ enum NovelTypography {
         para.paragraphSpacing = paragraphSpacing
         para.lineBreakMode = .byWordWrapping
         para.alignment = justified ? .justified : .natural
-        if firstLineIndent {
-            para.firstLineHeadIndent = CGFloat(fontSize * 2.0)
-        }
 
         let baseAttrs: [NSAttributedString.Key: Any] = [
             .font: bodyFont,
@@ -1388,7 +1495,7 @@ enum NovelTypography {
         ]
 
         if let translatedOverride, !translatedOverride.isEmpty {
-            let formatted = formatProse(translatedOverride, firstLineIndent: false)
+            let formatted = formatProse(translatedOverride, firstLineIndent: firstLineIndent)
             return NSAttributedString(string: formatted, attributes: baseAttrs)
         }
 
@@ -1423,6 +1530,22 @@ enum NovelTypography {
                 result.append(NSAttributedString(string: " [跳转至第 \(pageNumber) 页] ", attributes: attrs))
             default:
                 break
+            }
+        }
+
+        // 用户决策：含注音/链接的富文本段落与纯文本 formatProse 统一首行缩进规则，逐段跳过已含 \u{3000} 与对话引号（「『“）的行，消除 3em 双重缩进与对话误缩进。
+        if firstLineIndent && result.length > 0 {
+            let indentedPara = (para.mutableCopy() as? NSMutableParagraphStyle) ?? para
+            indentedPara.firstLineHeadIndent = CGFloat(fontSize * 2.0)
+            let ns = result.string as NSString
+            var cursor = 0
+            while cursor < ns.length {
+                let paraRange = ns.paragraphRange(for: NSRange(location: cursor, length: 0))
+                let lineText = ns.substring(with: paraRange).trimmingCharacters(in: .newlines)
+                if shouldApplyFirstLineIndent(toParagraph: Substring(lineText)) {
+                    result.addAttribute(.paragraphStyle, value: indentedPara, range: paraRange)
+                }
+                cursor = NSMaxRange(paraRange)
             }
         }
         return result
@@ -1561,8 +1684,9 @@ struct NovelCardRowView: View {
 
                         Spacer(minLength: 4)
 
+                        // 用户决策：小说卡片单点心形收藏遵循「默认私密收藏」设置，长按菜单保留显式公开/私密选项。
                         Button {
-                            onToggleBookmark(false)
+                            onToggleBookmark(PixAPRuntime.shared.settings.defaultPrivateLike)
                         } label: {
                             Image(systemName: novel.isBookmarked ? "heart.fill" : "heart")
                                 .font(.system(size: 17, weight: .medium))

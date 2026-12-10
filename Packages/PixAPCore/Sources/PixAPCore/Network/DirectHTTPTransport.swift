@@ -88,12 +88,42 @@ extension TLS13ECHConnection: AsyncByteStream {}
 /// Optionally verifies the peer certificate chain against `verifyHostname` (used by Cloudflare DoH)
 /// or skips certificate verification (`compat` mode).
 final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
+    private struct PendingOp<Value>: @unchecked Sendable {
+        var continuation: CheckedContinuation<Value, Error>?
+        var isDone = false
+
+        mutating func finish() -> CheckedContinuation<Value, Error>? {
+            isDone = true
+            let cont = continuation
+            continuation = nil
+            return cont
+        }
+    }
+
+    private final class CancellableTimeout: @unchecked Sendable {
+        private let workItem: DispatchWorkItem
+
+        init(_ block: @escaping @Sendable () -> Void) {
+            self.workItem = DispatchWorkItem(block: block)
+        }
+
+        func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
+            queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
+        }
+
+        func cancel() {
+            workItem.cancel()
+        }
+    }
+
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "com.duke486.pixap.compat.tls", qos: .userInitiated)
+    private let ioTimeoutSeconds: TimeInterval
     private let closedState = OSAllocatedUnfairLock<Bool>(initialState: false)
 
-    private init(connection: NWConnection) {
+    private init(connection: NWConnection, ioTimeoutSeconds: TimeInterval = 30) {
         self.connection = connection
+        self.ioTimeoutSeconds = max(1, ioTimeoutSeconds)
     }
 
     deinit { close() }
@@ -113,8 +143,10 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         targetIP: String,
         port: UInt16 = 443,
         verifyHostname: String?,
-        timeoutSeconds: TimeInterval = 15
+        timeoutSeconds: TimeInterval = 15,
+        ioTimeoutSeconds: TimeInterval = 30
     ) async throws -> CompatTLSStream {
+        try Task.checkCancellation()
         let tlsOptions = NWProtocolTLS.Options()
         let secOptions = tlsOptions.securityProtocolOptions
         sec_protocol_options_add_tls_application_protocol(secOptions, "http/1.1")
@@ -144,61 +176,171 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
             port: NWEndpoint.Port(rawValue: port) ?? .https
         )
         let nwConn = NWConnection(to: endpoint, using: params)
-        let stream = CompatTLSStream(connection: nwConn)
+        let stream = CompatTLSStream(connection: nwConn, ioTimeoutSeconds: ioTimeoutSeconds)
 
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let continuationState = OSAllocatedUnfairLock<CheckedContinuation<Void, Error>?>(initialState: cont)
-            let finish: @Sendable (Result<Void, Error>) -> Void = { result in
-                let pending = continuationState.withLock { slot -> CheckedContinuation<Void, Error>? in
-                    defer { slot = nil }
-                    return slot
-                }
-                pending?.resume(with: result)
+        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            nwConn.stateUpdateHandler = nil
+            if shouldClose {
+                stream.close()
             }
-            nwConn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    finish(.success(()))
-                case .failed(let error):
-                    finish(.failure(PixAPTransportError.connectionFailed(error.localizedDescription)))
-                case .cancelled:
-                    finish(.failure(PixAPTransportError.connectionFailed("Cancelled")))
-                default:
-                    break
-                }
-            }
-            nwConn.start(queue: stream.queue)
-            stream.queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                finish(.failure(PixAPTransportError.connectionFailed("Compat TLS connect timed out")))
-            }
+            pending.resume(with: result)
         }
-        nwConn.stateUpdateHandler = nil
+        let timeout = CancellableTimeout {
+            finish(.failure(PixAPTransportError.connectionFailed("Compat TLS connect timed out")), true)
+        }
+        defer {
+            timeout.cancel()
+            nwConn.stateUpdateHandler = nil
+        }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
+                }
+                if alreadyCancelled {
+                    timeout.cancel()
+                    stream.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                nwConn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        timeout.cancel()
+                        finish(.success(()), false)
+                    case .failed(let error):
+                        timeout.cancel()
+                        finish(.failure(PixAPTransportError.connectionFailed(error.localizedDescription)), true)
+                    case .cancelled:
+                        timeout.cancel()
+                        finish(.failure(PixAPTransportError.connectionFailed("Cancelled")), true)
+                    default:
+                        break
+                    }
+                }
+                nwConn.start(queue: stream.queue)
+                timeout.schedule(on: stream.queue, after: timeoutSeconds)
+            }
+        } onCancel: {
+            timeout.cancel()
+            stream.close()
+            finish(.failure(CancellationError()), true)
+        }
         return stream
     }
 
     func write(_ data: Data) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error {
-                    cont.resume(throwing: PixAPTransportError.connectionFailed(error.localizedDescription))
-                } else {
-                    cont.resume(returning: ())
+        try Task.checkCancellation()
+        if closedState.withLock({ $0 }) {
+            throw PixAPTransportError.connectionFailed("Compat TLS connection closed")
+        }
+        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            if shouldClose {
+                self?.close()
+            }
+            pending.resume(with: result)
+        }
+        let timeout = CancellableTimeout {
+            finish(.failure(PixAPTransportError.connectionFailed("Compat TLS write timed out")), true)
+        }
+        defer { timeout.cancel() }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
                 }
-            })
+                if alreadyCancelled {
+                    timeout.cancel()
+                    self.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                timeout.schedule(on: queue, after: ioTimeoutSeconds)
+                connection.send(content: data, completion: .contentProcessed { error in
+                    timeout.cancel()
+                    if let error {
+                        finish(.failure(PixAPTransportError.connectionFailed(error.localizedDescription)), true)
+                    } else {
+                        finish(.success(()), false)
+                    }
+                })
+            }
+        } onCancel: {
+            timeout.cancel()
+            self.close()
+            finish(.failure(CancellationError()), true)
         }
     }
 
     func read(maxBytes: Int = 65_536) async throws -> Data {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: maxBytes) { data, _, _, error in
-                if let error {
-                    cont.resume(throwing: PixAPTransportError.connectionFailed(error.localizedDescription))
-                } else if let data, !data.isEmpty {
-                    cont.resume(returning: data)
-                } else {
-                    cont.resume(returning: Data())
+        try Task.checkCancellation()
+        if closedState.withLock({ $0 }) {
+            throw PixAPTransportError.connectionFailed("Compat TLS connection closed")
+        }
+        let gate = OSAllocatedUnfairLock<PendingOp<Data>>(initialState: PendingOp())
+        let finish: @Sendable (Result<Data, Error>, Bool) -> Void = { [weak self] result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            if shouldClose {
+                self?.close()
+            }
+            pending.resume(with: result)
+        }
+        let timeout = CancellableTimeout {
+            finish(.failure(PixAPTransportError.connectionFailed("Compat TLS read timed out")), true)
+        }
+        defer { timeout.cancel() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
+                }
+                if alreadyCancelled {
+                    timeout.cancel()
+                    self.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                timeout.schedule(on: queue, after: ioTimeoutSeconds)
+                connection.receive(minimumIncompleteLength: 1, maximumLength: maxBytes) { data, _, _, error in
+                    timeout.cancel()
+                    if let error {
+                        finish(.failure(PixAPTransportError.connectionFailed(error.localizedDescription)), true)
+                    } else if let data, !data.isEmpty {
+                        finish(.success(data), false)
+                    } else {
+                        finish(.success(Data()), false)
+                    }
                 }
             }
+        } onCancel: {
+            timeout.cancel()
+            self.close()
+            finish(.failure(CancellationError()), true)
         }
     }
 }
@@ -259,60 +401,86 @@ enum HTTP11WireCodec {
     static func readResponse(
         from stream: AsyncByteStream,
         method: String,
-        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil
+        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil,
+        onFirstByte: (@Sendable () -> Void)? = nil
     ) async throws -> (response: PixAPHTTPResponse, keepAlive: Bool) {
         var buffer = Data()
         let headerDelimiter = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        var notifiedFirstByte = false
 
-        // 1) Read until end of HTTP headers
-        var headerEndRange: Range<Data.Index>?
-        while true {
-            if let range = buffer.range(of: headerDelimiter) {
-                headerEndRange = range
-                break
-            }
-            let chunk = try await stream.read(maxBytes: 65_536)
-            if chunk.isEmpty {
-                throw PixAPTransportError.malformedHTTPResponse("EOF before response headers")
-            }
-            buffer.append(chunk)
-            if buffer.count > 262_144 {
-                throw PixAPTransportError.malformedHTTPResponse("Response headers exceed 256 KB")
-            }
-        }
-
-        guard let delimiterRange = headerEndRange else {
-            throw PixAPTransportError.malformedHTTPResponse("Missing header delimiter")
-        }
-        let headerData = buffer.subdata(in: buffer.startIndex..<delimiterRange.lowerBound)
-        var bodyBuffer = Data(buffer[delimiterRange.upperBound..<buffer.endIndex])
-
-        guard let headerString = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
-            throw PixAPTransportError.malformedHTTPResponse("Invalid header encoding")
-        }
-        let lines = headerString.components(separatedBy: "\r\n")
-        guard let statusLine = lines.first else {
-            throw PixAPTransportError.malformedHTTPResponse("Empty status line")
-        }
-        let parts = statusLine.split(separator: " ", maxSplits: 2)
-        guard parts.count >= 2, let statusCode = Int(parts[1]) else {
-            throw PixAPTransportError.malformedHTTPResponse("Invalid status line: \(statusLine)")
-        }
-
+        var statusCode = 0
         var headers: [String: String] = [:]
         var lowerHeaders: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
-            let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-            let lower = key.lowercased()
-            if let existing = lowerHeaders[lower] {
-                headers[key] = existing + ", " + value
-                lowerHeaders[lower] = existing + ", " + value
-            } else {
-                headers[key] = value
-                lowerHeaders[lower] = value
+        var bodyBuffer = Data()
+        var interimCount = 0
+
+        // 1) Read until end of final HTTP response headers, skipping all 1xx interim responses (e.g. 100 Continue)
+        while true {
+            var headerEndRange: Range<Data.Index>?
+            while true {
+                if let range = buffer.range(of: headerDelimiter) {
+                    headerEndRange = range
+                    break
+                }
+                let chunk = try await stream.read(maxBytes: 65_536)
+                if chunk.isEmpty {
+                    throw PixAPTransportError.malformedHTTPResponse("EOF before response headers")
+                }
+                if !notifiedFirstByte {
+                    notifiedFirstByte = true
+                    onFirstByte?()
+                }
+                buffer.append(chunk)
+                if buffer.count > 262_144 {
+                    throw PixAPTransportError.malformedHTTPResponse("Response headers exceed 256 KB")
+                }
             }
+
+            guard let delimiterRange = headerEndRange else {
+                throw PixAPTransportError.malformedHTTPResponse("Missing header delimiter")
+            }
+            let headerData = buffer.subdata(in: buffer.startIndex..<delimiterRange.lowerBound)
+            let remainder = Data(buffer[delimiterRange.upperBound..<buffer.endIndex])
+
+            guard let headerString = String(data: headerData, encoding: .utf8) ?? String(data: headerData, encoding: .isoLatin1) else {
+                throw PixAPTransportError.malformedHTTPResponse("Invalid header encoding")
+            }
+            let lines = headerString.components(separatedBy: "\r\n")
+            guard let statusLine = lines.first else {
+                throw PixAPTransportError.malformedHTTPResponse("Empty status line")
+            }
+            let parts = statusLine.split(separator: " ", maxSplits: 2)
+            guard parts.count >= 2, let parsedStatus = Int(parts[1]), (100...599).contains(parsedStatus) else {
+                throw PixAPTransportError.malformedHTTPResponse("Invalid status line: \(statusLine)")
+            }
+
+            if (100...199).contains(parsedStatus) {
+                interimCount += 1
+                if interimCount > 16 {
+                    throw PixAPTransportError.malformedHTTPResponse("Too many 1xx interim responses")
+                }
+                buffer = remainder
+                continue
+            }
+
+            statusCode = parsedStatus
+            bodyBuffer = remainder
+            headers.removeAll(keepingCapacity: true)
+            lowerHeaders.removeAll(keepingCapacity: true)
+            for line in lines.dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
+                let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                let lower = key.lowercased()
+                if let existing = lowerHeaders[lower] {
+                    headers[key] = existing + ", " + value
+                    lowerHeaders[lower] = existing + ", " + value
+                } else {
+                    headers[key] = value
+                    lowerHeaders[lower] = value
+                }
+            }
+            break
         }
 
         let isConnectionClose = (lowerHeaders["connection"]?.lowercased().contains("close") == true)
@@ -324,14 +492,21 @@ enum HTTP11WireCodec {
             rawBody = Data()
         } else if let te = lowerHeaders["transfer-encoding"]?.lowercased(), te.contains("chunked") {
             rawBody = try await readChunkedBody(initial: bodyBuffer, stream: stream, onProgress: onProgress)
-        } else if let clStr = lowerHeaders["content-length"], let expectedLen = Int(clStr) {
+        } else if let clRaw = lowerHeaders["content-length"] {
+            let clValues = clRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let firstCL = clValues.first,
+                  clValues.allSatisfy({ $0 == firstCL }),
+                  let expectedLen = Int(firstCL),
+                  expectedLen >= 0 else {
+                throw PixAPTransportError.malformedHTTPResponse("Invalid Content-Length: '\(clRaw)'")
+            }
             if expectedLen == 0 {
                 rawBody = Data()
             } else {
                 var out = bodyBuffer
-                out.reserveCapacity(expectedLen)
+                out.reserveCapacity(min(expectedLen, 4_194_304))
                 if !out.isEmpty {
-                    onProgress?(Int64(out.count), Int64(expectedLen))
+                    onProgress?(Int64(min(out.count, expectedLen)), Int64(expectedLen))
                 }
                 while out.count < expectedLen {
                     let chunk = try await stream.read(maxBytes: min(65_536, expectedLen - out.count))
@@ -339,7 +514,10 @@ enum HTTP11WireCodec {
                         throw PixAPTransportError.malformedHTTPResponse("Truncated body (\(out.count)/\(expectedLen))")
                     }
                     out.append(chunk)
-                    onProgress?(Int64(out.count), Int64(expectedLen))
+                    onProgress?(Int64(min(out.count, expectedLen)), Int64(expectedLen))
+                }
+                if out.count > expectedLen {
+                    keepAlive = false
                 }
                 rawBody = Data(out.prefix(expectedLen))
             }
@@ -384,6 +562,8 @@ enum HTTP11WireCodec {
         var buf = initial
         var output = Data()
         let crlf = Data([0x0D, 0x0A])
+        let maxLineLength = 65_536
+        let maxChunkSize = 128 * 1024 * 1024
 
         func ensureBytes(_ minCount: Int) async throws {
             while buf.count < minCount {
@@ -396,9 +576,16 @@ enum HTTP11WireCodec {
         func readLine() async throws -> String {
             while true {
                 if let r = buf.range(of: crlf) {
+                    let lineLen = buf.distance(from: buf.startIndex, to: r.lowerBound)
+                    if lineLen > maxLineLength {
+                        throw PixAPTransportError.malformedHTTPResponse("Chunk header line exceeds \(maxLineLength) bytes")
+                    }
                     let lineData = buf.subdata(in: buf.startIndex..<r.lowerBound)
                     buf.removeSubrange(buf.startIndex..<r.upperBound)
                     return String(data: lineData, encoding: .ascii) ?? ""
+                }
+                if buf.count > maxLineLength {
+                    throw PixAPTransportError.malformedHTTPResponse("Chunk header line exceeds \(maxLineLength) bytes")
                 }
                 let chunk = try await stream.read(maxBytes: 65_536)
                 if chunk.isEmpty { throw PixAPTransportError.malformedHTTPResponse("EOF reading chunk header") }
@@ -408,19 +595,37 @@ enum HTTP11WireCodec {
 
         while true {
             let sizeLine = try await readLine()
-            let hexPart = sizeLine.split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-            guard let chunkSize = Int(hexPart, radix: 16) else {
+            let hexPart = sizeLine.split(separator: ";", maxSplits: 1).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+            guard !hexPart.isEmpty,
+                  hexPart.unicodeScalars.allSatisfy({
+                      ($0.value >= 48 && $0.value <= 57)
+                      || ($0.value >= 65 && $0.value <= 70)
+                      || ($0.value >= 97 && $0.value <= 102)
+                  }),
+                  let chunkSize = Int(hexPart, radix: 16),
+                  chunkSize >= 0,
+                  chunkSize <= maxChunkSize else {
                 throw PixAPTransportError.malformedHTTPResponse("Invalid chunk size: '\(sizeLine)'")
             }
             if chunkSize == 0 {
                 // Consume trailing headers until blank line
+                var trailerLines = 0
                 while true {
                     let trailer = try await readLine()
                     if trailer.isEmpty { break }
+                    trailerLines += 1
+                    if trailerLines > 128 {
+                        throw PixAPTransportError.malformedHTTPResponse("Too many chunk trailer lines")
+                    }
                 }
                 break
             }
             try await ensureBytes(chunkSize + 2)
+            let crIndex = buf.index(buf.startIndex, offsetBy: chunkSize)
+            let lfIndex = buf.index(after: crIndex)
+            guard buf[crIndex] == 0x0D && buf[lfIndex] == 0x0A else {
+                throw PixAPTransportError.malformedHTTPResponse("Missing CRLF after chunk payload")
+            }
             output.append(buf.prefix(chunkSize))
             buf.removeFirst(chunkSize + 2) // chunk payload + \r\n
             onProgress?(Int64(output.count), nil)
@@ -428,7 +633,13 @@ enum HTTP11WireCodec {
         return output
     }
 
-    static func decompressZlib(_ input: Data, windowBits: Int32) throws -> Data {
+    static let maxDecompressedBytes = 64 * 1024 * 1024 // 64 MB decompression bomb guard
+
+    static func decompressZlib(
+        _ input: Data,
+        windowBits: Int32,
+        maxOutputBytes: Int = maxDecompressedBytes
+    ) throws -> Data {
         guard !input.isEmpty else { return Data() }
         var stream = z_stream()
         var status = inflateInit2_(&stream, windowBits, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
@@ -441,10 +652,18 @@ enum HTTP11WireCodec {
 
         try input.withUnsafeBytes { (rawInput: UnsafeRawBufferPointer) in
             guard let base = rawInput.bindMemory(to: Bytef.self).baseAddress else { return }
-            stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base)
-            stream.avail_in = uInt(input.count)
+            var remainingIn = input.count
+            var inOffset = 0
 
-            repeat {
+            while true {
+                if stream.avail_in == 0 && remainingIn > 0 {
+                    let feed = min(remainingIn, Int(uInt.max))
+                    stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base.advanced(by: inOffset))
+                    stream.avail_in = uInt(feed)
+                    inOffset += feed
+                    remainingIn -= feed
+                }
+
                 let produced: Int = outChunk.withUnsafeMutableBytes { rawOut in
                     guard let outPtr = rawOut.bindMemory(to: Bytef.self).baseAddress else { return 0 }
                     stream.next_out = outPtr
@@ -453,12 +672,24 @@ enum HTTP11WireCodec {
                     return chunkSize - Int(stream.avail_out)
                 }
                 if produced > 0 {
+                    if output.count + produced > maxOutputBytes {
+                        throw PixAPTransportError.decompressionFailed
+                    }
                     output.append(outChunk.prefix(produced))
                 }
-                if status != Z_OK && status != Z_STREAM_END {
+                if status == Z_STREAM_END {
+                    break
+                }
+                if status != Z_OK {
                     throw PixAPTransportError.decompressionFailed
                 }
-            } while status != Z_STREAM_END && stream.avail_out == 0
+                if stream.avail_out > 0 && stream.avail_in == 0 && remainingIn == 0 {
+                    throw PixAPTransportError.decompressionFailed
+                }
+            }
+        }
+        guard status == Z_STREAM_END else {
+            throw PixAPTransportError.decompressionFailed
         }
         return output
     }
@@ -486,6 +717,7 @@ public actor AliDnsECHConfigProvider {
     }
 
     private var cached: CachedBootstrap?
+    private var inFlightBootstrap: Task<ECHBootstrapResult, Error>?
     private let session: URLSession
 
     public init() {
@@ -500,11 +732,47 @@ public actor AliDnsECHConfigProvider {
         try await fetchBootstrap(forceRefresh: forceRefresh).configs
     }
 
+    /// Hot-writes server-returned `retry_configs` back into the ECH bootstrap cache so subsequent
+    /// connections reuse fresh keys without waiting for DNS TTL expiry.
+    public func updateConfigs(_ configs: [ECHConfig], ttl: TimeInterval = 300) {
+        guard !configs.isEmpty,
+              configs.contains(where: { $0.preferredHPKESuite() != nil }) else {
+            return
+        }
+        let existingHints = cached?.result.ipv4Hints ?? []
+        let effectiveTTL = max(30, Int(ttl))
+        let updated = ECHBootstrapResult(
+            configs: configs,
+            ipv4Hints: existingHints,
+            ttl: effectiveTTL
+        )
+        cached = CachedBootstrap(
+            result: updated,
+            expiresAt: Date().addingTimeInterval(max(30, ttl))
+        )
+    }
+
     public func fetchBootstrap(forceRefresh: Bool = false) async throws -> ECHBootstrapResult {
         if !forceRefresh, let cached, cached.expiresAt > Date() {
             return cached.result
         }
+        if !forceRefresh, let existing = inFlightBootstrap {
+            return try await existing.value
+        }
 
+        let task = Task<ECHBootstrapResult, Error> {
+            try await self.performBootstrapFetch()
+        }
+        inFlightBootstrap = task
+        defer {
+            if inFlightBootstrap == task {
+                inFlightBootstrap = nil
+            }
+        }
+        return try await task.value
+    }
+
+    private func performBootstrapFetch() async throws -> ECHBootstrapResult {
         var errors: [String] = []
 
         do {
@@ -568,7 +836,8 @@ public actor AliDnsECHConfigProvider {
                     targetIP: dohIP,
                     port: 443,
                     verifyHostname: PixivHosts.cloudflareDohHost,
-                    timeoutSeconds: 10
+                    timeoutSeconds: 10,
+                    ioTimeoutSeconds: 10
                 )
                 defer { stream.close() }
                 try await stream.write(serialized)
@@ -999,7 +1268,8 @@ public actor PixivNetworkEngine {
                         targetIP: ip,
                         port: port,
                         verifyHostname: verifyHost,
-                        timeoutSeconds: min(request.timeout, 15)
+                        timeoutSeconds: min(request.timeout, 15),
+                        ioTimeoutSeconds: max(request.timeout, 30)
                     )
                 },
                 onProgress: onProgress
@@ -1011,6 +1281,7 @@ public actor PixivNetworkEngine {
                 fallback: targetIPs
             )
             let keyTarget = resolvedIPs.first ?? "104.18.10.118"
+            let provider = self.echProvider
             return try await sendPooledDirect(
                 request,
                 poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget),
@@ -1018,6 +1289,7 @@ public actor PixivNetworkEngine {
                     let port = UInt16(request.url.port ?? 443)
                     var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
                     for ip in resolvedIPs {
+                        if Task.isCancelled { throw CancellationError() }
                         do {
                             return try await TLS13ECHConnection.connect(
                                 targetIP: ip,
@@ -1025,8 +1297,14 @@ public actor PixivNetworkEngine {
                                 innerHost: innerHost,
                                 echConfigs: bootstrap.configs,
                                 alpn: ["http/1.1"],
-                                timeoutSeconds: min(request.timeout, 15)
+                                timeoutSeconds: min(request.timeout, 15),
+                                ioTimeoutSeconds: max(request.timeout, 30),
+                                onRetryConfigs: { retryConfigs in
+                                    await provider.updateConfigs(retryConfigs)
+                                }
                             )
+                        } catch is CancellationError {
+                            throw CancellationError()
                         } catch {
                             lastError = error
                         }
@@ -1073,14 +1351,23 @@ public actor PixivNetworkEngine {
     ) async throws -> PixAPHTTPResponse {
         let serialized = HTTP11WireCodec.serializeRequest(request)
 
-        // Attempt reuse from keep-alive pool first (retry once with fresh connection if stale)
+        // Attempt reuse from keep-alive pool first.
+        // Only retry on a fresh connection when the request is idempotent (GET/HEAD),
+        // when the stale socket failed before sending, or when the server closed an idle socket
+        // with a 0-byte EOF before sending any response bytes (never blindly replay non-idempotent POST).
         if let reused = checkoutStream(for: poolKey) {
+            let methodUpper = request.method.uppercased()
+            let isIdempotent = (methodUpper == "GET" || methodUpper == "HEAD")
+            var writeSucceeded = false
+            let receivedAnyByte = OSAllocatedUnfairLock<Bool>(initialState: false)
             do {
                 try await reused.write(serialized)
+                writeSucceeded = true
                 let (resp, keepAlive) = try await HTTP11WireCodec.readResponse(
                     from: reused,
                     method: request.method,
-                    onProgress: onProgress
+                    onProgress: onProgress,
+                    onFirstByte: { receivedAnyByte.withLock { $0 = true } }
                 )
                 if keepAlive {
                     checkinStream(reused, for: poolKey)
@@ -1090,6 +1377,16 @@ public actor PixivNetworkEngine {
                 return resp
             } catch {
                 reused.close()
+                if error is CancellationError || Task.isCancelled {
+                    throw error
+                }
+                let gotZeroBytes = !receivedAnyByte.withLock { $0 }
+                let canRetryOnFreshConnection = isIdempotent
+                    || !writeSucceeded
+                    || (gotZeroBytes && Self.isZeroByteEOFError(error))
+                if !canRetryOnFreshConnection {
+                    throw error
+                }
                 // Fall through to open a fresh connection
             }
         }
@@ -1136,6 +1433,17 @@ public actor PixivNetworkEngine {
         }
         entries.append(PooledEntry(stream: stream, idleSince: Date()))
         pool[key] = entries
+    }
+
+    private static func isZeroByteEOFError(_ error: Error) -> Bool {
+        if case TLS13ECHError.unexpectedEOF = error {
+            return true
+        }
+        if case PixAPTransportError.malformedHTTPResponse(let msg) = error,
+           msg == "EOF before response headers" {
+            return true
+        }
+        return false
     }
 
     fileprivate static func extractHeaders(_ http: HTTPURLResponse) -> [String: String] {

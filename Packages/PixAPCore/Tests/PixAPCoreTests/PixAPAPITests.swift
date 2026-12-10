@@ -903,4 +903,365 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertTrue(aiNovels.contains(where: { $0.novelAIType != 2 && $0.isAI }))
         XCTAssertEqual(humanNovels.count + aiNovels.count, allNovels.count)
     }
+
+    func testTinkerWidgetAndPximgAndParenthesesLinkParsing() {
+        // 1) Tinker widget & custom-scheme web-host deep links (`pixez://...`)
+        XCTAssertEqual(PixivLinkParser.parse("pixez://pixiv.net/artworks/123456"), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse(url: URL(string: "pixez://pixiv.net/artworks/123456")!), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("pixez://www.pixiv.net/users/42"), .user(id: 42))
+        XCTAssertEqual(
+            PixivLinkParser.parse("pixez://pixivision.net/zh/a/9876"),
+            .spotlight(articleId: 9876, rawURL: "https://pixivision.net/zh/a/9876")
+        )
+        XCTAssertNil(PixivLinkParser.parse("pixez://evil.example.com/artworks/123456"))
+
+        // 2) `i.pximg.net` direct image CDN links
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://i.pximg.net/img-original/img/2026/01/01/00/00/00/115000000_p0.png"),
+            .artwork(id: 115000000)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://i.pximg.net/img-original/img/2026/01/01/00/00/00/115000001_p12.jpg"),
+            .artwork(id: 115000001)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("i.pximg.net/img-master/img/2026/01/01/00/00/00/115000002_p0_master1200.jpg"),
+            .artwork(id: 115000002)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("pixez://i.pximg.net/img-original/img/2026/01/01/00/00/00/115000003_p0.png"),
+            .artwork(id: 115000003)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://i.pximg.net/img-zip-ugoira/img/2026/01/01/00/00/00/115000004_ugoira600x600.zip"),
+            .artwork(id: 115000004)
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://i.pximg.net/img-original/img/2026/01/01/00/00/00/115000005_ugoira0.jpg"),
+            .artwork(id: 115000005)
+        )
+
+        // 3) Balanced parentheses inside tag URLs must not be truncated while outer unmatched `)` is trimmed
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/tags/Fate(Series)/artworks"),
+            .tag(name: "Fate(Series)")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("https://www.pixiv.net/tags/Saber(Fate)"),
+            .tag(name: "Saber(Fate)")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("(check https://www.pixiv.net/tags/Saber(Fate))"),
+            .tag(name: "Saber(Fate)")
+        )
+        XCTAssertEqual(
+            PixivLinkParser.parse("(https://www.pixiv.net/artworks/123456)"),
+            .artwork(id: 123456)
+        )
+
+        // 4) OAuth callback must remain exempt and return nil
+        XCTAssertNil(PixivLinkParser.parse("pixiv://account/login?code=abc"))
+        XCTAssertNil(PixivLinkParser.parse(url: URL(string: "pixiv://account/login?code=abc")!))
+        XCTAssertNil(PixivLinkParser.parse("pixez://account/login?code=abc"))
+    }
+
+    func testWatchlistMangaResponseToleratesNullAndPrimitivesWithoutHanging() throws {
+        let mixedJSON = """
+        {
+          "series": [
+            null,
+            "bad",
+            123,
+            [],
+            true,
+            [null, {"nested": [1, "x"]}],
+            {"broken": true},
+            {
+              "id": 99,
+              "title": "Valid Manga Series",
+              "url": "https://i.pximg.net/cover99.jpg",
+              "published_content_count": 12,
+              "last_published_content_timestamp": "2026-12-01",
+              "latest_content_id": 9901,
+              "user": {
+                "id": 42,
+                "name": "Mangaka",
+                "account": "mangaka",
+                "profile_image_urls": {"medium": "https://i.pximg.net/u42.jpg"}
+              }
+            },
+            null
+          ],
+          "next_url": "https://app-api.pixiv.net/v1/watchlist/manga?offset=30"
+        }
+        """
+        let resp = try JSONDecoder().decode(PixivWatchlistMangaResponse.self, from: Data(mixedJSON.utf8))
+        XCTAssertEqual(resp.series.count, 1)
+        XCTAssertEqual(resp.series[0].id, 99)
+        XCTAssertEqual(resp.series[0].title, "Valid Manga Series")
+        XCTAssertEqual(resp.series[0].user.id, 42)
+        XCTAssertEqual(resp.series[0].user.profileImageUrls.medium, "https://i.pximg.net/u42.jpg")
+        XCTAssertEqual(resp.nextUrl, "https://app-api.pixiv.net/v1/watchlist/manga?offset=30")
+
+        // Array consisting exclusively of nulls and primitives must also terminate cleanly with empty result
+        let junkOnlyJSON = #"{"series": [null, "bad", 123, false, [], {}]}"#
+        let emptyResp = try JSONDecoder().decode(PixivWatchlistMangaResponse.self, from: Data(junkOnlyJSON.utf8))
+        XCTAssertTrue(emptyResp.series.isEmpty)
+    }
+
+    func testNovelTextFallbackFiltersEmptySeriesNavObjects() throws {
+        // 1) `/v1/novel/text` empty `{}` series_prev / series_next must decode to nil (never id == 0)
+        let emptyNavJSON = """
+        {
+          "novel_text": "Chapter One body.",
+          "series_prev": {},
+          "series_next": {}
+        }
+        """
+        let emptyNav = try JSONDecoder().decode(PixivNovelTextFallbackResponse.self, from: Data(emptyNavJSON.utf8))
+        XCTAssertEqual(emptyNav.novelText, "Chapter One body.")
+        XCTAssertNil(emptyNav.seriesPrev)
+        XCTAssertNil(emptyNav.seriesNext)
+
+        // 2) Explicit id == 0 is also filtered out while valid id > 0 is preserved
+        let mixedNavJSON = """
+        {
+          "novel_text": "Chapter Two body.",
+          "series_prev": {"id": 0, "title": "Phantom Prev"},
+          "series_next": {
+            "id": 8889,
+            "title": "Chapter Three",
+            "image_urls": {"square_medium": "", "medium": "https://i.pximg.net/n3.jpg", "large": ""},
+            "user": {"id": 10, "name": "Author"}
+          }
+        }
+        """
+        let mixedNav = try JSONDecoder().decode(PixivNovelTextFallbackResponse.self, from: Data(mixedNavJSON.utf8))
+        XCTAssertNil(mixedNav.seriesPrev)
+        XCTAssertEqual(mixedNav.seriesNext?.id, 8889)
+        XCTAssertEqual(mixedNav.seriesNext?.title, "Chapter Three")
+
+        // 3) `PixivNovelSeriesNavigation` also rejects `{}` / `id == 0`
+        let webNavJSON = #"{"prevNovel": {}, "nextNovel": {"id": 0, "title": "Zero"}}"#
+        let webNav = try JSONDecoder().decode(PixivNovelSeriesNavigation.self, from: Data(webNavJSON.utf8))
+        XCTAssertNil(webNav.prevNovel)
+        XCTAssertNil(webNav.nextNovel)
+
+        let validWebNavJSON = #"{"prevNovel": {"id": 1001, "title": "Ch1"}, "nextNovel": {}}"#
+        let validWebNav = try JSONDecoder().decode(PixivNovelSeriesNavigation.self, from: Data(validWebNavJSON.utf8))
+        XCTAssertEqual(validWebNav.prevNovel?.id, 1001)
+        XCTAssertNil(validWebNav.nextNovel)
+    }
+
+    func testUpdateClientURLSanitizationPrereleaseSemverAndAtomSkip() throws {
+        // 1) Release URL sanitization rejects `itms-services://`, third-party hosts, non-HTTPS, credentials, and traversal
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("itms-services://?action=download-manifest&url=https://evil.example/app.plist"),
+            UpdateClient.latestReleaseWebURL
+        )
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("https://evil.example.com/Duke486/PixAP/releases/tag/v2.4.0"),
+            UpdateClient.latestReleaseWebURL
+        )
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("https://github.com/Attacker/PixAP/releases/tag/v2.4.0"),
+            UpdateClient.latestReleaseWebURL
+        )
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("http://github.com/Duke486/PixAP/releases/tag/v2.4.0"),
+            UpdateClient.latestReleaseWebURL
+        )
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("https://user:pass@github.com/Duke486/PixAP/releases/tag/v2.4.0"),
+            UpdateClient.latestReleaseWebURL
+        )
+        XCTAssertEqual(
+            UpdateClient.sanitizeReleaseURL("https://github.com/Duke486/PixAP/../../Attacker/Evil"),
+            UpdateClient.latestReleaseWebURL
+        )
+        let officialTagURL = "https://github.com/Duke486/PixAP/releases/tag/v2.4.0"
+        XCTAssertEqual(UpdateClient.sanitizeReleaseURL(officialTagURL), officialTagURL)
+
+        let maliciousPayload = """
+        {
+          "tag_name": "v2.4.0",
+          "html_url": "itms-services://?action=download-manifest&url=https://evil.example/a.plist",
+          "published_at": "2026-12-08T10:00:00Z",
+          "body": "Release notes"
+        }
+        """
+        let sanitizedInfo = try UpdateClient.parseReleasePayload(Data(maliciousPayload.utf8), currentVersion: "2.3.5")
+        XCTAssertEqual(sanitizedInfo.htmlURL, UpdateClient.latestReleaseWebURL)
+        XCTAssertTrue(sanitizedInfo.hasUpdate)
+
+        // 2) Full SemVer 2.0.0 pre-release precedence
+        XCTAssertTrue(UpdateClient.compareSemver("2.4.0", isNewerThan: "2.4.0-beta.1"))
+        XCTAssertFalse(UpdateClient.compareSemver("2.4.0-beta.1", isNewerThan: "2.4.0"))
+        XCTAssertTrue(UpdateClient.compareSemver("2.4.0-rc.1", isNewerThan: "2.4.0-beta.10"))
+        XCTAssertTrue(UpdateClient.compareSemver("2.4.0-beta.10", isNewerThan: "2.4.0-beta.2"))
+        XCTAssertTrue(UpdateClient.isPrereleaseTag("v2.4.0-beta.1"))
+        XCTAssertTrue(UpdateClient.isPrereleaseTag("v2.4.0-rc.1"))
+        XCTAssertFalse(UpdateClient.isPrereleaseTag("v2.4.0"))
+
+        // Stable installation must never be prompted to upgrade to a pre-release build
+        let prereleasePayload = #"{"tag_name":"v2.5.0-beta.1","html_url":"https://github.com/Duke486/PixAP/releases/tag/v2.5.0-beta.1","body":"Beta"}"#
+        let forStable = try UpdateClient.parseReleasePayload(Data(prereleasePayload.utf8), currentVersion: "2.4.0")
+        XCTAssertFalse(forStable.hasUpdate)
+        let forBeta = try UpdateClient.parseReleasePayload(Data(maliciousPayload.utf8), currentVersion: "2.4.0-beta.1")
+        XCTAssertTrue(forBeta.hasUpdate)
+
+        // 3) Atom feed skips leading pre-release entries and selects first stable release (while sanitizing link)
+        let atomXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Release notes from PixAP</title>
+          <entry>
+            <id>tag:github.com,2008:Repository/12345/v2.5.0-rc.1</id>
+            <updated>2026-12-09T12:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.5.0-rc.1"/>
+            <title>v2.5.0-rc.1</title>
+            <content type="html">&lt;p&gt;RC build&lt;/p&gt;</content>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/12345/v2.5.0-beta.2</id>
+            <updated>2026-12-08T12:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.5.0-beta.2"/>
+            <title>v2.5.0-beta.2</title>
+            <content type="html">&lt;p&gt;Beta build&lt;/p&gt;</content>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/12345/v2.4.0</id>
+            <updated>2026-12-07T12:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://evil.example.com/Duke486/PixAP/releases/tag/v2.4.0"/>
+            <title>v2.4.0</title>
+            <content type="html">&lt;p&gt;Stable release&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """
+        let atomInfo = try UpdateClient.parseAtomFeed(Data(atomXML.utf8), currentVersion: "2.3.5")
+        XCTAssertEqual(atomInfo.tagName, "v2.4.0")
+        XCTAssertEqual(atomInfo.version, "2.4.0")
+        XCTAssertEqual(atomInfo.htmlURL, UpdateClient.latestReleaseWebURL)
+        XCTAssertTrue(atomInfo.hasUpdate)
+        XCTAssertEqual(atomInfo.releaseNotes, "Stable release")
+
+        let onlyPrereleaseAtom = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>tag:github.com,2008:Repository/12345/v2.5.0-alpha.1</id>
+            <updated>2026-12-09T12:00:00Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.5.0-alpha.1"/>
+            <title>v2.5.0-alpha.1</title>
+          </entry>
+        </feed>
+        """
+        XCTAssertThrowsError(try UpdateClient.parseAtomFeed(Data(onlyPrereleaseAtom.utf8), currentVersion: "2.4.0"))
+    }
+
+    func testSimpleHTMLParserSelfClosingSvgAndEntityDecodingOrder() {
+        // 1) Self-closing nested `<svg/>` must not increase nesting depth and swallow following DOM nodes
+        let svgDoc = SimpleHTMLParser.parse("<svg><svg/></svg><p>Keep</p>")
+        XCTAssertEqual(svgDoc.firstByTag("p")?.normalizedText, "Keep")
+
+        let quotedSvgDoc = SimpleHTMLParser.parse(#"<svg><svg data-expr="a>b" /><path d="M0 0"/></svg><p>After</p>"#)
+        XCTAssertEqual(quotedSvgDoc.firstByTag("p")?.normalizedText, "After")
+
+        // 2) Short & standard HTML comments must not truncate trailing text
+        XCTAssertEqual(SimpleHTMLParser.parse("<!--c-->Hi").normalizedText, "Hi")
+        XCTAssertEqual(SimpleHTMLParser.parse("<!--c--><b>Hi</b>").normalizedText, "Hi")
+        XCTAssertEqual(SimpleHTMLParser.parse("<!-->Hi").normalizedText, "Hi")
+        XCTAssertEqual(SimpleHTMLParser.parse("<!--->Hi").normalizedText, "Hi")
+
+        // 3) Entity decoding order: `&amp;` decoded LAST so `&amp;lt;` -> `&lt;` (never `<`)
+        XCTAssertEqual(decodeHTMLEntities("&amp;lt;"), "&lt;")
+        XCTAssertEqual(decodeHTMLEntities("&amp;gt;"), "&gt;")
+        XCTAssertEqual(decodeHTMLEntities("&amp;#60;"), "&#60;")
+        XCTAssertEqual(decodeHTMLEntities("&amp;amp;"), "&amp;")
+        XCTAssertEqual(decodeHTMLEntities("&lt;tag&gt; &amp; &quot;ok&quot;"), "<tag> & \"ok\"")
+
+        let entityDoc = SimpleHTMLParser.parse("<p>&amp;lt;script&amp;gt;</p>")
+        XCTAssertEqual(entityDoc.firstByTag("p")?.normalizedText, "&lt;script&gt;")
+    }
+
+    func testSauceNaoMultipartAPIKeyAndErrorRedaction() {
+        // 1) Multipart form fields carry trimmed api_key and omit empty/whitespace keys
+        XCTAssertEqual(SauceNaoClient.sauceNaoMultipartFormFields(apiKey: nil), [:])
+        XCTAssertEqual(SauceNaoClient.sauceNaoMultipartFormFields(apiKey: "   \n\t "), [:])
+        XCTAssertEqual(
+            SauceNaoClient.sauceNaoMultipartFormFields(apiKey: "  my_secret_api_key_42  "),
+            ["api_key": "my_secret_api_key_42"]
+        )
+
+        // 2) Error sanitization redacts `api_key=...` query params (case-insensitive) and explicit raw/percent-encoded secrets
+        let queryLeak = "URLSession error for https://saucenao.com/search.php?db=999&api_key=TOP_SECRET_999&output_type=2"
+        let redactedQuery = SauceNaoClient.sanitizeErrorText(queryLeak)
+        XCTAssertFalse(redactedQuery.contains("TOP_SECRET_999"))
+        XCTAssertTrue(redactedQuery.contains("api_key=***"))
+        XCTAssertTrue(redactedQuery.contains("output_type=2"))
+
+        let upperQueryLeak = "Upstream error API_KEY=UPPER_SECRET_777 failed"
+        let redactedUpper = SauceNaoClient.sanitizeErrorText(upperQueryLeak)
+        XCTAssertFalse(redactedUpper.contains("UPPER_SECRET_777"))
+        XCTAssertTrue(redactedUpper.contains("API_KEY=***"))
+
+        let secretWithSpecials = "my secret#token"
+        let encodedSecret = secretWithSpecials.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!
+        XCTAssertNotEqual(encodedSecret, secretWithSpecials)
+        let mixedLeak = "Failed with raw \(secretWithSpecials) and url \(encodedSecret)"
+        let redactedMixed = SauceNaoClient.sanitizeErrorText(mixedLeak, secrets: [secretWithSpecials])
+        XCTAssertFalse(redactedMixed.contains(secretWithSpecials))
+        XCTAssertFalse(redactedMixed.contains(encodedSecret))
+        XCTAssertEqual(redactedMixed, "Failed with raw *** and url ***")
+    }
+
+    func testGetNextRejectsSSRFAndThirdPartyHosts() async {
+        let suite = "test.api.ssrf.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ssrf_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let hoster = HosterStore(settings: settings)
+        let network = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let locs = StorageLocations(
+            documentsDirectory: tempDir,
+            demoMode: false,
+            appGroupDirectory: tempDir,
+            cachesDirectory: tempDir
+        )
+        let accountStore = AccountStore(locations: locs)
+        defer { accountStore.close() }
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: network)
+        let api = PixivAPIClient(network: network, auth: auth, settings: settings, demo: DemoCatalog())
+
+        let rejectedURLs = [
+            "https://evil.example.com/steal",
+            "http://app-api.pixiv.net/v1/illust/recommended?offset=30",
+            "https://app-api.pixiv.net.evil.com/v1/illust/recommended",
+            "https://user:pass@app-api.pixiv.net/v1/illust/recommended",
+            "https://app-api.pixiv.net:8443/v1/illust/recommended",
+            "https://app-api.pixiv.net\\@evil.example.com/steal",
+        ]
+
+        for badURL in rejectedURLs {
+            do {
+                let _: PixivIllustsResponse = try await api.getNext(badURL, requiresAuth: false)
+                XCTFail("Expected invalidURL error for \(badURL)")
+            } catch let transportError as PixAPTransportError {
+                if case .invalidURL(let rejected) = transportError {
+                    XCTAssertEqual(rejected, badURL)
+                } else {
+                    XCTFail("Expected .invalidURL for \(badURL), got \(transportError)")
+                }
+            } catch {
+                XCTFail("Expected PixAPTransportError.invalidURL for \(badURL), got \(error)")
+            }
+        }
+
+        // Valid Pixiv App API HTTPS URL passes validation
+        XCTAssertNotNil(PixivAPIClient.validatedNextURL("https://app-api.pixiv.net/v1/illust/recommended?offset=30"))
+        XCTAssertNotNil(PixivAPIClient.validatedNextURL("https://app-api.pixiv.net:443/v1/illust/recommended?offset=30"))
+    }
 }

@@ -799,6 +799,7 @@ private struct NovelPreviewPaginationSignature: Equatable {
 struct NovelReaderSettingsView: View {
     @ObservedObject var model: MoreSettingsModel
     @StateObject private var store = NovelReaderAppearanceStore()
+    @StateObject private var statusClockLease = NovelStatusClockLeaseHolder()
     @ObservedObject private var fontManager = NovelFontManager.shared
     @Environment(\.colorScheme) private var systemColorScheme
 
@@ -987,17 +988,22 @@ struct NovelReaderSettingsView: View {
                 }
                 if displayEnd > start {
                     let sub = NSMutableAttributedString(attributedString: fullAttr.attributedSubstring(from: NSRange(location: start, length: displayEnd - start)))
+                    var didModifyIndent = false
                     if clearContinuationIndent && isContinuation && store.firstLineIndent {
                         let subNS = sub.string as NSString
                         let firstPara = subNS.paragraphRange(for: NSRange(location: 0, length: 0))
                         if let existingPara = sub.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+                           existingPara.firstLineHeadIndent > 0,
                            let copied = existingPara.mutableCopy() as? NSMutableParagraphStyle {
                             copied.firstLineHeadIndent = 0
                             sub.addAttribute(.paragraphStyle, value: copied, range: firstPara)
+                            didModifyIndent = true
                         }
                     }
                     if !sub.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        let exactH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                        let exactH = (!didModifyIndent && (rawEnd - displayEnd) <= 1)
+                            ? fitted.height
+                            : NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
                         serial += 1
                         appendSlice(.prose(id: "pp-\(serial)", attributed: sub, height: exactH), height: exactH)
                     }
@@ -1081,7 +1087,9 @@ struct NovelReaderSettingsView: View {
                             if trimEnd > tOffset {
                                 let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
                                 tAttrSlice = sub
-                                tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                                tUsedH = (end - trimEnd) <= 1
+                                    ? tFit.height
+                                    : NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
                             }
                             tOffset = max(end, tOffset + 1)
                         }
@@ -1102,7 +1110,9 @@ struct NovelReaderSettingsView: View {
                             if trimEnd > oOffset {
                                 let sub = oFullAttr.attributedSubstring(from: NSRange(location: oOffset, length: trimEnd - oOffset))
                                 oAttrSlice = sub
-                                oUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
+                                oUsedH = (end - trimEnd) <= 1
+                                    ? oFit.height
+                                    : NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
                             }
                             oOffset = max(end, oOffset + 1)
                         }
@@ -1125,7 +1135,9 @@ struct NovelReaderSettingsView: View {
                             if trimEnd > tOffset {
                                 let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
                                 tAttrSlice = sub
-                                tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                                tUsedH = (end - trimEnd) <= 1
+                                    ? tFit.height
+                                    : NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
                             }
                             tOffset = max(end, tOffset + 1)
                         }
@@ -1150,7 +1162,9 @@ struct NovelReaderSettingsView: View {
                         if trimEnd > tOffset {
                             let sub = tFullAttr.attributedSubstring(from: NSRange(location: tOffset, length: trimEnd - tOffset))
                             tAttrSlice = sub
-                            tUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
+                            tUsedH = (end - trimEnd) <= 1
+                                ? tFit.height
+                                : NovelCoreTextEngine.measureHeight(attributed: sub, width: usableWidth)
                         }
                         tOffset = max(end, tOffset + 1)
                     } else if !currentSlices.isEmpty {
@@ -1177,7 +1191,9 @@ struct NovelReaderSettingsView: View {
                         if trimEnd > oOffset {
                             let sub = oFullAttr.attributedSubstring(from: NSRange(location: oOffset, length: trimEnd - oOffset))
                             oAttrSlice = sub
-                            oUsedH = NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
+                            oUsedH = (end - trimEnd) <= 1
+                                ? oFit.height
+                                : NovelCoreTextEngine.measureHeight(attributed: sub, width: origMeasureWidth)
                         }
                         oOffset = max(end, oOffset + 1)
                     } else if !currentSlices.isEmpty {
@@ -1285,13 +1301,9 @@ struct NovelReaderSettingsView: View {
         }
     }
 
-    private func activePreviewPages(for size: CGSize, theme: NovelReaderTheme) -> [NovelPreviewPage] {
-        let sig = makePreviewSignature(for: size, theme: theme)
-        if lastPreviewPaginationSignature == sig, !cachedPreviewPages.isEmpty {
-            return cachedPreviewPages
-        }
-        let metrics = previewLayoutMetrics(for: size)
-        return computePreviewPages(metrics: metrics, theme: theme)
+    // 用户决策：预览分页统一仅在状态变更回调中重建缓存，body 直接读取 cachedPreviewPages，杜绝滑块拖动单帧双算 CoreText 分页。
+    private var displayedPreviewPages: [NovelPreviewPage] {
+        cachedPreviewPages.isEmpty ? [NovelPreviewPage(id: 0, slices: [])] : cachedPreviewPages
     }
 
     private func resetPreviewTurnState() {
@@ -1465,6 +1477,13 @@ struct NovelReaderSettingsView: View {
                 previewMode = .original
             }
             rebuildPreviewPagesIfNeeded(size: previewCardSize)
+            statusClockLease.setActive(store.showImmersiveStatusBar)
+        }
+        .onDisappear {
+            statusClockLease.release()
+        }
+        .onChange(of: store.showImmersiveStatusBar) { _, enabled in
+            statusClockLease.setActive(enabled)
         }
         .onChange(of: currentSig) { _, _ in
             rebuildPreviewPagesIfNeeded(size: previewCardSize)
@@ -1498,7 +1517,7 @@ struct NovelReaderSettingsView: View {
                 if size.width.isFinite && size.height.isFinite && size.width > 1 && size.height > 1 {
                     let metrics = previewLayoutMetrics(for: size)
                     if store.isPagedMode {
-                        let pages = activePreviewPages(for: size, theme: theme)
+                        let pages = displayedPreviewPages
                         pagedPreviewBody(
                             size: size,
                             metrics: metrics,
@@ -1702,7 +1721,7 @@ struct NovelReaderSettingsView: View {
                         fontSize: fontSizeSnapshot,
                         fontFamily: fontFamilySnapshot,
                         showImmersiveStatusBar: showStatusSnapshot,
-                        isLivePage: slotIdx == alignedCurrent || (isTwoColumn && slotIdx == alignedCurrent + 1),
+                        isLivePage: true,
                         theme: theme,
                         isDarkSurface: isDarkSnapshot,
                         fontRevision: fontRevSnapshot,

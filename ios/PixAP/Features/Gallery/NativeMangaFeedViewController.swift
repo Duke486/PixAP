@@ -74,6 +74,7 @@ final class NativeMangaFeedViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
     private var fetchGeneration = 0
+    private var bookmarkRequestGenerations: [Int: Int] = [:]
     private var lastSyncedBoundsSize: CGSize = .zero
     private weak var activePager: ArtworkPagerViewController?
 
@@ -202,6 +203,14 @@ final class NativeMangaFeedViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
+        if notification.name == .pixapMuteDidChange {
+            if isPixAPActivelyVisible {
+                filterArtworksInPlaceForLiveMutes()
+            } else {
+                pendingCoreRefetch = true
+            }
+            return
+        }
         if !RankModeOption.available.contains(where: { $0.key == selectedRankModeKey }) {
             selectedRankModeKey = RankModeOption.available.first?.key ?? "day_manga"
         }
@@ -212,6 +221,34 @@ final class NativeMangaFeedViewController: UIViewController,
             fetch(reset: true)
         } else {
             pendingCoreRefetch = true
+        }
+    }
+
+    private func filterArtworksInPlaceForLiveMutes() {
+        let allowAI = currentTab == .ranking && selectedRankModeKey.contains("ai")
+        let filtered = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: allowAI)
+        guard filtered != artworks else { return }
+        artworks = filtered
+        waterfall.invalidateLayout()
+        collectionView.reloadData()
+        activePager?.updateItems(artworks)
+        if errorStateView.isHidden {
+            let lang = PixAPRuntime.shared.settings.language
+            emptyLabel.text = currentTab.emptyMessage(language: lang)
+            emptyLabel.isHidden = isLoading || !artworks.isEmpty
+        }
+    }
+
+    private func removeArtworksInPlace(where predicate: (ArtworkCardItem) -> Bool) {
+        guard artworks.contains(where: predicate) else { return }
+        artworks.removeAll(where: predicate)
+        waterfall.invalidateLayout()
+        collectionView.reloadData()
+        activePager?.updateItems(artworks)
+        if errorStateView.isHidden {
+            let lang = PixAPRuntime.shared.settings.language
+            emptyLabel.text = currentTab.emptyMessage(language: lang)
+            emptyLabel.isHidden = isLoading || !artworks.isEmpty
         }
     }
 
@@ -331,6 +368,7 @@ final class NativeMangaFeedViewController: UIViewController,
                 self.rebuildRankModeMenu()
                 self.artworks = []
                 self.nextUrl = nil
+                self.waterfall.invalidateLayout()
                 self.collectionView.reloadData()
                 self.fetch(reset: true)
             }
@@ -497,20 +535,49 @@ final class NativeMangaFeedViewController: UIViewController,
                 return
             }
             self.errorStateView.hide()
+            let previousColumns = self.waterfall.defaultColumns
             self.config = self.liveDisplayConfig()
+            let targetColumns = max(1, self.config.columns)
             self.nextUrl = snapshot.nextUrl
-            if reset {
-                self.artworks = snapshot.artworks
-            } else {
-                let seen = Set(self.artworks.map(\.id))
-                self.artworks.append(contentsOf: snapshot.artworks.filter { !seen.contains($0.id) })
-            }
             let lang = PixAPRuntime.shared.settings.language
             self.emptyLabel.text = tab.emptyMessage(language: lang)
-            self.emptyLabel.isHidden = !self.artworks.isEmpty
-            self.waterfall.defaultColumns = max(1, self.config.columns)
-            self.waterfall.invalidateLayout()
-            self.collectionView.reloadData()
+            if reset {
+                self.artworks = snapshot.artworks
+                self.emptyLabel.isHidden = !self.artworks.isEmpty
+                self.waterfall.defaultColumns = targetColumns
+                self.waterfall.invalidateLayout()
+                self.collectionView.reloadData()
+            } else {
+                let seen = Set(self.artworks.map(\.id))
+                let appended = snapshot.artworks.filter { !seen.contains($0.id) }
+                guard !appended.isEmpty else {
+                    self.emptyLabel.isHidden = !self.artworks.isEmpty
+                    return
+                }
+                let canIncrementalInsert = !self.artworks.isEmpty
+                    && previousColumns == targetColumns
+                    && self.collectionView.window != nil
+                    && self.collectionView.numberOfSections > 0
+                    && self.collectionView.numberOfItems(inSection: 0) == self.artworks.count
+                if canIncrementalInsert {
+                    let startIndex = self.artworks.count
+                    let newIndexPaths = (startIndex..<(startIndex + appended.count)).map {
+                        IndexPath(item: $0, section: 0)
+                    }
+                    UIView.performWithoutAnimation {
+                        self.collectionView.performBatchUpdates {
+                            self.artworks.append(contentsOf: appended)
+                            self.collectionView.insertItems(at: newIndexPaths)
+                        }
+                    }
+                } else {
+                    self.artworks.append(contentsOf: appended)
+                    self.waterfall.defaultColumns = targetColumns
+                    self.waterfall.invalidateLayout()
+                    self.collectionView.reloadData()
+                }
+                self.emptyLabel.isHidden = !self.artworks.isEmpty
+            }
             self.activePager?.updateItems(self.artworks)
         }
     }
@@ -529,7 +596,7 @@ final class NativeMangaFeedViewController: UIViewController,
         if let artworkCell = cell as? ArtworkGridCell, artworks.indices.contains(indexPath.item) {
             let item = artworks[indexPath.item]
             artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(id: item.id, isPrivate: false)
+                self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
             }
         }
         return cell
@@ -582,24 +649,20 @@ final class NativeMangaFeedViewController: UIViewController,
         let item = artworks[indexPath.item]
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
-            onBookmark: { [weak self] isPrivate in
-                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
-            },
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteWork(id: item.id)
-                    self?.artworks.removeAll { $0.id == item.id }
-                    self?.waterfall.invalidateLayout()
-                    self?.collectionView.reloadData()
+                    self?.removeArtworksInPlace { $0.id == item.id }
                 }
             },
             onMuteAuthor: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteAuthor(id: item.authorId)
-                    self?.artworks.removeAll { $0.authorId == item.authorId }
-                    self?.waterfall.invalidateLayout()
-                    self?.collectionView.reloadData()
+                    self?.removeArtworksInPlace { $0.authorId == item.authorId }
                 }
+            },
+            onSetBookmark: { [weak self] bookmarked, isPrivate in
+                self?.handleBookmarkAction(id: item.id, explicitTarget: bookmarked, forcePrivate: isPrivate)
             }
         )
     }
@@ -612,38 +675,70 @@ final class NativeMangaFeedViewController: UIViewController,
         if remaining < 650 { fetch(reset: false) }
     }
 
-    private func toggleBookmark(id: Int, isPrivate: Bool) {
-        guard let index = artworks.firstIndex(where: { $0.id == id }) else { return }
-        let current = artworks[index]
-        let nextBookmarked = isPrivate ? true : !current.isBookmarked
-        let updated = ArtworkCardItem(
-            id: current.id,
-            title: current.title,
-            authorName: current.authorName,
-            authorId: current.authorId,
-            imagePath: current.imagePath,
-            imageUrl: current.imageUrl,
-            width: current.width,
-            height: current.height,
-            pageCount: current.pageCount,
-            isBookmarked: nextBookmarked,
-            isAI: current.isAI,
-            isUgoira: current.isUgoira,
-            isMuted: current.isMuted,
-            isNsfw: current.isNsfw,
-            tags: current.tags,
-            maskMode: current.maskMode,
-            totalBookmarks: current.totalBookmarks
-        )
-        artworks[index] = updated
-        if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
-            cell.configure(with: updated, config: config) { [weak self] in
-                self?.toggleBookmark(id: id, isPrivate: false)
+    private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+            guard loggedIn else {
+                PixAPNavigationBus.navigate(.login)
+                return
             }
-        }
-        activePager?.updateItems(artworks)
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: current.id, isPrivate: isPrivate)
+            guard let index = self.artworks.firstIndex(where: { $0.id == id }) else { return }
+            let current = self.artworks[index]
+            let previousBookmarked = current.isBookmarked
+            let nextBookmarked = explicitTarget ?? (forcePrivate == true ? true : !previousBookmarked)
+            let requestGen = (self.bookmarkRequestGenerations[id] ?? 0) + 1
+            self.bookmarkRequestGenerations[id] = requestGen
+
+            self.artworks[index] = current.withBookmarked(nextBookmarked)
+            if let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
+                cell.updateBookmarked(nextBookmarked, animated: true)
+            }
+            PixAPHaptics.impact(.light)
+            self.activePager?.updateItems(self.artworks)
+
+            let confirmed: Bool?
+            if let explicitTarget {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: explicitTarget,
+                    isPrivate: forcePrivate
+                )
+                confirmed = ok ? explicitTarget : nil
+            } else {
+                confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked,
+                    forcePrivate: forcePrivate
+                )
+            }
+
+            guard self.bookmarkRequestGenerations[id] == requestGen else { return }
+            if let confirmed {
+                if let latestIdx = self.artworks.firstIndex(where: { $0.id == id }),
+                   self.artworks[latestIdx].isBookmarked != confirmed {
+                    self.artworks[latestIdx] = self.artworks[latestIdx].withBookmarked(confirmed)
+                    if let cell = self.collectionView.cellForItem(at: IndexPath(item: latestIdx, section: 0)) as? ArtworkGridCell {
+                        cell.updateBookmarked(confirmed, animated: false)
+                    }
+                    self.activePager?.updateItems(self.artworks)
+                }
+            } else {
+                if let rollbackIdx = self.artworks.firstIndex(where: { $0.id == id }) {
+                    self.artworks[rollbackIdx] = self.artworks[rollbackIdx].withBookmarked(previousBookmarked)
+                    if let cell = self.collectionView.cellForItem(at: IndexPath(item: rollbackIdx, section: 0)) as? ArtworkGridCell {
+                        cell.updateBookmarked(previousBookmarked, animated: false)
+                    }
+                    self.activePager?.updateItems(self.artworks)
+                }
+                let lang = PixAPRuntime.shared.settings.language
+                let actionLabel = nextBookmarked
+                    ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+                    : PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+                let failedLabel = PixAPL10n.text("failed", language: lang, fallback: "失败")
+                let separator = (lang == .enUS || lang == .ko) ? " " : ""
+                NativeHUD.showError("\(actionLabel)\(separator)\(failedLabel)")
+            }
         }
     }
 

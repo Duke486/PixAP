@@ -169,6 +169,7 @@ public enum UpdateClient {
             }
         }
         var req = URLRequest(url: resolvedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.httpShouldHandleCookies = false
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
         // Only send ETag conditional header when not carrying a period increment so first-of-period counts always register cleanly.
@@ -191,6 +192,7 @@ public enum UpdateClient {
             }
         }
         var req = URLRequest(url: resolvedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
         return req
@@ -223,6 +225,7 @@ public enum UpdateClient {
         return outcome.info
     }
 
+    // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存减少配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
     public static func checkWithOutcome(
         currentVersion: String,
         allowAnonymousCounting: Bool = false,
@@ -309,6 +312,7 @@ public enum UpdateClient {
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: latestReleaseAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
         let cached = apiCache.snapshot()
@@ -326,10 +330,11 @@ public enum UpdateClient {
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP status: \(http.statusCode)")
         }
+        let info = try parseReleasePayload(data, currentVersion: currentVersion)
         if let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
             apiCache.store(etag: etag, payload: data)
         }
-        return try parseReleasePayload(data, currentVersion: currentVersion)
+        return info
     }
 
     private static func fetchFromReleasesAtom(
@@ -337,6 +342,7 @@ public enum UpdateClient {
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var req = URLRequest(url: releasesAtomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpShouldHandleCookies = false
         req.setValue("application/atom+xml, application/xml, text/xml;q=0.9", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
 
@@ -352,6 +358,7 @@ public enum UpdateClient {
         session: URLSession = .shared
     ) async throws -> ReleaseUpdateInfo {
         var jsonReq = URLRequest(url: latestReleaseWebEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        jsonReq.httpShouldHandleCookies = false
         jsonReq.setValue("application/json", forHTTPHeaderField: "Accept")
         jsonReq.setValue("PixAP", forHTTPHeaderField: "User-Agent")
 
@@ -379,6 +386,7 @@ public enum UpdateClient {
 
         // Plain HEAD redirect fallback if Accept: application/json was rejected or returned non-JSON.
         var headReq = URLRequest(url: latestReleaseWebEndpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        headReq.httpShouldHandleCookies = false
         headReq.httpMethod = "HEAD"
         headReq.setValue("PixAP", forHTTPHeaderField: "User-Agent")
         let (_, response) = try await session.data(for: headReq)
@@ -402,6 +410,37 @@ public enum UpdateClient {
         return false
     }
 
+    /// Strictly validates that a release URL points to `https://github.com/Duke486/PixAP/...`
+    /// without credentials, custom ports, or path traversal; falls back to `latestReleaseWebURL` otherwise.
+    public static func sanitizeReleaseURL(_ raw: String?) -> String {
+        guard let raw else { return latestReleaseWebURL }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\\"),
+              let url = URL(string: trimmed),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              url.scheme?.lowercased() == "https",
+              components.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com",
+              components.host?.lowercased() == "github.com",
+              url.user == nil,
+              components.user == nil,
+              url.password == nil,
+              components.password == nil,
+              (url.port == nil || url.port == 443),
+              (components.port == nil || components.port == 443) else {
+            return latestReleaseWebURL
+        }
+        let segments = components.path.split(separator: "/")
+        if segments.contains("..") || segments.contains(".") {
+            return latestReleaseWebURL
+        }
+        guard components.path.lowercased().hasPrefix("/duke486/pixap/") else {
+            return latestReleaseWebURL
+        }
+        return trimmed
+    }
+
     public static func parseReleasePayload(_ data: Data, currentVersion: String) throws -> ReleaseUpdateInfo {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rawTag = json["tag_name"] as? String else {
@@ -411,12 +450,12 @@ public enum UpdateClient {
         guard !tag.isEmpty else {
             throw PixAPTransportError.malformedHTTPResponse("Empty GitHub release tag_name")
         }
-        let htmlUrl = (json["html_url"] as? String) ?? latestReleaseWebURL
+        let htmlUrl = sanitizeReleaseURL(json["html_url"] as? String)
         let notes = (json["body"] as? String) ?? ""
         let publishedRaw = (json["published_at"] as? String) ?? (json["created_at"] as? String)
         let publishedAt = publishedRaw.flatMap(parseISO8601Date(_:))
         let cleanRemote = stripLeadingV(tag)
-        let hasUpdate = compareSemver(cleanRemote, isNewerThan: currentVersion)
+        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
         return ReleaseUpdateInfo(
             tagName: tag,
             version: cleanRemote,
@@ -428,34 +467,49 @@ public enum UpdateClient {
     }
 
     /// Parses GitHub's `releases.atom` Atom XML feed (Fallback 1 when `api.github.com` is rate-limited).
+    /// Skips pre-release tags (e.g. `-alpha`, `-beta`, `-rc`) so stable users never get pushed pre-releases.
     public static func parseAtomFeed(_ data: Data, currentVersion: String) throws -> ReleaseUpdateInfo {
         let delegate = AtomReleaseFeedParser()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         _ = parser.parse()
 
-        guard delegate.didFinishFirstEntry, let entry = delegate.firstEntry else {
+        guard !delegate.entries.isEmpty else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid or empty GitHub releases Atom feed")
         }
 
-        let resolvedTag = extractTag(fromReleaseURLString: entry.linkHref)
-            ?? extractTag(fromAtomID: entry.id)
-            ?? extractTag(fromReleaseTitle: entry.title)
-        guard let rawTag = resolvedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTag.isEmpty else {
-            throw PixAPTransportError.malformedHTTPResponse("Missing release tag in GitHub Atom entry")
+        var selected: (entry: AtomReleaseFeedParser.Entry, rawTag: String)?
+        for entry in delegate.entries {
+            let resolvedTag = extractTag(fromReleaseURLString: entry.linkHref)
+                ?? extractTag(fromAtomID: entry.id)
+                ?? extractTag(fromReleaseTitle: entry.title)
+            guard let rawTag = resolvedTag?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawTag.isEmpty else {
+                continue
+            }
+            if isPrereleaseTag(rawTag) {
+                continue
+            }
+            selected = (entry, rawTag)
+            break
         }
 
-        let htmlURL: String = {
+        guard let (entry, rawTag) = selected else {
+            throw PixAPTransportError.malformedHTTPResponse("No stable release entry found in GitHub Atom feed")
+        }
+
+        let rawHTMLURL: String = {
             let trimmed = entry.linkHref.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
                 return trimmed
             }
-            if trimmed.hasPrefix("/") {
+            if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") {
                 return "https://github.com\(trimmed)"
             }
             let encodedTag = rawTag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawTag
             return "https://github.com/Duke486/PixAP/releases/tag/\(encodedTag)"
         }()
+        let htmlURL = sanitizeReleaseURL(rawHTMLURL)
 
         let publishedAt = parseISO8601Date(entry.updated)
         let rawContent = entry.content
@@ -467,7 +521,7 @@ public enum UpdateClient {
         }
 
         let cleanRemote = stripLeadingV(rawTag)
-        let hasUpdate = compareSemver(cleanRemote, isNewerThan: currentVersion)
+        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
         return ReleaseUpdateInfo(
             tagName: rawTag,
             version: cleanRemote,
@@ -494,7 +548,7 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Empty GitHub web latest release tag_name")
         }
 
-        let htmlURL: String = {
+        let rawHTMLURL: String = {
             if let finalURL, extractTag(fromReleaseURLString: finalURL.absoluteString) != nil {
                 return finalURL.absoluteString
             }
@@ -503,16 +557,17 @@ public enum UpdateClient {
                 if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
                     return trimmed
                 }
-                if trimmed.hasPrefix("/") {
+                if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") {
                     return "https://github.com\(trimmed)"
                 }
             }
             let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
             return "https://github.com/Duke486/PixAP/releases/tag/\(encodedTag)"
         }()
+        let htmlURL = sanitizeReleaseURL(rawHTMLURL)
 
         let cleanRemote = stripLeadingV(tag)
-        let hasUpdate = compareSemver(cleanRemote, isNewerThan: currentVersion)
+        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
         return ReleaseUpdateInfo(
             tagName: tag,
             version: cleanRemote,
@@ -530,11 +585,11 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("GitHub release URL does not contain a tag segment")
         }
         let cleanRemote = stripLeadingV(tag)
-        let hasUpdate = compareSemver(cleanRemote, isNewerThan: currentVersion)
+        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
         return ReleaseUpdateInfo(
             tagName: tag,
             version: cleanRemote,
-            htmlURL: url.absoluteString,
+            htmlURL: sanitizeReleaseURL(url.absoluteString),
             releaseNotes: "",
             publishedAt: nil,
             hasUpdate: hasUpdate
@@ -797,8 +852,9 @@ public enum UpdateClient {
             var contentType: String = ""
         }
 
-        private(set) var firstEntry: Entry?
-        private(set) var didFinishFirstEntry = false
+        private static let maxEntries = 20
+
+        private(set) var entries: [Entry] = []
         private var currentEntry: Entry?
         private var entryDepth = 0
         private var currentElement: String?
@@ -811,7 +867,7 @@ public enum UpdateClient {
             qualifiedName qName: String?,
             attributes attributeDict: [String: String] = [:]
         ) {
-            guard !didFinishFirstEntry else { return }
+            guard entries.count < Self.maxEntries else { return }
             let local = elementName.lowercased()
             if currentEntry == nil {
                 if local == "entry" {
@@ -838,12 +894,12 @@ public enum UpdateClient {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            guard !didFinishFirstEntry, currentEntry != nil, entryDepth == 1, currentElement != nil else { return }
+            guard currentEntry != nil, entryDepth == 1, currentElement != nil else { return }
             currentText.append(string)
         }
 
         func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-            guard !didFinishFirstEntry, currentEntry != nil, entryDepth == 1, currentElement != nil else { return }
+            guard currentEntry != nil, entryDepth == 1, currentElement != nil else { return }
             if let text = String(data: CDATABlock, encoding: .utf8) {
                 currentText.append(text)
             }
@@ -855,15 +911,18 @@ public enum UpdateClient {
             namespaceURI: String?,
             qualifiedName qName: String?
         ) {
-            guard !didFinishFirstEntry, currentEntry != nil else { return }
+            guard currentEntry != nil else { return }
             let local = elementName.lowercased()
             if entryDepth == 0 && local == "entry" {
-                firstEntry = currentEntry
-                didFinishFirstEntry = true
+                if let finished = currentEntry {
+                    entries.append(finished)
+                }
                 currentEntry = nil
                 currentElement = nil
                 currentText = ""
-                parser.abortParsing()
+                if entries.count >= Self.maxEntries {
+                    parser.abortParsing()
+                }
                 return
             }
             if entryDepth == 1, currentElement == local {
@@ -961,13 +1020,71 @@ public enum UpdateClient {
         )
     }
 
-    public static func compareSemver(_ remote: String, isNewerThan local: String) -> Bool {
-        let r = parseSemver(remote)
-        let l = parseSemver(local)
-        for i in 0..<3 {
-            if r[i] != l[i] { return r[i] > l[i] }
+    private struct SemverVersion {
+        let core: [Int]
+        let prerelease: [String]
+    }
+
+    public static func isPrereleaseTag(_ raw: String) -> Bool {
+        let parsed = parseSemverVersion(raw)
+        if !parsed.prerelease.isEmpty {
+            return true
         }
-        return false
+        let lower = stripLeadingV(raw).lowercased()
+        let withoutBuild = lower.split(separator: "+", maxSplits: 1).first.map(String.init) ?? lower
+        let markers = ["-alpha", "-beta", "-rc", "-pre", "-preview", "-dev", "-nightly", "-canary"]
+        return markers.contains { withoutBuild.contains($0) }
+    }
+
+    private static func shouldOfferUpdate(remote: String, current: String) -> Bool {
+        // Stable installations must never be prompted to upgrade to a pre-release build.
+        if isPrereleaseTag(remote) && !isPrereleaseTag(current) {
+            return false
+        }
+        return compareSemver(remote, isNewerThan: current)
+    }
+
+    /// Full SemVer 2.0.0 precedence comparison including pre-release identifiers
+    /// (e.g. `2.4.0` > `2.4.0-rc.1` > `2.4.0-beta.10` > `2.4.0-beta.2` > `2.4.0-alpha.1`).
+    public static func compareSemver(_ remote: String, isNewerThan local: String) -> Bool {
+        let r = parseSemverVersion(remote)
+        let l = parseSemverVersion(local)
+        for i in 0..<3 {
+            if r.core[i] != l.core[i] {
+                return r.core[i] > l.core[i]
+            }
+        }
+        // Core versions are equal — apply SemVer 2.0.0 §11.3 & §11.4 pre-release precedence.
+        if r.prerelease.isEmpty && l.prerelease.isEmpty {
+            return false
+        }
+        if r.prerelease.isEmpty {
+            return true // Stable release has higher precedence than pre-release
+        }
+        if l.prerelease.isEmpty {
+            return false // Pre-release has lower precedence than stable release
+        }
+
+        let sharedCount = min(r.prerelease.count, l.prerelease.count)
+        for i in 0..<sharedCount {
+            let ri = r.prerelease[i]
+            let li = l.prerelease[i]
+            if ri == li { continue }
+            let rIsNumeric = isASCIIUnsignedInteger(ri)
+            let lIsNumeric = isASCIIUnsignedInteger(li)
+            switch (rIsNumeric, lIsNumeric) {
+            case (true, true):
+                return compareUnsignedDecimalStrings(ri, isGreaterThan: li)
+            case (true, false):
+                return false // SemVer 2.0.0 §11.4.3: numeric < non-numeric
+            case (false, true):
+                return true
+            case (false, false):
+                return ri > li // ASCII lexical comparison
+            }
+        }
+        // SemVer 2.0.0 §11.4.4: larger set of pre-release fields has higher precedence.
+        return r.prerelease.count > l.prerelease.count
     }
 
     public static func parseISO8601Date(_ raw: String) -> Date? {
@@ -992,14 +1109,42 @@ public enum UpdateClient {
     }
 
     private static func parseSemver(_ s: String) -> [Int] {
+        parseSemverVersion(s).core
+    }
+
+    private static func parseSemverVersion(_ s: String) -> SemverVersion {
         let stripped = stripLeadingV(s)
-        let withoutBuild = stripped.split(separator: "+").first.map(String.init) ?? ""
-        let core = withoutBuild.split(separator: "-").first.map(String.init) ?? ""
-        let parts = core.split(separator: ".").compactMap { Int($0) }
-        return [
+        let withoutBuild = stripped.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false)
+            .first.map(String.init) ?? ""
+        let coreAndPre = withoutBuild.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let coreStr = coreAndPre.first.map(String.init) ?? ""
+        let parts = coreStr.split(separator: ".").compactMap { Int($0) }
+        let core = [
             parts.indices.contains(0) ? parts[0] : 0,
             parts.indices.contains(1) ? parts[1] : 0,
             parts.indices.contains(2) ? parts[2] : 0,
         ]
+        let prerelease: [String]
+        if coreAndPre.count > 1 {
+            let rawPre = String(coreAndPre[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            prerelease = rawPre.isEmpty ? [] : rawPre.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        } else {
+            prerelease = []
+        }
+        return SemverVersion(core: core, prerelease: prerelease)
+    }
+
+    private static func isASCIIUnsignedInteger(_ s: String) -> Bool {
+        guard !s.isEmpty else { return false }
+        return s.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+    }
+
+    private static func compareUnsignedDecimalStrings(_ lhs: String, isGreaterThan rhs: String) -> Bool {
+        let lTrim = String(lhs.drop(while: { $0 == "0" }))
+        let rTrim = String(rhs.drop(while: { $0 == "0" }))
+        if lTrim.count != rTrim.count {
+            return lTrim.count > rTrim.count
+        }
+        return lTrim > rTrim
     }
 }

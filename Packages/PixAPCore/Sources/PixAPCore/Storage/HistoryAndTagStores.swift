@@ -1,7 +1,6 @@
 import Foundation
-import os
 
-// MARK: - Illust Browsing History (`illustpersist.db`, v2, table: `illustpersist`)
+// MARK: - Illust Browsing History (`illustpersist.db`, v3, table: `illustpersist`)
 
 public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: Int?
@@ -11,6 +10,9 @@ public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     public var title: String?
     public var userName: String?
     public var time: Int64
+    public var xRestrict: Int
+    public var illustAIType: Int
+    public var sanityLevel: Int
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -20,6 +22,9 @@ public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
         case title
         case userName = "user_name"
         case time
+        case xRestrict = "x_restrict"
+        case illustAIType = "illust_ai_type"
+        case sanityLevel = "sanity_level"
     }
 
     public init(
@@ -29,7 +34,10 @@ public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
         pictureUrl: String,
         title: String? = nil,
         userName: String? = nil,
-        time: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        time: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        xRestrict: Int = 0,
+        illustAIType: Int = 0,
+        sanityLevel: Int = 0
     ) {
         self.id = id
         self.illustId = illustId
@@ -38,23 +46,42 @@ public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.userName = userName
         self.time = time
+        self.xRestrict = xRestrict
+        self.illustAIType = illustAIType
+        self.sanityLevel = sanityLevel
+    }
+
+    /// Backward-compatible JSON decoder defaulting newly added NSFW/AI metadata fields to `0` for older exports.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(Int.self, forKey: .id)
+        self.illustId = try c.decode(Int.self, forKey: .illustId)
+        self.userId = try c.decode(Int.self, forKey: .userId)
+        self.pictureUrl = try c.decode(String.self, forKey: .pictureUrl)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title)
+        self.userName = try c.decodeIfPresent(String.self, forKey: .userName)
+        self.time = try c.decode(Int64.self, forKey: .time)
+        self.xRestrict = try c.decodeIfPresent(Int.self, forKey: .xRestrict) ?? 0
+        self.illustAIType = try c.decodeIfPresent(Int.self, forKey: .illustAIType) ?? 0
+        self.sanityLevel = try c.decodeIfPresent(Int.self, forKey: .sanityLevel) ?? 0
     }
 }
 
-public final class IllustHistoryStore: Sendable {
+public final class IllustHistoryStore: @unchecked Sendable {
     public static let filename = "illustpersist.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 2, onCreate: { db in
+            try c.migrate(to: 3, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS illustpersist (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,9 +90,14 @@ public final class IllustHistoryStore: Sendable {
                     picture_url TEXT NOT NULL,
                     title TEXT,
                     user_name TEXT,
-                    time INTEGER NOT NULL
+                    time INTEGER NOT NULL,
+                    x_restrict INTEGER NOT NULL DEFAULT 0,
+                    illust_ai_type INTEGER NOT NULL DEFAULT 0,
+                    sanity_level INTEGER NOT NULL DEFAULT 0
                 );
                 """)
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_time ON illustpersist(time DESC);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_illust_id ON illustpersist(illust_id);")
             }, onUpgrade: { db, oldVersion, _ in
                 if oldVersion < 2 {
                     if try !db.hasColumn(table: "illustpersist", column: "title") {
@@ -75,8 +107,21 @@ public final class IllustHistoryStore: Sendable {
                         try db.execute("ALTER TABLE illustpersist ADD user_name TEXT;")
                     }
                 }
+                if oldVersion < 3 {
+                    if try !db.hasColumn(table: "illustpersist", column: "x_restrict") {
+                        try db.execute("ALTER TABLE illustpersist ADD COLUMN x_restrict INTEGER NOT NULL DEFAULT 0;")
+                    }
+                    if try !db.hasColumn(table: "illustpersist", column: "illust_ai_type") {
+                        try db.execute("ALTER TABLE illustpersist ADD COLUMN illust_ai_type INTEGER NOT NULL DEFAULT 0;")
+                    }
+                    if try !db.hasColumn(table: "illustpersist", column: "sanity_level") {
+                        try db.execute("ALTER TABLE illustpersist ADD COLUMN sanity_level INTEGER NOT NULL DEFAULT 0;")
+                    }
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_time ON illustpersist(time DESC);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_illust_id ON illustpersist(illust_id);")
+                }
             })
-            conn = c
+            connection = c
             return c
         }
     }
@@ -85,41 +130,52 @@ public final class IllustHistoryStore: Sendable {
     public func insert(_ record: IllustHistoryRecord) throws -> IllustHistoryRecord {
         let c = try db()
         return try c.transaction {
-            let existing = try c.query(
-                "SELECT id FROM illustpersist WHERE illust_id = ? LIMIT 1;",
-                params: [.int(record.illustId)]
-            ).first?.int("id")
-            var saved = record
-            if let existingId = existing {
-                try c.execute("""
-                INSERT OR REPLACE INTO illustpersist (id, illust_id, user_id, picture_url, title, user_name, time)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
-                """, params: [
-                    .int(existingId),
-                    .int(record.illustId),
-                    .int(record.userId),
-                    .text(record.pictureUrl),
-                    .optionalText(record.title),
-                    .optionalText(record.userName),
-                    .int(record.time),
-                ])
-                saved.id = existingId
-            } else {
-                let rowId = try c.execute("""
-                INSERT OR REPLACE INTO illustpersist (illust_id, user_id, picture_url, title, user_name, time)
-                VALUES (?, ?, ?, ?, ?, ?);
-                """, params: [
-                    .int(record.illustId),
-                    .int(record.userId),
-                    .text(record.pictureUrl),
-                    .optionalText(record.title),
-                    .optionalText(record.userName),
-                    .int(record.time),
-                ])
-                saved.id = Int(rowId)
-            }
-            return saved
+            try upsertUnlocked(record, on: c)
         }
+    }
+
+    @discardableResult
+    private func upsertUnlocked(_ record: IllustHistoryRecord, on c: SQLiteConnection) throws -> IllustHistoryRecord {
+        let existing = try c.query(
+            "SELECT id FROM illustpersist WHERE illust_id = ? LIMIT 1;",
+            params: [.int(record.illustId)]
+        ).first?.int("id")
+        var saved = record
+        if let existingId = existing {
+            try c.execute("""
+            INSERT OR REPLACE INTO illustpersist (id, illust_id, user_id, picture_url, title, user_name, time, x_restrict, illust_ai_type, sanity_level)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, params: [
+                .int(existingId),
+                .int(record.illustId),
+                .int(record.userId),
+                .text(record.pictureUrl),
+                .optionalText(record.title),
+                .optionalText(record.userName),
+                .int(record.time),
+                .int(record.xRestrict),
+                .int(record.illustAIType),
+                .int(record.sanityLevel),
+            ])
+            saved.id = existingId
+        } else {
+            let rowId = try c.execute("""
+            INSERT OR REPLACE INTO illustpersist (illust_id, user_id, picture_url, title, user_name, time, x_restrict, illust_ai_type, sanity_level)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, params: [
+                .int(record.illustId),
+                .int(record.userId),
+                .text(record.pictureUrl),
+                .optionalText(record.title),
+                .optionalText(record.userName),
+                .int(record.time),
+                .int(record.xRestrict),
+                .int(record.illustAIType),
+                .int(record.sanityLevel),
+            ])
+            saved.id = Int(rowId)
+        }
+        return saved
     }
 
     public func all(newestFirst: Bool = true) throws -> [IllustHistoryRecord] {
@@ -131,11 +187,21 @@ public final class IllustHistoryStore: Sendable {
     public func search(_ word: String, newestFirst: Bool = true) throws -> [IllustHistoryRecord] {
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return try all(newestFirst: newestFirst) }
-        let pattern = "%\(trimmed)%"
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let pattern = "%\(escaped)%"
         let order = newestFirst ? "DESC" : "ASC"
         let rows = try db().query(
-            "SELECT * FROM illustpersist WHERE title LIKE ? OR user_name LIKE ? ORDER BY time \(order);",
-            params: [.text(pattern), .text(pattern)]
+            """
+            SELECT * FROM illustpersist
+            WHERE title LIKE ? ESCAPE '\\'
+               OR user_name LIKE ? ESCAPE '\\'
+               OR CAST(illust_id AS TEXT) LIKE ? ESCAPE '\\'
+            ORDER BY time \(order);
+            """,
+            params: [.text(pattern), .text(pattern), .text(pattern)]
         )
         return rows.map(Self.decodeRow)
     }
@@ -156,16 +222,20 @@ public final class IllustHistoryStore: Sendable {
 
     public func importJSON(_ data: Data) throws {
         let items = try JSONDecoder().decode([IllustHistoryRecord].self, from: data)
-        for var item in items {
-            item.id = nil
-            _ = try insert(item)
+        guard !items.isEmpty else { return }
+        let c = try db()
+        try c.transaction {
+            for var item in items {
+                item.id = nil
+                _ = try upsertUnlocked(item, on: c)
+            }
         }
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
@@ -179,12 +249,15 @@ public final class IllustHistoryStore: Sendable {
             pictureUrl: row.string("picture_url") ?? "",
             title: row.string("title"),
             userName: row.string("user_name"),
-            time: row.int64("time") ?? 0
+            time: row.int64("time") ?? 0,
+            xRestrict: row.int("x_restrict") ?? 0,
+            illustAIType: row.int("illust_ai_type") ?? 0,
+            sanityLevel: row.int("sanity_level") ?? 0
         )
     }
 }
 
-// MARK: - Search Tag History (`tag.db` [NOT `tags.db`!], v2, table: `tag`, PK: `_id`)
+// MARK: - Search Tag History (`tag.db` [NOT `tags.db`!], v3, table: `tag`, PK: `_id`)
 
 public struct TagHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: Int?
@@ -218,21 +291,22 @@ public struct ExportTagHistoryPayload: Codable, Equatable, Sendable {
     }
 }
 
-public final class TagHistoryStore: Sendable {
+public final class TagHistoryStore: @unchecked Sendable {
     /// Exact legacy filename on disk (`tableTag = 'tag'`, `${tableTag}.db`).
     public static let filename = "tag.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 2, onCreate: { db in
+            try c.migrate(to: 3, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS tag (
                     _id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -241,12 +315,18 @@ public final class TagHistoryStore: Sendable {
                     type INTEGER
                 );
                 """)
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_tag_type_id ON tag(type, _id DESC);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_tag_name_type ON tag(name, type);")
             }, onUpgrade: { db, oldVersion, _ in
                 if oldVersion < 2, try !db.hasColumn(table: "tag", column: "type") {
                     try db.execute("ALTER TABLE tag ADD type INTEGER;")
                 }
+                if oldVersion < 3 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_tag_type_id ON tag(type, _id DESC);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_tag_name_type ON tag(name, type);")
+                }
             })
-            conn = c
+            connection = c
             return c
         }
     }
@@ -335,16 +415,16 @@ public final class TagHistoryStore: Sendable {
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
     }
 }
 
-// MARK: - Key-Value Store (`kvpair.db`, v1, table: `kvpair`, PK: `_id`)
+// MARK: - Key-Value Store (`kvpair.db`, v2, table: `kvpair`, PK: `_id`)
 
 public struct KeyValueRecord: Codable, Equatable, Sendable {
     public var id: Int?
@@ -362,20 +442,21 @@ public struct KeyValueRecord: Codable, Equatable, Sendable {
     }
 }
 
-public final class KeyValueStore: Sendable {
+public final class KeyValueStore: @unchecked Sendable {
     public static let filename = "kvpair.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 1) { db in
+            try c.migrate(to: 2, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS kvpair (
                     _id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -385,8 +466,13 @@ public final class KeyValueStore: Sendable {
                     date_time INTEGER NOT NULL
                 );
                 """)
-            }
-            conn = c
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_kvpair_key ON kvpair(key);")
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_kvpair_key ON kvpair(key);")
+                }
+            })
+            connection = c
             return c
         }
     }
@@ -420,16 +506,16 @@ public final class KeyValueStore: Sendable {
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
     }
 }
 
-// MARK: - Novel History (`Novelpersist.db`) & Viewer Offset (`NovelViewerPersist.db`)
+// MARK: - Novel History (`Novelpersist.db`, v2) & Viewer Offset (`NovelViewerPersist.db`, v2)
 
 public struct NovelHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: Int?
@@ -469,20 +555,21 @@ public struct NovelHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public final class NovelHistoryStore: Sendable {
+public final class NovelHistoryStore: @unchecked Sendable {
     public static let filename = "Novelpersist.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 1) { db in
+            try c.migrate(to: 2, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS Novelpersist (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -494,8 +581,15 @@ public final class NovelHistoryStore: Sendable {
                     time INTEGER NOT NULL
                 );
                 """)
-            }
-            conn = c
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_novelpersist_time ON Novelpersist(time DESC);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_novelpersist_novel_id ON Novelpersist(novel_id);")
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_novelpersist_time ON Novelpersist(time DESC);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_novelpersist_novel_id ON Novelpersist(novel_id);")
+                }
+            })
+            connection = c
             return c
         }
     }
@@ -504,41 +598,46 @@ public final class NovelHistoryStore: Sendable {
     public func insert(_ record: NovelHistoryRecord) throws -> NovelHistoryRecord {
         let c = try db()
         return try c.transaction {
-            let existing = try c.query(
-                "SELECT id FROM Novelpersist WHERE novel_id = ? LIMIT 1;",
-                params: [.int(record.novelId)]
-            ).first?.int("id")
-            var saved = record
-            if let existingId = existing {
-                try c.execute("""
-                INSERT OR REPLACE INTO Novelpersist (id, novel_id, user_id, picture_url, title, user_name, time)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
-                """, params: [
-                    .int(existingId),
-                    .int(record.novelId),
-                    .int(record.userId),
-                    .text(record.pictureUrl),
-                    .text(record.title),
-                    .text(record.userName),
-                    .int(record.time),
-                ])
-                saved.id = existingId
-            } else {
-                let rowId = try c.execute("""
-                INSERT OR REPLACE INTO Novelpersist (novel_id, user_id, picture_url, title, user_name, time)
-                VALUES (?, ?, ?, ?, ?, ?);
-                """, params: [
-                    .int(record.novelId),
-                    .int(record.userId),
-                    .text(record.pictureUrl),
-                    .text(record.title),
-                    .text(record.userName),
-                    .int(record.time),
-                ])
-                saved.id = Int(rowId)
-            }
-            return saved
+            try upsertUnlocked(record, on: c)
         }
+    }
+
+    @discardableResult
+    private func upsertUnlocked(_ record: NovelHistoryRecord, on c: SQLiteConnection) throws -> NovelHistoryRecord {
+        let existing = try c.query(
+            "SELECT id FROM Novelpersist WHERE novel_id = ? LIMIT 1;",
+            params: [.int(record.novelId)]
+        ).first?.int("id")
+        var saved = record
+        if let existingId = existing {
+            try c.execute("""
+            INSERT OR REPLACE INTO Novelpersist (id, novel_id, user_id, picture_url, title, user_name, time)
+            VALUES (?, ?, ?, ?, ?, ?, ?);
+            """, params: [
+                .int(existingId),
+                .int(record.novelId),
+                .int(record.userId),
+                .text(record.pictureUrl),
+                .text(record.title),
+                .text(record.userName),
+                .int(record.time),
+            ])
+            saved.id = existingId
+        } else {
+            let rowId = try c.execute("""
+            INSERT OR REPLACE INTO Novelpersist (novel_id, user_id, picture_url, title, user_name, time)
+            VALUES (?, ?, ?, ?, ?, ?);
+            """, params: [
+                .int(record.novelId),
+                .int(record.userId),
+                .text(record.pictureUrl),
+                .text(record.title),
+                .text(record.userName),
+                .int(record.time),
+            ])
+            saved.id = Int(rowId)
+        }
+        return saved
     }
 
     public func all() throws -> [NovelHistoryRecord] {
@@ -569,16 +668,20 @@ public final class NovelHistoryStore: Sendable {
 
     public func importJSON(_ data: Data) throws {
         let items = try JSONDecoder().decode([NovelHistoryRecord].self, from: data)
-        for var item in items {
-            item.id = nil
-            _ = try insert(item)
+        guard !items.isEmpty else { return }
+        let c = try db()
+        try c.transaction {
+            for var item in items {
+                item.id = nil
+                _ = try upsertUnlocked(item, on: c)
+            }
         }
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
@@ -597,20 +700,21 @@ public struct NovelViewerOffsetRecord: Codable, Equatable, Sendable {
     }
 }
 
-public final class NovelViewerStore: Sendable {
+public final class NovelViewerStore: @unchecked Sendable {
     public static let filename = "NovelViewerPersist.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 1) { db in
+            try c.migrate(to: 2, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS NovelViewerPersist (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -618,8 +722,13 @@ public final class NovelViewerStore: Sendable {
                     offset REAL NOT NULL
                 );
                 """)
-            }
-            conn = c
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_novelviewer_novel_id ON NovelViewerPersist(novel_id);")
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_novelviewer_novel_id ON NovelViewerPersist(novel_id);")
+                }
+            })
+            connection = c
             return c
         }
     }
@@ -663,9 +772,9 @@ public final class NovelViewerStore: Sendable {
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()

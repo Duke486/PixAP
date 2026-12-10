@@ -52,61 +52,119 @@ public struct AccountRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+public enum AccountStoreError: Error, LocalizedError, Sendable {
+    case credentialVaultSaveFailed(userId: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .credentialVaultSaveFailed(let userId):
+            return "Failed to persist credentials securely in Keychain for user \(userId)"
+        }
+    }
+}
+
 /// Manages `<Documents>/account.db` (or `<Documents>/demo/account.db`).
 ///
 /// Safety guarantee: before performing any write in live mode, automatically creates a one-time
-/// backup `account.db.pre_p3.bak` if an existing `account.db` is found and no backup exists yet.
-public final class AccountStore: Sendable {
+/// backup `account.db.pre_p3.bak` (excluded from iCloud/iTunes backup) if an existing `account.db`
+/// is found and no backup exists yet, and safely purges the backup once all live rows are verified
+/// migrated into the Apple Keychain.
+public final class AccountStore: @unchecked Sendable {
     public static let filename = "account.db"
     public static let backupFilename = "account.db.pre_p3.bak"
     public static let keychainSentinel = "__keychain__"
     private static let table = "account"
 
-    private struct State: Sendable {
-        var connection: SQLiteConnection?
-        var didCheckBackup = false
+    private static let testVaultsByPath = OSAllocatedUnfairLock<[String: InMemoryAccountCredentialVault]>(initialState: [:])
+
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
+    private static func testVault(forPath path: String) -> InMemoryAccountCredentialVault {
+        testVaultsByPath.withLock { map in
+            if let existing = map[path] {
+                return existing
+            }
+            let created = InMemoryAccountCredentialVault()
+            map[path] = created
+            return created
+        }
     }
 
     public let path: String
     public let backupPath: String
     private let isDemo: Bool
     private let credentialVault: (any AccountCredentialVault)?
-    private let state = OSAllocatedUnfairLock<State>(initialState: State())
+    private let shouldPurgeBackupAfterMigration: Bool
+    private let lock = NSLock()
+    private var connection: SQLiteConnection?
+    private var didCheckBackup = false
 
     public init(
         locations: StorageLocations,
-        credentialVault: (any AccountCredentialVault)? = nil
+        credentialVault: (any AccountCredentialVault)? = nil,
+        purgeBackupAfterKeychainMigration: Bool? = nil
     ) {
-        self.path = locations.databasePath(named: Self.filename)
+        let resolvedPath = locations.databasePath(named: Self.filename)
+        self.path = resolvedPath
         self.backupPath = locations.databaseDirectory.appendingPathComponent(Self.backupFilename).path
         self.isDemo = locations.demoMode
         if locations.demoMode {
             self.credentialVault = nil
+            self.shouldPurgeBackupAfterMigration = false
+        } else if let injectedVault = credentialVault {
+            self.credentialVault = injectedVault
+            // Default to retaining `.bak` for caller-injected vaults (e.g. legacy migration unit tests)
+            // unless the caller explicitly requests post-migration purge.
+            self.shouldPurgeBackupAfterMigration = purgeBackupAfterKeychainMigration ?? false
         } else {
-            self.credentialVault = credentialVault ?? KeychainAccountCredentialVault()
+            self.credentialVault = Self.isRunningUnderXCTest
+                ? Self.testVault(forPath: resolvedPath)
+                : KeychainAccountCredentialVault()
+            self.shouldPurgeBackupAfterMigration = purgeBackupAfterKeychainMigration ?? true
         }
     }
 
     @discardableResult
     public func ensurePreMigrationBackupIfNeeded() -> Bool {
-        state.withLock { ensurePreMigrationBackupLocked(&$0) }
+        lock.withLock { ensurePreMigrationBackupLocked() }
     }
 
-    private func ensurePreMigrationBackupLocked(_ s: inout State) -> Bool {
-        guard !s.didCheckBackup else { return false }
-        s.didCheckBackup = true
+    private static func excludeFromBackup(atPath filePath: String) {
+        guard FileManager.default.fileExists(atPath: filePath) else { return }
+        var url = URL(fileURLWithPath: filePath)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    private func ensurePreMigrationBackupLocked() -> Bool {
+        guard !didCheckBackup else { return false }
+        didCheckBackup = true
         guard !isDemo else { return false }
         let fm = FileManager.default
-        guard fm.fileExists(atPath: path), !fm.fileExists(atPath: backupPath) else {
+        if fm.fileExists(atPath: backupPath) {
+            // Ensure any pre-existing backup from earlier app versions is excluded from cloud/iTunes backup.
+            Self.excludeFromBackup(atPath: backupPath)
+            for suffix in ["-wal", "-shm"] {
+                Self.excludeFromBackup(atPath: backupPath + suffix)
+            }
+            return false
+        }
+        guard fm.fileExists(atPath: path) else {
             return false
         }
         do {
             try fm.copyItem(atPath: path, toPath: backupPath)
+            Self.excludeFromBackup(atPath: backupPath)
             for suffix in ["-wal", "-shm"] {
                 let sidecar = path + suffix
                 let dstSidecar = backupPath + suffix
                 if fm.fileExists(atPath: sidecar), !fm.fileExists(atPath: dstSidecar) {
                     try? fm.copyItem(atPath: sidecar, toPath: dstSidecar)
+                    Self.excludeFromBackup(atPath: dstSidecar)
                 }
             }
             return true
@@ -115,16 +173,63 @@ public final class AccountStore: Sendable {
         }
     }
 
-    private func db(forWrite: Bool = false) throws -> SQLiteConnection {
-        try state.withLock { s in
-            if forWrite {
-                _ = ensurePreMigrationBackupLocked(&s)
+    /// Securely deletes `account.db.pre_p3.bak` (and any `-wal`/`-shm` sidecars) once every live account
+    /// row has been verified redacted in SQLite and safely readable from the credential vault.
+    @discardableResult
+    public func purgePreMigrationBackupIfMigrated() -> Bool {
+        guard !isDemo, credentialVault != nil else { return false }
+        guard let conn = try? db() else { return false }
+        return purgePreMigrationBackupIfMigrated(on: conn)
+    }
+
+    @discardableResult
+    private func purgePreMigrationBackupIfMigrated(on conn: SQLiteConnection) -> Bool {
+        guard !isDemo, let vault = credentialVault else { return false }
+        let fm = FileManager.default
+        let backupCandidates = [backupPath, backupPath + "-wal", backupPath + "-shm"]
+        guard backupCandidates.contains(where: { fm.fileExists(atPath: $0) }) else {
+            return false
+        }
+        guard let rows = try? conn.query("SELECT user_id, access_token, refresh_token FROM \(Self.table);") else {
+            return false
+        }
+        for row in rows {
+            let userId = row.string("user_id") ?? ""
+            guard !userId.isEmpty else { continue }
+            let access = row.string("access_token") ?? ""
+            let refresh = row.string("refresh_token") ?? ""
+            let accessSafe = access.isEmpty || access == Self.keychainSentinel
+            let refreshSafe = refresh.isEmpty || refresh == Self.keychainSentinel
+            guard accessSafe && refreshSafe else {
+                // Plaintext token still exists in SQLite -> keep backup excluded from iCloud until migrated.
+                return false
             }
-            if let connection = s.connection {
-                return connection
+            if access == Self.keychainSentinel || refresh == Self.keychainSentinel {
+                guard vault.load(userId: userId) != nil else {
+                    // Vault does not yet hold credentials for this redacted row -> do not delete backup.
+                    return false
+                }
+            }
+        }
+        var removedAny = false
+        for candidate in backupCandidates where fm.fileExists(atPath: candidate) {
+            if (try? fm.removeItem(atPath: candidate)) != nil {
+                removedAny = true
+            }
+        }
+        return removedAny
+    }
+
+    private func db(forWrite: Bool = false) throws -> SQLiteConnection {
+        try lock.withLock {
+            if forWrite {
+                _ = ensurePreMigrationBackupLocked()
+            }
+            if let existing = connection {
+                return existing
             }
             if !isDemo {
-                _ = ensurePreMigrationBackupLocked(&s)
+                _ = ensurePreMigrationBackupLocked()
             }
             let conn = try SQLiteConnection(path: path)
             try conn.migrate(to: 1) { db in
@@ -146,7 +251,7 @@ public final class AccountStore: Sendable {
                 );
                 """)
             }
-            s.connection = conn
+            connection = conn
             return conn
         }
     }
@@ -154,7 +259,11 @@ public final class AccountStore: Sendable {
     public func allAccounts() throws -> [AccountRecord] {
         let conn = try db()
         let rows = try conn.query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
-        return rows.map { decodeAndMigrateRow($0, on: conn) }
+        let accounts = rows.map { decodeAndMigrateRow($0, on: conn) }
+        if shouldPurgeBackupAfterMigration {
+            _ = purgePreMigrationBackupIfMigrated(on: conn)
+        }
+        return accounts
     }
 
     public func account(id: Int) throws -> AccountRecord? {
@@ -175,7 +284,19 @@ public final class AccountStore: Sendable {
         return try insert(record, on: conn)
     }
 
-    private func storedTokensForSQLite(_ record: AccountRecord) -> (access: String, refresh: String, device: String, password: String) {
+    private func saveToVaultWithRetry(_ payload: AccountCredentialPayload, forUserId userId: String, vault: any AccountCredentialVault) -> Bool {
+        for attempt in 0..<2 {
+            if vault.save(payload, forUserId: userId) {
+                return true
+            }
+            if attempt == 0 {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        return false
+    }
+
+    private func storedTokensForSQLite(_ record: AccountRecord) throws -> (access: String, refresh: String, device: String, password: String) {
         guard let vault = credentialVault, !record.userId.isEmpty else {
             return (record.accessToken, record.refreshToken, record.deviceToken, record.password)
         }
@@ -185,14 +306,14 @@ public final class AccountStore: Sendable {
             deviceToken: record.deviceToken,
             password: record.password
         )
-        if vault.save(payload, forUserId: record.userId) {
+        if saveToVaultWithRetry(payload, forUserId: record.userId, vault: vault) {
             return (Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel)
         }
-        return (record.accessToken, record.refreshToken, record.deviceToken, record.password)
+        throw AccountStoreError.credentialVaultSaveFailed(userId: record.userId)
     }
 
     private func insert(_ record: AccountRecord, on conn: SQLiteConnection) throws -> AccountRecord {
-        let stored = storedTokensForSQLite(record)
+        let stored = try storedTokensForSQLite(record)
         var saved = record
         if let existingId = record.id {
             try conn.execute("""
@@ -267,7 +388,7 @@ public final class AccountStore: Sendable {
             _ = try insert(record, on: conn)
             return
         }
-        let stored = storedTokensForSQLite(record)
+        let stored = try storedTokensForSQLite(record)
         try conn.execute("""
         UPDATE \(Self.table)
         SET access_token = ?, refresh_token = ?, device_token = ?, user_id = ?, user_image = ?,
@@ -311,9 +432,9 @@ public final class AccountStore: Sendable {
     }
 
     public func close() {
-        let old = state.withLock { s -> SQLiteConnection? in
-            let existing = s.connection
-            s.connection = nil
+        let old: SQLiteConnection? = lock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
@@ -348,7 +469,7 @@ public final class AccountStore: Sendable {
                 deviceToken: record.deviceToken,
                 password: record.password
             )
-            if vault.save(payload, forUserId: record.userId), let rowId = record.id {
+            if saveToVaultWithRetry(payload, forUserId: record.userId, vault: vault), let rowId = record.id {
                 try? conn.execute("""
                 UPDATE \(Self.table)
                 SET access_token = ?, refresh_token = ?, device_token = ?, password = ?

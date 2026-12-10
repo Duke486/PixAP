@@ -48,9 +48,12 @@ final class ReverseImageSearchViewController: UIViewController,
     private var phase: Phase = .idle
     private var queryImage: UIImage?
     private var queryImagePath: String?
+    private var ownedTemporaryImagePaths: Set<String> = []
     private var matches: [ReverseSearchEntry] = []
     private var cachedResultsByEngine: [ReverseSearchEngine: [ReverseSearchEntry]] = [:]
     private var requestGeneration = 0
+    private var imageSelectionGeneration = 0
+    private var searchTask: Task<Void, Never>?
 
     // 用户决策：以图搜图引擎切换器必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回裸 UISegmentedControl 或双层玻璃包裹。
     private let engineSegmentedControl = LiquidGlassSegmentedControl(
@@ -86,6 +89,24 @@ final class ReverseImageSearchViewController: UIViewController,
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        searchTask?.cancel()
+        let pathsToClean = ownedTemporaryImagePaths
+        for path in pathsToClean {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+    }
+
+    private func replaceOwnedTemporaryImagePath(with newPath: String?) {
+        for existing in ownedTemporaryImagePaths where existing != newPath {
+            try? FileManager.default.removeItem(atPath: existing)
+        }
+        ownedTemporaryImagePaths.removeAll()
+        if let newPath {
+            ownedTemporaryImagePaths.insert(newPath)
+        }
     }
 
     override func viewDidLoad() {
@@ -141,6 +162,14 @@ final class ReverseImageSearchViewController: UIViewController,
             importFromPasteboard()
         case .image(let img):
             saveTemporaryImageAndSearch(img)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || (navigationController?.isBeingDismissed ?? false) {
+            searchTask?.cancel()
+            searchTask = nil
         }
     }
 
@@ -247,7 +276,11 @@ final class ReverseImageSearchViewController: UIViewController,
                     guard let self else { return }
                     PixAPRuntime.shared.settings.sauceNaoApiKey = ""
                     self.updateApiKeyButtonAppearance()
+                    self.cachedResultsByEngine.removeValue(forKey: .sauceNao)
                     NativeHUD.showInfo(reverseSearchL10n("reverse_search_api_key_cleared", fallback: "已清除 SauceNAO API Key"))
+                    if self.selectedEngine == .sauceNao, let path = self.queryImagePath {
+                        self.startSearch(withFileAt: path)
+                    }
                 }
             )
         }
@@ -288,6 +321,8 @@ final class ReverseImageSearchViewController: UIViewController,
 
         if let path = queryImagePath {
             if let cached = cachedResultsByEngine[nextEngine] {
+                searchTask?.cancel()
+                searchTask = nil
                 requestGeneration += 1
                 matches = cached
                 phase = .results
@@ -792,6 +827,10 @@ final class ReverseImageSearchViewController: UIViewController,
                 try? FileManager.default.removeItem(at: tmp)
                 saveTemporaryImageAndSearch(decoded)
             } else {
+                imageSelectionGeneration += 1
+                searchTask?.cancel()
+                searchTask = nil
+                replaceOwnedTemporaryImagePath(with: tmp.path)
                 queryImage = nil
                 cachedResultsByEngine.removeAll()
                 startSearch(withFileAt: tmp.path)
@@ -806,6 +845,11 @@ final class ReverseImageSearchViewController: UIViewController,
     /// Normalizes EXIF orientation upright, scales down only when larger than 1280px,
     /// renders onto an opaque white background, and encodes crisp 0.88 JPEG for reverse search.
     private func saveTemporaryImageAndSearch(_ image: UIImage) {
+        imageSelectionGeneration += 1
+        let selectionGen = imageSelectionGeneration
+        searchTask?.cancel()
+        searchTask = nil
+        requestGeneration += 1
         queryImage = image
         cachedResultsByEngine.removeAll()
         phase = .searching
@@ -836,17 +880,23 @@ final class ReverseImageSearchViewController: UIViewController,
                 .appendingPathComponent("reverse_\(UUID().uuidString).jpg")
             guard let data = normalized.jpegData(compressionQuality: 0.88),
                   (try? data.write(to: tmp)) != nil else {
-                DispatchQueue.main.async {
-                    self?.phase = .error(
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.imageSelectionGeneration == selectionGen else { return }
+                    self.phase = .error(
                         reverseSearchL10n("reverse_search_encode_failed", fallback: "图片编码失败，请尝试其他图片")
                     )
-                    self?.renderState()
+                    self.renderState()
                 }
                 return
             }
-            DispatchQueue.main.async {
-                self?.queryImage = normalized
-                self?.startSearch(withFileAt: tmp.path)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.imageSelectionGeneration == selectionGen else {
+                    try? FileManager.default.removeItem(at: tmp)
+                    return
+                }
+                self.replaceOwnedTemporaryImagePath(with: tmp.path)
+                self.queryImage = normalized
+                self.startSearch(withFileAt: tmp.path)
             }
         }
     }
@@ -859,6 +909,7 @@ final class ReverseImageSearchViewController: UIViewController,
         if queryImage == nil {
             queryImage = UIImage(contentsOfFile: path)
         }
+        searchTask?.cancel()
         requestGeneration += 1
         let gen = requestGeneration
         let engine = selectedEngine
@@ -866,10 +917,11 @@ final class ReverseImageSearchViewController: UIViewController,
         phase = .searching
         renderState()
 
-        Task { @MainActor [weak self] in
+        searchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let snapshot = await NativeCoreService.shared.searchReverseImage(imagePath: path, engine: engine)
-            guard self.requestGeneration == gen, self.selectedEngine == engine else { return }
+            guard !Task.isCancelled, self.requestGeneration == gen, self.selectedEngine == engine else { return }
+            self.searchTask = nil
             if let err = snapshot.error, !err.isEmpty {
                 self.phase = .error(err)
                 self.renderState()
@@ -996,7 +1048,7 @@ final class ReverseImageSearchViewController: UIViewController,
             let pager = ArtworkPagerViewController(
                 items: pixivCards,
                 initialIndex: initialIdx,
-                nsfwMode: "show",
+                nsfwMode: PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue,
                 zoomSource: self
             )
             pager.modalPresentationStyle = .fullScreen

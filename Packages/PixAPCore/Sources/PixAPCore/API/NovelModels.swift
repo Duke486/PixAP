@@ -282,9 +282,34 @@ public struct PixivNovelSeriesNavigation: Codable, Equatable, Sendable {
     public var prevNovel: PixivNovelNavLink?
     public var nextNovel: PixivNovelNavLink?
 
+    enum CodingKeys: String, CodingKey {
+        case prevNovel
+        case nextNovel
+    }
+
     public init(prevNovel: PixivNovelNavLink? = nil, nextNovel: PixivNovelNavLink? = nil) {
-        self.prevNovel = prevNovel
-        self.nextNovel = nextNovel
+        self.prevNovel = prevNovel.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+        self.nextNovel = nextNovel.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawPrev = try? c.decodeIfPresent(PixivNovelNavLink.self, forKey: .prevNovel)
+        let rawNext = try? c.decodeIfPresent(PixivNovelNavLink.self, forKey: .nextNovel)
+        self.prevNovel = rawPrev.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+        self.nextNovel = rawNext.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
     }
 }
 
@@ -484,6 +509,33 @@ public struct PixivNovelTextFallbackResponse: Codable, Equatable, Sendable {
         case novelText = "novel_text"
         case seriesPrev = "series_prev"
         case seriesNext = "series_next"
+    }
+
+    public init(novelText: String, seriesPrev: PixivNovel? = nil, seriesNext: PixivNovel? = nil) {
+        self.novelText = novelText
+        self.seriesPrev = seriesPrev.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+        self.seriesNext = seriesNext.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.novelText = try c.decodeIfPresent(String.self, forKey: .novelText) ?? ""
+        let rawPrev = try? c.decodeIfPresent(PixivNovel.self, forKey: .seriesPrev)
+        let rawNext = try? c.decodeIfPresent(PixivNovel.self, forKey: .seriesNext)
+        self.seriesPrev = rawPrev.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
+        self.seriesNext = rawNext.flatMap {
+            guard $0.id > 0 else { return nil }
+            return $0
+        }
     }
 }
 

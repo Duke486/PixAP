@@ -712,24 +712,32 @@ struct StatsPosterRenderableView: View {
                         .foregroundStyle(primaryText)
 
                     let barTotalWidth = max(200, canvasWidth - 72)
+                    let items: [(Int, Color)] = [
+                        (mix.illustCount, StatsPalette.illust),
+                        (mix.mangaCount, StatsPalette.manga),
+                        (mix.ugoiraCount, StatsPalette.ugoira),
+                        (mix.novelCount, StatsPalette.novel),
+                    ]
+                    let widths = StatsContentBreakdownCard.proportionalSegmentWidths(
+                        values: items.map(\.0),
+                        totalWidth: barTotalWidth,
+                        spacing: 3
+                    )
                     HStack(spacing: 3) {
-                        let items: [(Int, Color)] = [
-                            (mix.illustCount, StatsPalette.illust),
-                            (mix.mangaCount, StatsPalette.manga),
-                            (mix.ugoiraCount, StatsPalette.ugoira),
-                            (mix.novelCount, StatsPalette.novel),
-                        ]
-                        let total = max(1, mix.total)
-                        let activeCount = items.filter { $0.0 > 0 }.count
-                        let usable = barTotalWidth - CGFloat(max(0, activeCount - 1)) * 3
-                        ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, pair in
                             if pair.0 > 0 {
-                                Capsule().fill(pair.1)
-                                    .frame(width: max(8, usable * CGFloat(pair.0) / CGFloat(total)))
+                                Capsule()
+                                    .fill(pair.1)
+                                    .frame(width: widths[idx])
                             }
                         }
+                        if mix.total == 0 {
+                            Capsule()
+                                .fill(primaryText.opacity(0.08))
+                                .frame(width: barTotalWidth)
+                        }
                     }
-                    .frame(height: 8)
+                    .frame(width: barTotalWidth, height: 8, alignment: .leading)
 
                     HStack {
                         posterLegendDot(l10n("illust", "插画"), mix.illustCount, StatsPalette.illust)

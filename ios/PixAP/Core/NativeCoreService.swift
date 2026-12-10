@@ -4,6 +4,8 @@ import PixAPCore
 import UIKit
 
 /// Strongly-typed navigation routes dispatched over `PixAPNavigationBus`.
+/// Note: `.illustSeries` is presented via `DeepLinkRouter`'s transition-safe retry helper in Wave 2
+/// so `PhoneTabShellController.handleRoute(_:)` exhaustive switching remains source-compatible across parallel fixes.
 enum AppRoute: Sendable {
     case userProfile(id: Int, name: String? = nil, avatarPath: String? = nil, avatarUrl: String? = nil, isFollowed: Bool? = nil)
     case artwork(id: Int, title: String? = nil, authorName: String? = nil, authorId: Int? = nil)
@@ -49,8 +51,10 @@ enum PixAPNavigationBus {
 
 /// Single source of truth for loading accounts and resolving/persisting their local avatar files.
 // 用户决策：已登录账号头像按 userId 独立持久化缓存（不随图片缓存被清理），支持个人主页反向同步最新头像及弱网/离线兜底展示。
-@MainActor
 enum AccountAvatarLoader {
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var latestFallbackPathByKey: [String: String] = [:]
+
     private static func sanitizedUserId(_ userId: String) -> String {
         let allowed = userId.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
         return allowed.isEmpty ? "unknown" : allowed
@@ -65,24 +69,43 @@ enum AccountAvatarLoader {
         return String(format: "%016llx", hash)
     }
 
-    private static func avatarsDirectory() -> URL {
-        let dir = PixAPRuntime.shared.locations.accountAvatarsDirectory
+    private static func cacheKey(directory: URL, userId: String) -> String {
+        "\(directory.path)|\(sanitizedUserId(userId))"
+    }
+
+    private static func cachedFallbackPath(directory: URL, userId: String) -> String? {
+        let key = cacheKey(directory: directory, userId: userId)
+        return cacheLock.withLock { latestFallbackPathByKey[key] }
+    }
+
+    private static func rememberFallbackPath(_ path: String?, directory: URL, userId: String) {
+        let key = cacheKey(directory: directory, userId: userId)
+        cacheLock.withLock {
+            if let path, !path.isEmpty {
+                latestFallbackPathByKey[key] = path
+            } else {
+                latestFallbackPathByKey.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static func avatarsDirectory(for runtime: PixAPRuntime) -> URL {
+        let dir = runtime.locations.accountAvatarsDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private static func persistentAvatarURL(userId: String, imageURL: String) -> URL {
+    private static func persistentAvatarURL(userId: String, imageURL: String, directory: URL) -> URL {
         let uid = sanitizedUserId(userId)
         let digest = shortStableHash(imageURL)
-        return avatarsDirectory().appendingPathComponent("avatar_\(uid)_\(digest).img")
+        return directory.appendingPathComponent("avatar_\(uid)_\(digest).img")
     }
 
-    private static func latestExistingPersistentAvatarPath(forUserId userId: String) -> String? {
+    private static func latestExistingPersistentAvatarPath(forUserId userId: String, directory: URL) -> String? {
         let uid = sanitizedUserId(userId)
         let prefix = "avatar_\(uid)_"
-        let dir = avatarsDirectory()
         guard let files = try? FileManager.default.contentsOfDirectory(
-            at: dir,
+            at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
         ) else {
@@ -99,34 +122,52 @@ enum AccountAvatarLoader {
                 let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 return ld > rd
             }
-        return matching.first?.path
+        let best = matching.first?.path
+        rememberFallbackPath(best, directory: directory, userId: userId)
+        return best
     }
 
     @discardableResult
-    private static func persistAvatarFile(from sourceURL: URL, userId: String, imageURL: String) -> String? {
+    private static func persistAvatarFile(
+        from sourceURL: URL,
+        userId: String,
+        imageURL: String,
+        directory: URL
+    ) -> String? {
         guard !userId.isEmpty, !imageURL.isEmpty else { return nil }
         let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         guard fm.fileExists(atPath: sourceURL.path),
               let attrs = try? fm.attributesOfItem(atPath: sourceURL.path),
               let size = attrs[.size] as? NSNumber,
               size.intValue > 0 else {
             return nil
         }
-        let dest = persistentAvatarURL(userId: userId, imageURL: imageURL)
+        let dest = persistentAvatarURL(userId: userId, imageURL: imageURL, directory: directory)
         if sourceURL.standardizedFileURL == dest.standardizedFileURL {
+            rememberFallbackPath(dest.path, directory: directory, userId: userId)
             return dest.path
         }
-        let dir = avatarsDirectory()
-        let temp = dir.appendingPathComponent(".tmp_\(UUID().uuidString).img")
+        let temp = directory.appendingPathComponent(".tmp_\(UUID().uuidString).img")
         do {
             try fm.copyItem(at: sourceURL, to: temp)
             if fm.fileExists(atPath: dest.path) {
-                try? fm.removeItem(at: dest)
+                _ = try fm.replaceItemAt(dest, withItemAt: temp)
+            } else {
+                do {
+                    try fm.moveItem(at: temp, to: dest)
+                } catch {
+                    if fm.fileExists(atPath: dest.path) {
+                        _ = try fm.replaceItemAt(dest, withItemAt: temp)
+                    } else {
+                        throw error
+                    }
+                }
             }
-            try fm.moveItem(at: temp, to: dest)
         } catch {
             try? fm.removeItem(at: temp)
             if fm.fileExists(atPath: dest.path) {
+                rememberFallbackPath(dest.path, directory: directory, userId: userId)
                 return dest.path
             }
             return nil
@@ -135,74 +176,115 @@ enum AccountAvatarLoader {
         // Prune older avatar versions for the same userId so disk stays tidy.
         let uid = sanitizedUserId(userId)
         let prefix = "avatar_\(uid)_"
-        if let siblings = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+        if let siblings = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for sibling in siblings where sibling.lastPathComponent.hasPrefix(prefix) && sibling.lastPathComponent != dest.lastPathComponent {
                 try? fm.removeItem(at: sibling)
             }
         }
+        rememberFallbackPath(dest.path, directory: directory, userId: userId)
         return dest.path
     }
 
     static func removePersistentAvatar(forUserId userId: String) {
         guard !userId.isEmpty else { return }
-        let fm = FileManager.default
-        let dir = avatarsDirectory()
-        let prefix = "avatar_\(sanitizedUserId(userId))_"
-        if let siblings = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for sibling in siblings where sibling.lastPathComponent.hasPrefix(prefix) {
-                try? fm.removeItem(at: sibling)
+        let runtime = PixAPRuntime.shared
+        let dir = runtime.locations.accountAvatarsDirectory
+        rememberFallbackPath(nil, directory: dir, userId: userId)
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let prefix = "avatar_\(sanitizedUserId(userId))_"
+            if let siblings = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                for sibling in siblings where sibling.lastPathComponent.hasPrefix(prefix) {
+                    try? fm.removeItem(at: sibling)
+                }
             }
         }
     }
 
     /// Synchronous best-effort cached path lookup (demo asset -> exact persistent avatar ->
-    /// imagePipeline disk cache promoted to persistent storage -> any prior persistent avatar for this user).
+    /// imagePipeline disk cache promoted asynchronously -> remembered prior persistent avatar).
+    /// Avoids main-thread directory scans and file copies.
     static func cachedAvatarPathSync(for account: AccountRecord) -> String? {
-        let img = account.userImage
-        if !img.isEmpty, let demoPath = DemoAssetBundle.filePath(for: img) {
-            return demoPath
-        }
-        let fm = FileManager.default
-        if !account.userId.isEmpty && !img.isEmpty {
-            let exact = persistentAvatarURL(userId: account.userId, imageURL: img)
-            if fm.fileExists(atPath: exact.path),
-               let size = (try? fm.attributesOfItem(atPath: exact.path)[.size] as? NSNumber)?.intValue,
-               size > 0 {
-                return exact.path
-            }
-            if let cached = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: img) {
-                return persistAvatarFile(from: cached, userId: account.userId, imageURL: img) ?? cached.path
-            }
-        }
-        if !account.userId.isEmpty, let fallback = latestExistingPersistentAvatarPath(forUserId: account.userId) {
-            return fallback
-        }
-        return nil
-    }
-
-    static func resolveAvatarPath(for account: AccountRecord, allowProfileRefresh: Bool = true) async -> String? {
         let runtime = PixAPRuntime.shared
         let img = account.userImage
         if !img.isEmpty, let demoPath = DemoAssetBundle.filePath(for: img) {
             return demoPath
         }
         let fm = FileManager.default
+        let dir = runtime.locations.accountAvatarsDirectory
         if !account.userId.isEmpty && !img.isEmpty {
-            let exact = persistentAvatarURL(userId: account.userId, imageURL: img)
+            let exact = persistentAvatarURL(userId: account.userId, imageURL: img, directory: dir)
             if fm.fileExists(atPath: exact.path),
                let size = (try? fm.attributesOfItem(atPath: exact.path)[.size] as? NSNumber)?.intValue,
                size > 0 {
+                rememberFallbackPath(exact.path, directory: dir, userId: account.userId)
                 return exact.path
             }
             if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: img) {
-                return persistAvatarFile(from: cached, userId: account.userId, imageURL: img) ?? cached.path
+                let userId = account.userId
+                Task.detached(priority: .utility) { [runtime] in
+                    guard runtime === PixAPRuntime.shared else { return }
+                    _ = persistAvatarFile(from: cached, userId: userId, imageURL: img, directory: dir)
+                }
+                return cached.path
             }
+        }
+        if !account.userId.isEmpty,
+           let remembered = cachedFallbackPath(directory: dir, userId: account.userId),
+           fm.fileExists(atPath: remembered) {
+            return remembered
+        }
+        return nil
+    }
+
+    static func resolveAvatarPath(for account: AccountRecord, allowProfileRefresh: Bool = true) async -> String? {
+        let runtime = PixAPRuntime.shared
+        return await resolveAvatarPath(for: account, allowProfileRefresh: allowProfileRefresh, runtime: runtime)
+    }
+
+    private static func resolveAvatarPath(
+        for account: AccountRecord,
+        allowProfileRefresh: Bool,
+        runtime: PixAPRuntime
+    ) async -> String? {
+        let img = account.userImage
+        if !img.isEmpty, let demoPath = DemoAssetBundle.filePath(for: img) {
+            return demoPath
+        }
+        let dir = runtime.locations.accountAvatarsDirectory
+        if !account.userId.isEmpty && !img.isEmpty {
+            let exactPath = await Task.detached(priority: .utility) { () -> String? in
+                let fm = FileManager.default
+                let exact = persistentAvatarURL(userId: account.userId, imageURL: img, directory: dir)
+                if fm.fileExists(atPath: exact.path),
+                   let size = (try? fm.attributesOfItem(atPath: exact.path)[.size] as? NSNumber)?.intValue,
+                   size > 0 {
+                    rememberFallbackPath(exact.path, directory: dir, userId: account.userId)
+                    return exact.path
+                }
+                return nil
+            }.value
+            if let exactPath {
+                return exactPath
+            }
+
+            if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: img) {
+                return await Task.detached(priority: .utility) { [runtime] in
+                    guard runtime === PixAPRuntime.shared else { return cached.path }
+                    return persistAvatarFile(from: cached, userId: account.userId, imageURL: img, directory: dir) ?? cached.path
+                }.value
+            }
+
             if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: img) {
+                guard runtime === PixAPRuntime.shared else { return nil }
                 if DemoGalleryCatalog.item(forRemoteURL: img) != nil,
                    !downloaded.path.hasPrefix(runtime.locations.demoGalleryCacheDirectory.path) {
                     return downloaded.path
                 }
-                return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: img) ?? downloaded.path
+                return await Task.detached(priority: .utility) { [runtime] in
+                    guard runtime === PixAPRuntime.shared else { return downloaded.path }
+                    return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: img, directory: dir) ?? downloaded.path
+                }.value
             }
         }
 
@@ -210,6 +292,7 @@ enum AccountAvatarLoader {
         // heal it from `/v1/user/detail` for the active account.
         if allowProfileRefresh, !runtime.isDemoMode, let uid = account.userIdInt, uid > 0 {
             if let detail = try? await runtime.api.getUserDetail(userId: uid) {
+                guard runtime === PixAPRuntime.shared else { return nil }
                 let freshURL = detail.user.profileImageUrls.medium
                 if !freshURL.isEmpty {
                     await runtime.auth.updateAccountProfileMetadata(
@@ -219,17 +302,27 @@ enum AccountAvatarLoader {
                         account: detail.user.account
                     )
                     if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: freshURL) {
-                        return persistAvatarFile(from: cached, userId: account.userId, imageURL: freshURL) ?? cached.path
+                        return await Task.detached(priority: .utility) { [runtime] in
+                            guard runtime === PixAPRuntime.shared else { return cached.path }
+                            return persistAvatarFile(from: cached, userId: account.userId, imageURL: freshURL, directory: dir) ?? cached.path
+                        }.value
                     }
                     if let downloaded = try? await runtime.imagePipeline.fetchImageFileURL(for: freshURL) {
-                        return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: freshURL) ?? downloaded.path
+                        guard runtime === PixAPRuntime.shared else { return nil }
+                        return await Task.detached(priority: .utility) { [runtime] in
+                            guard runtime === PixAPRuntime.shared else { return downloaded.path }
+                            return persistAvatarFile(from: downloaded, userId: account.userId, imageURL: freshURL, directory: dir) ?? downloaded.path
+                        }.value
                     }
                 }
             }
         }
 
-        if !account.userId.isEmpty, let fallback = latestExistingPersistentAvatarPath(forUserId: account.userId) {
-            return fallback
+        guard runtime === PixAPRuntime.shared else { return nil }
+        if !account.userId.isEmpty {
+            return await Task.detached(priority: .utility) {
+                latestExistingPersistentAvatarPath(forUserId: account.userId, directory: dir)
+            }.value
         }
         return nil
     }
@@ -239,8 +332,11 @@ enum AccountAvatarLoader {
         guard !userId.isEmpty, !imageURL.isEmpty else { return }
         if DemoAssetBundle.filePath(for: imageURL) != nil { return }
         let runtime = PixAPRuntime.shared
-        let exact = persistentAvatarURL(userId: userId, imageURL: imageURL)
-        let alreadyPersisted = FileManager.default.fileExists(atPath: exact.path)
+        let dir = runtime.locations.accountAvatarsDirectory
+        let alreadyPersisted = await Task.detached(priority: .utility) {
+            let exact = persistentAvatarURL(userId: userId, imageURL: imageURL, directory: dir)
+            return FileManager.default.fileExists(atPath: exact.path)
+        }.value
         if alreadyPersisted { return }
 
         let sourceURL: URL?
@@ -249,8 +345,12 @@ enum AccountAvatarLoader {
         } else {
             sourceURL = try? await runtime.imagePipeline.fetchImageFileURL(for: imageURL)
         }
-        if let sourceURL,
-           persistAvatarFile(from: sourceURL, userId: userId, imageURL: imageURL) != nil {
+        guard runtime === PixAPRuntime.shared, let sourceURL else { return }
+        let persisted = await Task.detached(priority: .utility) { [runtime] () -> Bool in
+            guard runtime === PixAPRuntime.shared else { return false }
+            return persistAvatarFile(from: sourceURL, userId: userId, imageURL: imageURL, directory: dir) != nil
+        }.value
+        if persisted && runtime === PixAPRuntime.shared {
             PixAPNavigationBus.postAccountChanged()
         }
     }
@@ -260,16 +360,28 @@ enum AccountAvatarLoader {
         guard let account = await runtime.auth.activeAccount() else {
             return (nil, nil)
         }
-        let avatarLocalPath = await resolveAvatarPath(for: account, allowProfileRefresh: true)
+        guard runtime === PixAPRuntime.shared else {
+            return (nil, nil)
+        }
+        let avatarLocalPath = await resolveAvatarPath(for: account, allowProfileRefresh: true, runtime: runtime)
         return (account, avatarLocalPath)
     }
 }
 
 // MARK: - Strongly-Typed Core Service View Models & Snapshots
 
+typealias UgoiraFrameEntry = ArtworkDetailPayload.UgoiraFrame
+
 struct RelatedArtworksPage: Sendable {
     let items: [ArtworkCardItem]
     let nextUrl: String?
+    let error: String?
+
+    init(items: [ArtworkCardItem], nextUrl: String?, error: String? = nil) {
+        self.items = items
+        self.nextUrl = nextUrl
+        self.error = error
+    }
 }
 
 struct CommentDisplayItem: Hashable, Sendable {
@@ -382,6 +494,33 @@ struct HistoryEntry: Hashable, Sendable {
     let imagePath: String?
     let imageUrl: String
     let visitedAtMs: Int
+    let xRestrict: Int
+    let illustAIType: Int
+    let sanityLevel: Int
+
+    init(
+        id: Int,
+        title: String,
+        authorName: String,
+        authorId: Int,
+        imagePath: String?,
+        imageUrl: String,
+        visitedAtMs: Int,
+        xRestrict: Int = 0,
+        illustAIType: Int = 0,
+        sanityLevel: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.authorName = authorName
+        self.authorId = authorId
+        self.imagePath = imagePath
+        self.imageUrl = imageUrl
+        self.visitedAtMs = visitedAtMs
+        self.xRestrict = xRestrict
+        self.illustAIType = illustAIType
+        self.sanityLevel = sanityLevel
+    }
 }
 
 struct HistorySnapshot: Sendable {
@@ -589,7 +728,12 @@ final class NativeCoreService: Sendable {
                 .compactMap { $0 as? UIWindowScene }
                 .first(where: { $0.activationState == .foregroundActive })
                 ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-            let activeWindowBounds = scene?.windows.first(where: { $0.isKeyWindow && $0.bounds.width > 1 && $0.bounds.height > 1 })?.bounds
+            let activeWindowBounds = scene?.windows.first(where: {
+                $0.windowLevel == .normal && $0.isKeyWindow && $0.bounds.width > 1 && $0.bounds.height > 1
+            })?.bounds
+                ?? scene?.windows.first(where: {
+                    $0.windowLevel == .normal && $0.bounds.width > 1 && $0.bounds.height > 1
+                })?.bounds
                 ?? scene?.windows.first(where: { $0.bounds.width > 1 && $0.bounds.height > 1 })?.bounds
             let effectiveBounds = scene?.effectiveGeometry.coordinateSpace.bounds
             let bounds = activeWindowBounds
@@ -608,21 +752,34 @@ final class NativeCoreService: Sendable {
     }
 
     func resolveLocalOrRemote(_ ref: String?) -> (path: String?, url: String?) {
+        resolveLocalOrRemote(ref, runtime: runtime)
+    }
+
+    private func resolveLocalOrRemote(_ ref: String?, runtime rt: PixAPRuntime) -> (path: String?, url: String?) {
         guard let ref, !ref.isEmpty else { return (nil, nil) }
         if DemoAssetBundle.extractIndex(from: ref) != nil || ref.hasPrefix("assets/") {
             return (ref, nil)
         }
-        if let cached = runtime.imagePipeline.cachedFileURLIfPresent(for: ref) {
+        if let cached = rt.imagePipeline.cachedFileURLIfPresent(for: ref) {
             return (cached.path, nil)
         }
         return (nil, ref)
     }
 
     func cardItem(from ill: PixivIllust, allowAI: Bool = false, forceMuted: Bool? = nil) -> ArtworkCardItem {
-        let preview = ill.cardPreviewURL(feedPreviewQuality: runtime.settings.feedPreviewQuality)
-        let (path, url) = resolveLocalOrRemote(preview)
+        cardItem(from: ill, allowAI: allowAI, forceMuted: forceMuted, runtime: runtime)
+    }
+
+    private func cardItem(
+        from ill: PixivIllust,
+        allowAI: Bool = false,
+        forceMuted: Bool? = nil,
+        runtime rt: PixAPRuntime
+    ) -> ArtworkCardItem {
+        let preview = ill.cardPreviewURL(feedPreviewQuality: rt.settings.feedPreviewQuality)
+        let (path, url) = resolveLocalOrRemote(preview, runtime: rt)
         let muted = forceMuted ?? ill.isMuted
-        let decision = runtime.evaluateContentFilter(for: ill, allowAI: allowAI)
+        let decision = rt.evaluateContentFilter(for: ill, allowAI: allowAI)
         let maskMode: String
         switch decision {
         case .mask: maskMode = "mask"
@@ -646,12 +803,19 @@ final class NativeCoreService: Sendable {
             isNsfw: ill.isNsfw,
             tags: ill.tags.map(\.name),
             maskMode: maskMode,
-            totalBookmarks: ill.totalBookmarks
+            totalBookmarks: ill.totalBookmarks,
+            isManga: ill.isManga,
+            isR18G: ill.isR18G,
+            isSpoiler: ill.isSpoiler
         )
     }
 
     func spotlightItem(from art: PixivSpotlightArticle) -> SpotlightItem {
-        let (path, url) = resolveLocalOrRemote(art.thumbnail)
+        spotlightItem(from: art, runtime: runtime)
+    }
+
+    private func spotlightItem(from art: PixivSpotlightArticle, runtime rt: PixAPRuntime) -> SpotlightItem {
+        let (path, url) = resolveLocalOrRemote(art.thumbnail, runtime: rt)
         return SpotlightItem(
             id: art.id,
             title: art.title,
@@ -666,7 +830,11 @@ final class NativeCoreService: Sendable {
     }
 
     func userPreviewItem(from preview: PixivUserPreview) -> UserPreviewItem {
-        let (avPath, avUrl) = resolveLocalOrRemote(preview.user.profileImageUrls.medium)
+        userPreviewItem(from: preview, runtime: runtime)
+    }
+
+    private func userPreviewItem(from preview: PixivUserPreview, runtime rt: PixAPRuntime) -> UserPreviewItem {
+        let (avPath, avUrl) = resolveLocalOrRemote(preview.user.profileImageUrls.medium, runtime: rt)
         return UserPreviewItem(
             id: preview.user.id,
             name: preview.user.name,
@@ -674,19 +842,41 @@ final class NativeCoreService: Sendable {
             avatarPath: avPath,
             avatarUrl: avUrl,
             isFollowed: preview.user.isFollowed ?? false,
-            illusts: preview.illusts.prefix(3).map { cardItem(from: $0) }
+            illusts: preview.illusts.prefix(3).map { cardItem(from: $0, runtime: rt) }
         )
     }
 
     func filterMuted(_ illusts: [PixivIllust], allowAI: Bool = false) async -> [PixivIllust] {
-        var result: [PixivIllust] = []
-        result.reserveCapacity(illusts.count)
-        for ill in illusts {
-            if await !runtime.isIllustMuted(ill, allowAI: allowAI) {
-                result.append(ill)
+        let rt = self.runtime
+        return await filterMuted(illusts, allowAI: allowAI, runtime: rt)
+    }
+
+    private func filterMuted(
+        _ illusts: [PixivIllust],
+        allowAI: Bool = false,
+        runtime rt: PixAPRuntime
+    ) async -> [PixivIllust] {
+        await rt.filterMuted(illusts, allowAI: allowAI)
+    }
+
+    private func mapFilteredTrendTags(
+        _ rawTags: [PixivTrendTag],
+        muteSnapshot: MuteFilterSnapshot,
+        runtime rt: PixAPRuntime
+    ) -> [TrendTagItem] {
+        let quality = rt.settings.feedPreviewQuality
+        return rawTags.compactMap { t in
+            if muteSnapshot.isTagMuted(name: t.tag, translatedName: t.translatedName) {
+                return nil
             }
+            if let ill = t.illust,
+               muteSnapshot.isUserMuted(userId: ill.user.id) || muteSnapshot.isMuted(ill) {
+                return nil
+            }
+            let preview = t.illust?.cardPreviewURL(feedPreviewQuality: quality)
+            let (p, u) = resolveLocalOrRemote(preview, runtime: rt)
+            return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
         }
-        return result
     }
 
     // MARK: - Home / Ranking / Search Landing Direct Typed Fetchers
@@ -703,16 +893,17 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchHomeFeed(nextURL: String? = nil) async throws -> HomeFeedSnapshot {
-        let lang = runtime.settings.language
+        let rt = self.runtime
+        let lang = rt.settings.language
         let cfg = await MainActor.run { self.currentDisplayConfig() }
 
         if let nextURL, !nextURL.isEmpty {
-            let recResp = try await runtime.api.getRecommend(nextURL: nextURL)
-            let visible = await filterMuted(recResp.illusts)
+            let recResp = try await rt.api.getRecommend(nextURL: nextURL)
+            let visible = await filterMuted(recResp.illusts, runtime: rt)
             return HomeFeedSnapshot(
                 spotlights: [],
                 users: [],
-                artworks: visible.map { cardItem(from: $0) },
+                artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: recResp.nextUrl,
                 config: cfg,
                 spotlightTitle: PixAPL10n.text("spotlight", language: lang),
@@ -721,33 +912,37 @@ final class NativeCoreService: Sendable {
             )
         }
 
-        async let recTask = runtime.api.getRecommend(nextURL: nil)
-        async let spotTask = try? runtime.api.getSpotlightArticles(nextURL: nil)
-        async let userTask = try? runtime.api.getUserRecommended()
+        async let recTask = rt.api.getRecommend(nextURL: nil)
+        async let spotTask = try? rt.api.getSpotlightArticles(nextURL: nil)
+        async let userTask = try? rt.api.getUserRecommended()
 
         let recResp = try await recTask
         let spotResp = await spotTask
         let userResp = await userTask
 
-        let visible = await filterMuted(recResp.illusts)
-        let spotlights = (spotResp?.spotlightArticles ?? []).map { spotlightItem(from: $0) }
+        let visible = await filterMuted(recResp.illusts, runtime: rt)
+        let spotlights = (spotResp?.spotlightArticles ?? []).map { spotlightItem(from: $0, runtime: rt) }
+        let muteSnap = rt.muteStore.snapshot()
         let users: [RecommendedUserItem] = (userResp?.userPreviews ?? []).compactMap { p in
-            if runtime.muteStore.isUserMuted(userId: p.user.id) { return nil }
-            let (avP, avU) = resolveLocalOrRemote(p.user.profileImageUrls.medium)
+            if muteSnap.isUserMuted(userId: p.user.id) { return nil }
+            let (avP, avU) = resolveLocalOrRemote(p.user.profileImageUrls.medium, runtime: rt)
             return RecommendedUserItem(id: p.user.id, name: p.user.name, avatarPath: avP, avatarUrl: avU)
         }
 
-        // Publish to Tinker Widget asynchronously
-        if !visible.isEmpty {
-            Task.detached(priority: .utility) { [runtime] in
-                await runtime.widgetPublisher.publish(sourceType: "recom", illusts: visible)
+        // Publish to Tinker Widget asynchronously (live iOS/iPadOS only, guarded against cross-DemoMode switches).
+        #if !targetEnvironment(macCatalyst)
+        if !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
+            Task.detached(priority: .utility) { [rt] in
+                guard rt === PixAPRuntime.shared else { return }
+                await rt.widgetPublisher.publish(sourceType: "recom", illusts: visible)
             }
         }
+        #endif
 
         return HomeFeedSnapshot(
             spotlights: spotlights,
             users: users,
-            artworks: visible.map { cardItem(from: $0) },
+            artworks: visible.map { cardItem(from: $0, runtime: rt) },
             nextUrl: recResp.nextUrl,
             config: cfg,
             spotlightTitle: PixAPL10n.text("spotlight", language: lang),
@@ -763,17 +958,21 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchRankingFeed(mode: String, date: String?, nextURL: String? = nil) async throws -> RankingPageSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         let allowAI = mode.contains("ai")
-        let resp = try await runtime.api.getIllustRanking(mode: mode, date: date, nextURL: nextURL)
-        let visible = await filterMuted(resp.illusts, allowAI: allowAI)
-        if nextURL == nil && mode == "day" && !visible.isEmpty {
-            Task.detached(priority: .utility) { [runtime] in
-                await runtime.widgetPublisher.publish(sourceType: "rank", illusts: visible)
+        let resp = try await rt.api.getIllustRanking(mode: mode, date: date, nextURL: nextURL)
+        let visible = await filterMuted(resp.illusts, allowAI: allowAI, runtime: rt)
+        #if !targetEnvironment(macCatalyst)
+        if nextURL == nil && mode == "day" && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
+            Task.detached(priority: .utility) { [rt] in
+                guard rt === PixAPRuntime.shared else { return }
+                await rt.widgetPublisher.publish(sourceType: "rank", illusts: visible)
             }
         }
+        #endif
         return RankingPageSnapshot(
-            artworks: visible.map { cardItem(from: $0) },
+            artworks: visible.map { cardItem(from: $0, allowAI: allowAI, runtime: rt) },
             nextUrl: resp.nextUrl,
             config: cfg
         )
@@ -793,15 +992,22 @@ final class NativeCoreService: Sendable {
         let filesTitle: String
     }
 
+    /// Fetches trending search tags filtered through the active `MuteFilterSnapshot`
+    /// (excluding muted tags, muted cover artworks, muted authors, and hidden content categories).
+    func fetchSearchTrendTags() async throws -> [TrendTagItem] {
+        let rt = self.runtime
+        let rawTags = try await rt.api.getIllustTrendTags()
+        let muteSnap = await rt.makeMuteFilterSnapshot()
+        return mapFilteredTrendTags(rawTags, muteSnapshot: muteSnap, runtime: rt)
+    }
+
     func fetchSearchLanding() async -> SearchLandingSnapshot {
-        let lang = runtime.settings.language
-        let rawTags = (try? await runtime.api.getIllustTrendTags()) ?? []
-        let trends: [TrendTagItem] = rawTags.map { t in
-            let preview = t.illust?.cardPreviewURL(feedPreviewQuality: runtime.settings.feedPreviewQuality)
-            let (p, u) = resolveLocalOrRemote(preview)
-            return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
-        }
-        let history = ((try? runtime.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
+        let rt = self.runtime
+        let lang = rt.settings.language
+        let rawTags = (try? await rt.api.getIllustTrendTags()) ?? []
+        let muteSnap = await rt.makeMuteFilterSnapshot()
+        let trends = mapFilteredTrendTags(rawTags, muteSnapshot: muteSnap, runtime: rt)
+        let history = ((try? rt.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
         return SearchLandingSnapshot(
             title: PixAPL10n.text("search", language: lang),
             placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang),
@@ -818,22 +1024,47 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchAutocomplete(query: String) async -> [(tag: String, translatedName: String?)] {
+        let rt = self.runtime
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let tags = (try? await runtime.api.getSearchAutocomplete(word: trimmed)) ?? []
+        let tags = (try? await rt.api.getSearchAutocomplete(word: trimmed)) ?? []
         return tags.map { ($0.name, $0.translatedName) }
     }
 
     // MARK: - Artwork Detail & Comments
 
-    func fetchArtworkDetail(id: Int) async -> ArtworkDetailPayload? {
+    func fetchUgoiraFrames(illustId: Int) async -> [UgoiraFrameEntry] {
+        let rt = self.runtime
+        return await fetchUgoiraFrames(illustId: illustId, runtime: rt)
+    }
+
+    private func fetchUgoiraFrames(illustId: Int, runtime rt: PixAPRuntime) async -> [UgoiraFrameEntry] {
+        guard illustId > 0 else { return [] }
+        guard let frames = try? await rt.ugoira.loadFrames(illustId: illustId),
+              !frames.isEmpty,
+              rt === PixAPRuntime.shared else {
+            return []
+        }
+        return frames.map {
+            UgoiraFrameEntry(path: $0.path, url: nil, delayMs: $0.delayMs)
+        }
+    }
+
+    func fetchArtworkDetail(
+        id: Int,
+        recordHistory: Bool = true,
+        includeUgoiraFrames: Bool = true
+    ) async -> ArtworkDetailPayload? {
+        let rt = self.runtime
         guard id > 0,
-              let ill = try? await runtime.api.getIllustDetail(id: id, preferCache: true) else {
+              let ill = try? await rt.api.getIllustDetail(id: id, preferCache: true) else {
             return nil
         }
-        runtime.recordHistory(illust: ill)
+        if recordHistory && rt === PixAPRuntime.shared {
+            rt.recordHistory(illust: ill)
+        }
 
-        let selectedQuality = ill.isManga ? runtime.settings.mangaQuality : runtime.settings.pictureQuality
+        let selectedQuality = ill.isManga ? rt.settings.mangaQuality : rt.settings.pictureQuality
         let pageCount = ill.pageCountNormalized()
         let w = max(1, ill.width)
         let h = max(1, ill.height)
@@ -845,9 +1076,9 @@ final class NativeCoreService: Sendable {
             let originalUrlStr = ill.originalImageURL(at: idx) ?? previewUrlStr
             let lowUrlStr = ill.lowerTierDetailURL(pageIndex: idx, selectedQuality: selectedQuality)
 
-            let (prevP, prevU) = resolveLocalOrRemote(previewUrlStr)
-            let (origP, origU) = resolveLocalOrRemote(originalUrlStr)
-            let (lowP, lowU) = resolveLocalOrRemote(lowUrlStr)
+            let (prevP, prevU) = resolveLocalOrRemote(previewUrlStr, runtime: rt)
+            let (origP, origU) = resolveLocalOrRemote(originalUrlStr, runtime: rt)
+            let (lowP, lowU) = resolveLocalOrRemote(lowUrlStr, runtime: rt)
 
             pages.append(ArtworkDetailPayload.PageImage(
                 lowPreviewPath: lowP,
@@ -861,11 +1092,12 @@ final class NativeCoreService: Sendable {
             ))
         }
 
-        let (avPath, avUrl) = resolveLocalOrRemote(ill.user.profileImageUrls.medium)
+        let (avPath, avUrl) = resolveLocalOrRemote(ill.user.profileImageUrls.medium, runtime: rt)
         var ugoiraFrames: [ArtworkDetailPayload.UgoiraFrame]?
-        if ill.isUgoira, let frames = try? await runtime.ugoira.loadFrames(illustId: ill.id), !frames.isEmpty {
-            ugoiraFrames = frames.map {
-                ArtworkDetailPayload.UgoiraFrame(path: $0.path, url: nil, delayMs: $0.delayMs)
+        if includeUgoiraFrames, ill.isUgoira {
+            let loadedFrames = await fetchUgoiraFrames(illustId: ill.id, runtime: rt)
+            if !loadedFrames.isEmpty {
+                ugoiraFrames = loadedFrames
             }
         }
 
@@ -889,8 +1121,8 @@ final class NativeCoreService: Sendable {
             isAI: ill.isAI,
             isUgoira: ill.isUgoira,
             isNsfw: ill.isNsfw,
-            nsfwMode: runtime.settings.nsfwDisplayMode.rawValue,
-            zoomIsOriginal: runtime.settings.zoomQuality == 1,
+            nsfwMode: rt.settings.nsfwDisplayMode.rawValue,
+            zoomIsOriginal: rt.settings.zoomQuality == 1,
             pages: pages,
             tags: ill.tags.map { ArtworkDetailPayload.TagItem(name: $0.name, translatedName: $0.translatedName) },
             tools: ill.tools.isEmpty ? nil : ill.tools,
@@ -902,27 +1134,34 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchRelatedArtworks(id: Int, nextUrl: String? = nil, isAI: Bool = false) async -> RelatedArtworksPage {
+        let rt = self.runtime
         guard id > 0 else { return RelatedArtworksPage(items: [], nextUrl: nil) }
         var cursor = nextUrl
         var attempts = 0
         while attempts < 3 {
             attempts += 1
-            guard let resp = try? await runtime.api.getIllustRelated(id: id, nextURL: cursor) else {
-                return RelatedArtworksPage(items: [], nextUrl: nil)
-            }
-            let visible = await filterMuted(resp.illusts, allowAI: isAI)
-            cursor = resp.nextUrl
-            if !visible.isEmpty || cursor == nil {
-                return RelatedArtworksPage(items: visible.map { cardItem(from: $0, allowAI: isAI) }, nextUrl: cursor)
+            do {
+                let resp = try await rt.api.getIllustRelated(id: id, nextURL: cursor)
+                let visible = await filterMuted(resp.illusts, allowAI: isAI, runtime: rt)
+                cursor = resp.nextUrl
+                if !visible.isEmpty || cursor == nil {
+                    return RelatedArtworksPage(
+                        items: visible.map { cardItem(from: $0, allowAI: isAI, runtime: rt) },
+                        nextUrl: cursor
+                    )
+                }
+            } catch {
+                return RelatedArtworksPage(items: [], nextUrl: nil, error: error.localizedDescription)
             }
         }
         return RelatedArtworksPage(items: [], nextUrl: nil)
     }
 
-    private func mapComments(_ raw: [PixivComment]) -> [CommentDisplayItem] {
-        raw.compactMap { c in
-            if runtime.muteStore.isCommentMuted(commentId: c.id) { return nil }
-            let (avP, avU) = resolveLocalOrRemote(c.user.profileImageUrls.medium)
+    private func mapComments(_ raw: [PixivComment], runtime rt: PixAPRuntime) -> [CommentDisplayItem] {
+        let muteSnap = rt.muteStore.snapshot()
+        return raw.compactMap { c in
+            if muteSnap.isCommentMuted(commentId: c.id) { return nil }
+            let (avP, avU) = resolveLocalOrRemote(c.user.profileImageUrls.medium, runtime: rt)
             return CommentDisplayItem(
                 id: c.id,
                 userName: c.user.name,
@@ -938,15 +1177,16 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchCommentsPage(illustId: Int, isNovel: Bool = false, nextUrl: String? = nil) async -> CommentPageSnapshot {
+        let rt = self.runtime
         guard illustId > 0 else {
             return CommentPageSnapshot(items: [], nextUrl: nil, totalComments: 0, error: nil)
         }
         do {
             let resp = isNovel
-                ? try await runtime.api.getNovelComments(novelId: illustId, nextURL: nextUrl)
-                : try await runtime.api.getIllustComments(illustId: illustId, nextURL: nextUrl)
+                ? try await rt.api.getNovelComments(novelId: illustId, nextURL: nextUrl)
+                : try await rt.api.getIllustComments(illustId: illustId, nextURL: nextUrl)
             return CommentPageSnapshot(
-                items: mapComments(resp.comments),
+                items: mapComments(resp.comments, runtime: rt),
                 nextUrl: resp.nextUrl,
                 totalComments: resp.totalComments,
                 error: nil
@@ -961,15 +1201,16 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchCommentReplies(commentId: Int, isNovel: Bool = false, nextUrl: String? = nil) async -> CommentPageSnapshot {
+        let rt = self.runtime
         guard commentId > 0 else {
             return CommentPageSnapshot(items: [], nextUrl: nil, totalComments: 0, error: nil)
         }
         do {
             let resp = isNovel
-                ? try await runtime.api.getNovelCommentReplies(commentId: commentId, nextURL: nextUrl)
-                : try await runtime.api.getIllustCommentReplies(commentId: commentId, nextURL: nextUrl)
+                ? try await rt.api.getNovelCommentReplies(commentId: commentId, nextURL: nextUrl)
+                : try await rt.api.getIllustCommentReplies(commentId: commentId, nextURL: nextUrl)
             return CommentPageSnapshot(
-                items: mapComments(resp.comments),
+                items: mapComments(resp.comments, runtime: rt),
                 nextUrl: resp.nextUrl,
                 totalComments: resp.totalComments,
                 error: nil
@@ -980,15 +1221,16 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchCommentCount(illustId: Int) async -> CommentCountResult? {
+        let rt = self.runtime
         guard illustId > 0 else { return nil }
         // Feed list endpoints omit `total_comments`, so a cached `PixivIllust` may lack it.
         // Request fresh `/v1/illust/detail` first to retrieve Pixiv's exact `total_comments`
         // (and hydrate the cache) instead of capping at `/v3/illust/comments`'s 30-item page size.
-        if let freshDetail = try? await runtime.api.getIllustDetail(id: illustId, preferCache: false),
+        if let freshDetail = try? await rt.api.getIllustDetail(id: illustId, preferCache: false),
            let exactTotal = freshDetail.totalComments {
             return CommentCountResult(count: exactTotal, isLowerBound: false)
         }
-        guard let resp = try? await runtime.api.getIllustComments(illustId: illustId) else {
+        guard let resp = try? await rt.api.getIllustComments(illustId: illustId) else {
             return nil
         }
         if let total = resp.totalComments {
@@ -1006,20 +1248,21 @@ final class NativeCoreService: Sendable {
         parentCommentId: Int? = nil,
         stampId: Int? = nil
     ) async -> Bool {
+        let rt = self.runtime
         let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard illustId > 0, (!trimmed.isEmpty || stampId != nil) else {
             return false
         }
         do {
             if isNovel {
-                try await runtime.api.addNovelComment(
+                try await rt.api.addNovelComment(
                     novelId: illustId,
                     comment: trimmed,
                     parentCommentId: parentCommentId,
                     stampId: stampId
                 )
             } else {
-                try await runtime.api.postIllustComment(
+                try await rt.api.postIllustComment(
                     illustId: illustId,
                     comment: trimmed,
                     parentCommentId: parentCommentId,
@@ -1039,15 +1282,17 @@ final class NativeCoreService: Sendable {
     // MARK: - Bookmark Detail & Tag Editor
 
     func fetchIllustBookmarkDetail(id: Int) async -> PixivBookmarkDetail? {
+        let rt = self.runtime
         guard id > 0 else { return nil }
-        return try? await runtime.api.getIllustBookmarkDetail(id: id)
+        return try? await rt.api.getIllustBookmarkDetail(id: id)
     }
 
     @discardableResult
     func saveIllustBookmark(id: Int, restrict: String, tags: [String]) async -> Bool {
+        let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await runtime.api.postLikeIllust(id: id, restrict: restrict, tags: tags.isEmpty ? nil : tags)
+            try await rt.api.postLikeIllust(id: id, restrict: restrict, tags: tags.isEmpty ? nil : tags)
             return true
         } catch {
             return false
@@ -1056,9 +1301,10 @@ final class NativeCoreService: Sendable {
 
     @discardableResult
     func removeIllustBookmark(id: Int) async -> Bool {
+        let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await runtime.api.postUnlikeIllust(id: id)
+            try await rt.api.postUnlikeIllust(id: id)
             return true
         } catch {
             return false
@@ -1074,43 +1320,47 @@ final class NativeCoreService: Sendable {
         bookmarkTag: String? = nil,
         includeBookmarks: Bool = false
     ) async -> UserProfileSnapshot? {
+        let rt = self.runtime
         guard id > 0 else { return nil }
 
-        async let detailTask = try? runtime.api.getUserDetail(userId: id)
-        async let worksTask = try? runtime.api.getUserIllusts(userId: id, type: workType)
+        async let detailTask = try? rt.api.getUserDetail(userId: id)
+        async let worksTask = try? rt.api.getUserIllusts(userId: id, type: workType)
         async let bmTask: PixivIllustsResponse? = includeBookmarks
-            ? (try? await runtime.api.getUserBookmarks(userId: id, restrict: restrict, tag: bookmarkTag))
+            ? (try? await rt.api.getUserBookmarks(userId: id, restrict: restrict, tag: bookmarkTag))
             : nil
 
         guard let detail = await detailTask else { return nil }
         let worksResp = await worksTask
         let bmResp = await bmTask
 
-        let myId = await runtime.auth.activeAccount()?.userIdInt
-        let storedAccounts = await runtime.auth.allAccounts()
+        let myId = await rt.auth.activeAccount()?.userIdInt
+        let storedAccounts = await rt.auth.allAccounts()
         let profileUserIdStr = String(detail.user.id)
         let freshAvatarURL = detail.user.profileImageUrls.medium
-        if storedAccounts.contains(where: { $0.userId == profileUserIdStr }), !freshAvatarURL.isEmpty {
-            await runtime.auth.updateAccountProfileMetadata(
+        if rt === PixAPRuntime.shared,
+           storedAccounts.contains(where: { $0.userId == profileUserIdStr }),
+           !freshAvatarURL.isEmpty {
+            await rt.auth.updateAccountProfileMetadata(
                 userId: profileUserIdStr,
                 userImage: freshAvatarURL,
                 name: detail.user.name,
                 account: detail.user.account
             )
-            Task { @MainActor in
+            Task.detached(priority: .utility) { [rt] in
+                guard rt === PixAPRuntime.shared else { return }
                 await AccountAvatarLoader.syncAvatarFromProfile(
                     userId: profileUserIdStr,
                     imageURL: freshAvatarURL
                 )
             }
         }
-        let (avP, avU) = resolveLocalOrRemote(freshAvatarURL)
-        let (bgP, bgU) = resolveLocalOrRemote(detail.profile.backgroundImageUrl)
-        let visibleWorks = await filterMuted(worksResp?.illusts ?? [])
+        let (avP, avU) = resolveLocalOrRemote(freshAvatarURL, runtime: rt)
+        let (bgP, bgU) = resolveLocalOrRemote(detail.profile.backgroundImageUrl, runtime: rt)
+        let visibleWorks = await filterMuted(worksResp?.illusts ?? [], runtime: rt)
         let bookmarks: [ArtworkCardItem]?
         if includeBookmarks {
-            let visibleBm = await filterMuted(bmResp?.illusts ?? [])
-            bookmarks = visibleBm.map { cardItem(from: $0) }
+            let visibleBm = await filterMuted(bmResp?.illusts ?? [], runtime: rt)
+            bookmarks = visibleBm.map { cardItem(from: $0, runtime: rt) }
         } else {
             bookmarks = nil
         }
@@ -1135,7 +1385,7 @@ final class NativeCoreService: Sendable {
             totalManga: detail.profile.totalManga,
             totalNovels: detail.profile.totalNovels,
             config: cfg,
-            works: visibleWorks.map { cardItem(from: $0) },
+            works: visibleWorks.map { cardItem(from: $0, runtime: rt) },
             worksNextUrl: worksResp?.nextUrl,
             bookmarks: bookmarks,
             bookmarksNextUrl: bmResp?.nextUrl
@@ -1143,12 +1393,21 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchUserWorksPage(userId: Int, workType: String = "illust", nextUrl: String? = nil) async -> RelatedArtworksPage {
-        guard userId > 0,
-              let resp = try? await runtime.api.getUserIllusts(userId: userId, type: workType, nextURL: nextUrl) else {
-            return RelatedArtworksPage(items: [], nextUrl: nil)
+        let rt = self.runtime
+        guard userId > 0 else {
+            return RelatedArtworksPage(items: [], nextUrl: nil, error: nil)
         }
-        let visible = await filterMuted(resp.illusts)
-        return RelatedArtworksPage(items: visible.map { cardItem(from: $0) }, nextUrl: resp.nextUrl)
+        do {
+            let resp = try await rt.api.getUserIllusts(userId: userId, type: workType, nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
+            return RelatedArtworksPage(
+                items: visible.map { cardItem(from: $0, runtime: rt) },
+                nextUrl: resp.nextUrl,
+                error: nil
+            )
+        } catch {
+            return RelatedArtworksPage(items: [], nextUrl: nil, error: error.localizedDescription)
+        }
     }
 
     func fetchUserBookmarksPage(
@@ -1157,12 +1416,21 @@ final class NativeCoreService: Sendable {
         tag: String? = nil,
         nextUrl: String? = nil
     ) async -> RelatedArtworksPage {
-        guard userId > 0,
-              let resp = try? await runtime.api.getUserBookmarks(userId: userId, restrict: restrict, tag: tag, nextURL: nextUrl) else {
-            return RelatedArtworksPage(items: [], nextUrl: nil)
+        let rt = self.runtime
+        guard userId > 0 else {
+            return RelatedArtworksPage(items: [], nextUrl: nil, error: nil)
         }
-        let visible = await filterMuted(resp.illusts)
-        return RelatedArtworksPage(items: visible.map { cardItem(from: $0) }, nextUrl: resp.nextUrl)
+        do {
+            let resp = try await rt.api.getUserBookmarks(userId: userId, restrict: restrict, tag: tag, nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
+            return RelatedArtworksPage(
+                items: visible.map { cardItem(from: $0, runtime: rt) },
+                nextUrl: resp.nextUrl,
+                error: nil
+            )
+        } catch {
+            return RelatedArtworksPage(items: [], nextUrl: nil, error: error.localizedDescription)
+        }
     }
 
     func fetchUserBookmarks(userId: Int, restrict: String = "public", tag: String? = nil) async -> [ArtworkCardItem] {
@@ -1170,20 +1438,23 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchUserBookmarkTags(userId: Int, restrict: String = "public") async -> [PixivBookmarkTag] {
+        let rt = self.runtime
         guard userId > 0 else { return [] }
-        return (try? await runtime.api.getUserBookmarkTags(userId: userId, restrict: restrict)) ?? []
+        return (try? await rt.api.getUserBookmarkTags(userId: userId, restrict: restrict)) ?? []
     }
 
     func fetchUserFollowingPage(userId: Int, restrict: String = "public", nextUrl: String? = nil) async -> UserSearchSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         guard userId > 0 else {
             return UserSearchSnapshot(users: [], nextUrl: nil, config: cfg, error: nil)
         }
         do {
-            let resp = try await runtime.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: nextUrl)
-            let visible = resp.userPreviews.filter { !runtime.muteStore.isUserMuted(userId: $0.user.id) }
+            let resp = try await rt.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: nextUrl)
+            let muteSnap = rt.muteStore.snapshot()
+            let visible = resp.userPreviews.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
             return UserSearchSnapshot(
-                users: visible.map { userPreviewItem(from: $0) },
+                users: visible.map { userPreviewItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1196,13 +1467,15 @@ final class NativeCoreService: Sendable {
     // MARK: - Spotlight (Pixivision)
 
     func fetchSpotlightArticle(url: String) async -> PixivisionArticleDetail {
-        await PixivisionClient.fetchArticle(urlString: url, settings: runtime.settings, demo: runtime.demo)
+        let rt = self.runtime
+        return await PixivisionClient.fetchArticle(urlString: url, settings: rt.settings, demo: rt.demo)
     }
 
     func fetchSpotlightList(nextUrl: String? = nil) async -> SpotlightListSnapshot? {
-        guard let resp = try? await runtime.api.getSpotlightArticles(nextURL: nextUrl) else { return nil }
+        let rt = self.runtime
+        guard let resp = try? await rt.api.getSpotlightArticles(nextURL: nextUrl) else { return nil }
         return SpotlightListSnapshot(
-            articles: resp.spotlightArticles.map { spotlightItem(from: $0) },
+            articles: resp.spotlightArticles.map { spotlightItem(from: $0, runtime: rt) },
             nextUrl: resp.nextUrl
         )
     }
@@ -1210,9 +1483,10 @@ final class NativeCoreService: Sendable {
     // MARK: - History
 
     func fetchHistory(query: String = "") async -> HistorySnapshot {
-        let records = (try? runtime.historyStore.search(query, newestFirst: true)) ?? []
+        let rt = self.runtime
+        let records = (try? rt.historyStore.search(query, newestFirst: true)) ?? []
         let items: [HistoryEntry] = records.map { rec in
-            let (p, u) = resolveLocalOrRemote(rec.pictureUrl)
+            let (p, u) = resolveLocalOrRemote(rec.pictureUrl, runtime: rt)
             return HistoryEntry(
                 id: rec.illustId,
                 title: rec.title ?? "#\(rec.illustId)",
@@ -1220,7 +1494,10 @@ final class NativeCoreService: Sendable {
                 authorId: rec.userId,
                 imagePath: p,
                 imageUrl: u ?? "",
-                visitedAtMs: Int(rec.time)
+                visitedAtMs: Int(rec.time),
+                xRestrict: rec.xRestrict,
+                illustAIType: rec.illustAIType,
+                sanityLevel: rec.sanityLevel
             )
         }
         let cfg = await MainActor.run { self.currentDisplayConfig() }
@@ -1244,25 +1521,29 @@ final class NativeCoreService: Sendable {
     // MARK: - Reverse Image Search (SauceNAO / Ascii2D / Trace.moe)
 
     func searchSauceNao(imagePath: String) async -> SauceNaoSnapshot {
+        let rt = self.runtime
         guard !imagePath.isEmpty else {
             return SauceNaoSnapshot(results: [], error: "无效的图片路径")
         }
         let fileURL = URL(fileURLWithPath: imagePath)
-        guard let jpegData = Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
-            ?? (try? Data(contentsOf: fileURL)) else {
+        let jpegData: Data? = await Task.detached(priority: .userInitiated) {
+            Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
+                ?? (try? Data(contentsOf: fileURL))
+        }.value
+        guard let jpegData else {
             return SauceNaoSnapshot(results: [], error: "无法读取图片文件")
         }
 
         do {
-            let apiKey = runtime.settings.sauceNaoApiKey
+            let apiKey = rt.settings.sauceNaoApiKey
             let matches = try await SauceNaoClient.search(
                 jpegData: jpegData,
                 apiKey: apiKey.isEmpty ? nil : apiKey,
-                apiClient: runtime.api,
-                isDemoMode: runtime.isDemoMode
+                apiClient: rt.api,
+                isDemoMode: rt.isDemoMode
             )
             let results = matches.map { item in
-                SauceNaoEntry(card: cardItem(from: item.illust), similarity: item.similarity)
+                SauceNaoEntry(card: cardItem(from: item.illust, runtime: rt), similarity: item.similarity)
             }
             return SauceNaoSnapshot(results: results, error: nil)
         } catch {
@@ -1271,32 +1552,36 @@ final class NativeCoreService: Sendable {
     }
 
     func searchReverseImage(imagePath: String, engine: ReverseSearchEngine) async -> ReverseSearchSnapshot {
+        let rt = self.runtime
         guard !imagePath.isEmpty else {
             return ReverseSearchSnapshot(engine: engine, results: [], error: "无效的图片路径")
         }
         let fileURL = URL(fileURLWithPath: imagePath)
-        guard let jpegData = Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
-            ?? (try? Data(contentsOf: fileURL)) else {
+        let jpegData: Data? = await Task.detached(priority: .userInitiated) {
+            Self.prepareNormalizedJPEG(at: fileURL, maxPixelSize: 1280, compressionQuality: 0.88)
+                ?? (try? Data(contentsOf: fileURL))
+        }.value
+        guard let jpegData else {
             return ReverseSearchSnapshot(engine: engine, results: [], error: "无法读取图片文件")
         }
 
         do {
-            let apiKey = runtime.settings.sauceNaoApiKey
+            let apiKey = rt.settings.sauceNaoApiKey
             let matches = try await SauceNaoClient.searchReverseImage(
                 jpegData: jpegData,
                 engine: engine,
                 apiKey: apiKey.isEmpty ? nil : apiKey,
-                apiClient: runtime.api,
-                isDemoMode: runtime.isDemoMode
+                apiClient: rt.api,
+                isDemoMode: rt.isDemoMode
             )
             let results: [ReverseSearchEntry] = matches.map { item in
                 if let ill = item.illust {
-                    let card = cardItem(from: ill)
+                    let card = cardItem(from: ill, runtime: rt)
                     let resolvedThumb: (path: String?, url: String?)
                     if card.imagePath != nil || (card.imageUrl?.isEmpty == false) {
                         resolvedThumb = (card.imagePath, card.imageUrl)
                     } else {
-                        resolvedThumb = resolveLocalOrRemote(item.thumbnailURL)
+                        resolvedThumb = resolveLocalOrRemote(item.thumbnailURL, runtime: rt)
                     }
                     let title = card.title.isEmpty ? item.title : card.title
                     let subtitle: String
@@ -1319,7 +1604,7 @@ final class NativeCoreService: Sendable {
                     )
                 }
 
-                let (thumbPath, thumbUrl) = resolveLocalOrRemote(item.thumbnailURL)
+                let (thumbPath, thumbUrl) = resolveLocalOrRemote(item.thumbnailURL, runtime: rt)
                 let fallbackSubtitle: String
                 switch item.engine {
                 case .traceMoe:
@@ -1348,18 +1633,47 @@ final class NativeCoreService: Sendable {
 
     // MARK: - Artwork & Author Actions
 
+    @discardableResult
+    func setArtworkBookmarked(id: Int, bookmarked: Bool, isPrivate: Bool? = nil) async -> Bool {
+        let rt = self.runtime
+        guard id > 0, await rt.auth.isLoggedIn() else { return false }
+        do {
+            _ = try await rt.setBookmarked(illustId: id, bookmarked: bookmarked, forcePrivate: isPrivate)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    func toggleArtworkBookmark(id: Int, currentlyBookmarked: Bool?, forcePrivate: Bool? = nil) async -> Bool? {
+        let rt = self.runtime
+        guard id > 0, await rt.auth.isLoggedIn() else { return nil }
+        do {
+            return try await rt.toggleBookmark(
+                illustId: id,
+                currentlyBookmarked: currentlyBookmarked,
+                forcePrivate: forcePrivate
+            )
+        } catch {
+            return nil
+        }
+    }
+
     func bookmarkArtwork(id: Int, isPrivate: Bool = false) async {
-        _ = try? await runtime.toggleBookmark(
-            illustId: id,
+        _ = await toggleArtworkBookmark(
+            id: id,
             currentlyBookmarked: nil,
             forcePrivate: isPrivate ? true : nil
         )
     }
 
     func saveArtwork(id: Int, page: Int = 0) async {
-        let lang = runtime.settings.language
+        let rt = self.runtime
+        let lang = rt.settings.language
         do {
-            let outcome = try await runtime.saveArtwork(illustId: id, pageIndex: page, forceRetry: false)
+            let outcome = try await rt.saveArtwork(illustId: id, pageIndex: page, forceRetry: false)
+            guard rt === PixAPRuntime.shared else { return }
             await MainActor.run {
                 switch outcome {
                 case .enqueued, .demoSimulated:
@@ -1376,9 +1690,11 @@ final class NativeCoreService: Sendable {
     }
 
     func saveAllPages(id: Int) async {
-        let lang = runtime.settings.language
+        let rt = self.runtime
+        let lang = rt.settings.language
         do {
-            let count = try await runtime.saveAllPages(illustId: id)
+            let count = try await rt.saveAllPages(illustId: id)
+            guard rt === PixAPRuntime.shared else { return }
             await MainActor.run {
                 if count > 0 {
                     NativeHUD.showSuccess(PixAPL10n.format("download_added_count_format", language: lang, "\(count)"))
@@ -1393,19 +1709,22 @@ final class NativeCoreService: Sendable {
 
     @discardableResult
     func exportUgoiraGIF(id: Int) async -> Bool {
-        let lang = runtime.settings.language
+        let rt = self.runtime
+        let lang = rt.settings.language
         await MainActor.run { NativeHUD.showInfo(PixAPL10n.text("ugoira_encoding_gif", language: lang)) }
         do {
             let useFinder = await MainActor.run { MacFinderSaveManager.shared.hasConfiguredFolder }
             if useFinder {
-                let gifURL = try await runtime.ugoira.renderGIFFile(illustId: id)
-                if !runtime.isDemoMode {
+                let gifURL = try await rt.ugoira.renderGIFFile(illustId: id)
+                defer { try? FileManager.default.removeItem(at: gifURL) }
+                if !rt.isDemoMode && rt === PixAPRuntime.shared {
                     let data = try Data(contentsOf: gifURL)
                     try MacFinderSaveManager.writeToBookmarkedFolder(data: data, relativeFileName: "\(id).gif")
                 }
                 await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_finder", language: lang)) }
             } else {
-                _ = try await runtime.ugoira.exportGIFToPhotos(illustId: id)
+                let gifURL = try await rt.ugoira.exportGIFToPhotos(illustId: id)
+                try? FileManager.default.removeItem(at: gifURL)
                 await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_photos", language: lang)) }
             }
             return true
@@ -1417,12 +1736,24 @@ final class NativeCoreService: Sendable {
         }
     }
 
-    func followAuthor(userId: Int, follow: Bool, isPrivate: Bool = false) async {
-        if follow {
-            try? await runtime.api.postFollowUser(userId: userId, restrict: isPrivate ? "private" : "public")
-        } else {
-            try? await runtime.api.postUnfollowUser(userId: userId)
+    @discardableResult
+    func followAuthorWithResult(id: Int, follow: Bool, isPrivate: Bool = false) async -> Bool {
+        let rt = self.runtime
+        guard id > 0, await rt.auth.isLoggedIn() else { return false }
+        do {
+            if follow {
+                try await rt.api.postFollowUser(userId: id, restrict: isPrivate ? "private" : "public")
+            } else {
+                try await rt.api.postUnfollowUser(userId: id)
+            }
+            return true
+        } catch {
+            return false
         }
+    }
+
+    func followAuthor(userId: Int, follow: Bool, isPrivate: Bool = false) async {
+        _ = await followAuthorWithResult(id: userId, follow: follow, isPrivate: isPrivate)
     }
 
     func openTag(_ tag: String) {
@@ -1437,18 +1768,21 @@ final class NativeCoreService: Sendable {
     }
 
     func muteWork(id: Int) async {
-        await runtime.muteWork(illustId: id)
+        let rt = self.runtime
+        await rt.muteWork(illustId: id)
     }
 
     func muteAuthor(id: Int) async {
-        await runtime.muteAuthor(userId: id)
+        let rt = self.runtime
+        await rt.muteAuthor(userId: id)
     }
 
     // MARK: - Search
 
     func fetchSearchFilterInit() async -> SearchFilterInitSnapshot {
-        let prefs = runtime.settings.searchFilterPreferences
-        let isPremium = await runtime.auth.activeAccount()?.isPremiumBool ?? false
+        let rt = self.runtime
+        let prefs = rt.settings.searchFilterPreferences
+        let isPremium = await rt.auth.activeAccount()?.isPremiumBool ?? false
         return SearchFilterInitSnapshot(
             isPremium: isPremium,
             rememberSelection: prefs.rememberSelection,
@@ -1466,8 +1800,9 @@ final class NativeCoreService: Sendable {
         ugoiraFilter: Int,
         searchAIType: Int
     ) {
+        let rt = self.runtime
         if rememberSelection {
-            runtime.settings.searchFilterPreferences = SearchFilterPreferences(
+            rt.settings.searchFilterPreferences = SearchFilterPreferences(
                 rememberSelection: true,
                 sort: sort,
                 searchTarget: searchTarget,
@@ -1475,22 +1810,27 @@ final class NativeCoreService: Sendable {
                 searchAIType: searchAIType
             )
         } else {
-            runtime.settings.searchFilterPreferences = SearchFilterPreferences(rememberSelection: false)
+            rt.settings.searchFilterPreferences = SearchFilterPreferences(rememberSelection: false)
         }
     }
 
     func searchIllusts(_ request: IllustSearchRequest) async -> IllustSearchSnapshot {
+        let rt = self.runtime
         if request.persistPreferences {
-            persistSearchFilterPreferences(
-                rememberSelection: request.rememberSelection,
-                sort: request.sort,
-                searchTarget: request.searchTarget,
-                ugoiraFilter: request.ugoiraFilter,
-                searchAIType: request.searchAIType
-            )
+            if request.rememberSelection {
+                rt.settings.searchFilterPreferences = SearchFilterPreferences(
+                    rememberSelection: true,
+                    sort: request.sort,
+                    searchTarget: request.searchTarget,
+                    ugoiraFilter: request.ugoiraFilter,
+                    searchAIType: request.searchAIType
+                )
+            } else {
+                rt.settings.searchFilterPreferences = SearchFilterPreferences(rememberSelection: false)
+            }
         }
 
-        let isPremium = await runtime.auth.activeAccount()?.isPremiumBool ?? false
+        let isPremium = await rt.auth.activeAccount()?.isPremiumBool ?? false
         let cfg = await MainActor.run { self.currentDisplayConfig() }
 
         do {
@@ -1516,7 +1856,7 @@ final class NativeCoreService: Sendable {
                 attempts += 1
                 let resp: PixivIllustsResponse
                 do {
-                    resp = try await runtime.api.searchIllusts(SearchIllustQuery(
+                    resp = try await rt.api.searchIllusts(SearchIllustQuery(
                         word: request.word,
                         sort: request.sort,
                         searchTarget: request.searchTarget,
@@ -1536,7 +1876,7 @@ final class NativeCoreService: Sendable {
                     }
                     break
                 }
-                var list = await filterMuted(resp.illusts, allowAI: true)
+                var list = await filterMuted(resp.illusts, allowAI: true, runtime: rt)
                 if request.searchAIType == 1 {
                     list = list.filter { !$0.isAI }
                 } else if request.searchAIType == 2 {
@@ -1566,7 +1906,7 @@ final class NativeCoreService: Sendable {
                 }
             }
             return IllustSearchSnapshot(
-                artworks: collected.map { cardItem(from: $0, allowAI: true) },
+                artworks: collected.map { cardItem(from: $0, allowAI: true, runtime: rt) },
                 nextUrl: cursor,
                 config: cfg,
                 isPremium: isPremium,
@@ -1584,12 +1924,14 @@ final class NativeCoreService: Sendable {
     }
 
     func searchUsers(word: String, nextUrl: String? = nil) async -> UserSearchSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.searchUsers(word: word, nextURL: nextUrl)
-            let visible = resp.userPreviews.filter { !runtime.muteStore.isUserMuted(userId: $0.user.id) }
+            let resp = try await rt.api.searchUsers(word: word, nextURL: nextUrl)
+            let muteSnap = rt.muteStore.snapshot()
+            let visible = resp.userPreviews.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
             return UserSearchSnapshot(
-                users: visible.map { userPreviewItem(from: $0) },
+                users: visible.map { userPreviewItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1612,8 +1954,9 @@ final class NativeCoreService: Sendable {
         tag: String? = nil,
         nextUrl: String? = nil
     ) async -> QuickViewSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
-        guard let account = await runtime.auth.activeAccount(), let userId = account.userIdInt else {
+        guard let account = await rt.auth.activeAccount(), let userId = account.userIdInt else {
             return QuickViewSnapshot(
                 loggedIn: false,
                 artworks: [],
@@ -1628,11 +1971,11 @@ final class NativeCoreService: Sendable {
         do {
             switch tab {
             case .bookmark:
-                let resp = try await runtime.api.getUserBookmarks(userId: userId, restrict: restrict, tag: tag, nextURL: nextUrl)
-                let visible = await filterMuted(resp.illusts)
+                let resp = try await rt.api.getUserBookmarks(userId: userId, restrict: restrict, tag: tag, nextURL: nextUrl)
+                let visible = await filterMuted(resp.illusts, runtime: rt)
                 return QuickViewSnapshot(
                     loggedIn: true,
-                    artworks: visible.map { cardItem(from: $0) },
+                    artworks: visible.map { cardItem(from: $0, runtime: rt) },
                     users: [],
                     series: [],
                     nextUrl: resp.nextUrl,
@@ -1641,11 +1984,19 @@ final class NativeCoreService: Sendable {
                 )
 
             case .activity:
-                let resp = try await runtime.api.getFollowIllusts(restrict: restrict, nextURL: nextUrl)
-                let visible = await filterMuted(resp.illusts)
+                let resp = try await rt.api.getFollowIllusts(restrict: restrict, nextURL: nextUrl)
+                let visible = await filterMuted(resp.illusts, runtime: rt)
+                #if !targetEnvironment(macCatalyst)
+                if nextUrl == nil && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
+                    Task.detached(priority: .utility) { [rt] in
+                        guard rt === PixAPRuntime.shared else { return }
+                        await rt.widgetPublisher.publish(sourceType: "follow_illust", illusts: visible)
+                    }
+                }
+                #endif
                 return QuickViewSnapshot(
                     loggedIn: true,
-                    artworks: visible.map { cardItem(from: $0) },
+                    artworks: visible.map { cardItem(from: $0, runtime: rt) },
                     users: [],
                     series: [],
                     nextUrl: resp.nextUrl,
@@ -1654,10 +2005,10 @@ final class NativeCoreService: Sendable {
                 )
 
             case .watchlist:
-                let resp = try await runtime.api.getWatchlistManga(nextURL: nextUrl)
+                let resp = try await rt.api.getWatchlistManga(nextURL: nextUrl)
                 let seriesList: [WatchlistSeriesItem] = resp.series.map { s in
-                    let (covP, covU) = resolveLocalOrRemote(s.url)
-                    let (avP, avU) = resolveLocalOrRemote(s.user.profileImageUrls.medium)
+                    let (covP, covU) = resolveLocalOrRemote(s.url, runtime: rt)
+                    let (avP, avU) = resolveLocalOrRemote(s.user.profileImageUrls.medium, runtime: rt)
                     return WatchlistSeriesItem(
                         id: s.id,
                         title: s.title,
@@ -1683,12 +2034,13 @@ final class NativeCoreService: Sendable {
                 )
 
             case .following:
-                let resp = try await runtime.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: nextUrl)
-                let visible = resp.userPreviews.filter { !runtime.muteStore.isUserMuted(userId: $0.user.id) }
+                let resp = try await rt.api.getUserFollowing(userId: userId, restrict: restrict, nextURL: nextUrl)
+                let muteSnap = rt.muteStore.snapshot()
+                let visible = resp.userPreviews.filter { !muteSnap.isUserMuted(userId: $0.user.id) }
                 return QuickViewSnapshot(
                     loggedIn: true,
                     artworks: [],
-                    users: visible.map { userPreviewItem(from: $0) },
+                    users: visible.map { userPreviewItem(from: $0, runtime: rt) },
                     series: [],
                     nextUrl: resp.nextUrl,
                     config: cfg,
@@ -1709,24 +2061,26 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchQuickViewBookmarkTags(restrict: String = "public") async -> [PixivBookmarkTag] {
-        guard let uid = await runtime.auth.activeAccount()?.userIdInt else {
+        let rt = self.runtime
+        guard let uid = await rt.auth.activeAccount()?.userIdInt else {
             return []
         }
-        return (try? await runtime.api.getUserBookmarkTags(userId: uid, restrict: restrict)) ?? []
+        return (try? await rt.api.getUserBookmarkTags(userId: uid, restrict: restrict)) ?? []
     }
 
     func fetchSeriesIllusts(seriesId: Int, nextUrl: String? = nil) async -> SeriesIllustsSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.getIllustSeries(seriesId: seriesId, nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts)
+            let resp = try await rt.api.getIllustSeries(seriesId: seriesId, nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
             return SeriesIllustsSnapshot(
                 title: resp.illustSeriesDetail.title,
                 caption: resp.illustSeriesDetail.caption,
                 watchlistAdded: resp.illustSeriesDetail.watchlistAdded,
                 authorId: resp.illustSeriesDetail.user.id,
                 authorName: resp.illustSeriesDetail.user.name,
-                artworks: visible.map { cardItem(from: $0) },
+                artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1748,8 +2102,9 @@ final class NativeCoreService: Sendable {
 
     @discardableResult
     func toggleWatchlist(seriesId: Int, add: Bool) async -> Bool {
+        let rt = self.runtime
         do {
-            try await runtime.api.toggleWatchlistManga(seriesId: seriesId, add: add)
+            try await rt.api.toggleWatchlistManga(seriesId: seriesId, add: add)
             return true
         } catch {
             return false
@@ -1759,12 +2114,13 @@ final class NativeCoreService: Sendable {
     // MARK: - Auth & OOBE
 
     func fetchOOBEState() async -> OOBEStateSnapshot {
-        let loggedIn = await runtime.auth.isLoggedIn()
+        let rt = self.runtime
+        let loggedIn = await rt.auth.isLoggedIn()
         return OOBEStateSnapshot(
-            languageNum: runtime.settings.languageNum,
-            networkMode: runtime.settings.networkMode,
-            oauthNetworkMode: runtime.settings.oauthNetworkMode,
-            guideCompleted: runtime.settings.guideCompleted,
+            languageNum: rt.settings.languageNum,
+            networkMode: rt.settings.networkMode,
+            oauthNetworkMode: rt.settings.oauthNetworkMode,
+            guideCompleted: rt.settings.guideCompleted,
             loggedIn: loggedIn
         )
     }
@@ -1775,9 +2131,10 @@ final class NativeCoreService: Sendable {
     }
 
     func setNetworkMode(_ mode: NetworkMode) async {
-        runtime.settings.networkMode = mode
-        runtime.settings.oauthNetworkMode = mode
-        await runtime.network.invalidateConnections()
+        let rt = self.runtime
+        rt.settings.networkMode = mode
+        rt.settings.oauthNetworkMode = mode
+        await rt.network.invalidateConnections()
     }
 
     func setBrowsingStatsEnabled(_ enabled: Bool) {
@@ -1793,13 +2150,16 @@ final class NativeCoreService: Sendable {
     }
 
     func generateLoginURL(create: Bool) async -> String {
-        await runtime.auth.generateLoginURL(create: create)
+        let rt = self.runtime
+        return await rt.auth.generateLoginURL(create: create)
     }
 
     func completeOAuth(callbackURL: String) async -> AuthOutcome {
+        let rt = self.runtime
         do {
-            let rec = try await runtime.auth.completeOAuth(callbackURLString: callbackURL)
-            PixAPNavigationBus.postAccountChanged()
+            // `AuthSessionManager.saveAuthenticatedAccount` already posts `.pixapAccountDidChange` once;
+            // do not post a duplicate notification here to avoid double login refresh storms.
+            let rec = try await rt.auth.completeOAuth(callbackURLString: callbackURL)
             return AuthOutcome(ok: true, userId: rec.userId, name: rec.name, error: nil)
         } catch {
             return AuthOutcome(ok: false, userId: nil, name: nil, error: error.localizedDescription)
@@ -1807,9 +2167,10 @@ final class NativeCoreService: Sendable {
     }
 
     func loginWithRefreshToken(_ token: String) async -> AuthOutcome {
+        let rt = self.runtime
         do {
-            let rec = try await runtime.auth.loginWithRefreshToken(token)
-            PixAPNavigationBus.postAccountChanged()
+            // `AuthSessionManager.saveAuthenticatedAccount` already posts `.pixapAccountDidChange` once.
+            let rec = try await rt.auth.loginWithRefreshToken(token)
             return AuthOutcome(ok: true, userId: rec.userId, name: rec.name, error: nil)
         } catch {
             return AuthOutcome(ok: false, userId: nil, name: nil, error: error.localizedDescription)
@@ -1822,38 +2183,45 @@ final class NativeCoreService: Sendable {
         status: Int = DownloadTaskStatus.allFilter.rawValue,
         asc: Bool = false
     ) async -> [DownloadJobSnapshot] {
-        await runtime.downloads.jobs(status: status, asc: asc)
+        let rt = self.runtime
+        return await rt.downloads.jobs(status: status, asc: asc)
     }
 
     @discardableResult
     func retryDownloadJob(id: Int?, url: String?) async -> Bool {
-        await runtime.downloads.retry(id: id, url: url)
+        let rt = self.runtime
+        return await rt.downloads.retry(id: id, url: url)
     }
 
     func retryFailedDownloadJobs() async {
-        await runtime.downloads.retryAllFailed()
+        let rt = self.runtime
+        await rt.downloads.retryAllFailed()
     }
 
     @discardableResult
     func deleteDownloadJob(id: Int) async -> Bool {
-        await runtime.downloads.delete(id: id)
+        let rt = self.runtime
+        return await rt.downloads.delete(id: id)
     }
 
     func clearDownloadJobs(onlyCompleted: Bool) async {
-        await runtime.downloads.clear(onlyCompleted: onlyCompleted)
+        let rt = self.runtime
+        await rt.downloads.clear(onlyCompleted: onlyCompleted)
     }
 
     func fetchBoardNotices(refresh: Bool = false) async -> (failed: Bool, items: [BoardNotice]) {
-        await runtime.board.fetchNotices(forceRefresh: refresh)
+        let rt = self.runtime
+        return await rt.board.fetchNotices(forceRefresh: refresh)
     }
 
     func fetchRecommendedManga(nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.getMangaRecommend(nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts)
+            let resp = try await rt.api.getMangaRecommend(nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
             return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0) },
+                artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1869,12 +2237,13 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchNewIllusts(contentType: String = "illust", nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.getNewIllusts(contentType: contentType, nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts)
+            let resp = try await rt.api.getNewIllusts(contentType: contentType, nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
             return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0) },
+                artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1890,12 +2259,13 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchMyPixivIllusts(nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.getMyPixivIllusts(nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts)
+            let resp = try await rt.api.getMyPixivIllusts(nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, runtime: rt)
             return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0) },
+                artworks: visible.map { cardItem(from: $0, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1911,12 +2281,14 @@ final class NativeCoreService: Sendable {
     }
 
     func fetchMangaRanking(mode: String = "day_manga", date: String? = nil, nextUrl: String? = nil) async -> RecommendedMangaSnapshot {
+        let rt = self.runtime
         let cfg = await MainActor.run { self.currentDisplayConfig() }
         do {
-            let resp = try await runtime.api.getIllustRanking(mode: mode, date: date, nextURL: nextUrl)
-            let visible = await filterMuted(resp.illusts, allowAI: mode.contains("ai"))
+            let allowAI = mode.contains("ai")
+            let resp = try await rt.api.getIllustRanking(mode: mode, date: date, nextURL: nextUrl)
+            let visible = await filterMuted(resp.illusts, allowAI: allowAI, runtime: rt)
             return RecommendedMangaSnapshot(
-                artworks: visible.map { cardItem(from: $0, allowAI: mode.contains("ai")) },
+                artworks: visible.map { cardItem(from: $0, allowAI: allowAI, runtime: rt) },
                 nextUrl: resp.nextUrl,
                 config: cfg,
                 error: nil
@@ -1936,7 +2308,8 @@ final class NativeCoreService: Sendable {
     @MainActor
     private func presentAlreadyInQueueAlert(illustId: Int, page: Int) {
         guard let presenter = AppRootCoordinator.visibleViewController() else { return }
-        let lang = runtime.settings.language
+        let rt = self.runtime
+        let lang = rt.settings.language
         let alert = UIAlertController(
             title: PixAPL10n.text("save", language: lang),
             message: PixAPL10n.text("download_already_in_queue", language: lang),
@@ -1947,8 +2320,13 @@ final class NativeCoreService: Sendable {
         })
         alert.addAction(UIAlertAction(title: PixAPL10n.text("retry", language: lang), style: .default) { _ in
             Task {
-                _ = try? await PixAPRuntime.shared.saveArtwork(illustId: illustId, pageIndex: page, forceRetry: true)
-                await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("download_readded_to_queue", language: lang)) }
+                do {
+                    guard rt === PixAPRuntime.shared else { return }
+                    _ = try await rt.saveArtwork(illustId: illustId, pageIndex: page, forceRetry: true)
+                    await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("download_readded_to_queue", language: lang)) }
+                } catch {
+                    await MainActor.run { NativeHUD.showError(error.localizedDescription) }
+                }
             }
         })
         alert.addAction(UIAlertAction(title: PixAPL10n.text("cancel", language: lang), style: .cancel))
@@ -1959,16 +2337,21 @@ final class NativeCoreService: Sendable {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             return nil
         }
-        // If the input file is already an upright JPEG within size/dimension bounds,
-        // send it directly to avoid destructive double JPEG re-compression.
+        // If the input file is already an upright JPEG within dimension bounds (<= 1280px),
+        // read its raw bytes directly to avoid destructive second lossy JPEG re-encoding.
         if let uti = CGImageSourceGetType(source) as String?,
            uti == "public.jpeg",
            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
-            let w = (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
-            let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
-            let orient = (props[kCGImagePropertyOrientation] as? Int) ?? 1
-            if w > 0, h > 0, max(w, h) <= maxPixelSize + 32, orient == 1,
-               let raw = try? Data(contentsOf: url), raw.count <= 2_000_000 {
+            let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+                ?? (props[kCGImagePropertyPixelWidth] as? Int) ?? 0
+            let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+                ?? (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
+            let topOrient = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+                ?? (props[kCGImagePropertyOrientation] as? Int)
+            let tiffOrient = ((props[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFOrientation] as? NSNumber)?.intValue
+            let orient = topOrient ?? tiffOrient ?? 1
+            if w > 0, h > 0, max(w, h) <= maxPixelSize, orient == 1,
+               let raw = try? Data(contentsOf: url), !raw.isEmpty, raw.count <= 4_000_000 {
                 return raw
             }
         }

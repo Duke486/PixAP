@@ -145,8 +145,63 @@ public struct MuteExportPayload: Codable, Equatable, Sendable {
 /// - `banillustid.db` (`table: banillustid`)
 /// - `banuserid.db` (`table: banuserid`)
 /// - `banncommentid.db` (double `n`, `table: banComment` camelCase)
-public final class MuteStore: Sendable {
-    private struct State: Sendable {
+public final class MuteStore: @unchecked Sendable {
+    public struct MuteSnapshot: Sendable {
+        public let illustIds: Set<String>
+        public let userIds: Set<String>
+        public let banTags: [BanTagRecord]
+        public let commentIds: Set<String>
+
+        public init(
+            illustIds: Set<String>,
+            userIds: Set<String>,
+            banTags: [BanTagRecord],
+            commentIds: Set<String>
+        ) {
+            self.illustIds = illustIds
+            self.userIds = userIds
+            self.banTags = banTags
+            self.commentIds = commentIds
+        }
+
+        public func isMuted(
+            illustId: Int,
+            userId: Int,
+            tags: [(name: String, translated: String?)],
+            isAI: Bool,
+            banAIEnabled: Bool
+        ) -> Bool {
+            if banAIEnabled && isAI { return true }
+            if illustIds.contains(String(illustId)) { return true }
+            if userIds.contains(String(userId)) { return true }
+            if !banTags.isEmpty {
+                for tag in tags {
+                    if banTags.contains(where: { $0.matches(tag: tag.name, translatedTag: tag.translated) }) {
+                        return true
+                    }
+                }
+                let combined = tags.map { "#\($0.name)" }.joined()
+                if !combined.isEmpty && banTags.contains(where: { $0.matches(tag: combined) }) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        public func isUserMuted(userId: Int) -> Bool {
+            userIds.contains(String(userId))
+        }
+
+        public func isTagMuted(name: String, translatedName: String? = nil) -> Bool {
+            banTags.contains { $0.matches(tag: name, translatedTag: translatedName) }
+        }
+
+        public func isCommentMuted(commentId: Int) -> Bool {
+            commentIds.contains(String(commentId))
+        }
+    }
+
+    private struct State {
         var tagConn: SQLiteConnection?
         var illustConn: SQLiteConnection?
         var userConn: SQLiteConnection?
@@ -156,19 +211,24 @@ public final class MuteStore: Sendable {
         var cachedIllusts: [BanIllustRecord] = []
         var cachedUsers: [BanUserRecord] = []
         var cachedComments: [BanCommentRecord] = []
+
+        var cachedIllustIds: Set<String> = []
+        var cachedUserIds: Set<String> = []
+        var cachedCommentIds: Set<String> = []
         var loaded = false
     }
 
     private let locations: StorageLocations
-    private let state = OSAllocatedUnfairLock<State>(initialState: State())
+    private let lock = NSLock()
+    private var state = State()
 
     public init(locations: StorageLocations) {
         self.locations = locations
     }
 
     public func reload() throws {
-        try state.withLock { s in
-            try reloadLocked(&s)
+        try lock.withLock {
+            try reloadLocked(&state)
         }
     }
 
@@ -185,6 +245,9 @@ public final class MuteStore: Sendable {
         s.cachedComments = try openCommentDBLocked(&s).query("SELECT id, comment_id, name FROM banComment ORDER BY id ASC;").map {
             BanCommentRecord(id: $0.int("id"), commentId: $0.string("comment_id") ?? "", name: $0.string("name") ?? "")
         }
+        s.cachedIllustIds = Set(s.cachedIllusts.map(\.illustId))
+        s.cachedUserIds = Set(s.cachedUsers.map(\.userId))
+        s.cachedCommentIds = Set(s.cachedComments.map(\.commentId))
         s.loaded = true
     }
 
@@ -194,42 +257,55 @@ public final class MuteStore: Sendable {
         }
     }
 
+    /// Captures a single lock-free immutable snapshot for fast batch feed filtering without repeated lock/copy overhead.
+    public func snapshot() -> MuteSnapshot {
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return MuteSnapshot(
+                illustIds: state.cachedIllustIds,
+                userIds: state.cachedUserIds,
+                banTags: state.cachedTags,
+                commentIds: state.cachedCommentIds
+            )
+        }
+    }
+
     public var banTags: [BanTagRecord] {
-        state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedTags
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedTags
         }
     }
 
     public var banIllusts: [BanIllustRecord] {
-        state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedIllusts
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedIllusts
         }
     }
 
     public var banUsers: [BanUserRecord] {
-        state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedUsers
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedUsers
         }
     }
 
     public var banComments: [BanCommentRecord] {
-        state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedComments
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedComments
         }
     }
 
     public func seedDemoSamplesIfNeeded(settings: AppSettingsStore) {
         guard locations.demoMode, !settings.shieldSamplesSeeded else { return }
-        state.withLock { s in
-            ensureLoadedLocked(&s)
-            if s.cachedTags.isEmpty && s.cachedUsers.isEmpty && s.cachedIllusts.isEmpty {
-                _ = try? addBanTagLocked(&s, name: "演示标签", translateName: "演示标签")
-                _ = try? addBanUserLocked(&s, userId: "8100", name: "演示画师")
-                _ = try? addBanIllustLocked(&s, illustId: "8100", name: "演示作品")
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            if state.cachedTags.isEmpty && state.cachedUsers.isEmpty && state.cachedIllusts.isEmpty {
+                _ = try? addBanTagLocked(&state, name: "演示标签", translateName: "演示标签")
+                _ = try? addBanUserLocked(&state, userId: "8100", name: "演示画师")
+                _ = try? addBanIllustLocked(&state, illustId: "8100", name: "演示作品")
             }
         }
         settings.shieldSamplesSeeded = true
@@ -245,42 +321,29 @@ public final class MuteStore: Sendable {
         banAIEnabled: Bool
     ) -> Bool {
         if banAIEnabled && isAI { return true }
-        let (illusts, users, banTags) = state.withLock { s -> ([BanIllustRecord], [BanUserRecord], [BanTagRecord]) in
-            ensureLoadedLocked(&s)
-            return (s.cachedIllusts, s.cachedUsers, s.cachedTags)
-        }
-
-        let illustStr = String(illustId)
-        if illusts.contains(where: { $0.illustId == illustStr }) { return true }
-        let userStr = String(userId)
-        if users.contains(where: { $0.userId == userStr }) { return true }
-        if !banTags.isEmpty {
-            for tag in tags {
-                if banTags.contains(where: { $0.matches(tag: tag.name, translatedTag: tag.translated) }) {
-                    return true
-                }
-            }
-            let combined = tags.map { "#\($0.name)" }.joined()
-            if !combined.isEmpty && banTags.contains(where: { $0.matches(tag: combined) }) {
-                return true
-            }
-        }
-        return false
+        let snap = snapshot()
+        return snap.isMuted(
+            illustId: illustId,
+            userId: userId,
+            tags: tags,
+            isAI: isAI,
+            banAIEnabled: banAIEnabled
+        )
     }
 
     public func isUserMuted(userId: Int) -> Bool {
         let sId = String(userId)
-        return state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedUsers.contains { $0.userId == sId }
+        return lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedUserIds.contains(sId)
         }
     }
 
     public func isCommentMuted(commentId: Int) -> Bool {
         let sId = String(commentId)
-        return state.withLock { s in
-            ensureLoadedLocked(&s)
-            return s.cachedComments.contains { $0.commentId == sId }
+        return lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedCommentIds.contains(sId)
         }
     }
 
@@ -288,8 +351,8 @@ public final class MuteStore: Sendable {
 
     @discardableResult
     public func addBanTag(name: String, translateName: String = "") throws -> BanTagRecord {
-        try state.withLock { s in
-            try addBanTagLocked(&s, name: name, translateName: translateName)
+        try lock.withLock {
+            try addBanTagLocked(&state, name: name, translateName: translateName)
         }
     }
 
@@ -300,26 +363,27 @@ public final class MuteStore: Sendable {
             return existing
         }
         let conn = try openTagDBLocked(&s)
+        let resolvedTranslate = translateName.isEmpty ? trimmed : translateName
         let rowId = try conn.execute(
-            "INSERT OR REPLACE INTO bantag (name, translate_name) VALUES (?, ?);",
-            params: [.text(trimmed), .text(translateName.isEmpty ? trimmed : translateName)]
+            "INSERT INTO bantag (name, translate_name) VALUES (?, ?);",
+            params: [.text(trimmed), .text(resolvedTranslate)]
         )
-        let record = BanTagRecord(id: Int(rowId), name: trimmed, translateName: translateName.isEmpty ? trimmed : translateName)
+        let record = BanTagRecord(id: Int(rowId), name: trimmed, translateName: resolvedTranslate)
         s.cachedTags.append(record)
         return record
     }
 
     public func deleteBanTag(id: Int) throws {
-        try state.withLock { s in
-            try openTagDBLocked(&s).execute("DELETE FROM bantag WHERE id = ?;", params: [.int(id)])
-            s.cachedTags.removeAll { $0.id == id }
+        try lock.withLock {
+            try openTagDBLocked(&state).execute("DELETE FROM bantag WHERE id = ?;", params: [.int(id)])
+            state.cachedTags.removeAll { $0.id == id }
         }
     }
 
     @discardableResult
     public func addBanIllust(illustId: String, name: String) throws -> BanIllustRecord {
-        try state.withLock { s in
-            try addBanIllustLocked(&s, illustId: illustId, name: name)
+        try lock.withLock {
+            try addBanIllustLocked(&state, illustId: illustId, name: name)
         }
     }
 
@@ -330,25 +394,27 @@ public final class MuteStore: Sendable {
         }
         let conn = try openIllustDBLocked(&s)
         let rowId = try conn.execute(
-            "INSERT OR REPLACE INTO banillustid (illust_id, name) VALUES (?, ?);",
+            "INSERT INTO banillustid (illust_id, name) VALUES (?, ?);",
             params: [.text(illustId), .text(name)]
         )
         let record = BanIllustRecord(id: Int(rowId), illustId: illustId, name: name)
         s.cachedIllusts.append(record)
+        s.cachedIllustIds.insert(illustId)
         return record
     }
 
     public func deleteBanIllust(id: Int) throws {
-        try state.withLock { s in
-            try openIllustDBLocked(&s).execute("DELETE FROM banillustid WHERE id = ?;", params: [.int(id)])
-            s.cachedIllusts.removeAll { $0.id == id }
+        try lock.withLock {
+            try openIllustDBLocked(&state).execute("DELETE FROM banillustid WHERE id = ?;", params: [.int(id)])
+            state.cachedIllusts.removeAll { $0.id == id }
+            state.cachedIllustIds = Set(state.cachedIllusts.map(\.illustId))
         }
     }
 
     @discardableResult
     public func addBanUser(userId: String, name: String) throws -> BanUserRecord {
-        try state.withLock { s in
-            try addBanUserLocked(&s, userId: userId, name: name)
+        try lock.withLock {
+            try addBanUserLocked(&state, userId: userId, name: name)
         }
     }
 
@@ -359,61 +425,67 @@ public final class MuteStore: Sendable {
         }
         let conn = try openUserDBLocked(&s)
         let rowId = try conn.execute(
-            "INSERT OR REPLACE INTO banuserid (user_id, name) VALUES (?, ?);",
+            "INSERT INTO banuserid (user_id, name) VALUES (?, ?);",
             params: [.text(userId), .text(name)]
         )
         let record = BanUserRecord(id: Int(rowId), userId: userId, name: name)
         s.cachedUsers.append(record)
+        s.cachedUserIds.insert(userId)
         return record
     }
 
     public func deleteBanUser(id: Int) throws {
-        try state.withLock { s in
-            try openUserDBLocked(&s).execute("DELETE FROM banuserid WHERE id = ?;", params: [.int(id)])
-            s.cachedUsers.removeAll { $0.id == id }
+        try lock.withLock {
+            try openUserDBLocked(&state).execute("DELETE FROM banuserid WHERE id = ?;", params: [.int(id)])
+            state.cachedUsers.removeAll { $0.id == id }
+            state.cachedUserIds = Set(state.cachedUsers.map(\.userId))
         }
     }
 
     @discardableResult
     public func addBanComment(commentId: String, name: String) throws -> BanCommentRecord {
-        try state.withLock { s in
-            ensureLoadedLocked(&s)
-            if let existing = s.cachedComments.first(where: { $0.commentId == commentId }) {
+        try lock.withLock {
+            ensureLoadedLocked(&state)
+            if let existing = state.cachedComments.first(where: { $0.commentId == commentId }) {
                 return existing
             }
-            let conn = try openCommentDBLocked(&s)
+            let conn = try openCommentDBLocked(&state)
             let rowId = try conn.execute(
-                "INSERT OR REPLACE INTO banComment (comment_id, name) VALUES (?, ?);",
+                "INSERT INTO banComment (comment_id, name) VALUES (?, ?);",
                 params: [.text(commentId), .text(name)]
             )
             let record = BanCommentRecord(id: Int(rowId), commentId: commentId, name: name)
-            s.cachedComments.append(record)
+            state.cachedComments.append(record)
+            state.cachedCommentIds.insert(commentId)
             return record
         }
     }
 
     public func deleteBanComment(id: Int) throws {
-        try state.withLock { s in
-            try openCommentDBLocked(&s).execute("DELETE FROM banComment WHERE id = ?;", params: [.int(id)])
-            s.cachedComments.removeAll { $0.id == id }
+        try lock.withLock {
+            try openCommentDBLocked(&state).execute("DELETE FROM banComment WHERE id = ?;", params: [.int(id)])
+            state.cachedComments.removeAll { $0.id == id }
+            state.cachedCommentIds = Set(state.cachedComments.map(\.commentId))
         }
     }
 
     // MARK: - JSON Export / Import (100% compatible with Dart `MuteStore`)
 
     public func exportJSON() throws -> Data {
-        let payload = state.withLock { s -> MuteExportPayload in
-            ensureLoadedLocked(&s)
+        let payload = lock.withLock { () -> MuteExportPayload in
+            ensureLoadedLocked(&state)
             return MuteExportPayload(
-                banillustid: s.cachedIllusts,
-                banuserid: s.cachedUsers,
-                bantag: s.cachedTags,
-                bancomment: s.cachedComments
+                banillustid: state.cachedIllusts,
+                banuserid: state.cachedUsers,
+                bantag: state.cachedTags,
+                bancomment: state.cachedComments
             )
         }
         return try JSONEncoder().encode(payload)
     }
 
+    /// Merges exported mute rules by business unique keys (`illust_id`, `user_id`, `name`, `comment_id`)
+    /// rather than backup auto-increment `id`s, preserving all existing local entries without clobbering or duplicating.
     public func importJSON(_ data: Data) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "PixAPCore.MuteStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid mute JSON"])
@@ -440,90 +512,135 @@ public final class MuteStore: Sendable {
             return try? decoder.decode([BanCommentRecord].self, from: bytes)
         }()
 
-        try state.withLock { s in
+        try lock.withLock {
             if let items = illustItems {
-                let conn = try openIllustDBLocked(&s)
+                let conn = try openIllustDBLocked(&state)
                 try conn.transaction {
+                    var existingByKey: [String: Int] = [:]
+                    for row in try conn.query("SELECT id, illust_id FROM banillustid;") {
+                        if let key = row.string("illust_id"), let rowId = row.int("id") {
+                            existingByKey[key] = rowId
+                        }
+                    }
                     for item in items {
-                        if let id = item.id {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banillustid (id, illust_id, name) VALUES (?, ?, ?);",
-                                params: [.int(id), .text(item.illustId), .text(item.name)]
-                            )
+                        let key = item.illustId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { continue }
+                        if let existingId = existingByKey[key] {
+                            if !item.name.isEmpty {
+                                try conn.execute(
+                                    "UPDATE banillustid SET name = ? WHERE id = ?;",
+                                    params: [.text(item.name), .int(existingId)]
+                                )
+                            }
                         } else {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banillustid (illust_id, name) VALUES (?, ?);",
-                                params: [.text(item.illustId), .text(item.name)]
+                            let newId = try conn.execute(
+                                "INSERT INTO banillustid (illust_id, name) VALUES (?, ?);",
+                                params: [.text(key), .text(item.name)]
                             )
+                            existingByKey[key] = Int(newId)
                         }
                     }
                 }
             }
             if let items = userItems {
-                let conn = try openUserDBLocked(&s)
+                let conn = try openUserDBLocked(&state)
                 try conn.transaction {
+                    var existingByKey: [String: Int] = [:]
+                    for row in try conn.query("SELECT id, user_id FROM banuserid;") {
+                        if let key = row.string("user_id"), let rowId = row.int("id") {
+                            existingByKey[key] = rowId
+                        }
+                    }
                     for item in items {
-                        if let id = item.id {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banuserid (id, user_id, name) VALUES (?, ?, ?);",
-                                params: [.int(id), .text(item.userId), .text(item.name)]
-                            )
+                        let key = item.userId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { continue }
+                        if let existingId = existingByKey[key] {
+                            if !item.name.isEmpty {
+                                try conn.execute(
+                                    "UPDATE banuserid SET name = ? WHERE id = ?;",
+                                    params: [.text(item.name), .int(existingId)]
+                                )
+                            }
                         } else {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banuserid (user_id, name) VALUES (?, ?);",
-                                params: [.text(item.userId), .text(item.name)]
+                            let newId = try conn.execute(
+                                "INSERT INTO banuserid (user_id, name) VALUES (?, ?);",
+                                params: [.text(key), .text(item.name)]
                             )
+                            existingByKey[key] = Int(newId)
                         }
                     }
                 }
             }
             if let items = tagItems {
-                let conn = try openTagDBLocked(&s)
+                let conn = try openTagDBLocked(&state)
                 try conn.transaction {
+                    var existingByKey: [String: Int] = [:]
+                    for row in try conn.query("SELECT id, name FROM bantag;") {
+                        if let key = row.string("name"), let rowId = row.int("id") {
+                            existingByKey[key] = rowId
+                        }
+                    }
                     for item in items {
-                        if let id = item.id {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO bantag (id, translate_name, name) VALUES (?, ?, ?);",
-                                params: [.int(id), .text(item.translateName), .text(item.name)]
-                            )
+                        let key = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { continue }
+                        let resolvedTranslate = item.translateName.isEmpty ? key : item.translateName
+                        if let existingId = existingByKey[key] {
+                            if !item.translateName.isEmpty {
+                                try conn.execute(
+                                    "UPDATE bantag SET translate_name = ? WHERE id = ?;",
+                                    params: [.text(resolvedTranslate), .int(existingId)]
+                                )
+                            }
                         } else {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO bantag (translate_name, name) VALUES (?, ?);",
-                                params: [.text(item.translateName), .text(item.name)]
+                            let newId = try conn.execute(
+                                "INSERT INTO bantag (translate_name, name) VALUES (?, ?);",
+                                params: [.text(resolvedTranslate), .text(key)]
                             )
+                            existingByKey[key] = Int(newId)
                         }
                     }
                 }
             }
             if let items = commentItems {
-                let conn = try openCommentDBLocked(&s)
+                let conn = try openCommentDBLocked(&state)
                 try conn.transaction {
+                    var existingByKey: [String: Int] = [:]
+                    for row in try conn.query("SELECT id, comment_id FROM banComment;") {
+                        if let key = row.string("comment_id"), let rowId = row.int("id") {
+                            existingByKey[key] = rowId
+                        }
+                    }
                     for item in items {
-                        if let id = item.id {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banComment (id, comment_id, name) VALUES (?, ?, ?);",
-                                params: [.int(id), .text(item.commentId), .text(item.name)]
-                            )
+                        let key = item.commentId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !key.isEmpty else { continue }
+                        if let existingId = existingByKey[key] {
+                            if !item.name.isEmpty {
+                                try conn.execute(
+                                    "UPDATE banComment SET name = ? WHERE id = ?;",
+                                    params: [.text(item.name), .int(existingId)]
+                                )
+                            }
                         } else {
-                            try conn.execute(
-                                "INSERT OR REPLACE INTO banComment (comment_id, name) VALUES (?, ?);",
-                                params: [.text(item.commentId), .text(item.name)]
+                            let newId = try conn.execute(
+                                "INSERT INTO banComment (comment_id, name) VALUES (?, ?);",
+                                params: [.text(key), .text(item.name)]
                             )
+                            existingByKey[key] = Int(newId)
                         }
                     }
                 }
             }
-            try reloadLocked(&s)
+            try reloadLocked(&state)
         }
     }
 
     public func close() {
-        let conns = state.withLock { s -> [SQLiteConnection] in
-            let active = [s.tagConn, s.illustConn, s.userConn, s.commentConn].compactMap { $0 }
-            s.tagConn = nil
-            s.illustConn = nil
-            s.userConn = nil
-            s.commentConn = nil
+        let conns: [SQLiteConnection] = lock.withLock {
+            let active = [state.tagConn, state.illustConn, state.userConn, state.commentConn].compactMap { $0 }
+            state.tagConn = nil
+            state.illustConn = nil
+            state.userConn = nil
+            state.commentConn = nil
             return active
         }
         for conn in conns {
@@ -536,7 +653,7 @@ public final class MuteStore: Sendable {
     private func openTagDBLocked(_ s: inout State) throws -> SQLiteConnection {
         if let tagConn = s.tagConn { return tagConn }
         let conn = try SQLiteConnection(path: locations.databasePath(named: "bantag.db"))
-        try conn.migrate(to: 1) { db in
+        try conn.migrate(to: 2, onCreate: { db in
             try db.execute("""
             CREATE TABLE IF NOT EXISTS bantag (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -544,7 +661,12 @@ public final class MuteStore: Sendable {
                 name TEXT NOT NULL
             );
             """)
-        }
+            try db.execute("CREATE INDEX IF NOT EXISTS idx_bantag_name ON bantag(name);")
+        }, onUpgrade: { db, oldVersion, _ in
+            if oldVersion < 2 {
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_bantag_name ON bantag(name);")
+            }
+        })
         s.tagConn = conn
         return conn
     }
@@ -552,7 +674,7 @@ public final class MuteStore: Sendable {
     private func openIllustDBLocked(_ s: inout State) throws -> SQLiteConnection {
         if let illustConn = s.illustConn { return illustConn }
         let conn = try SQLiteConnection(path: locations.databasePath(named: "banillustid.db"))
-        try conn.migrate(to: 1) { db in
+        try conn.migrate(to: 2, onCreate: { db in
             try db.execute("""
             CREATE TABLE IF NOT EXISTS banillustid (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -560,7 +682,12 @@ public final class MuteStore: Sendable {
                 name TEXT NOT NULL
             );
             """)
-        }
+            try db.execute("CREATE INDEX IF NOT EXISTS idx_banillustid_illust_id ON banillustid(illust_id);")
+        }, onUpgrade: { db, oldVersion, _ in
+            if oldVersion < 2 {
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_banillustid_illust_id ON banillustid(illust_id);")
+            }
+        })
         s.illustConn = conn
         return conn
     }
@@ -568,7 +695,7 @@ public final class MuteStore: Sendable {
     private func openUserDBLocked(_ s: inout State) throws -> SQLiteConnection {
         if let userConn = s.userConn { return userConn }
         let conn = try SQLiteConnection(path: locations.databasePath(named: "banuserid.db"))
-        try conn.migrate(to: 1) { db in
+        try conn.migrate(to: 2, onCreate: { db in
             try db.execute("""
             CREATE TABLE IF NOT EXISTS banuserid (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -576,7 +703,12 @@ public final class MuteStore: Sendable {
                 name TEXT NOT NULL
             );
             """)
-        }
+            try db.execute("CREATE INDEX IF NOT EXISTS idx_banuserid_user_id ON banuserid(user_id);")
+        }, onUpgrade: { db, oldVersion, _ in
+            if oldVersion < 2 {
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_banuserid_user_id ON banuserid(user_id);")
+            }
+        })
         s.userConn = conn
         return conn
     }
@@ -585,7 +717,7 @@ public final class MuteStore: Sendable {
         if let commentConn = s.commentConn { return commentConn }
         // Exact legacy filename with double 'n' and camelCase table name `banComment`.
         let conn = try SQLiteConnection(path: locations.databasePath(named: "banncommentid.db"))
-        try conn.migrate(to: 1) { db in
+        try conn.migrate(to: 2, onCreate: { db in
             try db.execute("""
             CREATE TABLE IF NOT EXISTS banComment (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -593,7 +725,12 @@ public final class MuteStore: Sendable {
                 name TEXT NOT NULL
             );
             """)
-        }
+            try db.execute("CREATE INDEX IF NOT EXISTS idx_bancomment_comment_id ON banComment(comment_id);")
+        }, onUpgrade: { db, oldVersion, _ in
+            if oldVersion < 2 {
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_bancomment_comment_id ON banComment(comment_id);")
+            }
+        })
         s.commentConn = conn
         return conn
     }

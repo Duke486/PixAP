@@ -19,11 +19,17 @@ public enum PixAPL10n {
         if let value = lookup(key, in: language) {
             return value
         }
-        if language != .zhCN, let value = lookup(key, in: .zhCN) {
-            return value
-        }
-        if language != .enUS, let value = lookup(key, in: .enUS) {
-            return value
+        switch language {
+        case .zhTW:
+            if let value = lookup(key, in: .zhCN) { return value }
+            if let value = lookup(key, in: .enUS) { return value }
+        case .zhCN:
+            if let value = lookup(key, in: .enUS) { return value }
+        case .enUS:
+            if let value = lookup(key, in: .zhCN) { return value }
+        case .ja, .ko:
+            if let value = lookup(key, in: .enUS) { return value }
+            if let value = lookup(key, in: .zhCN) { return value }
         }
         return fallback ?? key
     }

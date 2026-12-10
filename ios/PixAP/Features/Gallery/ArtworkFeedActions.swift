@@ -14,7 +14,8 @@ enum ArtworkContextMenuFactory {
         onEditBookmark: (() -> Void)? = nil,
         onMuteWork: @escaping () -> Void,
         onMuteAuthor: @escaping () -> Void,
-        onMuteTag: ((String) -> Void)? = nil
+        onMuteTag: ((String) -> Void)? = nil,
+        onSetBookmark: ((_ bookmarked: Bool, _ isPrivate: Bool?) -> Void)? = nil
     ) -> UIContextMenuConfiguration {
         let lang = PixAPRuntime.shared.settings.language
         func l10n(_ key: String, fallback: String) -> String {
@@ -26,9 +27,36 @@ enum ArtworkContextMenuFactory {
                 await NativeCoreService.shared.saveArtwork(id: item.id, page: 0)
             }
         }
-        let bookmarkHandler = onBookmark ?? { isPrivate in
-            Task {
-                await NativeCoreService.shared.bookmarkArtwork(id: item.id, isPrivate: isPrivate)
+        let performBookmark: (_ targetBookmarked: Bool, _ forcePrivate: Bool?, _ legacyIsPrivate: Bool) -> Void = { targetBookmarked, forcePrivate, legacyIsPrivate in
+            if let onSetBookmark {
+                onSetBookmark(targetBookmarked, forcePrivate)
+                return
+            }
+            if let onBookmark {
+                onBookmark(legacyIsPrivate)
+                return
+            }
+            Task { @MainActor in
+                let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+                guard loggedIn else {
+                    PixAPNavigationBus.navigate(.login)
+                    return
+                }
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: item.id,
+                    bookmarked: targetBookmarked,
+                    isPrivate: forcePrivate
+                )
+                if ok {
+                    PixAPHaptics.notification(.success)
+                } else {
+                    let actionLabel = targetBookmarked
+                        ? l10n("bookmark", fallback: "收藏")
+                        : l10n("unbookmark", fallback: "取消收藏")
+                    let failedLabel = l10n("failed", fallback: "失败")
+                    let separator = (lang == .enUS || lang == .ko) ? " " : ""
+                    NativeHUD.showError("\(actionLabel)\(separator)\(failedLabel)")
+                }
             }
         }
         let editBookmarkHandler = onEditBookmark ?? {
@@ -51,19 +79,20 @@ enum ArtworkContextMenuFactory {
             PixAPHaptics.impact(.medium)
             saveHandler()
         }
+        let primaryBookmarkTarget = !item.isBookmarked
         let bookmark = UIAction(
-            title: l10n("bookmark", fallback: "收藏"),
-            image: UIImage(systemName: "heart")
+            title: item.isBookmarked
+                ? l10n("unbookmark", fallback: "取消收藏")
+                : l10n("bookmark", fallback: "收藏"),
+            image: UIImage(systemName: item.isBookmarked ? "heart.slash" : "heart")
         ) { _ in
-            PixAPHaptics.notification(.success)
-            bookmarkHandler(false)
+            performBookmark(primaryBookmarkTarget, nil, false)
         }
         let privateBookmark = UIAction(
             title: l10n("private_bookmark", fallback: "私密收藏"),
             image: UIImage(systemName: "lock")
         ) { _ in
-            PixAPHaptics.notification(.success)
-            bookmarkHandler(true)
+            performBookmark(true, true, true)
         }
         let editBookmark = UIAction(
             title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
@@ -123,32 +152,40 @@ enum ArtworkContextMenuFactory {
         makeConfiguration(
             for: item,
             onSave: onSave,
-            onBookmark: { isPrivate in
-                if isPrivate {
-                    onPrivateBookmark()
-                } else {
-                    Task {
-                        await NativeCoreService.shared.bookmarkArtwork(id: item.id, isPrivate: false)
-                    }
-                }
-            },
             onMuteWork: onMuteWork,
             onMuteAuthor: onMuteAuthor,
-            onMuteTag: onMuteTag
+            onMuteTag: onMuteTag,
+            onSetBookmark: { bookmarked, isPrivate in
+                if isPrivate == true {
+                    onPrivateBookmark()
+                } else {
+                    Task { @MainActor in
+                        let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+                        guard loggedIn else {
+                            PixAPNavigationBus.navigate(.login)
+                            return
+                        }
+                        _ = await NativeCoreService.shared.setArtworkBookmarked(
+                            id: item.id,
+                            bookmarked: bookmarked,
+                            isPrivate: isPrivate
+                        )
+                    }
+                }
+            }
         )
     }
 
     private static func topMostViewController() -> UIViewController? {
-        let keyWindow = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
-            ?? UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let keyWindow = activeScene?.windows.first(where: { $0.isKeyWindow && $0.windowLevel == .normal })
+            ?? activeScene?.windows.first(where: \.isKeyWindow)
+            ?? activeScene?.windows.first
+            ?? scenes.flatMap(\.windows).first(where: \.isKeyWindow)
+            ?? scenes.flatMap(\.windows).first
         var current = keyWindow?.rootViewController
-        while let presented = current?.presentedViewController {
+        while let presented = current?.presentedViewController, !presented.isBeingDismissed {
             current = presented
         }
         return current

@@ -10,10 +10,17 @@ final class SpotlightListViewController: UIViewController,
     private let flowLayout = UICollectionViewFlowLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
     private let refreshControl = UIRefreshControl()
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyLabel = UILabel()
+    private let errorStateView = NativeErrorStateView()
 
     private var articles: [SpotlightItem] = []
     private var nextUrl: String?
+    private var isRefreshing = false
     private var isLoadingMore = false
+    private var fetchGeneration = 0
+    private var lastSafeAreaInsets: UIEdgeInsets = .zero
+    private var lastBoundsWidth: CGFloat = 0
 
     init(initialArticles: [SpotlightItem]) {
         self.articles = initialArticles
@@ -54,7 +61,86 @@ final class SpotlightListViewController: UIViewController,
         collectionView.refreshControl = refreshControl
         view.addSubview(collectionView)
 
+        buildStatusViews()
         reloadList()
+    }
+
+    private func buildStatusViews() {
+        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingIndicator)
+
+        emptyLabel.font = .preferredFont(forTextStyle: .callout)
+        emptyLabel.textColor = .secondaryLabel
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+
+        view.addSubview(errorStateView)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+
+            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor),
+            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+        ])
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        invalidateLayoutIfGeometryChanged()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        invalidateLayoutIfGeometryChanged()
+    }
+
+    private func invalidateLayoutIfGeometryChanged() {
+        let safe = view.safeAreaInsets
+        let width = view.bounds.width
+        if lastSafeAreaInsets != safe || abs(lastBoundsWidth - width) > 0.5 {
+            lastSafeAreaInsets = safe
+            lastBoundsWidth = width
+            flowLayout.invalidateLayout()
+        }
+    }
+
+    private func updateStatusViews(errorMessage: String? = nil) {
+        if isRefreshing && articles.isEmpty {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+            return
+        }
+        loadingIndicator.stopAnimating()
+        if articles.isEmpty {
+            if let errorMessage, !errorMessage.isEmpty {
+                emptyLabel.isHidden = true
+                errorStateView.show(message: errorMessage) { [weak self] in
+                    self?.reloadList()
+                }
+            } else {
+                errorStateView.hide()
+                let lang = PixAPRuntime.shared.settings.language
+                emptyLabel.text = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
+                emptyLabel.isHidden = false
+            }
+        } else {
+            errorStateView.hide()
+            emptyLabel.isHidden = true
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -63,31 +149,57 @@ final class SpotlightListViewController: UIViewController,
     }
 
     @objc private func reloadList() {
+        fetchGeneration &+= 1
+        let generation = fetchGeneration
+        isRefreshing = true
+        isLoadingMore = false
+        updateStatusViews()
         Task { @MainActor [weak self] in
             let snapshot = await NativeCoreService.shared.fetchSpotlightList(nextUrl: nil)
-            guard let self else { return }
+            guard let self, self.fetchGeneration == generation else { return }
+            self.isRefreshing = false
             self.refreshControl.endRefreshing()
-            guard let snapshot else { return }
-            self.nextUrl = snapshot.nextUrl
-            if !snapshot.articles.isEmpty {
-                self.articles = snapshot.articles
-                self.collectionView.reloadData()
+            guard let snapshot else {
+                let lang = PixAPRuntime.shared.settings.language
+                let msg = PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接或代理设置后重试")
+                if self.articles.isEmpty {
+                    self.updateStatusViews(errorMessage: msg)
+                } else {
+                    NativeHUD.showError(PixAPL10n.text("loading_failed_retry_message", language: lang, fallback: "加载失败"))
+                    self.updateStatusViews()
+                }
+                return
             }
+            var seen = Set<Int>()
+            let deduped = snapshot.articles.filter { seen.insert($0.id).inserted }
+            self.nextUrl = snapshot.nextUrl
+            self.articles = deduped
+            self.collectionView.reloadData()
+            self.updateStatusViews()
         }
     }
 
     private func loadMoreIfNeeded() {
-        guard !isLoadingMore, let next = nextUrl, !next.isEmpty else { return }
+        guard !isRefreshing, !isLoadingMore, let next = nextUrl, !next.isEmpty else { return }
         isLoadingMore = true
+        let generation = fetchGeneration
         Task { @MainActor [weak self] in
             let snapshot = await NativeCoreService.shared.fetchSpotlightList(nextUrl: next)
-            guard let self else { return }
+            guard let self, self.fetchGeneration == generation else { return }
             self.isLoadingMore = false
-            guard let snapshot else { return }
+            guard let snapshot else {
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("loading_failed_retry_message", language: lang, fallback: "加载失败"))
+                return
+            }
             self.nextUrl = snapshot.nextUrl
             if !snapshot.articles.isEmpty {
-                self.articles.append(contentsOf: snapshot.articles)
-                self.collectionView.reloadData()
+                var existing = Set(self.articles.map(\.id))
+                let appended = snapshot.articles.filter { existing.insert($0.id).inserted }
+                if !appended.isEmpty {
+                    self.articles.append(contentsOf: appended)
+                    self.collectionView.reloadData()
+                }
             }
         }
     }
@@ -121,7 +233,14 @@ final class SpotlightListViewController: UIViewController,
         insetForSectionAt section: Int
     ) -> UIEdgeInsets {
         let hPad: CGFloat = UIDevice.current.isPadOrMac ? 16 : 12
-        return UIEdgeInsets(top: 12, left: hPad, bottom: 28, right: hPad)
+        let safe = view.safeAreaInsets
+        let adjusted = collectionView.adjustedContentInset
+        return UIEdgeInsets(
+            top: 12,
+            left: hPad + max(0, safe.left - adjusted.left),
+            bottom: 28,
+            right: hPad + max(0, safe.right - adjusted.right)
+        )
     }
 
     func collectionView(
@@ -130,11 +249,23 @@ final class SpotlightListViewController: UIViewController,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
         let isPad = UIDevice.current.isPadOrMac
-        let hPad: CGFloat = isPad ? 16 : 12
         let gap: CGFloat = isPad ? 14 : 10
         // Requirement #6: This popup ALWAYS displays 2 columns!
         let cols: CGFloat = 2
-        let totalW = max(260, collectionView.bounds.width - hPad * 2)
+        let adjusted = collectionView.adjustedContentInset
+        let sectionInset = self.collectionView(
+            collectionView,
+            layout: collectionViewLayout,
+            insetForSectionAt: indexPath.section
+        )
+        let totalW = max(
+            200,
+            collectionView.bounds.width
+                - adjusted.left
+                - adjusted.right
+                - sectionInset.left
+                - sectionInset.right
+        )
         let w = floor((totalW - (cols - 1) * gap) / cols)
         let coverH = round(w * 0.56)
         let textAreaH: CGFloat = isPad ? 92 : 96

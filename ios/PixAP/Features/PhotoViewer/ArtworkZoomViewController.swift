@@ -71,16 +71,21 @@ final class ArtworkZoomViewController: UIViewController,
     private let ugoiraPlayPauseButton = UIButton(type: .system)
     private let ugoiraSlider = UISlider()
     private let ugoiraFrameLabel = UILabel()
-    private var ugoiraImages: [UIImage]
-    private var ugoiraDelays: [TimeInterval]
+    private var initialUgoiraFrames: [ArtworkDetailPayload.UgoiraFrame]
+    private var initialUgoiraImages: [UIImage]
+    private var initialUgoiraDelays: [TimeInterval]
+    private var initialUgoiraImage: UIImage?
+    private var ugoiraPlayer: UgoiraFramePlayer?
     private var ugoiraCurrentFrameIndex = 0
+    private var ugoiraTotalFrameCount = 0
     private var ugoiraIsPlaying = true
     private var ugoiraIsScrubbing = false
     private var ugoiraWasPlayingBeforeScrub = false
-    private var ugoiraTimer: Timer?
+    private var ugoiraLoadFailed = false
     private var ugoiraLoadTask: Task<Void, Never>?
-    private var ugoiraImageTokens: [UUID] = []
-    private var ugoiraLoadGeneration = 0
+    private var ugoiraLoadGeneration: UInt64 = 0
+    private var isViewCurrentlyVisible = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
@@ -144,6 +149,8 @@ final class ArtworkZoomViewController: UIViewController,
         isManga: Bool = false,
         initialUgoiraImages: [UIImage] = [],
         initialUgoiraDelays: [TimeInterval] = [],
+        initialUgoiraFrames: [ArtworkDetailPayload.UgoiraFrame] = [],
+        initialUgoiraImage: UIImage? = nil,
         callbacks: Callbacks
     ) {
         self.pages = pages
@@ -153,9 +160,11 @@ final class ArtworkZoomViewController: UIViewController,
         self.isManga = isManga
         self.artworkID = artworkID
         self.hideHDToggle = hideHDToggle || isUgoira
-        self.preferOriginal = preferOriginal || hideHDToggle || isUgoira
-        self.ugoiraImages = initialUgoiraImages
-        self.ugoiraDelays = initialUgoiraDelays
+        self.preferOriginal = isUgoira ? false : (preferOriginal || hideHDToggle)
+        self.initialUgoiraFrames = initialUgoiraFrames
+        self.initialUgoiraImages = initialUgoiraImages
+        self.initialUgoiraDelays = initialUgoiraDelays
+        self.initialUgoiraImage = initialUgoiraImage ?? initialUgoiraImages.first
         self.callbacks = callbacks
         self.pageVC = UIPageViewController(
             transitionStyle: .scroll,
@@ -177,17 +186,21 @@ final class ArtworkZoomViewController: UIViewController,
         if let observer = settingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     private func releaseUgoiraResources() {
-        stopUgoiraTimer()
-        ugoiraLoadGeneration += 1
+        ugoiraLoadGeneration &+= 1
         ugoiraLoadTask?.cancel()
         ugoiraLoadTask = nil
-        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
-        ugoiraImageTokens.removeAll()
-        ugoiraImages.removeAll(keepingCapacity: false)
-        ugoiraDelays.removeAll(keepingCapacity: false)
+        ugoiraPlayer?.stopAndRelease()
+        ugoiraPlayer = nil
+        initialUgoiraFrames.removeAll(keepingCapacity: false)
+        initialUgoiraImages.removeAll(keepingCapacity: false)
+        initialUgoiraDelays.removeAll(keepingCapacity: false)
+        initialUgoiraImage = nil
+        ugoiraTotalFrameCount = 0
+        ugoiraCurrentFrameIndex = 0
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
@@ -228,6 +241,8 @@ final class ArtworkZoomViewController: UIViewController,
         if isUgoira {
             configureInitialUgoiraPlayback()
         }
+
+        registerLifecycleObservers()
 
         settingsObserver = NotificationCenter.default.addObserver(
             forName: .pixapSettingsDidChange,
@@ -399,18 +414,74 @@ final class ArtworkZoomViewController: UIViewController,
 
     override var canBecomeFirstResponder: Bool { true }
 
+    private func registerLifecycleObservers() {
+        let center = NotificationCenter.default
+        let resignObs = center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pauseUgoiraForLifecycle()
+        }
+        let bgObs = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pauseUgoiraForLifecycle()
+        }
+        let activeObs = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncUgoiraPlaybackState()
+        }
+        let memObs = center.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.ugoiraPlayer?.handleMemoryWarning()
+        }
+        lifecycleObservers = [resignObs, bgObs, activeObs, memObs]
+    }
+
+    override func present(
+        _ viewControllerToPresent: UIViewController,
+        animated flag: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        let coversScreen = viewControllerToPresent.modalPresentationStyle == .fullScreen
+            || viewControllerToPresent.modalPresentationStyle == .overFullScreen
+        if coversScreen {
+            pauseUgoiraForLifecycle()
+        }
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        let wasDismissingChildModal = presentedViewController != nil
+        super.dismiss(animated: flag) { [weak self] in
+            completion?()
+            if wasDismissingChildModal {
+                self?.syncUgoiraPlaybackState()
+            }
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isViewCurrentlyVisible = true
         becomeFirstResponder()
-        if isUgoira && ugoiraIsPlaying && !ugoiraIsScrubbing && ugoiraImages.count >= 2 && ugoiraTimer == nil {
-            scheduleNextUgoiraFrame()
-        }
+        syncUgoiraPlaybackState()
         showMangaTipIfNeeded()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopUgoiraTimer()
+        isViewCurrentlyVisible = false
+        pauseUgoiraForLifecycle()
         mangaTipDismissWorkItem?.cancel()
         mangaTipDismissWorkItem = nil
     }
@@ -728,6 +799,8 @@ final class ArtworkZoomViewController: UIViewController,
         ugoiraFrameLabel.textColor = UIColor.white.withAlphaComponent(0.92)
         ugoiraFrameLabel.textAlignment = .right
         ugoiraFrameLabel.text = "…"
+        ugoiraFrameLabel.isUserInteractionEnabled = true
+        ugoiraFrameLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleUgoiraRetryLabelTap)))
         ugoiraFrameLabel.setContentHuggingPriority(.required, for: .horizontal)
         ugoiraFrameLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -760,157 +833,226 @@ final class ArtworkZoomViewController: UIViewController,
         ])
     }
 
+    private var isUgoiraPlaybackAllowed: Bool {
+        isViewCurrentlyVisible
+            && view.window != nil
+            && presentedViewController == nil
+            && UIApplication.shared.applicationState == .active
+    }
+
+    private func ugoiraZoomMaxPixelDimension() -> CGFloat {
+        let fallbackSize = view.window?.bounds.size ?? CGSize(width: 430, height: 932)
+        let boundsSize = view.bounds.size.width > 10 ? view.bounds.size : fallbackSize
+        let scale = max(traitCollection.displayScale, 2.0)
+        let baseSide = max(
+            min(boundsSize.width, boundsSize.height) * 1.35,
+            max(boundsSize.width, boundsSize.height) * 0.75
+        )
+        return min(1600, max(1080, ceil(baseSide * scale)))
+    }
+
+    private func ensureUgoiraPlayer() -> UgoiraFramePlayer {
+        if let existing = ugoiraPlayer {
+            existing.updateMaxPixelDimension(ugoiraZoomMaxPixelDimension())
+            return existing
+        }
+        let player = UgoiraFramePlayer(maxPixelDimension: ugoiraZoomMaxPixelDimension())
+        player.onFrame = { [weak self] image, index, total in
+            guard let self else { return }
+            self.ugoiraCurrentFrameIndex = index
+            self.ugoiraTotalFrameCount = total
+            self.currentPageController?.setUgoiraFrame(image)
+            if !self.ugoiraIsScrubbing {
+                self.ugoiraSlider.value = Float(index)
+            }
+            self.ugoiraFrameLabel.text = "\(index + 1) / \(total)"
+        }
+        player.onAllFramesFailed = { [weak self] in
+            self?.handleUgoiraLoadFailure()
+        }
+        player.shouldContinuePlaying = { [weak self] in
+            guard let self else { return false }
+            return self.isUgoira
+                && self.ugoiraIsPlaying
+                && !self.ugoiraIsScrubbing
+                && self.isUgoiraPlaybackAllowed
+        }
+        ugoiraPlayer = player
+        return player
+    }
+
     private func configureInitialUgoiraPlayback() {
-        if ugoiraImages.count >= 2 {
-            ugoiraIsPlaying = true
-            ugoiraCurrentFrameIndex = 0
-            ugoiraSlider.isEnabled = true
-            ugoiraPlayPauseButton.isEnabled = true
-            ugoiraSlider.minimumValue = 0
-            ugoiraSlider.maximumValue = Float(ugoiraImages.count - 1)
-            displayUgoiraFrame(at: 0)
-            updateUgoiraControls()
-            scheduleNextUgoiraFrame()
+        ugoiraLoadFailed = false
+        if initialUgoiraFrames.count >= 2 {
+            startUgoiraPlayer(with: initialUgoiraFrames)
+        } else if initialUgoiraImages.count >= 2 {
+            let player = ensureUgoiraPlayer()
+            player.configure(predecodedImages: initialUgoiraImages, delays: initialUgoiraDelays)
+            activateUgoiraControls(frameCount: player.frameCount)
         } else {
-            ugoiraSlider.isEnabled = false
-            ugoiraPlayPauseButton.isEnabled = false
-            ugoiraFrameLabel.text = "…"
-            fetchAndDecodeUgoiraFrames()
+            setUgoiraLoadingUI()
+            fetchAndConfigureUgoiraFrames()
         }
     }
 
-    private func fetchAndDecodeUgoiraFrames() {
-        guard isUgoira, artworkID > 0 else { return }
+    private func setUgoiraLoadingUI() {
+        ugoiraLoadFailed = false
+        ugoiraSlider.isEnabled = false
+        ugoiraPlayPauseButton.isEnabled = false
+        ugoiraFrameLabel.text = "…"
+        var cfg = ugoiraPlayPauseButton.configuration
+        cfg?.image = UIImage(
+            systemName: "pause.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        ugoiraPlayPauseButton.configuration = cfg
+        ugoiraPlayPauseButton.accessibilityLabel = l10n("play_pause", fallback: "播放或暂停")
+    }
+
+    private func activateUgoiraControls(frameCount: Int) {
+        ugoiraLoadFailed = false
+        ugoiraTotalFrameCount = frameCount
+        ugoiraCurrentFrameIndex = 0
+        ugoiraIsPlaying = true
+        ugoiraSlider.isEnabled = true
+        ugoiraPlayPauseButton.isEnabled = true
+        ugoiraSlider.minimumValue = 0
+        ugoiraSlider.maximumValue = Float(max(1, frameCount - 1))
+        ugoiraSlider.value = 0
+        ugoiraFrameLabel.text = "1 / \(frameCount)"
+        updateUgoiraControls()
+        syncUgoiraPlaybackState()
+    }
+
+    private func startUgoiraPlayer(with frames: [ArtworkDetailPayload.UgoiraFrame]) {
+        guard frames.count >= 2 else {
+            handleUgoiraLoadFailure()
+            return
+        }
+        let player = ensureUgoiraPlayer()
+        player.configure(frames: frames, maxPixelDimension: ugoiraZoomMaxPixelDimension())
+        activateUgoiraControls(frameCount: player.frameCount)
+    }
+
+    private func fetchAndConfigureUgoiraFrames() {
+        guard isUgoira, artworkID > 0 else {
+            handleUgoiraLoadFailure()
+            return
+        }
         ugoiraLoadTask?.cancel()
-        ugoiraImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
-        ugoiraImageTokens.removeAll()
-        ugoiraLoadGeneration += 1
+        ugoiraLoadGeneration &+= 1
         let gen = ugoiraLoadGeneration
         let id = artworkID
+        setUgoiraLoadingUI()
+
         ugoiraLoadTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let assets = try? await PixAPRuntime.shared.ugoira.loadFrames(illustId: id),
-                  !Task.isCancelled,
-                  self.ugoiraLoadGeneration == gen,
-                  assets.count >= 2 else {
+            let frames = await NativeCoreService.shared.fetchUgoiraFrames(illustId: id)
+            guard let self, !Task.isCancelled, self.ugoiraLoadGeneration == gen else { return }
+            self.ugoiraLoadTask = nil
+            guard frames.count >= 2 else {
+                self.handleUgoiraLoadFailure()
                 return
             }
-
-            var buffer = Array<UIImage?>(repeating: nil, count: assets.count)
-            var remaining = assets.count
-            let frameMaxPx: CGFloat = 1440
-            for (idx, asset) in assets.enumerated() {
-                if let token = NativeArtworkImageLoader.shared.loadImage(
-                    path: asset.path,
-                    url: nil,
-                    priority: true,
-                    maxPixelDimension: frameMaxPx,
-                    completion: { [weak self] image in
-                        guard let self, self.ugoiraLoadGeneration == gen else { return }
-                        buffer[idx] = image
-                        remaining -= 1
-                        guard remaining == 0 else { return }
-                        self.ugoiraImageTokens.removeAll()
-                        let loadedImages = buffer.compactMap { $0 }
-                        guard loadedImages.count >= 2 else { return }
-                        let delays = assets.prefix(loadedImages.count).map { max(0.03, TimeInterval($0.delayMs) / 1000.0) }
-                        self.ugoiraImages = loadedImages
-                        self.ugoiraDelays = delays
-                        self.ugoiraCurrentFrameIndex = 0
-                        self.ugoiraIsPlaying = true
-                        self.ugoiraSlider.isEnabled = true
-                        self.ugoiraPlayPauseButton.isEnabled = true
-                        self.ugoiraSlider.minimumValue = 0
-                        self.ugoiraSlider.maximumValue = Float(loadedImages.count - 1)
-                        self.displayUgoiraFrame(at: 0)
-                        self.updateUgoiraControls()
-                        if !self.ugoiraIsScrubbing && self.view.window != nil {
-                            self.scheduleNextUgoiraFrame()
-                        }
-                    }
-                ) {
-                    self.ugoiraImageTokens.append(token)
-                }
-            }
+            self.initialUgoiraFrames = frames
+            self.startUgoiraPlayer(with: frames)
         }
     }
 
-    private func displayUgoiraFrame(at index: Int) {
-        guard ugoiraImages.indices.contains(index) else { return }
-        ugoiraCurrentFrameIndex = index
-        currentPageController?.setUgoiraFrame(ugoiraImages[index])
-        if !ugoiraIsScrubbing {
-            ugoiraSlider.value = Float(index)
-        }
-        ugoiraFrameLabel.text = "\(index + 1) / \(ugoiraImages.count)"
+    private func handleUgoiraLoadFailure() {
+        ugoiraPlayer?.pause()
+        ugoiraLoadFailed = true
+        ugoiraIsPlaying = false
+        ugoiraTotalFrameCount = 0
+        ugoiraSlider.isEnabled = false
+        ugoiraPlayPauseButton.isEnabled = true
+        var cfg = ugoiraPlayPauseButton.configuration
+        cfg?.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        ugoiraPlayPauseButton.configuration = cfg
+        ugoiraPlayPauseButton.accessibilityLabel = l10n("retry", fallback: "重试")
+        ugoiraFrameLabel.text = l10n("retry", fallback: "重试")
+        NativeHUD.showError(l10n("load_failed", fallback: "加载图片失败"))
     }
 
     private func updateUgoiraControls() {
+        guard !ugoiraLoadFailed else { return }
         var cfg = ugoiraPlayPauseButton.configuration
         cfg?.image = UIImage(
             systemName: ugoiraIsPlaying ? "pause.fill" : "play.fill",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         )
         ugoiraPlayPauseButton.configuration = cfg
+        ugoiraPlayPauseButton.accessibilityLabel = l10n("play_pause", fallback: "播放或暂停")
     }
 
-    private func scheduleNextUgoiraFrame() {
-        stopUgoiraTimer()
-        guard isUgoira, ugoiraIsPlaying, !ugoiraIsScrubbing, ugoiraImages.count >= 2 else { return }
-        let idx = ugoiraCurrentFrameIndex % ugoiraImages.count
-        displayUgoiraFrame(at: idx)
-        let delay = ugoiraDelays.indices.contains(idx) ? ugoiraDelays[idx] : 0.1
-        let nextIndex = (idx + 1) % ugoiraImages.count
-        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            self.ugoiraCurrentFrameIndex = nextIndex
-            self.scheduleNextUgoiraFrame()
+    // 用户决策：动图默认自动播放，退后台或不可见时立即暂停 CADisplayLink，回到前景可见时自动续播。
+    private func syncUgoiraPlaybackState() {
+        guard isUgoira, let player = ugoiraPlayer, player.hasFrames else { return }
+        player.updateMaxPixelDimension(ugoiraZoomMaxPixelDimension())
+        if ugoiraIsPlaying && !ugoiraIsScrubbing && isUgoiraPlaybackAllowed {
+            if !player.isPlaying {
+                player.play()
+            }
+        } else {
+            player.pause()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        ugoiraTimer = timer
     }
 
-    private func stopUgoiraTimer() {
-        ugoiraTimer?.invalidate()
-        ugoiraTimer = nil
+    private func pauseUgoiraForLifecycle() {
+        ugoiraPlayer?.pause()
+    }
+
+    @objc private func handleUgoiraRetryLabelTap() {
+        guard ugoiraLoadFailed else { return }
+        PixAPHaptics.selection()
+        fetchAndConfigureUgoiraFrames()
     }
 
     @objc private func handleUgoiraTogglePlay() {
-        guard ugoiraImages.count >= 2 else { return }
+        if ugoiraLoadFailed {
+            PixAPHaptics.selection()
+            fetchAndConfigureUgoiraFrames()
+            return
+        }
+        guard let player = ugoiraPlayer, player.hasFrames else { return }
         PixAPHaptics.selection()
         ugoiraIsPlaying.toggle()
         updateUgoiraControls()
-        if ugoiraIsPlaying {
-            scheduleNextUgoiraFrame()
-        } else {
-            stopUgoiraTimer()
-        }
+        syncUgoiraPlaybackState()
     }
 
     @objc private func handleUgoiraScrubBegan() {
-        guard ugoiraImages.count >= 2 else { return }
+        guard let player = ugoiraPlayer, player.hasFrames else { return }
         ugoiraWasPlayingBeforeScrub = ugoiraIsPlaying
         ugoiraIsScrubbing = true
-        stopUgoiraTimer()
+        player.pause()
     }
 
     @objc private func handleUgoiraScrubChanged() {
-        guard ugoiraImages.count >= 2 else { return }
-        let target = min(max(0, Int(round(ugoiraSlider.value))), ugoiraImages.count - 1)
+        guard let player = ugoiraPlayer, player.hasFrames else { return }
+        let count = player.frameCount
+        let target = min(max(0, Int(round(ugoiraSlider.value))), count - 1)
         if target != ugoiraCurrentFrameIndex {
-            displayUgoiraFrame(at: target)
+            ugoiraCurrentFrameIndex = target
+            ugoiraFrameLabel.text = "\(target + 1) / \(count)"
+            player.seek(to: target)
         }
     }
 
     @objc private func handleUgoiraScrubEnded() {
-        guard ugoiraImages.count >= 2 else { return }
-        let target = min(max(0, Int(round(ugoiraSlider.value))), ugoiraImages.count - 1)
+        guard let player = ugoiraPlayer, player.hasFrames else { return }
+        let count = player.frameCount
+        let target = min(max(0, Int(round(ugoiraSlider.value))), count - 1)
         ugoiraIsScrubbing = false
-        displayUgoiraFrame(at: target)
+        ugoiraCurrentFrameIndex = target
+        ugoiraFrameLabel.text = "\(target + 1) / \(count)"
+        player.seek(to: target)
         if ugoiraWasPlayingBeforeScrub {
             ugoiraIsPlaying = true
             updateUgoiraControls()
-            scheduleNextUgoiraFrame()
+            syncUgoiraPlaybackState()
         }
     }
 
@@ -979,7 +1121,17 @@ final class ArtworkZoomViewController: UIViewController,
         updateHDAppearance()
         if let current = currentPageController {
             current.setPreferOriginal(preferOriginal)
+            // Flush UIPageViewController's pre-created neighbor pages so swiping to adjacent
+            // pages immediately uses the updated `preferOriginal` setting.
+            pageVC.setViewControllers([current], direction: .forward, animated: false)
         }
+    }
+
+    /// Synchronizes the heart icon when an asynchronous bookmark request confirms or rolls back.
+    func syncBookmarkedState(_ bookmarked: Bool) {
+        guard isBookmarked != bookmarked else { return }
+        isBookmarked = bookmarked
+        updateBookmarkAppearance()
     }
 
     @objc private func handleSave() {
@@ -1099,12 +1251,15 @@ final class ArtworkZoomViewController: UIViewController,
 
     private func makePageController(at index: Int) -> ZoomableImagePageController? {
         guard pages.indices.contains(index) else { return nil }
-        let initialUgoiraFrame: UIImage? = (isUgoira && index == 0) ? ugoiraImages.first : nil
+        let initialFrame: UIImage? = (isUgoira && index == 0)
+            ? (ugoiraPlayer?.currentFrameImage ?? initialUgoiraImage ?? initialUgoiraImages.first)
+            : nil
         let vc = ZoomableImagePageController(
             page: pages[index],
             pageIndex: index,
             preferOriginal: preferOriginal,
-            initialUgoiraFrame: initialUgoiraFrame
+            isUgoiraMode: isUgoira,
+            initialUgoiraFrame: initialFrame
         )
         vc.onSingleTap = { [weak self] in self?.toggleChrome() }
         vc.onContextSave = { [weak self] in self?.handleSave() }
@@ -1160,6 +1315,7 @@ private final class ZoomableImagePageController: UIViewController,
     let pageIndex: Int
     private let page: ArtworkDetailPayload.PageImage
     private var preferOriginal: Bool
+    private let isUgoiraMode: Bool
     private var initialUgoiraFrame: UIImage?
     var onSingleTap: (() -> Void)?
     var onContextSave: (() -> Void)?
@@ -1193,11 +1349,13 @@ private final class ZoomableImagePageController: UIViewController,
         page: ArtworkDetailPayload.PageImage,
         pageIndex: Int,
         preferOriginal: Bool,
+        isUgoiraMode: Bool = false,
         initialUgoiraFrame: UIImage? = nil
     ) {
         self.page = page
         self.pageIndex = pageIndex
         self.preferOriginal = preferOriginal
+        self.isUgoiraMode = isUgoiraMode
         self.initialUgoiraFrame = initialUgoiraFrame
         super.init(nibName: nil, bundle: nil)
     }
@@ -1296,6 +1454,17 @@ private final class ZoomableImagePageController: UIViewController,
             hasTargetImage = true
             imageView.image = initialFrame
             layoutImageToFit()
+        } else if isUgoiraMode {
+            // Ugoira mode: skip duplicate full-original download & progressContainer (which would
+            // overlap `ugoiraBar`). Seed immediately from cached preview or load a silent preview cover.
+            if let preview = NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.previewPath, url: page.previewUrl)
+                ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.lowPreviewPath, url: page.lowPreviewUrl)
+                ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: page.originalPath, url: page.originalUrl) {
+                imageView.image = preview
+                layoutImageToFit()
+            } else {
+                loadSilentUgoiraCoverPreview()
+            }
         } else {
             loadImage()
         }
@@ -1303,7 +1472,7 @@ private final class ZoomableImagePageController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !hasTargetImage && !hasUgoiraFrame && imageToken == nil {
+        if !isUgoiraMode && !hasTargetImage && !hasUgoiraFrame && imageToken == nil {
             loadImage()
         }
     }
@@ -1357,8 +1526,33 @@ private final class ZoomableImagePageController: UIViewController,
     func setPreferOriginal(_ prefer: Bool) {
         guard prefer != preferOriginal else { return }
         preferOriginal = prefer
-        if !hasUgoiraFrame {
+        if !isUgoiraMode && !hasUgoiraFrame {
             loadImage()
+        }
+    }
+
+    private func loadSilentUgoiraCoverPreview() {
+        guard isUgoiraMode, !hasUgoiraFrame else { return }
+        let coverPath = page.previewPath ?? page.lowPreviewPath
+        let coverUrl = page.previewUrl ?? page.lowPreviewUrl
+        guard (coverPath?.isEmpty == false) || (coverUrl?.isEmpty == false) else { return }
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        fallbackToken = NativeArtworkImageLoader.shared.loadImage(
+            path: coverPath,
+            url: coverUrl,
+            priority: false,
+            maxPixelDimension: 1440
+        ) { [weak self] cover in
+            guard let self, self.loadGeneration == gen else { return }
+            self.fallbackToken = nil
+            guard !self.hasUgoiraFrame, let cover else { return }
+            self.imageView.setArtworkImage(cover, animated: true)
+            if self.scrollView.zoomScale <= self.scrollView.minimumZoomScale + 0.001 && !self.scrollView.isZooming {
+                self.layoutImageToFit()
+            } else {
+                self.needsLayoutToFitOnZoomReset = true
+            }
         }
     }
 
@@ -1482,7 +1676,7 @@ private final class ZoomableImagePageController: UIViewController,
     }
 
     private func loadImage() {
-        guard !hasUgoiraFrame else { return }
+        guard !isUgoiraMode, !hasUgoiraFrame else { return }
         loadGeneration &+= 1
         let gen = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)

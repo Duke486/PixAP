@@ -33,6 +33,9 @@ final class SearchViewController: UIViewController,
 
     deinit {
         autocompleteTask?.cancel()
+        refreshTimeout?.cancel()
+        endRefreshWorkItem?.cancel()
+        suggestionTranslationHandles.values.forEach { $0.cancel() }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -83,9 +86,15 @@ final class SearchViewController: UIViewController,
     private var autocompleteTask: Task<Void, Never>?
 
     private enum SearchSection: Equatable {
+        case directLink
         case idEntries
         case history
         case suggestions
+    }
+
+    private enum DirectLinkEntry: Equatable {
+        case target(PixivLinkTarget, candidateURL: String)
+        case shortLink(String)
     }
 
     private var pageTitle = "搜索"
@@ -108,9 +117,10 @@ final class SearchViewController: UIViewController,
     private var sections: [SearchSection] = []
     private var currentQuery = ""
     private var lastNotifiedQuery: String?
-    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
+    // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面；手打输入时不中途劫持，改为回车直达并在联想顶部显示直达链接行。
     private var lastAutoNavigatedURL: String?
     private var lastAutoNavigatedAt: CFTimeInterval = 0
+    private var pendingLinkPasteAutoJump = false
     private var refreshStartedAt: CFTimeInterval = 0
     private var refreshTimeout: DispatchWorkItem?
     private var endRefreshWorkItem: DispatchWorkItem?
@@ -131,7 +141,7 @@ final class SearchViewController: UIViewController,
     private let phoneTitleLabel = UILabel()
     private let searchRowContainer = UIView()
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let searchField = UITextField()
+    private let searchField = PasteDetectingTextField()
     private let cameraButton = UIButton(type: .system)
     private let phoneCancelButton = UIButton(type: .system)
 
@@ -220,8 +230,13 @@ final class SearchViewController: UIViewController,
 
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
         guard isViewLoaded else { return }
-        if notification.name == .pixapSettingsDidChange {
+        if notification.name == .pixapAccountDidChange {
+            clearAutocompleteCaches()
+        } else if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
+            if category.contains(.language) {
+                clearAutocompleteCaches()
+            }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
                 if isPixAPActivelyVisible {
                     collectionView.reloadData()
@@ -238,6 +253,14 @@ final class SearchViewController: UIViewController,
         } else {
             pendingCoreRefetch = true
         }
+    }
+
+    private func clearAutocompleteCaches() {
+        autocompleteTask?.cancel()
+        autocompleteTask = nil
+        suggestionCache.removeAll()
+        aiTranslatedSuggestions.removeAll()
+        cancelAllSuggestionTranslations()
     }
 
     @objc private func handleTranslationStateChanged() {
@@ -345,7 +368,6 @@ final class SearchViewController: UIViewController,
         searchField.delegate = self
         searchField.addTarget(self, action: #selector(handleQueryChanged), for: .editingChanged)
         searchField.addTarget(self, action: #selector(handleEditingDidBegin), for: .editingDidBegin)
-        searchField.addTarget(self, action: #selector(handleSubmit), for: .editingDidEndOnExit)
 
         configureCameraButton(cameraButton)
         cameraButton.translatesAutoresizingMaskIntoConstraints = false
@@ -704,13 +726,8 @@ final class SearchViewController: UIViewController,
             let novelLabel = PixAPL10n.text("novel_id", language: lang, fallback: "小说 ID")
 
             do {
-                let rawTags = try await runtime.api.getIllustTrendTags()
-                let quality = runtime.settings.feedPreviewQuality
-                let trends: [TrendTagItem] = rawTags.map { t in
-                    let preview = t.illust?.cardPreviewURL(feedPreviewQuality: quality)
-                    let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(preview)
-                    return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
-                }
+                let trends = try await NativeCoreService.shared.fetchSearchTrendTags()
+                guard runtime === PixAPRuntime.shared else { return }
                 let update = SearchUpdate(
                     title: PixAPL10n.text("search", language: lang, fallback: "搜索"),
                     placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"),
@@ -790,32 +807,50 @@ final class SearchViewController: UIViewController,
             }
             return
         }
-        if let title = update.title, !title.isEmpty {
-            pageTitle = title
-        }
+        let lang = PixAPRuntime.shared.settings.language
+        pageTitle = fromCache
+            ? PixAPL10n.text("search", language: lang, fallback: "搜索")
+            : (update.title?.isEmpty == false ? update.title! : PixAPL10n.text("search", language: lang, fallback: "搜索"))
         phoneTitleLabel.text = pageTitle
 
-        if let placeholder = update.placeholder {
-            placeholderText = placeholder
-        }
+        placeholderText = fromCache
+            ? PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索")
+            : (update.placeholder ?? PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"))
         searchField.placeholder = placeholderText
 
         let previousTags = self.trendTags
         if let trendTags = update.trendTags { self.trendTags = trendTags }
         if let history = update.history { self.history = history }
         if !isSearching, let suggestions = update.suggestions { self.suggestions = suggestions }
-        if let value = update.historyTitle { historyTitle = value }
-        if let value = update.clearHistoryTitle { clearHistoryTitle = value }
-        if let value = update.idArtworkLabel { idArtworkLabel = value }
-        if let value = update.idArtistLabel { idArtistLabel = value }
-        if let value = update.idPixivisionLabel { idPixivisionLabel = value }
+        historyTitle = fromCache
+            ? PixAPL10n.text("history", language: lang, fallback: "搜索历史")
+            : (update.historyTitle ?? historyTitle)
+        clearHistoryTitle = fromCache
+            ? PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除")
+            : (update.clearHistoryTitle ?? clearHistoryTitle)
+        idArtworkLabel = fromCache
+            ? PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID")
+            : (update.idArtworkLabel ?? idArtworkLabel)
+        idArtistLabel = fromCache
+            ? PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID")
+            : (update.idArtistLabel ?? idArtistLabel)
+        idNovelLabel = PixAPL10n.text("novel_id", language: lang, fallback: "小说 ID")
+        idPixivisionLabel = fromCache
+            ? PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID")
+            : (update.idPixivisionLabel ?? idPixivisionLabel)
         var menuNeedsUpdate = false
-        if let value = update.photosTitle, value != photosTitle {
-            photosTitle = value
+        let resolvedPhotos = fromCache
+            ? PixAPL10n.text("photos", language: lang, fallback: "相册")
+            : (update.photosTitle ?? photosTitle)
+        if resolvedPhotos != photosTitle {
+            photosTitle = resolvedPhotos
             menuNeedsUpdate = true
         }
-        if let value = update.filesTitle, value != filesTitle {
-            filesTitle = value
+        let resolvedFiles = fromCache
+            ? PixAPL10n.text("files", language: lang, fallback: "文件")
+            : (update.filesTitle ?? filesTitle)
+        if resolvedFiles != filesTitle {
+            filesTitle = resolvedFiles
             menuNeedsUpdate = true
         }
         if menuNeedsUpdate {
@@ -880,12 +915,39 @@ final class SearchViewController: UIViewController,
     }
 
     @objc private func handleQueryChanged() {
-        handleQueryChange(searchField.text ?? "")
+        let isPasteAction = searchField.consumePendingPasteFlag() || pendingLinkPasteAutoJump
+        pendingLinkPasteAutoJump = false
+        let allowAutoJump = isPasteAction && searchField.markedTextRange == nil
+        handleQueryChange(searchField.text ?? "", allowAutoLinkJump: allowAutoJump)
     }
 
     @objc private func handleSubmit() {
         submitQuery(searchField.text ?? "")
         dismissSearch()
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        handleSubmit()
+        return true
+    }
+
+    func textField(
+        _ textField: UITextField,
+        shouldChangeCharactersIn range: NSRange,
+        replacementString string: String
+    ) -> Bool {
+        if string.count >= 8 && Self.containsPixivLinkHint(string) {
+            pendingLinkPasteAutoJump = true
+        }
+        return true
+    }
+
+    private static func containsPixivLinkHint(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("pixiv")
+            || lower.contains("pximg")
+            || lower.contains("pixivision")
+            || lower.contains("pixez://")
     }
 
     @objc private func dismissSearch() {
@@ -1004,39 +1066,86 @@ final class SearchViewController: UIViewController,
 
     private var parsedID: Int? {
         let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isNumber }) else { return nil }
-        return Int(trimmed)
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(trimmed),
+              value > 0 else {
+            return nil
+        }
+        return value
+    }
+
+    private var detectedDirectLink: DirectLinkEntry? {
+        let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let target = PixivLinkParser.parse(trimmed) {
+            let candidate = PixivLinkParser.extractCandidateURLString(from: trimmed) ?? trimmed
+            return .target(target, candidateURL: candidate)
+        }
+        if let candidate = PixivLinkParser.extractCandidateURLString(from: trimmed),
+           let url = URL(string: candidate),
+           let host = url.host?.lowercased(),
+           host == "pixiv.me" || host == "www.pixiv.me" {
+            return .shortLink(candidate)
+        }
+        return nil
     }
 
     private func tryAutoJumpForPastedPixivLink(_ text: String, ignoreCooldown: Bool = false) -> Bool {
-        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面。
-        guard let target = PixivLinkParser.parse(text) else { return false }
+        // 用户决策：搜索栏粘贴 Pixiv 链接后自动识别并立即跳转至对应页面；手动逐字输入时不中途劫持。
         let normalizedKey = PixivLinkParser.extractCandidateURLString(from: text)
             ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let now = CACurrentMediaTime()
-        if !ignoreCooldown,
-           lastAutoNavigatedURL == normalizedKey,
-           now - lastAutoNavigatedAt < 1.2 {
+        if let target = PixivLinkParser.parse(text) {
+            let now = CACurrentMediaTime()
+            if !ignoreCooldown,
+               lastAutoNavigatedURL == normalizedKey,
+               now - lastAutoNavigatedAt < 1.2 {
+                return true
+            }
+            lastAutoNavigatedURL = normalizedKey
+            lastAutoNavigatedAt = now
+
+            autocompleteTask?.cancel()
+            autocompleteTask = nil
+            currentQuery = ""
+            lastNotifiedQuery = nil
+            searchField.text = ""
+            searchField.resignFirstResponder()
+            setSearching(false)
+
+            PixAPHaptics.impact(.light)
+            NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
+            DeepLinkRouter.route(target)
             return true
         }
-        lastAutoNavigatedURL = normalizedKey
-        lastAutoNavigatedAt = now
-
-        autocompleteTask?.cancel()
-        autocompleteTask = nil
-        currentQuery = ""
-        lastNotifiedQuery = nil
-        searchField.text = ""
-        searchField.resignFirstResponder()
-        setSearching(false)
-
-        PixAPHaptics.impact(.light)
-        NativeHUD.showInfo(DeepLinkRouter.openingHUDMessage(for: target))
-        DeepLinkRouter.route(target)
-        return true
+        if let candidate = PixivLinkParser.extractCandidateURLString(from: text),
+           let url = URL(string: candidate),
+           let host = url.host?.lowercased(),
+           host == "pixiv.me" || host == "www.pixiv.me" {
+            let now = CACurrentMediaTime()
+            if !ignoreCooldown,
+               lastAutoNavigatedURL == candidate,
+               now - lastAutoNavigatedAt < 1.2 {
+                return true
+            }
+            if DeepLinkRouter.handle(urlString: candidate) {
+                lastAutoNavigatedURL = candidate
+                lastAutoNavigatedAt = now
+                autocompleteTask?.cancel()
+                autocompleteTask = nil
+                currentQuery = ""
+                lastNotifiedQuery = nil
+                searchField.text = ""
+                searchField.resignFirstResponder()
+                setSearching(false)
+                PixAPHaptics.impact(.light)
+                return true
+            }
+        }
+        return false
     }
 
-    private func handleQueryChange(_ text: String, allowAutoLinkJump: Bool = true) {
+    private func handleQueryChange(_ text: String, allowAutoLinkJump: Bool = false) {
         if allowAutoLinkJump, tryAutoJumpForPastedPixivLink(text) {
             return
         }
@@ -1068,22 +1177,27 @@ final class SearchViewController: UIViewController,
                 autocompleteTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 110_000_000)
                     guard !Task.isCancelled else { return }
-                    let raw = await NativeCoreService.shared.fetchAutocomplete(query: trimmed)
-                    guard !Task.isCancelled else { return }
-                    let decoded = raw.map { SearchSuggestionItem(tag: $0.tag, translatedName: $0.translatedName) }
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.suggestionCache[trimmed] = decoded
-                        if self.suggestionCache.count > 80 {
-                            self.suggestionCache.removeAll(keepingCapacity: true)
+                    let rt = PixAPRuntime.shared
+                    do {
+                        let rawTags = try await rt.api.getSearchAutocomplete(word: trimmed)
+                        guard !Task.isCancelled, rt === PixAPRuntime.shared else { return }
+                        let decoded = rawTags.map { SearchSuggestionItem(tag: $0.name, translatedName: $0.translatedName) }
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
                             self.suggestionCache[trimmed] = decoded
-                        }
-                        if self.isSearching && self.currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
-                            if self.suggestions != decoded {
-                                self.suggestions = decoded
-                                self.rebuildSections()
+                            if self.suggestionCache.count > 80 {
+                                self.suggestionCache.removeAll(keepingCapacity: true)
+                                self.suggestionCache[trimmed] = decoded
+                            }
+                            if self.isSearching && self.currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+                                if self.suggestions != decoded {
+                                    self.suggestions = decoded
+                                    self.rebuildSections()
+                                }
                             }
                         }
+                    } catch {
+                        // Do not negative-cache network/timeout errors as empty autocomplete results.
                     }
                 }
             }
@@ -1100,7 +1214,8 @@ final class SearchViewController: UIViewController,
                 total += 34
             }
             let rows = tableView(tableView, numberOfRowsInSection: idx)
-            total += CGFloat(rows) * 46
+            let rowHeight: CGFloat = (sec == .directLink) ? 54 : 46
+            total += CGFloat(rows) * rowHeight
         }
         return min(384, max(0, ceil(total)))
     }
@@ -1167,8 +1282,13 @@ final class SearchViewController: UIViewController,
                 next = [.idEntries]
             } else if trimmed.isEmpty {
                 if !history.isEmpty { next = [.history] }
-            } else if !suggestions.isEmpty {
-                next = [.suggestions]
+            } else {
+                if detectedDirectLink != nil {
+                    next.append(.directLink)
+                }
+                if !suggestions.isEmpty {
+                    next.append(.suggestions)
+                }
             }
         }
 
@@ -1345,6 +1465,8 @@ final class SearchViewController: UIViewController,
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard sections.indices.contains(section) else { return 0 }
         switch sections[section] {
+        case .directLink:
+            return detectedDirectLink == nil ? 0 : 1
         case .idEntries:
             return 4
         case .history:
@@ -1378,8 +1500,30 @@ final class SearchViewController: UIViewController,
 
         var content: UIListContentConfiguration
         var symbol: String
+        var iconTint: UIColor = .secondaryLabel
 
         switch sections[indexPath.section] {
+        case .directLink:
+            content = .subtitleCell()
+            let lang = PixAPRuntime.shared.settings.language
+            let title = PixAPL10n.text("search_direct_link", language: lang, fallback: "直达链接")
+            content.text = title
+            iconTint = view.tintColor
+            cell.accessoryType = .disclosureIndicator
+            if let entry = detectedDirectLink {
+                switch entry {
+                case .target(let target, let candidateURL):
+                    let info = directLinkPresentation(for: target, candidateURL: candidateURL)
+                    content.secondaryText = info.subtitle
+                    symbol = info.symbol
+                case .shortLink(let candidateURL):
+                    content.secondaryText = candidateURL
+                    symbol = "link"
+                }
+            } else {
+                symbol = "link"
+            }
+
         case .idEntries:
             let entry = idEntry(at: indexPath.row)
             content = .valueCell()
@@ -1475,7 +1619,7 @@ final class SearchViewController: UIViewController,
         }
 
         content.image = UIImage(systemName: symbol)
-        content.imageProperties.tintColor = .secondaryLabel
+        content.imageProperties.tintColor = iconTint
         content.imageProperties.maximumSize = CGSize(width: 20, height: 20)
         content.imageToTextPadding = 12
         if isPad {
@@ -1494,6 +1638,9 @@ final class SearchViewController: UIViewController,
         guard sections.indices.contains(indexPath.section) else { return }
 
         switch sections[indexPath.section] {
+        case .directLink:
+            _ = tryAutoJumpForPastedPixivLink(currentQuery, ignoreCooldown: true)
+
         case .idEntries:
             guard let id = parsedID else { return }
             let entry = idEntry(at: indexPath.row)
@@ -1620,6 +1767,28 @@ final class SearchViewController: UIViewController,
 
     // MARK: - Helpers
 
+    private func directLinkPresentation(
+        for target: PixivLinkTarget,
+        candidateURL: String
+    ) -> (subtitle: String, symbol: String) {
+        switch target {
+        case .artwork(let id):
+            return ("\(idArtworkLabel) #\(id)", "photo")
+        case .user(let id):
+            return ("\(idArtistLabel) #\(id)", "person.crop.circle")
+        case .novel(let id, _):
+            return ("\(idNovelLabel) #\(id)", "book.closed")
+        case .novelSeries(let id, _):
+            return ("\(idNovelLabel) · #\(id)", "books.vertical")
+        case .illustSeries(_, let seriesId):
+            return ("#\(seriesId)", "square.stack.3d.up")
+        case .spotlight(let articleId, _):
+            return ("\(idPixivisionLabel) #\(articleId)", "newspaper")
+        case .tag(let name):
+            return ("#\(name)", "tag")
+        }
+    }
+
     private func idEntry(at row: Int) -> (label: String, kind: String, symbol: String) {
         switch row {
         case 0:
@@ -1731,6 +1900,7 @@ private final class TrendTagCell: UICollectionViewCell {
         imageToken = nil
         representedTag = nil
         artworkView.image = nil
+        artworkView.alpha = 1
         tagLabel.text = nil
         translatedLabel.text = nil
         translatedLabel.isHidden = false
@@ -1824,15 +1994,19 @@ private final class TrendTagCell: UICollectionViewCell {
 
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl) {
             if crossfadeInPlace && artworkView.image !== cached {
+                artworkView.alpha = 1
                 UIView.transition(
                     with: artworkView,
                     duration: 0.26,
                     options: [.transitionCrossDissolve, .allowUserInteraction],
-                    animations: { self.artworkView.image = cached },
+                    animations: {
+                        self.artworkView.image = cached
+                        self.artworkView.alpha = 1
+                    },
                     completion: nil
                 )
             } else {
-                artworkView.image = cached
+                artworkView.setArtworkImage(cached, animated: false)
             }
             return
         }
@@ -1912,5 +2086,20 @@ private final class TrendTagCell: UICollectionViewCell {
             textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
             textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
         ])
+    }
+}
+
+private final class PasteDetectingTextField: UITextField {
+    private var pendingPasteCommand = false
+
+    override func paste(_ sender: Any?) {
+        pendingPasteCommand = true
+        super.paste(sender)
+    }
+
+    func consumePendingPasteFlag() -> Bool {
+        let value = pendingPasteCommand
+        pendingPasteCommand = false
+        return value
     }
 }

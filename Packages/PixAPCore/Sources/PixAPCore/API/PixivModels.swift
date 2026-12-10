@@ -916,14 +916,22 @@ public struct PixivWatchlistMangaResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // Tolerant per-item decoding matching Dart `tryParse`
+        // Tolerant per-item decoding matching Dart `tryParse`, guarded against null/non-object infinite loops
         if var array = try? c.nestedUnkeyedContainer(forKey: .series) {
             var parsed: [PixivWatchlistMangaSeries] = []
             while !array.isAtEnd {
+                let indexBefore = array.currentIndex
+                if (try? array.decodeNil()) == true {
+                    if array.currentIndex <= indexBefore { break }
+                    continue
+                }
                 if let item = try? array.decode(PixivWatchlistMangaSeries.self) {
                     parsed.append(item)
                 } else {
-                    _ = try? array.decode(EmptyDecodable.self)
+                    _ = try? array.decode(AnyJSONDiscard.self)
+                }
+                if array.currentIndex <= indexBefore {
+                    break
                 }
             }
             self.series = parsed
@@ -1153,9 +1161,46 @@ public enum PixivLinkTarget: Equatable, Sendable {
 }
 
 public enum PixivLinkParser {
-    private static let trailingTrimChars = CharacterSet(charactersIn: ".,;)]}。，、》〉】」』\"'")
+    private static let trailingTrimChars = CharacterSet(charactersIn: ".,;}。，、》〉】」』\"'")
 
-    /// Extracts the first Pixiv / Pixivision / `pixiv://` / `pixez://` URL candidate from raw input
+    private static let schemeRegex = try? NSRegularExpression(
+        pattern: #"(?:(?:pixiv|pixez)://[^\s<>\"'」】）]+|https?://(?:(?:[a-z0-9-]+\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)|i\.pximg\.net)(?:[/?#][^\s<>\"'」】）]*)?)"#,
+        options: [.caseInsensitive]
+    )
+    private static let bareRegex = try? NSRegularExpression(
+        pattern: #"(?<![a-z0-9@./-])(?:(?:(?:www|touch|m)\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)|i\.pximg\.net)/[^\s<>\"'」】）]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let pixivisionArticleRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?a/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let pximgArtworkRegex = try? NSRegularExpression(
+        pattern: #"/(\d+)_(?:p\d+|ugoira\d*(?:x\d+)?)(?:[._]|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let illustSeriesRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?users?/(\d+)/series/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let novelSeriesRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?novel/series/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let novelPathRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:novels|n)/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let artworkPathRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:artworks|i)/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let userPathRegex = try? NSRegularExpression(
+        pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:users|u)/(\d+)(?:/|$)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Extracts the first Pixiv / Pixivision / `i.pximg.net` / `pixiv://` / `pixez://` URL candidate from raw input
     /// (including share-sheet text such as `"作品名 | 画师 #pixiv https://www.pixiv.net/artworks/123456"`).
     public static func extractCandidateURLString(from input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1164,22 +1209,20 @@ public enum PixivLinkParser {
         let ns = trimmed as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        // 1) Explicit scheme URLs (`https://...pixiv.net...`, `pixiv://...`, `pixez://...`)
-        let schemePattern = #"(?:(?:pixiv|pixez)://[^\s<>\"'」】）\)]+|https?://(?:[a-z0-9-]+\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)(?:[/?#][^\s<>\"'」】）\)]*)?)"#
-        if let match = firstRange(in: trimmed, range: fullRange, pattern: schemePattern) {
+        // 1) Explicit scheme URLs (`https://...pixiv.net...`, `https://i.pximg.net/...`, `pixiv://...`, `pixez://...`)
+        if let match = firstRange(in: trimmed, range: fullRange, regex: Self.schemeRegex) {
             return cleanExtractedURL(ns.substring(with: match), addHTTPSIfMissing: false)
         }
 
-        // 2) Scheme-less Pixiv / Pixivision URLs (`pixiv.net/artworks/123`, `www.pixivision.net/zh/a/123`)
-        let barePattern = #"(?<![a-z0-9@./-])(?:(?:www|touch|m)\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)/[^\s<>\"'」】）\)]+"#
-        if let match = firstRange(in: trimmed, range: fullRange, pattern: barePattern) {
+        // 2) Scheme-less Pixiv / Pixivision / i.pximg.net URLs (`pixiv.net/artworks/123`, `www.pixivision.net/zh/a/123`)
+        if let match = firstRange(in: trimmed, range: fullRange, regex: Self.bareRegex) {
             return cleanExtractedURL(ns.substring(with: match), addHTTPSIfMissing: true)
         }
 
         return nil
     }
 
-    /// Parses any supported Pixiv / Pixivision URL (or share text containing one) into a typed `PixivLinkTarget`.
+    /// Parses any supported Pixiv / Pixivision / `i.pximg.net` URL (or share text containing one) into a typed `PixivLinkTarget`.
     /// Returns `nil` for plain keywords, numeric IDs without a URL, non-Pixiv domains, and OAuth callbacks.
     public static func parse(_ input: String) -> PixivLinkTarget? {
         guard let candidate = extractCandidateURLString(from: input),
@@ -1209,6 +1252,7 @@ public enum PixivLinkParser {
         }
 
         // 1) Custom URL schemes: `pixiv://...` / `pixez://...`
+        let isCustomWebHost: Bool
         if scheme == "pixiv" || scheme == "pixez" {
             // Leave OAuth PKCE callback (`pixiv://account/login?code=...`) untouched.
             if host == "account" { return nil }
@@ -1239,16 +1283,44 @@ public enum PixivLinkParser {
             default:
                 break
             }
-            return nil
+
+            // Allow `pixez://pixiv.net/artworks/<id>` (Tinker widget), `pixez://www.pixiv.net/...`,
+            // `pixez://pixivision.net/...`, and `pixez://i.pximg.net/...` to fall through into web path parsing.
+            isCustomWebHost = host == "pixiv.net"
+                || host.hasSuffix(".pixiv.net")
+                || host == "pixivision.net"
+                || host.hasSuffix(".pixivision.net")
+                || host == "i.pximg.net"
+            if !isCustomWebHost {
+                return nil
+            }
+        } else {
+            isCustomWebHost = false
         }
 
-        guard scheme == "http" || scheme == "https" else { return nil }
+        guard isCustomWebHost || scheme == "http" || scheme == "https" else { return nil }
+
+        let webRawURL: String
+        if isCustomWebHost, let sep = rawURLOverride.range(of: "://") {
+            webRawURL = "https://" + rawURLOverride[sep.upperBound...]
+        } else {
+            webRawURL = rawURLOverride
+        }
 
         // 2) Pixivision (`https://www.pixivision.net/<locale>/a/<id>`)
         if host == "pixivision.net" || host.hasSuffix(".pixivision.net") {
-            if let articleId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?a/(\d+)(?:/|$)"#),
+            if let articleId = firstIntMatch(in: lowerPath, regex: Self.pixivisionArticleRegex),
                articleId > 0 {
-                return .spotlight(articleId: articleId, rawURL: rawURLOverride)
+                return .spotlight(articleId: articleId, rawURL: webRawURL)
+            }
+            return nil
+        }
+
+        // 2b) Pixiv image CDN direct link (`https://i.pximg.net/img-original/.../115000000_p0.png`)
+        if host == "i.pximg.net" {
+            if let illustId = firstIntMatch(in: lowerPath, regex: Self.pximgArtworkRegex),
+               illustId > 0 {
+                return .artwork(id: illustId)
             }
             return nil
         }
@@ -1257,28 +1329,28 @@ public enum PixivLinkParser {
         guard host == "pixiv.net" || host.hasSuffix(".pixiv.net") else { return nil }
 
         // 3a) Illust / Manga Series: `/user/<uid>/series/<sid>` (check BEFORE `/users/<uid>`)
-        if let pair = firstTwoIntMatches(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?users?/(\d+)/series/(\d+)(?:/|$)"#),
+        if let pair = firstTwoIntMatches(in: lowerPath, regex: Self.illustSeriesRegex),
            pair.0 > 0, pair.1 > 0 {
             return .illustSeries(userId: pair.0, seriesId: pair.1)
         }
 
         // 3b) Novel Series: `/novel/series/<id>`
-        if let seriesId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?novel/series/(\d+)(?:/|$)"#),
+        if let seriesId = firstIntMatch(in: lowerPath, regex: Self.novelSeriesRegex),
            seriesId > 0 {
-            return .novelSeries(id: seriesId, rawURL: rawURLOverride)
+            return .novelSeries(id: seriesId, rawURL: webRawURL)
         }
 
         // 3c) Novel: `/novel/show.php?id=<id>` or `/novels/<id>` or `/n/<id>`
         if lowerPath.hasSuffix("/novel/show.php"), let novelId = queryInt("id") {
-            return .novel(id: novelId, rawURL: rawURLOverride)
+            return .novel(id: novelId, rawURL: webRawURL)
         }
-        if let novelId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:novels|n)/(\d+)(?:/|$)"#),
+        if let novelId = firstIntMatch(in: lowerPath, regex: Self.novelPathRegex),
            novelId > 0 {
-            return .novel(id: novelId, rawURL: rawURLOverride)
+            return .novel(id: novelId, rawURL: webRawURL)
         }
 
         // 3d) Artwork: `/artworks/<id>`, `/i/<id>`, `/member_illust.php?...&illust_id=<id>`
-        if let illustId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:artworks|i)/(\d+)(?:/|$)"#),
+        if let illustId = firstIntMatch(in: lowerPath, regex: Self.artworkPathRegex),
            illustId > 0 {
             return .artwork(id: illustId)
         }
@@ -1287,7 +1359,7 @@ public enum PixivLinkParser {
         }
 
         // 3e) User Profile: `/users/<id>(/illustrations|/manga|/novels|/bookmarks)?`, `/u/<id>`, `/member.php?id=<id>`
-        if let userId = firstIntMatch(in: lowerPath, pattern: #"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:users|u)/(\d+)(?:/|$)"#),
+        if let userId = firstIntMatch(in: lowerPath, regex: Self.userPathRegex),
            userId > 0 {
             return .user(id: userId)
         }
@@ -1314,8 +1386,28 @@ public enum PixivLinkParser {
 
     private static func cleanExtractedURL(_ raw: String, addHTTPSIfMissing: Bool) -> String? {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = cleaned.unicodeScalars.last, trailingTrimChars.contains(last) {
-            cleaned.unicodeScalars.removeLast()
+        while let last = cleaned.unicodeScalars.last {
+            if trailingTrimChars.contains(last) {
+                cleaned.unicodeScalars.removeLast()
+            } else if last == ")" {
+                let openCount = cleaned.unicodeScalars.filter { $0 == "(" }.count
+                let closeCount = cleaned.unicodeScalars.filter { $0 == ")" }.count
+                if closeCount > openCount {
+                    cleaned.unicodeScalars.removeLast()
+                } else {
+                    break
+                }
+            } else if last == "]" {
+                let openCount = cleaned.unicodeScalars.filter { $0 == "[" }.count
+                let closeCount = cleaned.unicodeScalars.filter { $0 == "]" }.count
+                if closeCount > openCount {
+                    cleaned.unicodeScalars.removeLast()
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
         }
         guard !cleaned.isEmpty else { return nil }
         if addHTTPSIfMissing {
@@ -1340,24 +1432,24 @@ public enum PixivLinkParser {
         return URL(string: encoded)
     }
 
-    private static func firstRange(in text: String, range: NSRange, pattern: String) -> NSRange? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = re.firstMatch(in: text, range: range) else { return nil }
+    private static func firstRange(in text: String, range: NSRange, regex: NSRegularExpression?) -> NSRange? {
+        guard let regex,
+              let match = regex.firstMatch(in: text, range: range) else { return nil }
         return match.range
     }
 
-    private static func firstIntMatch(in text: String, pattern: String) -> Int? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    private static func firstIntMatch(in text: String, regex: NSRegularExpression?) -> Int? {
+        guard let regex else { return nil }
         let ns = text as NSString
-        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               m.numberOfRanges > 1 else { return nil }
         return Int(ns.substring(with: m.range(at: 1)))
     }
 
-    private static func firstTwoIntMatches(in text: String, pattern: String) -> (Int, Int)? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    private static func firstTwoIntMatches(in text: String, regex: NSRegularExpression?) -> (Int, Int)? {
+        guard let regex else { return nil }
         let ns = text as NSString
-        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               m.numberOfRanges > 2,
               let first = Int(ns.substring(with: m.range(at: 1))),
               let second = Int(ns.substring(with: m.range(at: 2))) else { return nil }
@@ -1548,4 +1640,46 @@ public enum PixivAIDetector {
     }
 }
 
-private struct EmptyDecodable: Decodable {}
+private struct AnyJSONDiscard: Decodable {
+    private struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+            self.intValue = nil
+        }
+        init?(intValue: Int) {
+            self.stringValue = String(intValue)
+            self.intValue = intValue
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer() {
+            if single.decodeNil() { return }
+            if (try? single.decode(Bool.self)) != nil { return }
+            if (try? single.decode(Int64.self)) != nil { return }
+            if (try? single.decode(UInt64.self)) != nil { return }
+            if (try? single.decode(Double.self)) != nil { return }
+            if (try? single.decode(String.self)) != nil { return }
+        }
+        if var unkeyed = try? decoder.unkeyedContainer() {
+            while !unkeyed.isAtEnd {
+                let idxBefore = unkeyed.currentIndex
+                if (try? unkeyed.decodeNil()) == true {
+                    if unkeyed.currentIndex <= idxBefore { break }
+                    continue
+                }
+                _ = try? unkeyed.decode(AnyJSONDiscard.self)
+                if unkeyed.currentIndex <= idxBefore { break }
+            }
+            return
+        }
+        if let keyed = try? decoder.container(keyedBy: DynamicKey.self) {
+            for key in keyed.allKeys {
+                _ = try? keyed.decode(AnyJSONDiscard.self, forKey: key)
+            }
+            return
+        }
+    }
+}

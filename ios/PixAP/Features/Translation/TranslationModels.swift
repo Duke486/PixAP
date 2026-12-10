@@ -268,6 +268,35 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         isDemoMode && !hasAPIKey
     }
 
+    /// Primary cache tier namespace for this configuration.
+    var preferredSourceTier: TranslationSourceTier {
+        if usesDemoMock {
+            return .demoMemory
+        }
+        if usesAppleNativeOnly {
+            return .appleOffline
+        }
+        return .ai
+    }
+
+    /// Returns a copy downgraded to Apple on-device offline translation only (zero network calls).
+    func downgradedToAppleOfflineOnly() -> TranslationConfigSnapshot {
+        TranslationConfigSnapshot(
+            isEnabled: isEnabled,
+            translateComments: translateComments,
+            novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
+            novelMemoryRetentionDays: novelMemoryRetentionDays,
+            baseURL: baseURL,
+            model: model,
+            maxConcurrency: maxConcurrency,
+            targetLanguage: targetLanguage,
+            apiKey: "",
+            isDemoMode: false,
+            appleNativeFallbackEnabled: true,
+            hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack
+        )
+    }
+
     var resolvedEndpointURL: URL? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
@@ -279,6 +308,58 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
             return URL(string: stripped + "/chat/completions")
         }
         return URL(string: stripped + "/chat/completions")
+    }
+}
+
+/// Engine tier namespace included in translation cache keys so Custom AI, Apple on-device offline,
+/// and DemoMode never cross-contaminate each other's cached results.
+// 用户决策：翻译缓存按引擎层级（ai / apple_offline / demo_memory）严格隔离，AI 降级离线结果不污染 AI 缓存，DemoMode 假译文严禁落盘。
+enum TranslationSourceTier: String, Equatable, Hashable, Sendable {
+    case ai = "ai"
+    case appleOffline = "apple_offline"
+    case demoMemory = "demo_memory"
+    /// Legacy pre-tier format kept for call-site backward compatibility.
+    case legacy = ""
+}
+
+/// Shared thread-safe circuit breaker for HTTP 401/402 authentication/billing errors across
+/// both `TranslationScheduler` and `NovelTranslationEngine`.
+// 用户决策：401/402 鉴权或余额异常触发全局共享熔断，仅提示一次，后续所有正文块与列表请求零网络直切离线兜底。
+final class TranslationCircuitBreaker: @unchecked Sendable {
+    static let shared = TranslationCircuitBreaker()
+
+    private let lock = NSLock()
+    private var broken = false
+    private var notified = false
+    private var message: String?
+
+    var isBroken: Bool {
+        lock.withLock { broken }
+    }
+
+    var brokenMessage: String? {
+        lock.withLock { message }
+    }
+
+    /// Trips the breaker and returns `true` only for the first caller that should notify the user.
+    func trip(message: String) -> Bool {
+        lock.withLock {
+            broken = true
+            self.message = message
+            if notified {
+                return false
+            }
+            notified = true
+            return true
+        }
+    }
+
+    func reset() {
+        lock.withLock {
+            broken = false
+            notified = false
+            message = nil
+        }
     }
 }
 

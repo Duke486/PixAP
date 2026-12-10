@@ -11,6 +11,7 @@ struct StatsRootView: View {
 
     @State private var showReplayStory = false
     @State private var showPosterStudio = false
+    @State private var pendingOpenPosterAfterReplay = false
     @State private var showHiddenTagsSheet = false
     @State private var showClearOptions = false
     @State private var pendingClearAllConfirm = false
@@ -128,7 +129,7 @@ struct StatsRootView: View {
             viewModel.handleAppear()
         }
         .onDisappear {
-            if !showReplayStory && !showPosterStudio && !showHiddenTagsSheet {
+            if !showReplayStory && !showPosterStudio && !showHiddenTagsSheet && !pendingOpenPosterAfterReplay {
                 viewModel.handleDisappear()
             }
         }
@@ -143,24 +144,28 @@ struct StatsRootView: View {
         .onChange(of: viewModel.snapshot) { _, newSnap in
             triggerDemoModalIfRequested(snapshot: newSnap)
         }
-        .fullScreenCover(isPresented: $showReplayStory) {
-            if viewModel.lockState == .unlocked,
-               let snap = viewModel.buildCustomSnapshot(
-                   scope: viewModel.scope == .week ? .month : viewModel.scope,
-                   hideR18: viewModel.hideR18
-               ) ?? viewModel.snapshot {
-                StatsReplayStoryView(
-                    snapshot: snap,
-                    accountDisplayName: viewModel.accountDisplayName,
+        .fullScreenCover(
+            isPresented: $showReplayStory,
+            onDismiss: {
+                if pendingOpenPosterAfterReplay {
+                    pendingOpenPosterAfterReplay = false
+                    if viewModel.lockState == .unlocked {
+                        showPosterStudio = true
+                    }
+                }
+            }
+        ) {
+            if viewModel.lockState == .unlocked {
+                StatsReplayStoryContainerView(
+                    viewModel: viewModel,
+                    targetScope: viewModel.scope == .week ? .month : viewModel.scope,
                     language: language,
                     onOpenPoster: {
+                        pendingOpenPosterAfterReplay = true
                         showReplayStory = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                            guard viewModel.lockState == .unlocked else { return }
-                            showPosterStudio = true
-                        }
                     },
                     onDismiss: {
+                        pendingOpenPosterAfterReplay = false
                         showReplayStory = false
                     }
                 )
@@ -754,6 +759,7 @@ struct StatsRootView: View {
     private func dismissPresentedModals() {
         guard showReplayStory
             || showPosterStudio
+            || pendingOpenPosterAfterReplay
             || showHiddenTagsSheet
             || showClearOptions
             || pendingClearAllConfirm
@@ -763,6 +769,7 @@ struct StatsRootView: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            pendingOpenPosterAfterReplay = false
             showReplayStory = false
             showPosterStudio = false
             showHiddenTagsSheet = false
@@ -794,6 +801,104 @@ struct StatsRootView: View {
             }
         }
         #endif
+    }
+}
+
+// MARK: - Async Replay Snapshot Loader Container
+
+private struct StatsReplayStoryContainerView: View {
+    @ObservedObject var viewModel: StatsViewModel
+    let targetScope: StatsTimeScope
+    let language: AppLanguage
+    let onOpenPoster: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var cachedSnapshot: StatsSnapshot?
+    @State private var didFinishLoading = false
+
+    init(
+        viewModel: StatsViewModel,
+        targetScope: StatsTimeScope,
+        language: AppLanguage,
+        onOpenPoster: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.targetScope = targetScope
+        self.language = language
+        self.onOpenPoster = onOpenPoster
+        self.onDismiss = onDismiss
+
+        let reusableInitial: StatsSnapshot? = {
+            guard viewModel.lockState == .unlocked,
+                  let existing = viewModel.snapshot,
+                  existing.accountKey == viewModel.accountKey,
+                  existing.scope == targetScope,
+                  existing.anchorDate == viewModel.anchorDate,
+                  existing.hideR18 == viewModel.hideR18 else {
+                return nil
+            }
+            return existing
+        }()
+        _cachedSnapshot = State(initialValue: reusableInitial)
+        _didFinishLoading = State(initialValue: reusableInitial != nil)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if let snapshot = cachedSnapshot {
+                StatsReplayStoryView(
+                    snapshot: snapshot,
+                    accountDisplayName: viewModel.accountDisplayName,
+                    language: language,
+                    onOpenPoster: onOpenPoster,
+                    onDismiss: onDismiss
+                )
+                .transition(.opacity)
+            } else {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .background(Color.white.opacity(0.14), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+
+                    Spacer()
+                    ProgressView()
+                        .tint(.white)
+                    Spacer()
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            guard !didFinishLoading else { return }
+            let loaded = await viewModel.loadCustomSnapshot(
+                scope: targetScope,
+                hideR18: viewModel.hideR18
+            )
+            guard !Task.isCancelled else { return }
+            didFinishLoading = true
+            if let snapshot = loaded ?? viewModel.snapshot {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    cachedSnapshot = snapshot
+                }
+            } else {
+                onDismiss()
+            }
+        }
     }
 }
 

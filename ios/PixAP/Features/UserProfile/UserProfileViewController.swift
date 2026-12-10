@@ -50,8 +50,13 @@ final class UserProfileViewController: UIViewController,
     private let errorStateView = NativeErrorStateView()
     private let contentEmptyLabel = UILabel()
     private let contentLoadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let contentErrorStack = UIStackView()
+    private let contentErrorLabel = UILabel()
+    private let contentErrorRetryButton = UIButton(type: .system)
     private var contentEmptyTopConstraint: NSLayoutConstraint?
     private var contentLoadingTopConstraint: NSLayoutConstraint?
+    private var contentErrorTopConstraint: NSLayoutConstraint?
+    private var tabErrors: [Int: String] = [:]
 
     // Floating top bar (3 uniform 44x44 circular Liquid Glass buttons)
     private let topBar = UIView()
@@ -240,12 +245,14 @@ final class UserProfileViewController: UIViewController,
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        applyWaterfallHorizontalInsets()
         updateTopBarLayoutForCurrentWidth()
         updateStatusViewsPosition()
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        applyWaterfallHorizontalInsets()
         updateCollectionBottomInset()
         updateStatusViewsPosition()
     }
@@ -298,6 +305,7 @@ final class UserProfileViewController: UIViewController,
         bookmarksGeneration += 1
         isLoadingMoreBookmarks = false
         bookmarksLoaded = false
+        tabErrors.removeAll()
     }
 
     private func refetchProfileAndActiveTab() {
@@ -337,6 +345,7 @@ final class UserProfileViewController: UIViewController,
         waterfallLayout.columnSpacing = pad ? 14 : 10
         waterfallLayout.rowSpacing = pad ? 14 : 10
         waterfallLayout.sectionInsets = UIEdgeInsets(top: 0, left: pad ? 16 : 12, bottom: 14, right: pad ? 16 : 12)
+        applyWaterfallHorizontalInsets()
 
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -353,6 +362,40 @@ final class UserProfileViewController: UIViewController,
         collectionView.register(ProfileNovelCell.self, forCellWithReuseIdentifier: ProfileNovelCell.reuseIdentifier)
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         view.addSubview(collectionView)
+    }
+
+    private func applyWaterfallHorizontalInsets() {
+        guard isViewLoaded else { return }
+        let pad = UIDevice.current.isPadOrMac
+        let side: CGFloat = pad ? 16 : 12
+        let spacing: CGFloat = pad ? 14 : 10
+        let safe = view.safeAreaInsets
+        let targetInsets = UIEdgeInsets(
+            top: 0,
+            left: side + safe.left,
+            bottom: 14,
+            right: side + safe.right
+        )
+        let containerSize = (view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size
+        let liveCols = max(1, NativeCoreService.shared.currentDisplayConfig(containerSize: containerSize).columns)
+        if waterfallLayout.sectionInsets != targetInsets
+            || waterfallLayout.columnSpacing != spacing
+            || waterfallLayout.rowSpacing != spacing
+            || waterfallLayout.defaultColumns != liveCols {
+            waterfallLayout.sectionInsets = targetInsets
+            waterfallLayout.columnSpacing = spacing
+            waterfallLayout.rowSpacing = spacing
+            waterfallLayout.defaultColumns = liveCols
+            config = FeedDisplayConfig(
+                columns: liveCols,
+                pureImageMode: config.pureImageMode,
+                showAIBadge: config.showAIBadge,
+                nsfwMode: config.nsfwMode
+            )
+            waterfallLayout.invalidateLayout()
+        }
+        collectionView.verticalScrollIndicatorInsets.left = safe.left
+        collectionView.verticalScrollIndicatorInsets.right = safe.right
     }
 
     private func updateCollectionBottomInset() {
@@ -385,6 +428,7 @@ final class UserProfileViewController: UIViewController,
         if abs((contentEmptyTopConstraint?.constant ?? -1) - clampedY) > 0.5 {
             contentEmptyTopConstraint?.constant = clampedY
             contentLoadingTopConstraint?.constant = clampedY
+            contentErrorTopConstraint?.constant = clampedY
         }
     }
 
@@ -401,14 +445,55 @@ final class UserProfileViewController: UIViewController,
         contentLoadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(contentLoadingIndicator)
 
+        let errorIcon = UIImageView(
+            image: UIImage(
+                systemName: "wifi.exclamationmark",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .medium)
+            )
+        )
+        errorIcon.tintColor = .secondaryLabel
+        errorIcon.contentMode = .scaleAspectFit
+
+        contentErrorLabel.font = .systemFont(ofSize: 13.5)
+        contentErrorLabel.textColor = .secondaryLabel
+        contentErrorLabel.textAlignment = .center
+        contentErrorLabel.numberOfLines = 3
+
+        var retryCfg = UIButton.Configuration.prominentGlass()
+        retryCfg.cornerStyle = .capsule
+        retryCfg.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        retryCfg.imagePadding = 6
+        retryCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+        let lang = PixAPRuntime.shared.settings.language
+        retryCfg.title = PixAPL10n.text("retry", language: lang, fallback: "重试")
+        contentErrorRetryButton.configuration = retryCfg
+        contentErrorRetryButton.applyLiquidGlassButtonStyle()
+        contentErrorRetryButton.addTarget(self, action: #selector(handleRetryCurrentContentTab), for: .touchUpInside)
+
+        contentErrorStack.axis = .vertical
+        contentErrorStack.alignment = .center
+        contentErrorStack.spacing = 10
+        contentErrorStack.isHidden = true
+        contentErrorStack.translatesAutoresizingMaskIntoConstraints = false
+        contentErrorStack.addArrangedSubview(errorIcon)
+        contentErrorStack.addArrangedSubview(contentErrorLabel)
+        contentErrorStack.setCustomSpacing(14, after: contentErrorLabel)
+        contentErrorStack.addArrangedSubview(contentErrorRetryButton)
+        view.addSubview(contentErrorStack)
+
         view.addSubview(errorStateView)
 
         let safe = view.safeAreaLayoutGuide
         let initialCenterY: CGFloat = UIDevice.current.isPadOrMac ? 420 : 400
         let emptyTop = contentEmptyLabel.centerYAnchor.constraint(equalTo: view.topAnchor, constant: initialCenterY)
         let loadingTop = contentLoadingIndicator.centerYAnchor.constraint(equalTo: view.topAnchor, constant: initialCenterY)
+        let errorTop = contentErrorStack.centerYAnchor.constraint(equalTo: view.topAnchor, constant: initialCenterY)
         contentEmptyTopConstraint = emptyTop
         contentLoadingTopConstraint = loadingTop
+        contentErrorTopConstraint = errorTop
         NSLayoutConstraint.activate([
             contentEmptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyTop,
@@ -418,11 +503,33 @@ final class UserProfileViewController: UIViewController,
             contentLoadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             loadingTop,
 
+            contentErrorStack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            errorTop,
+            contentErrorStack.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            contentErrorStack.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+            contentErrorStack.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+
             errorStateView.topAnchor.constraint(equalTo: safe.topAnchor, constant: 56),
             errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
+    }
+
+    @objc private func handleRetryCurrentContentTab() {
+        PixAPHaptics.impact(.light)
+        switch primaryTab {
+        case PrimaryTab.illust.rawValue:
+            fetchWorks(isManga: false, reset: true)
+        case PrimaryTab.manga.rawValue:
+            fetchWorks(isManga: true, reset: true)
+        case PrimaryTab.novels.rawValue:
+            fetchNovels(reset: true)
+        case PrimaryTab.bookmarks.rawValue:
+            fetchBookmarks(reset: true)
+        default:
+            break
+        }
     }
 
     private func buildFloatingTopBar() {
@@ -827,6 +934,7 @@ final class UserProfileViewController: UIViewController,
 
     private func rebuildMoreMenu() {
         let lang = PixAPRuntime.shared.settings.language
+        let isMe = profile.isMe
         let viewDetail = UIAction(
             title: PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情"),
             image: UIImage(systemName: "person.text.rectangle")
@@ -839,13 +947,6 @@ final class UserProfileViewController: UIViewController,
         ) { [weak self] _ in
             self?.handleShare()
         }
-        let privateFollow = UIAction(
-            title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
-            image: UIImage(systemName: "lock")
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.toggleFollow(isPrivate: true)
-        }
         let copyInfo = UIAction(
             title: PixAPL10n.text("profile_copy_info", language: lang, fallback: "复制画师信息"),
             image: UIImage(systemName: "doc.on.doc")
@@ -856,20 +957,35 @@ final class UserProfileViewController: UIViewController,
             PixAPHaptics.notification(.success)
             NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
         }
-        let muteAuthor = UIAction(
-            title: PixAPL10n.text("profile_mute_artist", language: lang, fallback: "屏蔽画师"),
-            image: UIImage(systemName: "person.crop.circle.badge.xmark"),
-            attributes: .destructive
-        ) { [weak self] _ in
-            guard let self else { return }
-            let uid = self.userId
-            Task {
-                await NativeCoreService.shared.muteAuthor(id: uid)
+
+        var children: [UIMenuElement] = [viewDetail, shareAction]
+        if !isMe {
+            let privateFollow = UIAction(
+                title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
+                image: UIImage(systemName: "lock")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.toggleFollow(isPrivate: true)
             }
-            self.handleBack()
+            children.append(privateFollow)
         }
-        let danger = UIMenu(options: .displayInline, children: [muteAuthor])
-        moreButton.menu = UIMenu(title: "", children: [viewDetail, shareAction, privateFollow, copyInfo, danger])
+        children.append(copyInfo)
+        if !isMe {
+            let muteAuthor = UIAction(
+                title: PixAPL10n.text("profile_mute_artist", language: lang, fallback: "屏蔽画师"),
+                image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                attributes: .destructive
+            ) { [weak self] _ in
+                guard let self else { return }
+                let uid = self.userId
+                Task {
+                    await NativeCoreService.shared.muteAuthor(id: uid)
+                }
+                self.handleBack()
+            }
+            children.append(UIMenu(options: .displayInline, children: [muteAuthor]))
+        }
+        moreButton.menu = UIMenu(title: "", children: children)
     }
 
     // MARK: - Parallel, Lazy & Paginated Networking (#13)
@@ -922,18 +1038,22 @@ final class UserProfileViewController: UIViewController,
             self.hasLoadedProfile = true
             self.errorStateView.hide()
             self.profile = decoded
+            self.rebuildMoreMenu()
             self.config = decoded.config
+            self.applyWaterfallHorizontalInsets()
             if self.illustsGeneration == iGen {
                 self.illustItems = decoded.works
                 self.illustNextUrl = decoded.worksNextUrl
                 self.illustsLoaded = true
                 self.isLoadingMoreIllusts = false
+                self.tabErrors[PrimaryTab.illust.rawValue] = nil
             }
             if includeBookmarks, self.bookmarksGeneration == bGen {
                 if let books = decoded.bookmarks {
                     self.bookmarkItems = books
                     self.bookmarksNextUrl = decoded.bookmarksNextUrl
                     self.bookmarksLoaded = true
+                    self.tabErrors[PrimaryTab.bookmarks.rawValue] = nil
                 }
                 self.isLoadingMoreBookmarks = false
             }
@@ -965,6 +1085,7 @@ final class UserProfileViewController: UIViewController,
                 isLoadingMoreManga = true
                 mangaNextUrl = nil
                 mangaLoaded = false
+                tabErrors[targetTab] = nil
                 if primaryTab == targetTab {
                     updateContentStatusViews()
                 }
@@ -980,6 +1101,7 @@ final class UserProfileViewController: UIViewController,
                 isLoadingMoreIllusts = true
                 illustNextUrl = nil
                 illustsLoaded = false
+                tabErrors[targetTab] = nil
                 if primaryTab == targetTab {
                     updateContentStatusViews()
                 }
@@ -1001,6 +1123,18 @@ final class UserProfileViewController: UIViewController,
             if isManga {
                 guard self.mangaGeneration == gen else { return }
                 self.isLoadingMoreManga = false
+                if let err = page.error, !err.isEmpty {
+                    if self.mangaItems.isEmpty {
+                        self.tabErrors[targetTab] = err
+                    } else if self.primaryTab == targetTab {
+                        NativeHUD.showError(err)
+                    }
+                    if self.primaryTab == targetTab {
+                        self.updateContentStatusViews()
+                    }
+                    return
+                }
+                self.tabErrors[targetTab] = nil
                 self.mangaLoaded = true
                 self.mangaNextUrl = page.nextUrl
                 if reset {
@@ -1012,6 +1146,18 @@ final class UserProfileViewController: UIViewController,
             } else {
                 guard self.illustsGeneration == gen else { return }
                 self.isLoadingMoreIllusts = false
+                if let err = page.error, !err.isEmpty {
+                    if self.illustItems.isEmpty {
+                        self.tabErrors[targetTab] = err
+                    } else if self.primaryTab == targetTab {
+                        NativeHUD.showError(err)
+                    }
+                    if self.primaryTab == targetTab {
+                        self.updateContentStatusViews()
+                    }
+                    return
+                }
+                self.tabErrors[targetTab] = nil
                 self.illustsLoaded = true
                 self.illustNextUrl = page.nextUrl
                 if reset {
@@ -1034,12 +1180,14 @@ final class UserProfileViewController: UIViewController,
         let restrict = bookmarkRestrictIndex == 0 ? "public" : "private"
         let tag = selectedBookmarkTag
         let uid = userId
+        let bookmarksTab = PrimaryTab.bookmarks.rawValue
         if reset {
             bookmarksGeneration += 1
             isLoadingMoreBookmarks = true
             bookmarksNextUrl = nil
             bookmarksLoaded = false
-            if primaryTab == PrimaryTab.bookmarks.rawValue {
+            tabErrors[bookmarksTab] = nil
+            if primaryTab == bookmarksTab {
                 updateContentStatusViews()
             }
         } else {
@@ -1057,6 +1205,18 @@ final class UserProfileViewController: UIViewController,
             )
             guard let self, self.bookmarksGeneration == gen else { return }
             self.isLoadingMoreBookmarks = false
+            if let err = page.error, !err.isEmpty {
+                if self.bookmarkItems.isEmpty {
+                    self.tabErrors[bookmarksTab] = err
+                } else if self.primaryTab == bookmarksTab {
+                    NativeHUD.showError(err)
+                }
+                if self.primaryTab == bookmarksTab {
+                    self.updateContentStatusViews()
+                }
+                return
+            }
+            self.tabErrors[bookmarksTab] = nil
             self.bookmarksLoaded = true
             self.bookmarksNextUrl = page.nextUrl
             if reset {
@@ -1065,7 +1225,7 @@ final class UserProfileViewController: UIViewController,
                 let seen = Set(self.bookmarkItems.map(\.id))
                 self.bookmarkItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             }
-            if self.primaryTab == PrimaryTab.bookmarks.rawValue {
+            if self.primaryTab == bookmarksTab {
                 self.waterfallLayout.invalidateLayout()
                 self.collectionView.reloadData()
                 self.activePager?.updateItems(self.activeArtworks)
@@ -1091,12 +1251,14 @@ final class UserProfileViewController: UIViewController,
 
     private func fetchNovels(reset: Bool) {
         let uid = userId
+        let novelsTab = PrimaryTab.novels.rawValue
         if reset {
             novelsGeneration += 1
             isLoadingMoreNovels = true
             novelsNextUrl = nil
             novelsLoaded = false
-            if primaryTab == PrimaryTab.novels.rawValue {
+            tabErrors[novelsTab] = nil
+            if primaryTab == novelsTab {
                 updateContentStatusViews()
             }
         } else {
@@ -1111,6 +1273,7 @@ final class UserProfileViewController: UIViewController,
                 let resp = try await PixAPRuntime.shared.api.getUserNovels(userId: uid, nextURL: cursor)
                 guard self.novelsGeneration == gen else { return }
                 self.isLoadingMoreNovels = false
+                self.tabErrors[novelsTab] = nil
                 self.novelsLoaded = true
                 self.novelsNextUrl = resp.nextUrl
                 if reset {
@@ -1119,7 +1282,7 @@ final class UserProfileViewController: UIViewController,
                     let seen = Set(self.novelsItems.map(\.id))
                     self.novelsItems.append(contentsOf: resp.novels.filter { !seen.contains($0.id) })
                 }
-                if self.primaryTab == PrimaryTab.novels.rawValue {
+                if self.primaryTab == novelsTab {
                     self.waterfallLayout.invalidateLayout()
                     self.collectionView.reloadData()
                     self.updateContentStatusViews()
@@ -1127,9 +1290,12 @@ final class UserProfileViewController: UIViewController,
             } catch {
                 guard self.novelsGeneration == gen else { return }
                 self.isLoadingMoreNovels = false
-                self.novelsLoaded = true
-                if self.primaryTab == PrimaryTab.novels.rawValue {
+                if self.novelsItems.isEmpty {
+                    self.tabErrors[novelsTab] = error.localizedDescription
+                } else if self.primaryTab == novelsTab {
                     NativeHUD.showError(error.localizedDescription)
+                }
+                if self.primaryTab == novelsTab {
                     self.updateContentStatusViews()
                 }
             }
@@ -1140,38 +1306,67 @@ final class UserProfileViewController: UIViewController,
         updateStatusViewsPosition()
         guard errorStateView.isHidden else {
             contentEmptyLabel.isHidden = true
+            contentErrorStack.isHidden = true
             contentLoadingIndicator.stopAnimating()
             return
         }
-        // 用户决策：画师主页任一栏目为空时，统一显示「这里什么也没有喵」。
+        // 用户决策：画师主页任一栏目为空时，统一显示「这里什么也没有喵」；请求出错则展示带重试按钮的错误态，避免误报为空。
         let lang = PixAPRuntime.shared.settings.language
         let emptyMeow = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
         let isPullRefreshing = refreshControl.isRefreshing
+
+        let isLoadingEmpty: Bool
+        let isLoaded: Bool
+        let isEmpty: Bool
         switch primaryTab {
         case PrimaryTab.illust.rawValue:
-            let loading = isLoadingMoreIllusts && illustItems.isEmpty
-            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = emptyMeow
-            contentEmptyLabel.isHidden = loading || !illustsLoaded || !illustItems.isEmpty
+            isEmpty = illustItems.isEmpty
+            isLoadingEmpty = isLoadingMoreIllusts && isEmpty
+            isLoaded = illustsLoaded
         case PrimaryTab.manga.rawValue:
-            let loading = isLoadingMoreManga && mangaItems.isEmpty
-            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = emptyMeow
-            contentEmptyLabel.isHidden = loading || !mangaLoaded || !mangaItems.isEmpty
+            isEmpty = mangaItems.isEmpty
+            isLoadingEmpty = isLoadingMoreManga && isEmpty
+            isLoaded = mangaLoaded
         case PrimaryTab.novels.rawValue:
-            let loading = isLoadingMoreNovels && novelsItems.isEmpty
-            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = emptyMeow
-            contentEmptyLabel.isHidden = loading || !novelsLoaded || !novelsItems.isEmpty
+            isEmpty = novelsItems.isEmpty
+            isLoadingEmpty = isLoadingMoreNovels && isEmpty
+            isLoaded = novelsLoaded
         case PrimaryTab.bookmarks.rawValue:
-            let loading = isLoadingMoreBookmarks && bookmarkItems.isEmpty
-            (loading && !isPullRefreshing) ? contentLoadingIndicator.startAnimating() : contentLoadingIndicator.stopAnimating()
-            contentEmptyLabel.text = emptyMeow
-            contentEmptyLabel.isHidden = loading || !bookmarksLoaded || !bookmarkItems.isEmpty
+            isEmpty = bookmarkItems.isEmpty
+            isLoadingEmpty = isLoadingMoreBookmarks && isEmpty
+            isLoaded = bookmarksLoaded
         default:
             contentLoadingIndicator.stopAnimating()
             contentEmptyLabel.isHidden = true
+            contentErrorStack.isHidden = true
+            return
         }
+
+        if isLoadingEmpty {
+            if !isPullRefreshing {
+                contentLoadingIndicator.startAnimating()
+            } else {
+                contentLoadingIndicator.stopAnimating()
+            }
+            contentEmptyLabel.isHidden = true
+            contentErrorStack.isHidden = true
+            return
+        }
+
+        contentLoadingIndicator.stopAnimating()
+        if isEmpty, let err = tabErrors[primaryTab], !err.isEmpty {
+            contentEmptyLabel.isHidden = true
+            contentErrorLabel.text = err
+            var retryCfg = contentErrorRetryButton.configuration ?? UIButton.Configuration.prominentGlass()
+            retryCfg.title = PixAPL10n.text("retry", language: lang, fallback: "重试")
+            contentErrorRetryButton.configuration = retryCfg
+            contentErrorStack.isHidden = false
+            return
+        }
+
+        contentErrorStack.isHidden = true
+        contentEmptyLabel.text = emptyMeow
+        contentEmptyLabel.isHidden = !isLoaded || !isEmpty
     }
 
     private func triggerBioTranslationIfNeeded() {
@@ -1324,40 +1519,69 @@ final class UserProfileViewController: UIViewController,
     }
 
     private func toggleFollow(isPrivate: Bool = false) {
-        let nextFollowed = isPrivate ? true : !profile.isFollowed
+        guard !profile.isMe else { return }
+        let previousFollowed = profile.isFollowed
+        let nextFollowed = isPrivate ? true : !previousFollowed
         profile = profile.withFollowed(nextFollowed)
         PixAPHaptics.selection()
         collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
         let uid = userId
-        Task {
-            await NativeCoreService.shared.followAuthor(userId: uid, follow: nextFollowed, isPrivate: isPrivate)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await NativeCoreService.shared.followAuthorWithResult(
+                id: uid,
+                follow: nextFollowed,
+                isPrivate: isPrivate
+            )
+            if !ok {
+                self.profile = self.profile.withFollowed(previousFollowed)
+                self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 
     private func toggleArtworkBookmark(id: Int, isPrivate: Bool) {
+        let existingItem = illustItems.first(where: { $0.id == id })
+            ?? mangaItems.first(where: { $0.id == id })
+            ?? bookmarkItems.first(where: { $0.id == id })
+        guard let existingItem else { return }
+        let previousBookmarked = existingItem.isBookmarked
+        let nextState = isPrivate ? true : !previousBookmarked
+
+        applyArtworkBookmarkUpdate(id: id, isBookmarked: nextState)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let actual: Bool?
+            if isPrivate {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: true,
+                    isPrivate: true
+                )
+                actual = ok ? true : nil
+            } else {
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked
+                )
+            }
+            if let actual {
+                self.applyArtworkBookmarkUpdate(id: id, isBookmarked: actual)
+            } else {
+                self.applyArtworkBookmarkUpdate(id: id, isBookmarked: previousBookmarked)
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
+        }
+    }
+
+    private func applyArtworkBookmarkUpdate(id: Int, isBookmarked: Bool) {
         func patch(_ list: inout [ArtworkCardItem]) -> Bool {
             guard let idx = list.firstIndex(where: { $0.id == id }) else { return false }
-            let old = list[idx]
-            let nextState = isPrivate ? true : !old.isBookmarked
-            list[idx] = ArtworkCardItem(
-                id: old.id,
-                title: old.title,
-                authorName: old.authorName,
-                authorId: old.authorId,
-                imagePath: old.imagePath,
-                imageUrl: old.imageUrl,
-                width: old.width,
-                height: old.height,
-                pageCount: old.pageCount,
-                isBookmarked: nextState,
-                isAI: old.isAI,
-                isUgoira: old.isUgoira,
-                isMuted: old.isMuted,
-                isNsfw: old.isNsfw,
-                tags: old.tags,
-                maskMode: old.maskMode,
-                totalBookmarks: old.totalBookmarks
-            )
+            list[idx] = list[idx].withBookmarked(isBookmarked)
             return true
         }
         let changedIllust = patch(&illustItems)
@@ -1369,9 +1593,6 @@ final class UserProfileViewController: UIViewController,
         if needsReload {
             collectionView.reloadData()
             activePager?.updateItems(activeArtworks)
-        }
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
         }
     }
 
@@ -1579,11 +1800,14 @@ final class UserProfileViewController: UIViewController,
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteWork(id: item.id)
-                    self?.illustItems.removeAll { $0.id == item.id }
-                    self?.mangaItems.removeAll { $0.id == item.id }
-                    self?.bookmarkItems.removeAll { $0.id == item.id }
-                    self?.waterfallLayout.invalidateLayout()
-                    self?.collectionView.reloadData()
+                    guard let self else { return }
+                    self.illustItems.removeAll { $0.id == item.id }
+                    self.mangaItems.removeAll { $0.id == item.id }
+                    self.bookmarkItems.removeAll { $0.id == item.id }
+                    self.waterfallLayout.invalidateLayout()
+                    self.collectionView.reloadData()
+                    self.activePager?.updateItems(self.activeArtworks)
+                    self.updateContentStatusViews()
                 }
             },
             onMuteAuthor: { [weak self] in
@@ -1598,6 +1822,8 @@ final class UserProfileViewController: UIViewController,
                         self.bookmarkItems.removeAll { $0.authorId == item.authorId }
                         self.waterfallLayout.invalidateLayout()
                         self.collectionView.reloadData()
+                        self.activePager?.updateItems(self.activeArtworks)
+                        self.updateContentStatusViews()
                     }
                 }
             }
@@ -2927,6 +3153,8 @@ final class UserFollowingListViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var activeArtistZoomID: Int?
     private weak var activePager: ArtworkPagerViewController?
+    private var lastSafeAreaInsets: UIEdgeInsets = .zero
+    private var lastBoundsWidth: CGFloat = 0
 
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
@@ -2974,6 +3202,11 @@ final class UserFollowingListViewController: UIViewController,
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: false)
         navigationController?.enableSystemEdgeSwipeBack()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyLayoutMetrics()
     }
 
     override func viewDidLayoutSubviews() {
@@ -3123,7 +3356,21 @@ final class UserFollowingListViewController: UIViewController,
 
     private func applyLayoutMetrics() {
         let side: CGFloat = isPad ? 16 : 12
-        flowLayout.sectionInset = UIEdgeInsets(top: 10, left: side, bottom: 24, right: side)
+        let safe = view.safeAreaInsets
+        let adjusted = collectionView.adjustedContentInset
+        let targetInset = UIEdgeInsets(
+            top: 10,
+            left: side + max(0, safe.left - adjusted.left),
+            bottom: 24,
+            right: side + max(0, safe.right - adjusted.right)
+        )
+        let geometryChanged = lastSafeAreaInsets != safe || abs(lastBoundsWidth - view.bounds.width) > 0.5
+        if flowLayout.sectionInset != targetInset || geometryChanged {
+            flowLayout.sectionInset = targetInset
+            flowLayout.invalidateLayout()
+        }
+        lastSafeAreaInsets = safe
+        lastBoundsWidth = view.bounds.width
         let topInset: CGFloat = isMe ? 102 : 58
         if abs(collectionView.contentInset.top - topInset) > 0.5 {
             collectionView.contentInset.top = topInset
@@ -3227,10 +3474,10 @@ final class UserFollowingListViewController: UIViewController,
             self?.openArtistProfile(artist)
         }
         cell.onToggleFollow = { [weak self] in
-            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+            self?.toggleFollowArtist(userId: artist.id, forcePrivate: false)
         }
         cell.onTogglePrivateFollow = { [weak self] _ in
-            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
+            self?.toggleFollowArtist(userId: artist.id, forcePrivate: true)
         }
         cell.onTapArtwork = { [weak self] artIndex, _ in
             self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
@@ -3262,7 +3509,16 @@ final class UserFollowingListViewController: UIViewController,
     ) -> CGSize {
         let side: CGFloat = isPad ? 16 : 12
         let spacing: CGFloat = 12
-        let rawWidth = max(200, collectionView.bounds.width - side * 2)
+        let adjusted = collectionView.adjustedContentInset
+        let secInset = flowLayout.sectionInset
+        let rawWidth = max(
+            160,
+            collectionView.bounds.width
+                - adjusted.left
+                - adjusted.right
+                - secInset.left
+                - secInset.right
+        )
         let cols = CGFloat(max(1, Int(ceil(rawWidth / 600.0))))
         let cardWidth = floor((rawWidth - spacing * (cols - 1)) / cols)
         let height = NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth)
@@ -3291,15 +3547,28 @@ final class UserFollowingListViewController: UIViewController,
         }
     }
 
-    private func toggleFollowArtist(at index: Int, forcePrivate: Bool) {
-        guard users.indices.contains(index) else { return }
+    private func toggleFollowArtist(userId: Int, forcePrivate: Bool) {
+        guard let index = users.firstIndex(where: { $0.id == userId }) else { return }
         PixAPHaptics.selection()
-        let next = forcePrivate ? true : !users[index].isFollowed
-        let uid = users[index].id
+        let previousFollowed = users[index].isFollowed
+        let next = forcePrivate ? true : !previousFollowed
         users[index].isFollowed = next
         collectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
-        Task {
-            await NativeCoreService.shared.followAuthor(userId: uid, follow: next, isPrivate: forcePrivate)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await NativeCoreService.shared.followAuthorWithResult(
+                id: userId,
+                follow: next,
+                isPrivate: forcePrivate
+            )
+            if !ok {
+                if let idx = self.users.firstIndex(where: { $0.id == userId }) {
+                    self.users[idx].isFollowed = previousFollowed
+                    self.collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+                }
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 

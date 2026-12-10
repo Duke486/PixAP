@@ -5,12 +5,12 @@ import Foundation
 actor TranslationScheduler {
     static let shared = TranslationScheduler()
 
-    private struct Subscriber {
+    private struct Subscriber: Sendable {
         let id: UUID
         let completion: @Sendable (TranslationResult) -> Void
     }
 
-    private struct PendingItem {
+    private struct PendingItem: Sendable {
         let text: String
         let protected: LocalTextFilter.ProtectedText
         let cacheKey: String
@@ -25,6 +25,7 @@ actor TranslationScheduler {
         let targetLanguage: AppLanguagePolicy
         let contextFingerprint: String
         let isR18: Bool
+        let sourceTier: TranslationSourceTier
     }
 
     private final class QueuedBatch {
@@ -79,6 +80,7 @@ actor TranslationScheduler {
 
     private let backend: TranslationBackend
     private let cache: TranslationCacheStore
+    private let circuitBreaker: TranslationCircuitBreaker
     private var onUsageRecorded: @Sendable (TranslationUsageMetrics) -> Void
     private var onLocalCacheHit: @Sendable () -> Void
     private var onCircuitBroken: @Sendable (String) -> Void
@@ -88,25 +90,25 @@ actor TranslationScheduler {
     private var readyQueue: [QueuedBatch] = []
     private var inFlight: [UUID: InFlightBatch] = [:]
 
-    // Rate limiting & circuit breaker state
+    // Rate limiting & shared circuit breaker state
     private var effectiveConcurrencyLimit: Int = TranslationConfigSnapshot.defaultMaxConcurrency
     private var configuredMaxConcurrency: Int = TranslationConfigSnapshot.defaultMaxConcurrency
     private var hasSyncedInitialConcurrency = false
     private var consecutiveSuccesses = 0
     private var backoffUntil: CFAbsoluteTime = 0
     private var backoffWakeTask: Task<Void, Never>?
-    private var isCircuitBroken = false
-    private var hasNotifiedCircuitBreak = false
 
     init(
         backend: TranslationBackend = OpenAICompatibleClient.shared,
         cache: TranslationCacheStore = .shared,
+        circuitBreaker: TranslationCircuitBreaker = .shared,
         onUsageRecorded: @escaping @Sendable (TranslationUsageMetrics) -> Void = { _ in },
         onLocalCacheHit: @escaping @Sendable () -> Void = {},
         onCircuitBroken: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.backend = backend
         self.cache = cache
+        self.circuitBreaker = circuitBreaker
         self.onUsageRecorded = onUsageRecorded
         self.onLocalCacheHit = onLocalCacheHit
         self.onCircuitBroken = onCircuitBroken
@@ -123,8 +125,7 @@ actor TranslationScheduler {
     }
 
     func resetCircuitBreaker() {
-        isCircuitBroken = false
-        hasNotifiedCircuitBreak = false
+        circuitBreaker.reset()
         backoffUntil = 0
     }
 
@@ -187,14 +188,30 @@ actor TranslationScheduler {
             return
         }
 
+        // Circuit breaker active for 401/402? Degrade to Apple on-device offline translation if installed.
+        var effectiveConfig = config
+        var effectiveSkipCacheCheck = skipCacheCheck
+        if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
+            if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
+                effectiveConfig = config.downgradedToAppleOfflineOnly()
+                // Caller checked the `.ai` cache; now check `.appleOffline` cache before calling Apple Translation.
+                effectiveSkipCacheCheck = false
+            } else {
+                completion(.fallbackOriginal)
+                return
+            }
+        }
+
+        let effectiveTier = effectiveConfig.preferredSourceTier
         let cacheKey = TranslationCacheStore.cacheKey(
             text: text,
-            targetLanguage: config.targetLanguage
+            targetLanguage: effectiveConfig.targetLanguage,
+            sourceTier: effectiveTier
         )
 
-        // 1) Cache lookup (skipped if caller already checked L1+L2 to avoid duplicate SQLite reads)
-        if !skipCacheCheck {
-            switch await cache.lookup(key: cacheKey) {
+        // 1) Cache lookup (skipped if caller already checked L1+L2 for the exact same tier)
+        if !effectiveSkipCacheCheck {
+            switch await cache.lookup(key: cacheKey, includeDisk: !effectiveConfig.usesDemoMock) {
             case .positive(let translated):
                 onLocalCacheHit()
                 completion(.translated(text: translated, fromCache: true))
@@ -204,30 +221,6 @@ actor TranslationScheduler {
                 return
             case .miss:
                 break
-            }
-        }
-
-        // Circuit breaker active for 401/402? Degrade to Apple on-device offline translation if installed.
-        var effectiveConfig = config
-        if isCircuitBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
-            if config.appleNativeFallbackEnabled && config.hasInstalledAppleOfflinePack {
-                effectiveConfig = TranslationConfigSnapshot(
-                    isEnabled: config.isEnabled,
-                    translateComments: config.translateComments,
-                    novelAdvancedTranslationEnabled: config.novelAdvancedTranslationEnabled,
-                    novelMemoryRetentionDays: config.novelMemoryRetentionDays,
-                    baseURL: config.baseURL,
-                    model: config.model,
-                    maxConcurrency: config.maxConcurrency,
-                    targetLanguage: config.targetLanguage,
-                    apiKey: "",
-                    isDemoMode: false,
-                    appleNativeFallbackEnabled: true,
-                    hasInstalledAppleOfflinePack: true
-                )
-            } else {
-                completion(.fallbackOriginal)
-                return
             }
         }
 
@@ -252,7 +245,8 @@ actor TranslationScheduler {
             priority: priority,
             targetLanguage: effectiveConfig.targetLanguage,
             contextFingerprint: context.fingerprint,
-            isR18: context.isR18
+            isR18: context.isR18,
+            sourceTier: effectiveTier
         )
 
         // P0 (critical) bypasses micro-batching and dispatches immediately for minimum latency.
@@ -461,7 +455,8 @@ actor TranslationScheduler {
                         await self.deliverStreamedTranslation(
                             batchID: batchID,
                             cacheKey: item.cacheKey,
-                            translated: restored
+                            translated: restored,
+                            persistToDisk: !config.usesDemoMock
                         )
                     }
                     deliveredTracker.trackDeliveryTask(deliveryTask)
@@ -486,7 +481,18 @@ actor TranslationScheduler {
                 if let rawTranslated = response.translationsByID[idx] {
                     if deliveredTracker.markDelivered(idx) {
                         let restored = item.protected.restore(rawTranslated)
-                        await cache.storePositive(key: item.cacheKey, translatedText: restored)
+                        inFlight[batchID]?.deliveredByCacheKey[item.cacheKey] = restored
+                        let writeKey = storageCacheKey(
+                            for: item,
+                            targetLanguage: targetLanguage,
+                            config: config,
+                            isAppleFallback: response.appleFallbackIDs.contains(idx)
+                        )
+                        await cache.storePositive(
+                            key: writeKey,
+                            translatedText: restored,
+                            persistToDisk: !config.usesDemoMock
+                        )
                         for sub in currentSubs {
                             sub.completion(.translated(text: restored, fromCache: false))
                         }
@@ -528,10 +534,12 @@ actor TranslationScheduler {
 
             if !itemsNeedingSingleRetry.isEmpty {
                 await retryIndividuallyOnce(
+                    batchID: batchID,
                     items: itemsNeedingSingleRetry,
                     targetLanguage: targetLanguage,
                     context: context,
-                    config: config
+                    config: config,
+                    isRateLimitRetry: false
                 )
             }
         } catch is CancellationError {
@@ -576,19 +584,13 @@ actor TranslationScheduler {
     ) async {
         switch error {
         case .unauthorized(_, let msg):
-            isCircuitBroken = true
-            let shouldNotify = !hasNotifiedCircuitBreak
-            hasNotifiedCircuitBreak = true
-            // Fail active subscribers quietly and clear queued work so we stop hitting 401/402.
-            for item in items {
-                for sub in activeSubscribers(batchID: batchID, cacheKey: item.cacheKey) {
-                    sub.completion(.fallbackOriginal)
-                }
-            }
-            readyQueue.removeAll()
-            if shouldNotify {
-                onCircuitBroken(msg)
-            }
+            await handleCircuitBreak(
+                message: msg,
+                batchID: batchID,
+                items: items,
+                targetLanguage: targetLanguage,
+                config: config
+            )
 
         case .rateLimited(let retryAfter):
             recordAIMDThrottle(retryAfter: retryAfter)
@@ -606,10 +608,12 @@ actor TranslationScheduler {
                     try? await Task.sleep(nanoseconds: delayNs)
                     guard !Task.isCancelled else { return }
                     await retryIndividuallyOnce(
+                        batchID: batchID,
                         items: liveItems,
                         targetLanguage: targetLanguage,
                         context: context,
-                        config: config
+                        config: config,
+                        isRateLimitRetry: true
                     )
                     return
                 }
@@ -632,10 +636,12 @@ actor TranslationScheduler {
                     return copy
                 }
                 await retryIndividuallyOnce(
+                    batchID: batchID,
                     items: liveItems,
                     targetLanguage: targetLanguage,
                     context: context,
-                    config: config
+                    config: config,
+                    isRateLimitRetry: false
                 )
             } else if context.isR18 {
                 // Single-item explicit R-18 policy block: zero retry, store 5-day persistent negative cache.
@@ -676,10 +682,12 @@ actor TranslationScheduler {
                     return copy
                 }
                 await retryIndividuallyOnce(
+                    batchID: batchID,
                     items: liveItems,
                     targetLanguage: targetLanguage,
                     context: context,
-                    config: config
+                    config: config,
+                    isRateLimitRetry: false
                 )
             } else {
                 for item in items {
@@ -691,68 +699,377 @@ actor TranslationScheduler {
         }
     }
 
-    private func deliverStreamedTranslation(batchID: UUID, cacheKey: String, translated: String) async {
+    private func storageCacheKey(
+        for item: PendingItem,
+        targetLanguage: AppLanguagePolicy,
+        config: TranslationConfigSnapshot,
+        isAppleFallback: Bool
+    ) -> String {
+        if config.usesDemoMock {
+            return item.cacheKey
+        }
+        if isAppleFallback || config.usesAppleNativeOnly {
+            return TranslationCacheStore.cacheKey(
+                text: item.text,
+                targetLanguage: targetLanguage,
+                sourceTier: .appleOffline
+            )
+        }
+        return item.cacheKey
+    }
+
+    private func deliverStreamedTranslation(
+        batchID: UUID,
+        cacheKey: String,
+        translated: String,
+        persistToDisk: Bool
+    ) async {
         // Record delivered text on the in-flight batch immediately so any duplicate subscriber
         // arriving while `cache.storePositive` awaits also receives the translation.
         inFlight[batchID]?.deliveredByCacheKey[cacheKey] = translated
-        await cache.storePositive(key: cacheKey, translatedText: translated)
+        await cache.storePositive(key: cacheKey, translatedText: translated, persistToDisk: persistToDisk)
         let currentSubs = activeSubscribers(batchID: batchID, cacheKey: cacheKey)
         for sub in currentSubs {
             sub.completion(.translated(text: translated, fromCache: false))
         }
     }
 
-    private func retryIndividuallyOnce(
+    /// Trips the shared circuit breaker, drains both `readyQueue` and `stagingByKey`, and guarantees
+    /// every affected subscriber receives either an Apple offline fallback translation or `.fallbackOriginal`.
+    private func handleCircuitBreak(
+        message: String,
+        batchID: UUID,
         items: [PendingItem],
+        targetLanguage: AppLanguagePolicy,
+        config: TranslationConfigSnapshot
+    ) async {
+        let shouldNotify = circuitBreaker.trip(message: message)
+
+        // Drain all queued & staged batches immediately so no further 401/402 API calls launch.
+        let drainedReady = readyQueue
+        readyQueue.removeAll()
+        for (_, flushTask) in stagingFlushTasks {
+            flushTask.cancel()
+        }
+        stagingFlushTasks.removeAll()
+        let drainedStaging = Array(stagingByKey.values)
+        stagingByKey.removeAll()
+
+        if shouldNotify {
+            onCircuitBroken(message)
+        }
+
+        // Collect every affected item + its live subscribers.
+        var affected: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)] = []
+        for item in items {
+            let subs = activeSubscribers(batchID: batchID, cacheKey: item.cacheKey)
+            if !subs.isEmpty {
+                affected.append((item, subs, targetLanguage, config, true))
+            }
+        }
+        for batch in drainedReady + drainedStaging {
+            for item in batch.items where !item.subscribers.isEmpty {
+                affected.append((item, item.subscribers, batch.key.targetLanguage, batch.config, false))
+            }
+        }
+
+        await resolveCircuitBrokenItems(batchID: batchID, entries: affected)
+    }
+
+    private func resolveCircuitBrokenItems(
+        batchID: UUID,
+        entries: [(item: PendingItem, subs: [Subscriber], targetLanguage: AppLanguagePolicy, config: TranslationConfigSnapshot, trackInFlight: Bool)]
+    ) async {
+        var byAppleTarget: [AppLanguagePolicy: [(item: PendingItem, subs: [Subscriber], trackInFlight: Bool)]] = [:]
+
+        for entry in entries {
+            let canUseApple = !entry.config.usesDemoMock
+                && entry.config.appleNativeFallbackEnabled
+                && entry.config.hasInstalledAppleOfflinePack
+            if canUseApple {
+                byAppleTarget[entry.targetLanguage, default: []].append((entry.item, entry.subs, entry.trackInFlight))
+            } else {
+                for sub in entry.subs {
+                    sub.completion(.fallbackOriginal)
+                }
+            }
+        }
+
+        for (lang, group) in byAppleTarget {
+            var uncached: [(index: Int, item: PendingItem, subs: [Subscriber], trackInFlight: Bool)] = []
+            for (idx, entry) in group.enumerated() {
+                let appleKey = TranslationCacheStore.cacheKey(
+                    text: entry.item.text,
+                    targetLanguage: lang,
+                    sourceTier: .appleOffline
+                )
+                if case let .positive(cached) = await cache.lookup(key: appleKey) {
+                    onLocalCacheHit()
+                    if entry.trackInFlight {
+                        inFlight[batchID]?.deliveredByCacheKey[entry.item.cacheKey] = cached
+                    }
+                    let liveSubs = entry.trackInFlight
+                        ? activeSubscribers(batchID: batchID, cacheKey: entry.item.cacheKey)
+                        : entry.subs
+                    for sub in liveSubs {
+                        sub.completion(.translated(text: cached, fromCache: true))
+                    }
+                } else {
+                    uncached.append((idx, entry.item, entry.subs, entry.trackInFlight))
+                }
+            }
+
+            guard !uncached.isEmpty else { continue }
+            let payload = uncached.map { (id: $0.index, text: $0.item.protected.masked) }
+            let translatedMap = await AppleNativeTranslationEngine.shared.translateBatch(
+                items: payload,
+                targetLanguage: lang,
+                onPartialItem: nil
+            )
+            for entry in uncached {
+                let liveSubs = entry.trackInFlight
+                    ? activeSubscribers(batchID: batchID, cacheKey: entry.item.cacheKey)
+                    : entry.subs
+                if let raw = translatedMap[entry.index] {
+                    let restored = entry.item.protected.restore(raw)
+                    if entry.trackInFlight {
+                        inFlight[batchID]?.deliveredByCacheKey[entry.item.cacheKey] = restored
+                    }
+                    let appleKey = TranslationCacheStore.cacheKey(
+                        text: entry.item.text,
+                        targetLanguage: lang,
+                        sourceTier: .appleOffline
+                    )
+                    await cache.storePositive(key: appleKey, translatedText: restored, persistToDisk: true)
+                    for sub in liveSubs {
+                        sub.completion(.translated(text: restored, fromCache: false))
+                    }
+                } else {
+                    for sub in liveSubs {
+                        sub.completion(.fallbackOriginal)
+                    }
+                }
+            }
+        }
+    }
+
+    private enum SingleRetryOutcome: Sendable {
+        case success(TranslationBatchResponse)
+        case unauthorized(String)
+        case rateLimited(TimeInterval?)
+        case contentFiltered
+        case cancelled
+        case failed
+    }
+
+    private func handleSingleRetryOutcome(
+        doneItem: PendingItem,
+        outcome: SingleRetryOutcome,
+        batchID: UUID,
         targetLanguage: AppLanguagePolicy,
         context: TranslationContext,
         config: TranslationConfigSnapshot
+    ) async -> String? {
+        let currentSubs = activeSubscribers(batchID: batchID, cacheKey: doneItem.cacheKey)
+        switch outcome {
+        case .success(let res):
+            onUsageRecorded(res.usage)
+            recordAIMDSuccess()
+            if let raw = res.translationsByID[0] {
+                let restored = doneItem.protected.restore(raw)
+                inFlight[batchID]?.deliveredByCacheKey[doneItem.cacheKey] = restored
+                let writeKey = storageCacheKey(
+                    for: doneItem,
+                    targetLanguage: targetLanguage,
+                    config: config,
+                    isAppleFallback: res.appleFallbackIDs.contains(0)
+                )
+                await cache.storePositive(
+                    key: writeKey,
+                    translatedText: restored,
+                    persistToDisk: !config.usesDemoMock
+                )
+                for sub in currentSubs {
+                    sub.completion(.translated(text: restored, fromCache: false))
+                }
+            } else {
+                if res.refusedIDs.contains(0) {
+                    await cache.storeNegative(
+                        key: doneItem.cacheKey,
+                        reason: context.isR18 ? "r18_refused" : "retry_refused",
+                        ttl: context.isR18 ? TranslationCacheStore.r18NegativeTTL : TranslationCacheStore.transientNegativeTTL,
+                        persistToDisk: context.isR18
+                    )
+                }
+                for sub in currentSubs { sub.completion(.fallbackOriginal) }
+            }
+            return nil
+        case .unauthorized(let msg):
+            await handleCircuitBreak(
+                message: msg,
+                batchID: batchID,
+                items: [doneItem],
+                targetLanguage: targetLanguage,
+                config: config
+            )
+            return msg
+        case .rateLimited(let retryAfter):
+            recordAIMDThrottle(retryAfter: retryAfter)
+            for sub in currentSubs { sub.completion(.fallbackOriginal) }
+            return nil
+        case .contentFiltered:
+            await cache.storeNegative(
+                key: doneItem.cacheKey,
+                reason: context.isR18 ? "r18_content_filter" : "content_filter",
+                ttl: context.isR18 ? TranslationCacheStore.r18NegativeTTL : TranslationCacheStore.transientNegativeTTL,
+                persistToDisk: context.isR18
+            )
+            for sub in currentSubs { sub.completion(.fallbackOriginal) }
+            return nil
+        case .cancelled:
+            return nil
+        case .failed:
+            for sub in currentSubs { sub.completion(.fallbackOriginal) }
+            return nil
+        }
+    }
+
+    // 用户决策：单条重试严格受 AIMD 并发上限与退避窗口约束（429 时串行重试），统一经 activeSubscribers 广播给含重试期间新加入的去重订阅者，并正确处理 401/402 熔断。
+    private func retryIndividuallyOnce(
+        batchID: UUID,
+        items: [PendingItem],
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        config: TranslationConfigSnapshot,
+        isRateLimitRetry: Bool
     ) async {
-        // Retry live missed/refused items IN PARALLEL instead of blocking serially one-by-one.
-        await withTaskGroup(of: Void.self) { group in
-            for item in items {
-                group.addTask { [backend, cache, onUsageRecorded] in
-                    if Task.isCancelled { return }
+        guard !items.isEmpty else { return }
+
+        var pendingIndex = 0
+        var trippedUnauthorizedMessage: String?
+
+        await withTaskGroup(of: (PendingItem, SingleRetryOutcome).self) { group in
+            var activeCount = 0
+
+            while pendingIndex < items.count {
+                if Task.isCancelled || trippedUnauthorizedMessage != nil { break }
+
+                if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly {
+                    break
+                }
+
+                let now = CFAbsoluteTimeGetCurrent()
+                if backoffUntil > now {
+                    let waitSec = backoffUntil - now
+                    try? await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
+                    if Task.isCancelled || trippedUnauthorizedMessage != nil { break }
+                }
+
+                let maxRetryConcurrency = isRateLimitRetry ? 1 : max(1, effectiveConcurrencyLimit)
+                while activeCount >= maxRetryConcurrency {
+                    if let (doneItem, outcome) = await group.next() {
+                        activeCount -= 1
+                        if let msg = await handleSingleRetryOutcome(
+                            doneItem: doneItem,
+                            outcome: outcome,
+                            batchID: batchID,
+                            targetLanguage: targetLanguage,
+                            context: context,
+                            config: config
+                        ) {
+                            trippedUnauthorizedMessage = msg
+                            group.cancelAll()
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+                if Task.isCancelled || trippedUnauthorizedMessage != nil { break }
+                if circuitBreaker.isBroken && !config.usesDemoMock && !config.usesAppleNativeOnly { break }
+
+                let item = items[pendingIndex]
+                pendingIndex += 1
+
+                // Skip items whose subscribers all left during backoff/retry.
+                guard !activeSubscribers(batchID: batchID, cacheKey: item.cacheKey).isEmpty else {
+                    continue
+                }
+
+                activeCount += 1
+                let backendRef = self.backend
+                group.addTask {
+                    if Task.isCancelled { return (item, .cancelled) }
                     do {
-                        let res = try await backend.translateBatch(
+                        let res = try await backendRef.translateBatch(
                             items: [(id: 0, text: item.protected.masked)],
                             targetLanguage: targetLanguage,
                             context: context,
                             config: config,
                             onPartialItem: nil
                         )
-                        onUsageRecorded(res.usage)
-                        if let raw = res.translationsByID[0] {
-                            let restored = item.protected.restore(raw)
-                            await cache.storePositive(key: item.cacheKey, translatedText: restored)
-                            for sub in item.subscribers {
-                                sub.completion(.translated(text: restored, fromCache: false))
-                            }
-                        } else {
-                            if res.refusedIDs.contains(0) {
-                                await cache.storeNegative(
-                                    key: item.cacheKey,
-                                    reason: context.isR18 ? "r18_refused" : "retry_refused",
-                                    ttl: context.isR18 ? TranslationCacheStore.r18NegativeTTL : TranslationCacheStore.transientNegativeTTL,
-                                    persistToDisk: context.isR18
-                                )
-                            }
-                            for sub in item.subscribers { sub.completion(.fallbackOriginal) }
-                        }
+                        return (item, .success(res))
                     } catch is CancellationError {
-                        return
+                        return (item, .cancelled)
+                    } catch TranslationClientError.unauthorized(_, let msg) {
+                        return (item, .unauthorized(msg))
+                    } catch TranslationClientError.rateLimited(let retryAfter) {
+                        return (item, .rateLimited(retryAfter))
                     } catch TranslationClientError.contentFiltered {
-                        await cache.storeNegative(
-                            key: item.cacheKey,
-                            reason: context.isR18 ? "r18_content_filter" : "content_filter",
-                            ttl: context.isR18 ? TranslationCacheStore.r18NegativeTTL : TranslationCacheStore.transientNegativeTTL,
-                            persistToDisk: context.isR18
-                        )
-                        for sub in item.subscribers { sub.completion(.fallbackOriginal) }
+                        return (item, .contentFiltered)
                     } catch {
-                        for sub in item.subscribers { sub.completion(.fallbackOriginal) }
+                        return (item, .failed)
                     }
                 }
+            }
+
+            while let (doneItem, outcome) = await group.next() {
+                activeCount -= 1
+                if trippedUnauthorizedMessage != nil {
+                    if case .cancelled = outcome {
+                        let subs = activeSubscribers(batchID: batchID, cacheKey: doneItem.cacheKey)
+                        if !subs.isEmpty {
+                            await resolveCircuitBrokenItems(
+                                batchID: batchID,
+                                entries: [(doneItem, subs, targetLanguage, config, true)]
+                            )
+                        }
+                    } else {
+                        _ = await handleSingleRetryOutcome(
+                            doneItem: doneItem,
+                            outcome: outcome,
+                            batchID: batchID,
+                            targetLanguage: targetLanguage,
+                            context: context,
+                            config: config
+                        )
+                    }
+                } else {
+                    if let msg = await handleSingleRetryOutcome(
+                        doneItem: doneItem,
+                        outcome: outcome,
+                        batchID: batchID,
+                        targetLanguage: targetLanguage,
+                        context: context,
+                        config: config
+                    ) {
+                        trippedUnauthorizedMessage = msg
+                        group.cancelAll()
+                    }
+                }
+            }
+        }
+
+        // Resolve any unlaunched items left over when circuit breaker tripped mid-retry.
+        if pendingIndex < items.count && !Task.isCancelled {
+            let remaining = Array(items[pendingIndex...])
+            let entries = remaining.compactMap { item -> (PendingItem, [Subscriber], AppLanguagePolicy, TranslationConfigSnapshot, Bool)? in
+                let subs = activeSubscribers(batchID: batchID, cacheKey: item.cacheKey)
+                guard !subs.isEmpty else { return nil }
+                return (item, subs, targetLanguage, config, true)
+            }
+            if !entries.isEmpty {
+                await resolveCircuitBrokenItems(batchID: batchID, entries: entries)
             }
         }
     }

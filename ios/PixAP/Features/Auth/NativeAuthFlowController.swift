@@ -90,6 +90,7 @@ final class NativeOOBEModel: ObservableObject {
     /// When `true`, OOBE runs in pure UI preview mode from the Debug Menu without mutating any persisted settings or completed OOBE steps.
     let dryRun: Bool
     private let onComplete: () -> Void
+    private var networkModeTask: Task<Void, Never>?
 
     init(steps: [OOBEStep]? = nil, dryRun: Bool = false, onComplete: @escaping () -> Void) {
         self.dryRun = dryRun
@@ -174,7 +175,9 @@ final class NativeOOBEModel: ObservableObject {
         selectedNetworkMode = code
         guard !dryRun else { return }
         if let mode = NetworkMode(rawValue: code) {
-            Task {
+            networkModeTask?.cancel()
+            networkModeTask = Task {
+                guard !Task.isCancelled else { return }
                 await NativeCoreService.shared.setNetworkMode(mode)
             }
         }
@@ -777,6 +780,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
     private let onLoginSuccess: () -> Void
     private var authSession: ASWebAuthenticationSession?
     private var settingsObserver: NSObjectProtocol?
+    private var pendingTokenLoginSuccess = false
     var presenterProvider: (() -> UIViewController?)?
 
     init(onLoginSuccess: @escaping () -> Void) {
@@ -810,6 +814,7 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            let hasExistingAccount = await PixAPRuntime.shared.auth.isLoggedIn()
             let urlString = await NativeCoreService.shared.generateLoginURL(create: create)
             self.isBusy = false
             guard let url = URL(string: urlString), !urlString.isEmpty else {
@@ -817,14 +822,14 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
                 return
             }
             if preferSystemSession {
-                self.launchSystemAuthSession(url: url)
+                self.launchSystemAuthSession(url: url, hasExistingAccount: hasExistingAccount)
             } else {
-                self.presentAuthWebView(url: url)
+                self.presentAuthWebView(url: url, hasExistingAccount: hasExistingAccount)
             }
         }
     }
 
-    private func launchSystemAuthSession(url: URL) {
+    private func launchSystemAuthSession(url: URL, hasExistingAccount: Bool) {
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "pixiv") { [weak self] callbackURL, error in
             guard let self else { return }
             Task { @MainActor in
@@ -839,22 +844,23 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             }
         }
         session.presentationContextProvider = self
-        session.prefersEphemeralWebBrowserSession = false
+        session.prefersEphemeralWebBrowserSession = hasExistingAccount
         authSession = session
         session.start()
     }
 
-    private func presentAuthWebView(url: URL) {
+    private func presentAuthWebView(url: URL, hasExistingAccount: Bool) {
         guard let presenter = presenterProvider?() else { return }
         let webVC = NativeWebViewController(
             url: url,
             title: nil,
             isAuthFlow: true,
+            useEphemeralDataStore: hasExistingAccount,
             onAuthCallback: { [weak self] callbackUrl in
                 self?.completeOAuth(callbackURL: callbackUrl)
             },
             onOpenSystemSession: { [weak self] currentUrl in
-                self?.launchSystemAuthSession(url: currentUrl)
+                self?.launchSystemAuthSession(url: currentUrl, hasExistingAccount: hasExistingAccount)
             }
         )
         let nav = UINavigationController(rootViewController: webVC)
@@ -880,6 +886,25 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
         }
     }
 
+    func clearTokenDraft() {
+        tokenInput = ""
+        tokenError = nil
+    }
+
+    func handleTokenSheetDismissed() {
+        clearTokenDraft()
+        guard pendingTokenLoginSuccess else { return }
+        pendingTokenLoginSuccess = false
+        if let window = presenterProvider?()?.view.window {
+            NativeHUD.showSuccess(l10n("login_success", fallback: "登录成功"), in: window)
+        }
+        // Defer outer login modal dismissal to the next main run-loop turn after the inner
+        // SwiftUI sheet finishes dismissing so UIKit never drops or collides the transition.
+        DispatchQueue.main.async { [weak self] in
+            self?.onLoginSuccess()
+        }
+    }
+
     func submitToken() {
         let trimmed = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSubmittingToken else { return }
@@ -890,11 +915,9 @@ final class NativeLoginModel: NSObject, ObservableObject, ASWebAuthenticationPre
             let outcome = await NativeCoreService.shared.loginWithRefreshToken(trimmed)
             self.isSubmittingToken = false
             if outcome.ok {
+                self.clearTokenDraft()
+                self.pendingTokenLoginSuccess = true
                 self.showTokenSheet = false
-                if let window = self.presenterProvider?()?.view.window {
-                    NativeHUD.showSuccess(self.l10n("login_success", fallback: "登录成功"), in: window)
-                }
-                self.onLoginSuccess()
             } else {
                 self.tokenError = outcome.error ?? self.l10n("login_token_invalid", fallback: "Token 无效或已过期")
             }
@@ -1040,7 +1063,9 @@ struct NativeLoginView: View {
                     Button(model.l10n("close", fallback: "关闭")) { model.dismiss() }
                 }
             }
-            .sheet(isPresented: $model.showTokenSheet) {
+            .sheet(isPresented: $model.showTokenSheet, onDismiss: {
+                model.handleTokenSheetDismissed()
+            }) {
                 NativeTokenSheetView(model: model)
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
@@ -1055,18 +1080,67 @@ struct NativeLoginView: View {
 
 private struct NativeTokenSheetView: View {
     @ObservedObject var model: NativeLoginModel
+    @State private var isTokenVisible = false
+
+    private var toggleVisibilityLabel: String {
+        if isTokenVisible {
+            switch model.language {
+            case .enUS: return "Hide Token"
+            case .ja: return "トークンを隠す"
+            case .ko: return "토큰 숨기기"
+            case .zhTW: return "隱藏 Token"
+            case .zhCN: return "隐藏 Token"
+            }
+        } else {
+            switch model.language {
+            case .enUS: return "Show Token"
+            case .ja: return "トークンを表示"
+            case .ko: return "토큰 표시"
+            case .zhTW: return "顯示 Token"
+            case .zhCN: return "显示 Token"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section(model.l10n("login_token_section_title", fallback: "Pixiv Refresh Token")) {
-                    TextField(
-                        model.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"),
-                        text: $model.tokenInput
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(.body, design: .monospaced))
+                    HStack(spacing: 8) {
+                        Group {
+                            if isTokenVisible {
+                                TextField(
+                                    model.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"),
+                                    text: $model.tokenInput
+                                )
+                            } else {
+                                SecureField(
+                                    model.l10n("login_token_placeholder", fallback: "粘贴 Refresh Token"),
+                                    text: $model.tokenInput
+                                )
+                            }
+                        }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        .font(.system(.body, design: .monospaced))
+                        .submitLabel(.go)
+                        .onSubmit {
+                            model.submitToken()
+                        }
+
+                        Button {
+                            isTokenVisible.toggle()
+                        } label: {
+                            Image(systemName: isTokenVisible ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(toggleVisibilityLabel)
+                        .accessibilityIdentifier("login-token-visibility-toggle")
+                    }
                     .listRowBackground(Color.pixapCardBackground)
                 }
                 if let err = model.tokenError, !err.isEmpty {
@@ -1084,7 +1158,11 @@ private struct NativeTokenSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(model.l10n("cancel", fallback: "取消")) { model.showTokenSheet = false }
+                    Button(model.l10n("cancel", fallback: "取消")) {
+                        isTokenVisible = false
+                        model.clearTokenDraft()
+                        model.showTokenSheet = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.l10n("login", fallback: "登录")) {
@@ -1095,36 +1173,46 @@ private struct NativeTokenSheetView: View {
                 }
             }
         }
+        .onDisappear {
+            isTokenVisible = false
+            model.clearTokenDraft()
+        }
         .environment(\.locale, Locale(identifier: model.language.localeIdentifier))
     }
 }
 
 // MARK: - Native WKWebView Controller (OAuth & General Web Pages)
 
-final class NativeWebViewController: UIViewController, WKNavigationDelegate {
+final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let initialURL: URL
     private let customTitle: String?
     private let isAuthFlow: Bool
+    private let useEphemeralDataStore: Bool
     private let onAuthCallback: ((String) -> Void)?
     private let onOpenSystemSession: ((URL) -> Void)?
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
+    private let errorStateView = NativeErrorStateView()
     private var progressObservation: NSKeyValueObservation?
     private var reloadBarButtonItem: UIBarButtonItem?
     private var externalOpenBarButtonItem: UIBarButtonItem?
     private var handledAuthCallback = false
+    private var lastRequestedURL: URL
 
     init(
         url: URL,
         title: String? = nil,
         isAuthFlow: Bool = false,
+        useEphemeralDataStore: Bool = false,
         onAuthCallback: ((String) -> Void)? = nil,
         onOpenSystemSession: ((URL) -> Void)? = nil
     ) {
         self.initialURL = url
+        self.lastRequestedURL = url
         self.customTitle = title
         self.isAuthFlow = isAuthFlow
+        self.useEphemeralDataStore = useEphemeralDataStore
         self.onAuthCallback = onAuthCallback
         self.onOpenSystemSession = onOpenSystemSession
         super.init(nibName: nil, bundle: nil)
@@ -1175,12 +1263,21 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
         )
 
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        // When adding a new account while an existing account is already signed in, isolate
+        // cookies via `.nonPersistent()` so the previous Pixiv web session is not silently reused.
+        let hasStoredLiveAccount = !PixAPRuntime.shared.isDemoMode
+            && ((try? PixAPRuntime.shared.accountStore.allAccounts().isEmpty) == false)
+        cfg.websiteDataStore = (useEphemeralDataStore || (isAuthFlow && hasStoredLiveAccount))
+            ? .nonPersistent()
+            : .default()
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
+
+        view.addSubview(errorStateView)
 
         progressView.translatesAutoresizingMaskIntoConstraints = false
         progressView.trackTintColor = .clear
@@ -1195,6 +1292,11 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            errorStateView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            errorStateView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            errorStateView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            errorStateView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
         ])
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
@@ -1225,11 +1327,16 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
     }
 
     @objc private func handleReload() {
-        webView.reload()
+        errorStateView.hide()
+        if webView.url != nil {
+            webView.reload()
+        } else {
+            webView.load(URLRequest(url: lastRequestedURL))
+        }
     }
 
     @objc private func handleOpenExternal() {
-        let target = webView.url ?? initialURL
+        let target = webView.url ?? lastRequestedURL
         if isAuthFlow, let onOpenSystemSession {
             dismiss(animated: true) {
                 onOpenSystemSession(target)
@@ -1239,10 +1346,69 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        errorStateView.hide()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        errorStateView.hide()
+        progressView.isHidden = true
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    private func handleNavigationError(_ error: Error) {
+        guard !handledAuthCallback else { return }
+        let nsError = error as NSError
+        // Ignore expected cancellations (redirects, user reloads, or intercepted OAuth callbacks).
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+            return
+        }
+        progressView.isHidden = true
+        errorStateView.show(message: error.localizedDescription) { [weak self] in
+            self?.handleReload()
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if isAuthFlow, let callback = extractPixivAuthCallback(from: url) {
+                if !handledAuthCallback {
+                    handledAuthCallback = true
+                    dismiss(animated: true) { [onAuthCallback] in
+                        onAuthCallback?(callback)
+                    }
+                }
+                return nil
+            }
+            if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? false) {
+                if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    lastRequestedURL = url
+                }
+                webView.load(navigationAction.request)
+            }
+        }
+        return nil
+    }
+
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
@@ -1257,6 +1423,11 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate {
             }
             decisionHandler(.cancel)
             return
+        }
+        if navigationAction.targetFrame?.isMainFrame == true,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            lastRequestedURL = url
         }
         decisionHandler(.allow)
     }

@@ -1,17 +1,17 @@
 import Foundation
-import os
 
 // MARK: - Local SQLite Browsing Statistics Store (`browsing_stats.db`)
 
 // 用户决策：纯本地 SQLite 存储统计数据，按 Pixiv 账号隔离，支持 30 分钟浏览防刷、跨整点时长切片、热度噪音词过滤与隐私隐藏 R-18。
-public final class BrowsingStatsStore: Sendable {
+public final class BrowsingStatsStore: @unchecked Sendable {
     public static let filename = "browsing_stats.db"
     public static let defaultDedupWindowMs: Int64 = 30 * 60 * 1000 // 30 minutes
     public static let minSessionSeconds = 2
     public static let maxSessionSeconds = 12 * 3600
 
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
@@ -22,10 +22,10 @@ public final class BrowsingStatsStore: Sendable {
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 1) { db in
+            try c.migrate(to: 2, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS stats_view_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,6 +47,7 @@ public final class BrowsingStatsStore: Sendable {
                 """)
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_events_acct_time ON stats_view_events(account_key, viewed_at_ms DESC);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_events_dedup ON stats_view_events(account_key, content_type, work_id, viewed_at_ms DESC);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_events_acct_day ON stats_view_events(account_key, local_day);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_events_acct_month ON stats_view_events(account_key, local_month);")
 
                 try db.execute("""
@@ -60,6 +61,7 @@ public final class BrowsingStatsStore: Sendable {
                     local_month TEXT NOT NULL
                 );
                 """)
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_tags_acct_day ON stats_view_tags(account_key, local_day);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_tags_acct_month ON stats_view_tags(account_key, local_month, tag_name);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_tags_event ON stats_view_tags(event_id);")
 
@@ -77,6 +79,7 @@ public final class BrowsingStatsStore: Sendable {
                 """)
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_sessions_acct_day ON stats_usage_sessions(account_key, local_day);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_sessions_acct_month ON stats_usage_sessions(account_key, local_month);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_sessions_acct_span ON stats_usage_sessions(account_key, started_at_ms, ended_at_ms);")
 
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS stats_hidden_tags (
@@ -86,16 +89,22 @@ public final class BrowsingStatsStore: Sendable {
                     PRIMARY KEY (account_key, tag_name)
                 );
                 """)
-            }
-            conn = c
+            }, onUpgrade: { db, oldVersion, _ in
+                if oldVersion < 2 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_events_acct_day ON stats_view_events(account_key, local_day);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_tags_acct_day ON stats_view_tags(account_key, local_day);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_stats_sessions_acct_span ON stats_usage_sessions(account_key, started_at_ms, ended_at_ms);")
+                }
+            })
+            connection = c
             return c
         }
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()
@@ -369,16 +378,15 @@ public final class BrowsingStatsStore: Sendable {
 
     public func hasAnyData(accountKey: String) throws -> Bool {
         let c = try db()
-        let eCount = try c.query(
-            "SELECT COUNT(1) AS cnt FROM stats_view_events WHERE account_key = ?;",
+        let hasEvent = try !c.query(
+            "SELECT 1 FROM stats_view_events WHERE account_key = ? LIMIT 1;",
             params: [.text(accountKey)]
-        ).first?.int("cnt") ?? 0
-        if eCount > 0 { return true }
-        let sCount = try c.query(
-            "SELECT COUNT(1) AS cnt FROM stats_usage_sessions WHERE account_key = ?;",
+        ).isEmpty
+        if hasEvent { return true }
+        return try !c.query(
+            "SELECT 1 FROM stats_usage_sessions WHERE account_key = ? LIMIT 1;",
             params: [.text(accountKey)]
-        ).first?.int("cnt") ?? 0
-        return sCount > 0
+        ).isEmpty
     }
 
     // MARK: - Snapshot Aggregation
@@ -390,6 +398,7 @@ public final class BrowsingStatsStore: Sendable {
         hideR18: Bool = true,
         calendar: Calendar = .current
     ) throws -> StatsSnapshot {
+        let gregCal = Self.normalizedGregorianCalendar(from: calendar)
         let c = try db()
         let hasAnyRaw = try hasAnyData(accountKey: accountKey)
 
@@ -399,7 +408,7 @@ public final class BrowsingStatsStore: Sendable {
         let (startDay, endDay, trendBuckets) = Self.periodRangeAndBuckets(
             scope: scope,
             anchorDate: anchorDate,
-            calendar: calendar
+            calendar: gregCal
         )
 
         // 1. Fetch events in range
@@ -558,7 +567,7 @@ public final class BrowsingStatsStore: Sendable {
             let sortedMonths = Self.continuousMonthsSequence(
                 recordedMonths: allRecordedMonths,
                 anchorDate: anchorDate,
-                calendar: calendar,
+                calendar: gregCal,
                 maxCount: 24
             )
             finalTrendPoints = sortedMonths.map { monthKey in
@@ -603,7 +612,7 @@ public final class BrowsingStatsStore: Sendable {
             if a.value == b.value { return a.key < b.key }
             return a.value < b.value
         }
-        let longestStreak = Self.computeLongestStreak(dayKeys: activeDaysSet, calendar: calendar)
+        let longestStreak = Self.computeLongestStreak(dayKeys: activeDaysSet, calendar: gregCal)
 
         // 7. 24-hour rhythm & chronotype
         let (hourlyBuckets, peakStart, peakEnd, chronotype) = Self.computeHourlyRhythm(
@@ -611,24 +620,30 @@ public final class BrowsingStatsStore: Sendable {
             secondsByHour: secondsByHour
         )
 
-        // 8. Top Tags in current scope
+        // 8. Top Tags in current scope (SQL-level GROUP BY aggregation before Swift noise/hidden filtering)
         let tagRows: [SQLiteRow]
         let r18TagClause = hideR18 ? "AND is_r18 = 0" : ""
         if let startDay, let endDay {
             tagRows = try c.query(
                 """
-                SELECT tag_name, translated_name
+                SELECT MIN(tag_name) AS tag_name,
+                       MAX(CASE WHEN translated_name IS NOT NULL AND translated_name != '' THEN translated_name END) AS translated_name,
+                       COUNT(1) AS cnt
                 FROM stats_view_tags
-                WHERE account_key = ? AND local_day >= ? AND local_day <= ? \(r18TagClause);
+                WHERE account_key = ? AND local_day >= ? AND local_day <= ? \(r18TagClause)
+                GROUP BY LOWER(tag_name);
                 """,
                 params: [.text(accountKey), .text(startDay), .text(endDay)]
             )
         } else {
             tagRows = try c.query(
                 """
-                SELECT tag_name, translated_name
+                SELECT MIN(tag_name) AS tag_name,
+                       MAX(CASE WHEN translated_name IS NOT NULL AND translated_name != '' THEN translated_name END) AS translated_name,
+                       COUNT(1) AS cnt
                 FROM stats_view_tags
-                WHERE account_key = ? \(r18TagClause);
+                WHERE account_key = ? \(r18TagClause)
+                GROUP BY LOWER(tag_name);
                 """,
                 params: [.text(accountKey)]
             )
@@ -640,11 +655,12 @@ public final class BrowsingStatsStore: Sendable {
             var count: Int
         }
         var tagCounts: [String: TagAccum] = [:]
-        var totalEligibleTagHits = 0
 
         for row in tagRows {
             let name = row.string("tag_name") ?? ""
             let tr = row.string("translated_name")
+            let count = max(0, row.int("cnt") ?? 0)
+            guard count > 0 else { continue }
             if BrowsingStatsNoiseFilter.shouldExcludeTag(
                 name: name,
                 translatedName: tr,
@@ -653,16 +669,15 @@ public final class BrowsingStatsStore: Sendable {
             ) {
                 continue
             }
-            totalEligibleTagHits += 1
             let key = name.lowercased()
             if var existing = tagCounts[key] {
-                existing.count += 1
+                existing.count += count
                 if (existing.translatedName?.isEmpty ?? true), let tr, !tr.isEmpty {
                     existing.translatedName = tr
                 }
                 tagCounts[key] = existing
             } else {
-                tagCounts[key] = TagAccum(canonicalName: name, translatedName: tr, count: 1)
+                tagCounts[key] = TagAccum(canonicalName: name, translatedName: tr, count: count)
             }
         }
 
@@ -688,7 +703,7 @@ public final class BrowsingStatsStore: Sendable {
             anchorDate: anchorDate,
             hideR18: hideR18,
             hiddenTagsLowercased: hiddenLower,
-            calendar: calendar
+            calendar: gregCal
         )
 
         // 10. Top Authors
@@ -746,41 +761,54 @@ public final class BrowsingStatsStore: Sendable {
         hiddenTagsLowercased: Set<String>,
         calendar: Calendar
     ) throws -> [StatsMonthlyTagShift] {
+        let gregCal = Self.normalizedGregorianCalendar(from: calendar)
         let r18Clause = hideR18 ? "AND is_r18 = 0" : ""
         let rows: [SQLiteRow]
         switch scope {
         case .year:
-            let year = calendar.component(.year, from: anchorDate)
+            let year = gregCal.component(.year, from: anchorDate)
             let startMonth = String(format: "%04d-01", year)
             let endMonth = String(format: "%04d-12", year)
             rows = try c.query(
                 """
-                SELECT local_month, tag_name, translated_name
+                SELECT local_month,
+                       MIN(tag_name) AS tag_name,
+                       MAX(CASE WHEN translated_name IS NOT NULL AND translated_name != '' THEN translated_name END) AS translated_name,
+                       COUNT(1) AS cnt
                 FROM stats_view_tags
-                WHERE account_key = ? AND local_month >= ? AND local_month <= ? \(r18Clause);
+                WHERE account_key = ? AND local_month >= ? AND local_month <= ? \(r18Clause)
+                GROUP BY local_month, LOWER(tag_name);
                 """,
                 params: [.text(accountKey), .text(startMonth), .text(endMonth)]
             )
         case .all:
             rows = try c.query(
                 """
-                SELECT local_month, tag_name, translated_name
+                SELECT local_month,
+                       MIN(tag_name) AS tag_name,
+                       MAX(CASE WHEN translated_name IS NOT NULL AND translated_name != '' THEN translated_name END) AS translated_name,
+                       COUNT(1) AS cnt
                 FROM stats_view_tags
-                WHERE account_key = ? \(r18Clause);
+                WHERE account_key = ? \(r18Clause)
+                GROUP BY local_month, LOWER(tag_name);
                 """,
                 params: [.text(accountKey)]
             )
         case .month, .week:
             // Show trailing 6 months ending at anchor month so monthly tag shifts are always insightful.
-            let anchorStart = calendar.date(from: calendar.dateComponents([.year, .month], from: anchorDate)) ?? anchorDate
-            let sixMonthsAgo = calendar.date(byAdding: .month, value: -5, to: anchorStart) ?? anchorStart
-            let startMonth = Self.monthKey(for: sixMonthsAgo, calendar: calendar)
-            let endMonth = Self.monthKey(for: anchorStart, calendar: calendar)
+            let anchorStart = gregCal.date(from: gregCal.dateComponents([.year, .month], from: anchorDate)) ?? anchorDate
+            let sixMonthsAgo = gregCal.date(byAdding: .month, value: -5, to: anchorStart) ?? anchorStart
+            let startMonth = Self.monthKey(for: sixMonthsAgo, calendar: gregCal)
+            let endMonth = Self.monthKey(for: anchorStart, calendar: gregCal)
             rows = try c.query(
                 """
-                SELECT local_month, tag_name, translated_name
+                SELECT local_month,
+                       MIN(tag_name) AS tag_name,
+                       MAX(CASE WHEN translated_name IS NOT NULL AND translated_name != '' THEN translated_name END) AS translated_name,
+                       COUNT(1) AS cnt
                 FROM stats_view_tags
-                WHERE account_key = ? AND local_month >= ? AND local_month <= ? \(r18Clause);
+                WHERE account_key = ? AND local_month >= ? AND local_month <= ? \(r18Clause)
+                GROUP BY local_month, LOWER(tag_name);
                 """,
                 params: [.text(accountKey), .text(startMonth), .text(endMonth)]
             )
@@ -798,6 +826,8 @@ public final class BrowsingStatsStore: Sendable {
             guard let month = row.string("local_month"), !month.isEmpty else { continue }
             let name = row.string("tag_name") ?? ""
             let tr = row.string("translated_name")
+            let count = max(0, row.int("cnt") ?? 0)
+            guard count > 0 else { continue }
             if BrowsingStatsNoiseFilter.shouldExcludeTag(
                 name: name,
                 translatedName: tr,
@@ -806,17 +836,17 @@ public final class BrowsingStatsStore: Sendable {
             ) {
                 continue
             }
-            monthTotals[month, default: 0] += 1
+            monthTotals[month, default: 0] += count
             let key = name.lowercased()
             var dict = byMonth[month] ?? [:]
             if var existing = dict[key] {
-                existing.count += 1
+                existing.count += count
                 if (existing.translatedName?.isEmpty ?? true), let tr, !tr.isEmpty {
                     existing.translatedName = tr
                 }
                 dict[key] = existing
             } else {
-                dict[key] = MonthTagAccum(name: name, translatedName: tr, count: 1)
+                dict[key] = MonthTagAccum(name: name, translatedName: tr, count: count)
             }
             byMonth[month] = dict
         }
@@ -1056,6 +1086,7 @@ public final class BrowsingStatsStore: Sendable {
         referenceDate: Date = Date(),
         calendar: Calendar = .current
     ) {
+        let calendar = Self.normalizedGregorianCalendar(from: calendar)
         let primaryAccount = targetAccountKey ?? BrowsingStatsAccountScope.key(forUserId: "1")
         if (try? hasAnyData(accountKey: primaryAccount)) == true {
             return
@@ -1337,8 +1368,23 @@ public final class BrowsingStatsStore: Sendable {
 
     // MARK: - Date & Math Helpers
 
+    /// Always forces Gregorian calendar (preserving caller's timezone, defaulting to `TimeZone.current`)
+    /// so Japanese/Buddhist/non-Gregorian system calendars never corrupt `YYYY-MM-DD` / `YYYY-MM` keys.
+    private static func normalizedGregorianCalendar(from calendar: Calendar) -> Calendar {
+        if calendar.identifier == .gregorian {
+            return calendar
+        }
+        var greg = Calendar(identifier: .gregorian)
+        greg.timeZone = calendar.timeZone
+        greg.locale = calendar.locale
+        greg.firstWeekday = calendar.firstWeekday
+        greg.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
+        return greg
+    }
+
     public static func localDateKeys(for date: Date, calendar: Calendar = .current) -> (day: String, month: String, hour: Int) {
-        let comps = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+        let cal = normalizedGregorianCalendar(from: calendar)
+        let comps = cal.dateComponents([.year, .month, .day, .hour], from: date)
         let y = comps.year ?? 2026
         let m = comps.month ?? 1
         let d = comps.day ?? 1
@@ -1349,7 +1395,8 @@ public final class BrowsingStatsStore: Sendable {
     }
 
     public static func monthKey(for date: Date, calendar: Calendar = .current) -> String {
-        let comps = calendar.dateComponents([.year, .month], from: date)
+        let cal = normalizedGregorianCalendar(from: calendar)
+        let comps = cal.dateComponents([.year, .month], from: date)
         return String(format: "%04d-%02d", comps.year ?? 2026, comps.month ?? 1)
     }
 
@@ -1359,18 +1406,33 @@ public final class BrowsingStatsStore: Sendable {
         endedAt: Date,
         calendar: Calendar = .current
     ) -> [StatsUsageSessionRecord] {
+        let cal = normalizedGregorianCalendar(from: calendar)
         guard endedAt > startedAt else { return [] }
         var result: [StatsUsageSessionRecord] = []
         var cursor = startedAt
+        var iterations = 0
 
-        while cursor < endedAt {
-            let comps = calendar.dateComponents([.year, .month, .day, .hour], from: cursor)
-            let hourStart = calendar.date(from: comps) ?? cursor
-            let nextHour = calendar.date(byAdding: .hour, value: 1, to: hourStart) ?? endedAt
+        while cursor < endedAt && iterations < 1000 {
+            iterations += 1
+            // Use `nextDate` matching top-of-hour so DST fall-back repeated hours advance monotonically
+            // instead of resolving back to the first occurrence and terminating early.
+            let nextHour: Date
+            if let candidate = cal.nextDate(
+                after: cursor,
+                matching: DateComponents(minute: 0, second: 0, nanosecond: 0),
+                matchingPolicy: .nextTime,
+                repeatedTimePolicy: .first,
+                direction: .forward
+            ), candidate > cursor {
+                nextHour = candidate
+            } else {
+                let nextEpochHour = (floor(cursor.timeIntervalSince1970 / 3600.0) + 1.0) * 3600.0
+                nextHour = Date(timeIntervalSince1970: max(nextEpochHour, cursor.timeIntervalSince1970 + 1.0))
+            }
             let segEnd = min(nextHour, endedAt)
             let sec = Int(segEnd.timeIntervalSince(cursor).rounded(.down))
             if sec > 0 {
-                let (dayKey, monthKey, hour) = localDateKeys(for: cursor, calendar: calendar)
+                let (dayKey, monthKey, hour) = localDateKeys(for: cursor, calendar: cal)
                 result.append(
                     StatsUsageSessionRecord(
                         accountKey: accountKey,
@@ -1400,9 +1462,10 @@ public final class BrowsingStatsStore: Sendable {
         anchorDate: Date,
         calendar: Calendar
     ) -> (startDay: String?, endDay: String?, buckets: [TrendBucketSeed]) {
+        let gregCal = normalizedGregorianCalendar(from: calendar)
         switch scope {
         case .week:
-            var cal = calendar
+            var cal = gregCal
             cal.firstWeekday = 2 // Monday-first for crisp 7-day trend
             let interval = cal.dateInterval(of: .weekOfYear, for: anchorDate)
                 ?? DateInterval(start: anchorDate, duration: 7 * 86400)
@@ -1417,11 +1480,11 @@ public final class BrowsingStatsStore: Sendable {
             return (buckets.first?.key, buckets.last?.key, buckets)
 
         case .month:
-            let comps = calendar.dateComponents([.year, .month], from: anchorDate)
+            let comps = gregCal.dateComponents([.year, .month], from: anchorDate)
             let y = comps.year ?? 2026
             let m = comps.month ?? 1
-            let start = calendar.date(from: DateComponents(year: y, month: m, day: 1)) ?? anchorDate
-            let daysCount = calendar.range(of: .day, in: .month, for: start)?.count ?? 30
+            let start = gregCal.date(from: DateComponents(year: y, month: m, day: 1)) ?? anchorDate
+            let daysCount = gregCal.range(of: .day, in: .month, for: start)?.count ?? 30
             var buckets: [TrendBucketSeed] = []
             buckets.reserveCapacity(daysCount)
             for d in 1...daysCount {
@@ -1431,7 +1494,7 @@ public final class BrowsingStatsStore: Sendable {
             return (buckets.first?.key, buckets.last?.key, buckets)
 
         case .year:
-            let y = calendar.component(.year, from: anchorDate)
+            let y = gregCal.component(.year, from: anchorDate)
             var buckets: [TrendBucketSeed] = []
             buckets.reserveCapacity(12)
             for m in 1...12 {
@@ -1447,41 +1510,54 @@ public final class BrowsingStatsStore: Sendable {
         }
     }
 
+    private static let maxContinuousMonthsSafetyCap = 240
+
     private static func continuousMonthsSequence(
         recordedMonths: Set<String>,
         anchorDate: Date,
         calendar: Calendar,
         maxCount: Int
     ) -> [String] {
+        let cal = normalizedGregorianCalendar(from: calendar)
+        let effectiveMax = min(max(1, maxCount), maxContinuousMonthsSafetyCap)
         guard let minKey = recordedMonths.min(),
               let maxKey = recordedMonths.max(),
-              let minDate = parseMonthKey(minKey, calendar: calendar),
-              let maxDate = parseMonthKey(maxKey, calendar: calendar) else {
-            return [monthKey(for: anchorDate, calendar: calendar)]
+              let minDate = parseMonthKey(minKey, calendar: cal),
+              let maxDate = parseMonthKey(maxKey, calendar: cal) else {
+            return [monthKey(for: anchorDate, calendar: cal)]
         }
+        // Clamp start date so corrupt/legacy non-Gregorian year spans (e.g. 0008..2026 or 2026..2569)
+        // never trigger tens of thousands of iterations.
+        let earliestAllowed = cal.date(byAdding: .month, value: -(effectiveMax - 1), to: maxDate) ?? maxDate
+        var cursor = max(minDate, earliestAllowed)
         var months: [String] = []
-        var cursor = minDate
-        while cursor <= maxDate {
-            months.append(monthKey(for: cursor, calendar: calendar))
-            guard let next = calendar.date(byAdding: .month, value: 1, to: cursor) else { break }
+        months.reserveCapacity(effectiveMax)
+        var steps = 0
+        while cursor <= maxDate && steps < effectiveMax {
+            steps += 1
+            months.append(monthKey(for: cursor, calendar: cal))
+            guard let next = cal.date(byAdding: .month, value: 1, to: cursor), next > cursor else { break }
             cursor = next
         }
-        if months.count > maxCount {
-            return Array(months.suffix(maxCount))
+        if months.isEmpty {
+            return [monthKey(for: anchorDate, calendar: cal)]
         }
         return months
     }
 
     private static func parseMonthKey(_ key: String, calendar: Calendar) -> Date? {
+        let cal = normalizedGregorianCalendar(from: calendar)
         let parts = key.split(separator: "-")
-        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return nil }
-        return calendar.date(from: DateComponents(year: y, month: m, day: 1))
+        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]), (1...12).contains(m) else { return nil }
+        return cal.date(from: DateComponents(year: y, month: m, day: 1))
     }
 
     private static func parseDayKey(_ key: String, calendar: Calendar) -> Date? {
+        let cal = normalizedGregorianCalendar(from: calendar)
         let parts = key.split(separator: "-")
-        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else { return nil }
-        return calendar.date(from: DateComponents(year: y, month: m, day: d))
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1...12).contains(m), (1...31).contains(d) else { return nil }
+        return cal.date(from: DateComponents(year: y, month: m, day: d))
     }
 
     private static func shortMonthLabel(_ monthKey: String) -> String {
@@ -1491,15 +1567,16 @@ public final class BrowsingStatsStore: Sendable {
     }
 
     private static func computeLongestStreak(dayKeys: Set<String>, calendar: Calendar) -> Int {
+        let cal = normalizedGregorianCalendar(from: calendar)
         guard !dayKeys.isEmpty else { return 0 }
-        let dates = dayKeys.compactMap { parseDayKey($0, calendar: calendar) }.sorted()
+        let dates = dayKeys.compactMap { parseDayKey($0, calendar: cal) }.sorted()
         guard !dates.isEmpty else { return 0 }
         var longest = 1
         var current = 1
         for idx in 1..<dates.count {
             let prev = dates[idx - 1]
             let curr = dates[idx]
-            let diff = calendar.dateComponents([.day], from: prev, to: curr).day ?? 0
+            let diff = cal.dateComponents([.day], from: prev, to: curr).day ?? 0
             if diff == 1 {
                 current += 1
                 longest = max(longest, current)

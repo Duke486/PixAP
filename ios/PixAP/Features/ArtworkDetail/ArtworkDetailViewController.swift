@@ -65,7 +65,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private let padAmbientMaskLayer = CAGradientLayer()
     let padLeftScroll = DetailScrollView()
     private let padDivider = UIView()
-    private let padRightScroll = UIScrollView()
+    private let padRightScroll = DetailScrollView()
     var isTwoColumnActive = false
     private var isPadVerticallyCentered = false
     private var hasAppliedInitialPadRightOffset = false
@@ -92,6 +92,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     var measuredPageRatios: [Int: CGFloat] = [:]
     var pageLoadedTiers: [Int: Int] = [:] // 0: none, 1: cardThumb, 2: lowerTier, 3: targetTier
     var pageLoadTokens: [Int: [UUID]] = [:]
+    var pageFailedIndices: Set<Int> = []
+    var pageRetryButtons: [Int: UIButton] = [:]
     var renderedPagesKey: String = ""
     var lastViewportWindowY: CGFloat = -.greatestFiniteMagnitude
     var wasInDetailsZone = false
@@ -109,13 +111,15 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     var mediaImageTokens: [UUID] = []
     private var avatarImageToken: UUID?
 
-    var ugoiraTimer: Timer?
-    var ugoiraImages: [UIImage] = []
-    var ugoiraDelays: [TimeInterval] = []
-    var ugoiraIndex = 0
+    var ugoiraPlayer: UgoiraFramePlayer?
+    var loadedUgoiraFrames: [ArtworkDetailPayload.UgoiraFrame] = []
+    var ugoiraFetchTask: Task<Void, Never>?
+    var isFetchingUgoiraFrames = false
     var ugoiraPlaying = true
-    var ugoiraLoadGeneration = 0
     weak var ugoiraPlayBadge: UIButton?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var bookmarkRequestGeneration: UInt64 = 0
+    private var followRequestGeneration: UInt64 = 0
 
     // Author / Info / Tags / Related views
     let authorCard = UIView()
@@ -181,7 +185,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var didFetchDetail = false
     private var didCompleteDetailFetch = false
     private var commentCountIsLowerBound = false
-    private var isMangaArtwork = false
+    private var isMangaArtwork: Bool
     private var isNavigatingToTag = false
     private var padCommentsSheetTransition: PadBottomGlassSheetTransition?
 
@@ -190,7 +194,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var multiPageJumpGuideView: MultiPageJumpCoachMarkView?
     private var scrollLockedForMultiPageGuide = false
     private var scrollUnlockSafetyWorkItem: DispatchWorkItem?
-    private var isViewCurrentlyVisible = false
+    var isViewCurrentlyVisible = false
     private var statsRecordedArtworkID: Int?
     private var pendingMultiPageGuideRecheckAfterModal = false
 
@@ -212,6 +216,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     ) {
         self.artworkID = card.id
         self.initialCard = card
+        self.isMangaArtwork = card.isManga
         self.detail = ArtworkDetailPayload.fromCard(card, nsfwMode: nsfwMode)
         self.onDismiss = onDismiss
         self.onDismissToHome = onDismissToHome
@@ -228,9 +233,12 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     deinit {
         padStageFallbackWorkItem?.cancel()
         scrollUnlockSafetyWorkItem?.cancel()
-        stopUgoira()
-        ugoiraImages.removeAll(keepingCapacity: false)
-        ugoiraDelays.removeAll(keepingCapacity: false)
+        ugoiraFetchTask?.cancel()
+        if let player = ugoiraPlayer {
+            Task { @MainActor in
+                player.stopAndRelease()
+            }
+        }
         mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         pageLoadTokens.values.flatMap { $0 }.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         NativeArtworkImageLoader.shared.cancel(avatarImageToken)
@@ -244,6 +252,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if let observer = settingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     private func l10n(_ key: String, fallback: String) -> String {
@@ -277,6 +286,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             self.updateFollowAppearance()
             self.renderDetails()
         }
+
+        registerLifecycleObservers()
 
         // Configure responsive layout FIRST so iPad enters two-column mode on frame 0
         // before rendering media pages (eliminates 1-2s initial layout/height delay).
@@ -344,14 +355,53 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     /// Checks whether the scroll view under `pointInView` is currently scrolled to the very top.
     func isScrolledToTop(at pointInView: CGPoint) -> Bool {
         let activeScroll: UIScrollView
-        if isTwoColumnActive && pointInView.x >= padLeftContainer.frame.maxX {
-            activeScroll = padRightScroll
-        } else if isTwoColumnActive {
-            activeScroll = padLeftScroll
+        if isTwoColumnActive {
+            let rightFrame = padRightScroll.convert(padRightScroll.bounds, to: view)
+            let leftFrame = padLeftContainer.convert(padLeftContainer.bounds, to: view)
+            if rightFrame.contains(pointInView) {
+                activeScroll = padRightScroll
+            } else if leftFrame.contains(pointInView) {
+                activeScroll = padLeftScroll
+            } else {
+                activeScroll = pointInView.x >= leftFrame.maxX ? padRightScroll : padLeftScroll
+            }
         } else {
             activeScroll = phoneScrollView
         }
         return activeScroll.contentOffset.y <= -activeScroll.adjustedContentInset.top + 2.0
+    }
+
+    private func registerLifecycleObservers() {
+        let center = NotificationCenter.default
+        let resignObs = center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pauseUgoiraForLifecycle()
+        }
+        let bgObs = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.pauseUgoiraForLifecycle()
+        }
+        let activeObs = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncUgoiraPlaybackState()
+        }
+        let memObs = center.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.ugoiraPlayer?.handleMemoryWarning()
+        }
+        lifecycleObservers = [resignObs, bgObs, activeObs, memObs]
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -364,7 +414,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         isViewCurrentlyVisible = false
         pendingMultiPageGuideRecheckAfterModal = false
         tearDownMultiPageJumpGuideWithoutMarkingSeen()
-        stopUgoira()
+        pauseUgoiraForLifecycle()
         cancelTranslations()
     }
 
@@ -373,16 +423,13 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if isBeingDismissed || isMovingFromParent {
             padStageFallbackWorkItem?.cancel()
             padStageFallbackWorkItem = nil
-            stopUgoira()
-            ugoiraLoadGeneration += 1
+            stopAndReleaseUgoira()
             mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
             mediaImageTokens.removeAll()
             pageLoadTokens.values.flatMap { $0 }.forEach { NativeArtworkImageLoader.shared.cancel($0) }
             pageLoadTokens.removeAll()
             NativeArtworkImageLoader.shared.cancel(avatarImageToken)
             avatarImageToken = nil
-            ugoiraImages.removeAll(keepingCapacity: false)
-            ugoiraDelays.removeAll(keepingCapacity: false)
             pageImageViews.forEach { $0.image = nil }
         }
     }
@@ -392,9 +439,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         isViewCurrentlyVisible = true
         pendingMultiPageGuideRecheckAfterModal = false
         isNavigatingToTag = false
-        if !ugoiraImages.isEmpty && ugoiraPlaying {
-            scheduleNextUgoiraFrame()
-        }
+        syncUgoiraPlaybackState()
         view.layoutIfNeeded()
         updateJumpButtonState(animated: false)
         presentMultiPageJumpGuideIfNeeded()
@@ -433,12 +478,26 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
+    override func present(
+        _ viewControllerToPresent: UIViewController,
+        animated flag: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        let coversScreen = viewControllerToPresent.modalPresentationStyle == .fullScreen
+            || viewControllerToPresent.modalPresentationStyle == .overFullScreen
+        if coversScreen {
+            pauseUgoiraForLifecycle()
+        }
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         let wasDismissingChildModal = presentedViewController != nil
         super.dismiss(animated: flag) { [weak self] in
             completion?()
             if wasDismissingChildModal {
                 self?.recheckMultiPageJumpGuideAfterModalDismissal()
+                self?.syncUgoiraPlaybackState()
             }
         }
     }
@@ -1044,7 +1103,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
-    private var hasActiveModalPresentation: Bool {
+    var hasActiveModalPresentation: Bool {
         presentedViewController != nil
             || parent?.presentedViewController != nil
             || parent?.parent?.presentedViewController != nil
@@ -1797,6 +1856,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     private func rebuildBookmarkMenu() {
+        let wasBookmarked = detail.isBookmarked
         let editTags = UIAction(
             title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
             image: UIImage(systemName: "tag")
@@ -1804,13 +1864,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             self?.presentBookmarkTagEditor()
         }
         let publicBookmark = UIAction(
-            title: detail.isBookmarked
+            title: wasBookmarked
                 ? l10n("remove_bookmark", fallback: "取消收藏")
                 : l10n("public_bookmark", fallback: "公开收藏"),
-            image: UIImage(systemName: detail.isBookmarked ? "heart.slash" : "heart"),
-            attributes: detail.isBookmarked ? .destructive : []
+            image: UIImage(systemName: wasBookmarked ? "heart.slash" : "heart"),
+            attributes: wasBookmarked ? .destructive : []
         ) { [weak self] _ in
-            self?.toggleBookmark(isPrivate: false)
+            // Explicit public bookmark passes `isPrivate: false` so `defaultPrivateLike` never overrides it.
+            self?.setBookmarked(!wasBookmarked, isPrivate: false)
         }
         let privateBookmark = UIAction(
             title: l10n("private_bookmark", fallback: "私密收藏"),
@@ -1830,11 +1891,20 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let id = artworkID
         let initialIsAI = initialCard.isAI
 
+        if initialCard.isUgoira {
+            fetchUgoiraFramesAsyncIfNeeded()
+        }
+
         Task { @MainActor [weak self] in
             if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
                 self?.isMangaArtwork = cached.isManga
             }
-            let fetched = await NativeCoreService.shared.fetchArtworkDetail(id: id)
+            // Non-blocking metadata fetch: never wait on Ugoira ZIP download before showing cover & metadata.
+            let fetched = await NativeCoreService.shared.fetchArtworkDetail(
+                id: id,
+                recordHistory: true,
+                includeUgoiraFrames: false
+            )
             guard let self else { return }
             self.didCompleteDetailFetch = true
             guard var decoded = fetched else {
@@ -1853,11 +1923,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             } else {
                 self.commentCountIsLowerBound = false
             }
-            let pagesChanged = decoded.pages != self.detail.pages || decoded.ugoiraFrames != self.detail.ugoiraFrames
+            let pagesChanged = decoded.pages != self.detail.pages || decoded.isUgoira != self.detail.isUgoira
             self.detail = decoded
             self.applyLandscapeTopSafeInsetIfNeeded()
             if pagesChanged {
                 self.renderMediaPages()
+            }
+            if decoded.isUgoira {
+                self.fetchUgoiraFramesAsyncIfNeeded()
             }
             self.renderDetails()
             self.recordBrowsingStatsIfVisible()
@@ -1930,11 +2003,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     @objc private func handleBookmarkTap() {
-        toggleBookmark(isPrivate: false)
+        toggleBookmark(forcePrivate: nil)
     }
 
     func triggerToggleBookmarkFromKeyboard() {
-        toggleBookmark(isPrivate: false)
+        toggleBookmark(forcePrivate: nil)
     }
 
     func triggerSaveFromKeyboard() {
@@ -1967,37 +2040,71 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     private func setBookmarked(_ bookmarked: Bool, isPrivate: Bool) {
+        let previous = detail.isBookmarked
+        bookmarkRequestGeneration &+= 1
+        let gen = bookmarkRequestGeneration
         detail.isBookmarked = bookmarked
         updateBookmarkAppearance()
         onBookmarkChanged(artworkID, bookmarked)
         PixAPHaptics.notification(.success)
         animateBookmarkBounce()
         let id = artworkID
-        Task {
-            if bookmarked {
-                _ = await NativeCoreService.shared.saveIllustBookmark(
-                    id: id,
-                    restrict: isPrivate ? "private" : "public",
-                    tags: []
-                )
-            } else {
-                _ = await NativeCoreService.shared.removeIllustBookmark(id: id)
+        Task { @MainActor [weak self] in
+            let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                id: id,
+                bookmarked: bookmarked,
+                isPrivate: isPrivate
+            )
+            guard let self, self.bookmarkRequestGeneration == gen else { return }
+            if !ok {
+                self.detail.isBookmarked = previous
+                self.updateBookmarkAppearance()
+                self.onBookmarkChanged(self.artworkID, previous)
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
             }
         }
     }
 
     @discardableResult
-    private func toggleBookmark(isPrivate: Bool) -> Bool {
-        detail.isBookmarked.toggle()
+    private func toggleBookmark(
+        forcePrivate: Bool? = nil,
+        onResult: ((Bool) -> Void)? = nil
+    ) -> Bool {
+        let previous = detail.isBookmarked
+        let optimistic = !previous
+        bookmarkRequestGeneration &+= 1
+        let gen = bookmarkRequestGeneration
+        detail.isBookmarked = optimistic
         updateBookmarkAppearance()
-        onBookmarkChanged(artworkID, detail.isBookmarked)
+        onBookmarkChanged(artworkID, optimistic)
         PixAPHaptics.notification(.success)
         animateBookmarkBounce()
         let id = artworkID
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
+        Task { @MainActor [weak self] in
+            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: id,
+                currentlyBookmarked: previous,
+                forcePrivate: forcePrivate
+            )
+            guard let self, self.bookmarkRequestGeneration == gen else { return }
+            if let confirmed {
+                if self.detail.isBookmarked != confirmed {
+                    self.detail.isBookmarked = confirmed
+                    self.updateBookmarkAppearance()
+                    self.onBookmarkChanged(self.artworkID, confirmed)
+                }
+                onResult?(confirmed)
+            } else {
+                self.detail.isBookmarked = previous
+                self.updateBookmarkAppearance()
+                self.onBookmarkChanged(self.artworkID, previous)
+                onResult?(previous)
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
+            }
         }
-        return detail.isBookmarked
+        return optimistic
     }
 
     private func currentVisibleMediaPageIndex() -> Int {
@@ -2516,6 +2623,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     @objc private func handleOpenAuthor() {
+        pauseUgoiraForLifecycle()
         let profileVC = UserProfileViewController(
             userId: detail.authorId,
             initialName: detail.authorName,
@@ -2536,12 +2644,26 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     private func setFollow(_ follow: Bool, isPrivate: Bool) {
+        let previous = detail.isFollowed
+        followRequestGeneration &+= 1
+        let gen = followRequestGeneration
         detail.isFollowed = follow
         PixAPHaptics.selection()
         updateFollowAppearance()
         let authorId = detail.authorId
-        Task {
-            await NativeCoreService.shared.followAuthor(userId: authorId, follow: follow, isPrivate: isPrivate)
+        Task { @MainActor [weak self] in
+            let ok = await NativeCoreService.shared.followAuthorWithResult(
+                id: authorId,
+                follow: follow,
+                isPrivate: isPrivate
+            )
+            guard let self, self.followRequestGeneration == gen else { return }
+            if !ok {
+                self.detail.isFollowed = previous
+                self.updateFollowAppearance()
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
+            }
         }
     }
 
@@ -2571,6 +2693,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         weak var viewerRef: ArtworkZoomViewController?
         // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
         // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
+        pauseUgoiraForLifecycle()
         let viewer = ArtworkZoomViewController(
             pages: detail.pages,
             initialIndex: safeIndex,
@@ -2580,14 +2703,18 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             artworkID: artworkID,
             isUgoira: detail.isUgoira,
             isManga: isMangaArtwork,
-            initialUgoiraImages: detail.isUgoira ? ugoiraImages : [],
-            initialUgoiraDelays: detail.isUgoira ? ugoiraDelays : [],
+            initialUgoiraImages: [],
+            initialUgoiraDelays: [],
+            initialUgoiraFrames: detail.isUgoira ? loadedUgoiraFrames : [],
+            initialUgoiraImage: detail.isUgoira ? (ugoiraPlayer?.currentFrameImage ?? pageImageViews.first?.image) : nil,
             callbacks: .init(
                 onSavePage: { [weak self] pageIndex in
                     self?.performSave(pageIndex: pageIndex)
                 },
                 onToggleBookmark: { [weak self] in
-                    self?.toggleBookmark(isPrivate: false) ?? false
+                    self?.toggleBookmark(forcePrivate: nil) { confirmed in
+                        viewerRef?.syncBookmarkedState(confirmed)
+                    } ?? false
                 },
                 onSharePage: { [weak self] pageIndex, sourceView in
                     self?.presentShareSheet(from: sourceView, pageIndex: pageIndex, presenter: viewerRef)

@@ -296,30 +296,34 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             presentNativeWebView(url: url, title: nil, isAuth: false)
 
         case .imageSearch(let sourceArg):
-            let initialSource: ReverseImageSearchViewController.InitialSource
-            switch sourceArg {
-            case "photos": initialSource = .photos
-            case "files": initialSource = .files
-            case "pasteboard": initialSource = .pasteboard
-            default: initialSource = .none
-            }
-            let vc = ReverseImageSearchViewController(initialSource: initialSource)
-            let nav = UINavigationController(rootViewController: vc)
-            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
-            if UIDevice.current.isPadOrMac {
-                nav.modalPresentationStyle = .formSheet
-                nav.preferredContentSize = CGSize(width: 860, height: 680)
-            } else {
-                nav.modalPresentationStyle = .pageSheet
-                if let sheet = nav.sheetPresentationController {
-                    sheet.detents = [.large()]
-                    sheet.prefersGrabberVisible = true
+            presentWhenReady { presenter in
+                let initialSource: ReverseImageSearchViewController.InitialSource
+                switch sourceArg {
+                case "photos": initialSource = .photos
+                case "files": initialSource = .files
+                case "pasteboard": initialSource = .pasteboard
+                default: initialSource = .none
                 }
+                let vc = ReverseImageSearchViewController(initialSource: initialSource)
+                let nav = UINavigationController(rootViewController: vc)
+                nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+                if UIDevice.current.isPadOrMac {
+                    nav.modalPresentationStyle = .formSheet
+                    nav.preferredContentSize = CGSize(width: 860, height: 680)
+                } else {
+                    nav.modalPresentationStyle = .pageSheet
+                    if let sheet = nav.sheetPresentationController {
+                        sheet.detents = [.large()]
+                        sheet.prefersGrabberVisible = true
+                    }
+                }
+                presenter.present(nav, animated: true)
             }
-            topMostPresenter().present(nav, animated: true)
 
         case .novel(let novelUrl):
-            NovelPresenter.shared.present(from: topMostPresenter(), initialNovelURL: novelUrl)
+            presentWhenReady { presenter in
+                NovelPresenter.shared.present(from: presenter, initialNovelURL: novelUrl)
+            }
         }
     }
 
@@ -333,7 +337,9 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             if fromSearchTab {
                 vc.onEditQuery = { [weak self] currentWord in
                     guard let self else { return }
-                    self.selectedTab = self.destinations[3]
+                    if self.selectedTab !== self.destinations[3] {
+                        self.select(3)
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                         self?.searchFeed.activateSearch(prefill: currentWord)
                     }
@@ -348,15 +354,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func presentNativeLogin() {
-        presentWhenReady { [weak self] presenter in
-            guard let self else { return }
+        presentWhenReady { presenter in
             if presenter is NativeLoginViewController { return }
-            let vc = NativeLoginViewController { [weak self, weak presenter] in
+            let vc = NativeLoginViewController { [weak presenter] in
+                // All feed & account chrome refreshes are driven by `AuthSessionManager`'s
+                // single-point `.pixapAccountDidChange` broadcast; avoid triggering duplicate
+                // concurrent refetches from the shell callback.
                 presenter?.dismiss(animated: true)
-                self?.homeFeed.refreshForAccountChange()
-                self?.rankingFeed.refreshForAccountChange()
-                self?.quickViewFeed.refreshForAccountChange()
-                self?.updateAccountChrome()
             }
             presenter.present(vc, animated: true)
         }
@@ -401,34 +405,35 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func presentNativeOOBE() {
-        let presenter = topMostPresenter()
-        let vc = NativeOOBEViewController { [weak self, weak presenter] in
-            presenter?.dismiss(animated: true)
-            self?.applySettingsFromCore()
+        presentWhenReady { [weak self] presenter in
+            guard let self else { return }
+            let vc = NativeOOBEViewController { [weak self, weak presenter] in
+                presenter?.dismiss(animated: true) {
+                    self?.applySettingsFromCore()
+                    NotificationCenter.default.post(name: .pixapOOBEDidComplete, object: nil)
+                }
+            }
+            presenter.present(vc, animated: true)
         }
-        presenter.present(vc, animated: true)
     }
 
     private func presentNativeWebView(url: URL, title: String?, isAuth: Bool) {
-        let presenter = topMostPresenter()
-        let webVC = NativeWebViewController(
-            url: url,
-            title: title,
-            isAuthFlow: isAuth,
-            onAuthCallback: isAuth ? { [weak self] callbackUrl in
-                Task { @MainActor [weak self] in
-                    _ = await NativeCoreService.shared.completeOAuth(callbackURL: callbackUrl)
-                    self?.homeFeed.refreshForAccountChange()
-                    self?.rankingFeed.refreshForAccountChange()
-                    self?.quickViewFeed.refreshForAccountChange()
-                    self?.updateAccountChrome()
-                }
-            } : nil
-        )
-        let nav = UINavigationController(rootViewController: webVC)
-        nav.modalPresentationStyle = .pageSheet
-        nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
-        presenter.present(nav, animated: true)
+        presentWhenReady { presenter in
+            let webVC = NativeWebViewController(
+                url: url,
+                title: title,
+                isAuthFlow: isAuth,
+                onAuthCallback: isAuth ? { callbackUrl in
+                    Task { @MainActor in
+                        _ = await NativeCoreService.shared.completeOAuth(callbackURL: callbackUrl)
+                    }
+                } : nil
+            )
+            let nav = UINavigationController(rootViewController: webVC)
+            nav.modalPresentationStyle = .pageSheet
+            nav.enableSystemEdgeSwipeBack(allowModalRootEdgeDismiss: false)
+            presenter.present(nav, animated: true)
+        }
     }
 
     func topMostPresenter() -> UIViewController {
@@ -458,6 +463,11 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     // MARK: - Tab Selection
+
+    func destinationIndex(for tab: UITab?) -> Int? {
+        guard let tab else { return nil }
+        return destinations.firstIndex(of: tab)
+    }
 
     func select(_ index: Int) {
         guard destinations.indices.contains(index) else { return }

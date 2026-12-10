@@ -110,9 +110,11 @@ final class TranslationService {
             return .noop
         }
 
+        let sourceTier = config.preferredSourceTier
         let key = TranslationCacheStore.cacheKey(
             text: trimmed,
-            targetLanguage: config.targetLanguage
+            targetLanguage: config.targetLanguage,
+            sourceTier: sourceTier
         )
 
         // Ultra-fast synchronous L1 memory path: 0ms, zero Task allocation, zero actor hop!
@@ -138,7 +140,8 @@ final class TranslationService {
             guard let self else { return }
 
             // Check L2 SQLite BEFORE waiting for dwell delay so cached items render immediately.
-            switch await self.cache.lookup(key: key) {
+            // DemoMode mock translations never read or write the persistent SQLite disk cache.
+            switch await self.cache.lookup(key: key, includeDisk: !config.usesDemoMock) {
             case .positive(let cached):
                 guard !(handle?.isCancelled ?? true), !Task.isCancelled else { return }
                 self.usage.recordLocalCacheHit()
@@ -303,6 +306,7 @@ final class TranslationService {
         guard config.canTranslate else { return nil }
 
         let targetLang = config.targetLanguage
+        let sourceTier = config.preferredSourceTier
         let isAdvanced = config.novelAdvancedTranslationEnabled
         let scopeKey = NovelMemoryStore.scopeKey(
             novelId: metadata.novelId,
@@ -320,7 +324,7 @@ final class TranslationService {
         if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawTitle.isEmpty,
            LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang)
+            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang, sourceTier: sourceTier)
             if case let .positive(cached) = cache.lookupMemorySync(key: key) {
                 result.translatedTitle = cached
             }
@@ -329,7 +333,7 @@ final class TranslationService {
         if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawSeries.isEmpty,
            LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang)
+            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang, sourceTier: sourceTier)
             if case let .positive(cached) = cache.lookupMemorySync(key: key) {
                 result.translatedSeriesTitle = cached
             }
@@ -340,7 +344,7 @@ final class TranslationService {
             guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
                 continue
             }
-            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang)
+            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang, sourceTier: sourceTier)
             if case let .positive(cached) = cache.lookupMemorySync(key: key) {
                 result.translatedChapters[id] = cached
             }
@@ -359,7 +363,8 @@ final class TranslationService {
                 let key = TranslationCacheStore.cacheKey(
                     text: chunk.text,
                     targetLanguage: targetLang,
-                    contextFingerprint: proseFingerprint
+                    contextFingerprint: proseFingerprint,
+                    sourceTier: sourceTier
                 )
                 if case let .positive(cached) = cache.lookupMemorySync(key: key) {
                     translatedByIndex[chunk.index] = cached
@@ -394,6 +399,8 @@ final class TranslationService {
         guard config.canTranslate else { return nil }
 
         let targetLang = config.targetLanguage
+        let sourceTier = config.preferredSourceTier
+        let includeDisk = !config.usesDemoMock
         let isAdvanced = config.novelAdvancedTranslationEnabled
         let scopeKey = NovelMemoryStore.scopeKey(
             novelId: metadata.novelId,
@@ -412,8 +419,8 @@ final class TranslationService {
         if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawTitle.isEmpty,
            LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang)
-            if case let .positive(cached) = await cache.lookup(key: key) {
+            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang, sourceTier: sourceTier)
+            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
                 result.translatedTitle = cached
             }
         }
@@ -421,8 +428,8 @@ final class TranslationService {
         if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawSeries.isEmpty,
            LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang)
-            if case let .positive(cached) = await cache.lookup(key: key) {
+            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang, sourceTier: sourceTier)
+            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
                 result.translatedSeriesTitle = cached
             }
         }
@@ -433,8 +440,8 @@ final class TranslationService {
             guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
                 continue
             }
-            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang)
-            if case let .positive(cached) = await cache.lookup(key: key) {
+            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang, sourceTier: sourceTier)
+            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
                 result.translatedChapters[id] = cached
             }
         }
@@ -453,9 +460,10 @@ final class TranslationService {
                 let key = TranslationCacheStore.cacheKey(
                     text: chunk.text,
                     targetLanguage: targetLang,
-                    contextFingerprint: proseFingerprint
+                    contextFingerprint: proseFingerprint,
+                    sourceTier: sourceTier
                 )
-                if case let .positive(cached) = await cache.lookup(key: key) {
+                if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
                     translatedByIndex[chunk.index] = cached
                 } else {
                     allHit = false

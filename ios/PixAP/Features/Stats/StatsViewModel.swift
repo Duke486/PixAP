@@ -350,6 +350,7 @@ final class StatsViewModel: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var loadTask: Task<Void, Never>?
     private var gateTask: Task<Void, Never>?
+    private var scheduledCoalescedReload = false
     private var hasAutoPromptedCurrentVisit = false
     private var isViewVisible = false
     private var isAppInBackground = false
@@ -554,6 +555,7 @@ final class StatsViewModel: ObservableObject {
         gateTask = nil
         loadTask?.cancel()
         loadTask = nil
+        scheduledCoalescedReload = false
         isLoading = false
         hasAutoPromptedCurrentVisit = false
         lockStatusMessage = nil
@@ -622,8 +624,18 @@ final class StatsViewModel: ObservableObject {
 
     private func syncSettingsAndReload() {
         syncSettingsFromStore()
-        if isViewVisible && !isAppInBackground && lockState == .unlocked {
-            reload()
+        scheduleCoalescedReload()
+    }
+
+    private func scheduleCoalescedReload() {
+        guard isViewVisible && !isAppInBackground && lockState == .unlocked else { return }
+        guard !scheduledCoalescedReload else { return }
+        scheduledCoalescedReload = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.scheduledCoalescedReload = false
+            guard self.isViewVisible && !self.isAppInBackground && self.lockState == .unlocked else { return }
+            self.reload()
         }
     }
 
@@ -729,16 +741,23 @@ final class StatsViewModel: ObservableObject {
 
     func setTrackingEnabled(_ enabled: Bool) {
         PixAPHaptics.impact(.light)
-        runtime.settings.browsingStatsEnabled = enabled
+        let storeWillNotify = runtime.settings.browsingStatsEnabled != enabled
         isTrackingEnabled = enabled
-        reload()
+        runtime.settings.browsingStatsEnabled = enabled
+        // Setter emits `.pixapBrowsingStatsDidChange` -> `syncSettingsAndReload()`; only trigger manually if store already matched.
+        if !storeWillNotify {
+            scheduleCoalescedReload()
+        }
     }
 
     func setHideR18(_ hidden: Bool) {
         PixAPHaptics.impact(.light)
-        runtime.settings.browsingStatsHideR18 = hidden
+        let storeWillNotify = runtime.settings.browsingStatsHideR18 != hidden
         hideR18 = hidden
-        reload()
+        runtime.settings.browsingStatsHideR18 = hidden
+        if !storeWillNotify {
+            scheduleCoalescedReload()
+        }
     }
 
     func hideTag(_ tagName: String) {
@@ -746,7 +765,6 @@ final class StatsViewModel: ObservableObject {
         try? runtime.activeStatsDisplayStore.hideTag(accountKey: key, tagName: tagName)
         PixAPHaptics.impact(.light)
         NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
-        reload()
     }
 
     func unhideTag(_ tagName: String) {
@@ -754,32 +772,72 @@ final class StatsViewModel: ObservableObject {
         try? runtime.activeStatsDisplayStore.unhideTag(accountKey: key, tagName: tagName)
         PixAPHaptics.impact(.light)
         NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
-        reload()
     }
 
     func clearCurrentAccountStats() {
         let key = accountKey
         try? runtime.activeStatsDisplayStore.clearAccount(key)
-        if runtime.settings.debugMockBrowsingStatsEnabled {
-            runtime.settings.debugMockBrowsingStatsEnabled = false
+        let mockChanged = runtime.settings.debugMockBrowsingStatsEnabled
+        if mockChanged {
             isUsingMockData = false
+            runtime.settings.debugMockBrowsingStatsEnabled = false
         }
         PixAPHaptics.notification(.success)
         NativeHUD.showSuccess(l10n("stats_cleared_toast", fallback: "已清除统计数据"))
-        NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
-        reload()
+        if !mockChanged {
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        }
     }
 
     func clearAllAccountsStats() {
         try? runtime.activeStatsDisplayStore.clearAll()
-        if runtime.settings.debugMockBrowsingStatsEnabled {
-            runtime.settings.debugMockBrowsingStatsEnabled = false
+        let mockChanged = runtime.settings.debugMockBrowsingStatsEnabled
+        if mockChanged {
             isUsingMockData = false
+            runtime.settings.debugMockBrowsingStatsEnabled = false
         }
         PixAPHaptics.notification(.success)
         NativeHUD.showSuccess(l10n("stats_cleared_toast", fallback: "已清除统计数据"))
-        NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
-        reload()
+        if !mockChanged {
+            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        }
+    }
+
+    /// Asynchronously builds a fresh snapshot tailored for Replay or Poster off the main actor.
+    func loadCustomSnapshot(
+        scope overrideScope: StatsTimeScope? = nil,
+        hideR18 overrideHideR18: Bool? = nil
+    ) async -> StatsSnapshot? {
+        guard lockState == .unlocked else { return nil }
+        let targetScope = overrideScope ?? (scope == .week ? .month : scope)
+        let targetHide = overrideHideR18 ?? hideR18
+        let targetAccountKey = accountKey
+        let targetAnchorDate = anchorDate
+
+        if let existing = snapshot,
+           existing.accountKey == targetAccountKey,
+           existing.scope == targetScope,
+           existing.anchorDate == targetAnchorDate,
+           existing.hideR18 == targetHide {
+            return existing
+        }
+
+        let useMock = runtime.settings.debugMockBrowsingStatsEnabled
+        let store = runtime.activeStatsDisplayStore
+        let built: StatsSnapshot? = await Task.detached(priority: .userInitiated) {
+            if useMock {
+                store.seedDemoStatsIfNeeded(targetAccountKey: targetAccountKey)
+            }
+            return try? store.buildSnapshot(
+                accountKey: targetAccountKey,
+                scope: targetScope,
+                anchorDate: targetAnchorDate,
+                hideR18: targetHide
+            )
+        }.value
+
+        guard !Task.isCancelled, lockState == .unlocked else { return nil }
+        return built
     }
 
     /// Builds a fresh snapshot tailored for Replay or Poster (e.g., if user flips hideR18 inside Poster Studio).

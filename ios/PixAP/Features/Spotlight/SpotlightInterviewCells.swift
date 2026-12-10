@@ -99,6 +99,7 @@ final class InterviewProfileCell: UICollectionViewCell {
     private let linksWrap = InterviewLinkPillWrapView()
 
     private var avatarToken: UUID?
+    private var imageLoadGeneration = 0
     private var currentBlock: SpotlightArticleViewController.InterviewBlock?
     private var currentBio: String = ""
 
@@ -200,10 +201,12 @@ final class InterviewProfileCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageLoadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
         TranslationRevealAnimator.cancelAnimations(on: bioLabel)
         portraitView.image = UIImage(systemName: "person.crop.square.fill")
+        portraitView.alpha = 1
         currentBlock = nil
         currentBio = ""
     }
@@ -262,17 +265,21 @@ final class InterviewProfileCell: UICollectionViewCell {
         linksWrap.configure(chips: chips)
         linksWrap.isHidden = chips.isEmpty
 
+        imageLoadGeneration &+= 1
+        let generation = imageLoadGeneration
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: block.avatarPath, url: block.avatarUrl) {
             portraitView.setArtworkImage(cached, animated: false)
         } else {
+            portraitView.image = UIImage(systemName: "person.crop.square.fill")
+            portraitView.alpha = 1
             avatarToken = NativeArtworkImageLoader.shared.loadImage(
                 path: block.avatarPath,
                 url: block.avatarUrl,
                 priority: true
             ) { [weak self] img in
-                guard let self, let img else { return }
+                guard let self, self.imageLoadGeneration == generation, let img else { return }
                 self.portraitView.setArtworkImage(img, animated: true)
             }
         }
@@ -634,6 +641,7 @@ final class InterviewAnswerCell: UICollectionViewCell {
     private let speakerLabel = UILabel()
     private let answerLabel = UILabel()
     private var avatarToken: UUID?
+    private var imageLoadGeneration = 0
     private var currentSpeaker: String?
     private var currentText = ""
 
@@ -690,10 +698,12 @@ final class InterviewAnswerCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageLoadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
         TranslationRevealAnimator.cancelAnimations(on: answerLabel)
         avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+        avatarView.alpha = 1
         currentSpeaker = nil
         currentText = ""
     }
@@ -726,16 +736,20 @@ final class InterviewAnswerCell: UICollectionViewCell {
         speakerLabel.isHidden = currentSpeaker == nil
         updateText(text, animated: false)
 
+        imageLoadGeneration &+= 1
+        let generation = imageLoadGeneration
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: avatarPath, url: avatarUrl) {
             avatarView.setArtworkImage(cached, animated: false)
         } else {
+            avatarView.image = UIImage(systemName: "person.crop.circle.fill")
+            avatarView.alpha = 1
             avatarToken = NativeArtworkImageLoader.shared.loadImage(
                 path: avatarPath,
                 url: avatarUrl
             ) { [weak self] img in
-                guard let self, let img else { return }
+                guard let self, self.imageLoadGeneration == generation, let img else { return }
                 self.avatarView.setArtworkImage(img, animated: true)
             }
         }
@@ -764,6 +778,7 @@ final class InterviewImageCell: UICollectionViewCell {
     private let captionContainer = UIView()
     private let captionLabel = UILabel()
     private var imageToken: UUID?
+    private var imageLoadGeneration = 0
     private var currentCaption: String?
 
     var transitionImageView: UIImageView { photoView }
@@ -824,6 +839,7 @@ final class InterviewImageCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageLoadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         TranslationRevealAnimator.cancelAnimations(on: captionLabel)
@@ -865,6 +881,8 @@ final class InterviewImageCell: UICollectionViewCell {
         onImageAspectResolved: @escaping (CGFloat) -> Void
     ) {
         updateCaption(caption, animated: false)
+        imageLoadGeneration &+= 1
+        let generation = imageLoadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: imagePath, url: imageUrl) {
@@ -880,7 +898,7 @@ final class InterviewImageCell: UICollectionViewCell {
                 url: imageUrl,
                 priority: true
             ) { [weak self] img in
-                guard let self, let img else { return }
+                guard let self, self.imageLoadGeneration == generation, let img else { return }
                 self.photoView.setArtworkImage(img, animated: true)
                 if img.size.width > 0 {
                     onImageAspectResolved(img.size.height / img.size.width)
@@ -913,6 +931,7 @@ final class InterviewMovieCell: UICollectionViewCell {
     private let badgeView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let badgeLabel = UILabel()
     private var imageToken: UUID?
+    private var imageLoadGeneration = 0
 
     static func exactHeight(forWidth width: CGFloat, caption: String?) -> CGFloat {
         round(width * 9.0 / 16.0)
@@ -965,6 +984,7 @@ final class InterviewMovieCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageLoadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         thumbView.image = nil
@@ -980,6 +1000,8 @@ final class InterviewMovieCell: UICollectionViewCell {
         let labelText = (caption?.isEmpty == false) ? caption! : "\(title) · 点击播放 ↗"
         badgeLabel.text = "  \(labelText)  "
 
+        imageLoadGeneration &+= 1
+        let generation = imageLoadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(path: thumbnailPath, url: thumbnailUrl) {
@@ -992,7 +1014,7 @@ final class InterviewMovieCell: UICollectionViewCell {
                 url: thumbnailUrl,
                 priority: true
             ) { [weak self] img in
-                guard let self, let img else { return }
+                guard let self, self.imageLoadGeneration == generation, let img else { return }
                 self.thumbView.setArtworkImage(img, animated: true)
             }
         }

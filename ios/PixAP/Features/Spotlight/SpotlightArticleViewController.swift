@@ -1,3 +1,4 @@
+import Photos
 import PixAPCore
 import SafariServices
 import UIKit
@@ -951,16 +952,18 @@ final class SpotlightArticleViewController: UIViewController,
                     guard let self, imageBlocks.indices.contains(pageIdx) else { return }
                     let blk = imageBlocks[pageIdx].block
                     if let img = NativeArtworkImageLoader.shared.cachedImage(path: blk.imagePath, url: blk.imageUrl) {
-                        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                        PixAPHaptics.notification(.success)
+                        self.saveEditorialImageToPhotos(img)
                     } else {
-                        NativeArtworkImageLoader.shared.loadImage(path: blk.imagePath, url: blk.imageUrl, priority: true) { img in
-                            guard let img else { return }
-                            UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                            PixAPHaptics.notification(.success)
+                        NativeArtworkImageLoader.shared.loadImage(path: blk.imagePath, url: blk.imageUrl, priority: true) { [weak self] img in
+                            guard let self else { return }
+                            guard let img else {
+                                let lang = PixAPRuntime.shared.settings.language
+                                NativeHUD.showError(PixAPL10n.text("save_failed", language: lang, fallback: "保存失败"))
+                                return
+                            }
+                            self.saveEditorialImageToPhotos(img)
                         }
                     }
-                    _ = self
                 },
                 onToggleBookmark: { false },
                 onSharePage: { [weak self] pageIdx, sourceView in
@@ -993,6 +996,35 @@ final class SpotlightArticleViewController: UIViewController,
             return (self.collectionView.cellForItem(at: tappedIndexPath) as? InterviewImageCell)?.transitionImageView
         }
         present(zoomVC, animated: true)
+    }
+
+    private func saveEditorialImageToPhotos(_ image: UIImage) {
+        let lang = PixAPRuntime.shared.settings.language
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async {
+                    NativeHUD.showError(
+                        PixAPL10n.text("stats_photos_denied", language: lang, fallback: "请在系统设置中允许访问相册")
+                    )
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }) { success, error in
+                DispatchQueue.main.async {
+                    if success {
+                        PixAPHaptics.notification(.success)
+                        NativeHUD.showSuccess(
+                            PixAPL10n.text("saved_to_photos", language: lang, fallback: "已保存到相册")
+                        )
+                    } else {
+                        let fallback = PixAPL10n.text("save_failed", language: lang, fallback: "保存失败")
+                        NativeHUD.showError(error?.localizedDescription ?? fallback)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - UICollectionViewDataSource & WaterfallLayoutDelegate

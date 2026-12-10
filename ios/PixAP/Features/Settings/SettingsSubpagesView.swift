@@ -1,3 +1,4 @@
+import LocalAuthentication
 import PixAPCore
 import SwiftUI
 
@@ -71,6 +72,8 @@ struct QualitySettingsView: View {
     @State private var showCustomHostPrompt = false
     @State private var customHostInput = ""
     @State private var showAnonymousCountPrivacyTip = false
+    @State private var showAppLockUnavailableAlert = false
+    @State private var isAuthenticatingAppLockChange = false
 
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
@@ -425,16 +428,16 @@ struct QualitySettingsView: View {
             }
 
             Section(header: Text(model.l10n("privacy_and_security", fallback: "隐私与安全"))) {
+                // 用户决策：开启应用锁前必须校验本机已设密码/面容 ID 以防永久锁死；关闭前必须验证身份防止他人一键关闭。
                 settingsToggle(
                     id: "app_lock",
                     title: model.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）"),
                     get: { s.appLockEnabled },
                     set: { enabled in
-                        model.triggerHaptic()
-                        s.appLockEnabled = enabled
-                        model.bumpRevision()
+                        handleAppLockToggle(enabled)
                     }
                 )
+                .disabled(isAuthenticatingAppLockChange)
 
                 if s.appLockEnabled {
                     Picker(
@@ -655,6 +658,14 @@ struct QualitySettingsView: View {
         } message: {
             Text(AppSettingsStore.defaultImageHost)
         }
+        .alert(
+            model.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）"),
+            isPresented: $showAppLockUnavailableAlert
+        ) {
+            Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
+        } message: {
+            Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
+        }
         .settingsSubpageStyle(
             title: model.l10n("quality_setting"),
             pageKey: "quality",
@@ -680,6 +691,93 @@ struct QualitySettingsView: View {
             }
         }
         #endif
+        }
+    }
+
+    private var isSimulatorDemoAuthBypass: Bool {
+        #if targetEnvironment(simulator)
+        return model.isDemoMode
+        #else
+        return false
+        #endif
+    }
+
+    private func appLockDisableAuthReason(language: AppLanguage) -> String {
+        switch language {
+        case .zhCN:
+            return "验证身份以关闭应用锁"
+        case .zhTW:
+            return "驗證身分以關閉應用程式鎖"
+        case .enUS:
+            return "Authenticate to turn off App Lock"
+        case .ja:
+            return "アプリロックをオフにするため認証してください"
+        case .ko:
+            return "앱 잠금을 끄려면 인증해 주세요"
+        }
+    }
+
+    private func handleAppLockToggle(_ enabled: Bool) {
+        let s = model.settings
+        guard enabled != s.appLockEnabled else { return }
+        guard !isAuthenticatingAppLockChange else {
+            model.bumpRevision()
+            return
+        }
+
+        if enabled {
+            if !isSimulatorDemoAuthBypass {
+                let context = LAContext()
+                var authError: NSError?
+                guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+                    PixAPHaptics.notification(.warning)
+                    s.appLockEnabled = false
+                    model.bumpRevision()
+                    showAppLockUnavailableAlert = true
+                    return
+                }
+            }
+            model.triggerHaptic()
+            s.appLockEnabled = true
+            model.bumpRevision()
+            return
+        }
+
+        // Turning off App Lock: require device owner authentication when the device supports it.
+        if isSimulatorDemoAuthBypass {
+            model.triggerHaptic()
+            s.appLockEnabled = false
+            model.bumpRevision()
+            return
+        }
+
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            model.triggerHaptic()
+            s.appLockEnabled = false
+            model.bumpRevision()
+            return
+        }
+
+        isAuthenticatingAppLockChange = true
+        // Keep the switch visually enabled until authentication succeeds.
+        model.bumpRevision()
+        let reason = appLockDisableAuthReason(language: s.language)
+        Task { @MainActor in
+            defer {
+                isAuthenticatingAppLockChange = false
+                model.bumpRevision()
+            }
+            do {
+                let authenticated = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+                if authenticated {
+                    PixAPHaptics.notification(.success)
+                    model.settings.appLockEnabled = false
+                }
+            } catch {
+                // Keep App Lock enabled on cancellation or authentication failure.
+            }
         }
     }
 
@@ -931,6 +1029,18 @@ struct ShieldSettingsView: View {
     @State private var newTagInput = ""
 
     private static let orderedFilterRules: [ContentFilterRule] = [.show, .mask, .replace, .hide, .only]
+    private static let orderedWidgetNsfwPolicies: [WidgetNsfwPolicy] = [.never, .allowR18, .allowR18G]
+
+    private func widgetNsfwPolicyLabel(_ policy: WidgetNsfwPolicy) -> String {
+        switch policy {
+        case .never:
+            return model.l10n("widget_nsfw_policy_never", fallback: "永不显示 NSFW（推荐）")
+        case .allowR18:
+            return model.l10n("widget_nsfw_policy_allow_r18", fallback: "允许 R-18")
+        case .allowR18G:
+            return model.l10n("widget_nsfw_policy_allow_r18g", fallback: "允许 R-18 怪诞")
+        }
+    }
 
     private func filterRuleLabel(_ rule: ContentFilterRule) -> String {
         switch rule {
@@ -998,6 +1108,36 @@ struct ShieldSettingsView: View {
                         set: { model.triggerHaptic(); s.aiFilterRule = $0; model.bumpRevision() }
                     )
                 )
+                #if !targetEnvironment(macCatalyst)
+                // 用户决策：屏蔽页新增「桌面小组件」独立三档策略（永不显示 NSFW（推荐）/ 允许 R-18 / 允许 R-18 怪诞）。
+                Picker(
+                    selection: Binding(
+                        get: { s.widgetNsfwPolicy },
+                        set: { newValue in
+                            let oldValue = s.widgetNsfwPolicy
+                            model.triggerHaptic()
+                            s.widgetNsfwPolicy = newValue
+                            model.bumpRevision()
+                            let rt = PixAPRuntime.shared
+                            Task.detached(priority: .utility) {
+                                await rt.widgetPublisher.handleNsfwPolicyChanged(from: oldValue, to: newValue)
+                            }
+                        }
+                    )
+                ) {
+                    ForEach(Self.orderedWidgetNsfwPolicies, id: \.self) { policy in
+                        Text(widgetNsfwPolicyLabel(policy)).tag(policy)
+                    }
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("widget_nsfw_policy_title", fallback: "桌面小组件"),
+                        symbol: "squares.below.rectangle"
+                    )
+                }
+                .pickerStyle(.menu)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-shield-widget_nsfw_policy")
+                #endif
             }
 
             Section(header: Text(model.l10n("pixiv_account_shield_section", fallback: "Pixiv 账号设置"))) {
@@ -1227,6 +1367,7 @@ struct ShieldSettingsView: View {
 struct AppDataSettingsView: View {
     @ObservedObject var model: MoreSettingsModel
     @State private var showFullExportSheet = false
+    @State private var pendingFullExportOptions: AppSettingsStore.FullBackupExportOptions?
 
     var body: some View {
         let _ = model.settingsRevision
@@ -1251,6 +1392,7 @@ struct AppDataSettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(model.isPerformingBackupTransfer)
 
                     Button {
                         model.triggerHaptic()
@@ -1262,6 +1404,7 @@ struct AppDataSettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(model.isPerformingBackupTransfer)
                     .accessibilityIdentifier("settings-data-full-export")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1291,6 +1434,7 @@ struct AppDataSettingsView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(model.isPerformingBackupTransfer)
 
                         Button {
                             model.exportBackup(kind)
@@ -1301,6 +1445,7 @@ struct AppDataSettingsView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(model.isPerformingBackupTransfer)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -1336,12 +1481,18 @@ struct AppDataSettingsView: View {
         .task {
             model.refreshCacheSize()
         }
-        .sheet(isPresented: $showFullExportSheet) {
-            FullBackupExportOptionsSheet(model: model) { options in
-                showFullExportSheet = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+        .sheet(
+            isPresented: $showFullExportSheet,
+            onDismiss: {
+                if let options = pendingFullExportOptions {
+                    pendingFullExportOptions = nil
                     model.exportSettingsBackup(options: options)
                 }
+            }
+        ) {
+            FullBackupExportOptionsSheet(model: model) { options in
+                pendingFullExportOptions = options
+                showFullExportSheet = false
             }
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.medium])

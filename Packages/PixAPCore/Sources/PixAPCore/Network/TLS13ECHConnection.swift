@@ -428,15 +428,65 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         var handshakeBuffer = Data()
         var readKeys: TLS13TrafficKeys?
         var writeKeys: TLS13TrafficKeys?
+        var isApplicationDataEstablished = false
+        var handshakeCCSCount = 0
+        var handshakeDeadline: Date?
         var isClosed = false
     }
 
+    private struct PendingOp<Value>: @unchecked Sendable {
+        var continuation: CheckedContinuation<Value, Error>?
+        var isDone = false
+
+        mutating func finish() -> CheckedContinuation<Value, Error>? {
+            isDone = true
+            let cont = continuation
+            continuation = nil
+            return cont
+        }
+    }
+
+    private final class CancellableTimeout: @unchecked Sendable {
+        private let workItem: DispatchWorkItem
+
+        init(_ block: @escaping @Sendable () -> Void) {
+            self.workItem = DispatchWorkItem(block: block)
+        }
+
+        func schedule(on queue: DispatchQueue, after seconds: TimeInterval) {
+            queue.asyncAfter(deadline: .now() + max(0.001, seconds), execute: workItem)
+        }
+
+        func cancel() {
+            workItem.cancel()
+        }
+    }
+
+    private struct UncheckedSendableBox<Value>: @unchecked Sendable {
+        let value: Value
+    }
+
+    private static let certVerifyQueue = DispatchQueue(
+        label: "com.duke486.pixap.tls13ech.verify",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "com.duke486.pixap.tls13ech", qos: .userInitiated)
-    private let state = OSAllocatedUnfairLock<State>(initialState: State())
+    private let ioTimeoutSeconds: TimeInterval
+    private let state: OSAllocatedUnfairLock<State>
 
-    private init(connection: NWConnection) {
+    private init(
+        connection: NWConnection,
+        ioTimeoutSeconds: TimeInterval = 30,
+        handshakeDeadline: Date? = nil
+    ) {
         self.connection = connection
+        self.ioTimeoutSeconds = max(1, ioTimeoutSeconds)
+        var initialState = State()
+        initialState.handshakeDeadline = handshakeDeadline
+        self.state = OSAllocatedUnfairLock<State>(initialState: initialState)
     }
 
     deinit {
@@ -462,7 +512,9 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         innerHost: String,
         echConfigs: [ECHConfig],
         alpn: [String] = ["http/1.1"],
-        timeoutSeconds: TimeInterval = 15
+        timeoutSeconds: TimeInterval = 15,
+        ioTimeoutSeconds: TimeInterval = 30,
+        onRetryConfigs: (@Sendable ([ECHConfig]) async -> Void)? = nil
     ) async throws -> TLS13ECHConnection {
         guard let selected = selectECHConfig(from: echConfigs) else {
             throw TLS13ECHError.unsupportedECHSuite
@@ -476,13 +528,15 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                 echSuite: selected.wireSuite,
                 hpkeSuite: selected.hpkeSuite,
                 alpn: alpn,
-                timeoutSeconds: timeoutSeconds
+                timeoutSeconds: timeoutSeconds,
+                ioTimeoutSeconds: ioTimeoutSeconds
             )
         } catch let TLS13ECHError.echRejected(retryConfigs) where !retryConfigs.isEmpty {
             // Single ECH retry using server-provided retry_configs (RFC 9849 §6.1.6)
             guard let retry = selectECHConfig(from: retryConfigs) else {
                 throw TLS13ECHError.echRejected(retryConfigs: retryConfigs)
             }
+            await onRetryConfigs?(retryConfigs)
             return try await performHandshake(
                 targetIP: targetIP,
                 port: port,
@@ -491,7 +545,8 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                 echSuite: retry.wireSuite,
                 hpkeSuite: retry.hpkeSuite,
                 alpn: alpn,
-                timeoutSeconds: timeoutSeconds
+                timeoutSeconds: timeoutSeconds,
+                ioTimeoutSeconds: ioTimeoutSeconds
             )
         }
     }
@@ -515,7 +570,8 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         echSuite: ECHSymmetricCipherSuite,
         hpkeSuite: HPKE.Ciphersuite,
         alpn: [String],
-        timeoutSeconds: TimeInterval
+        timeoutSeconds: TimeInterval,
+        ioTimeoutSeconds: TimeInterval
     ) async throws -> TLS13ECHConnection {
         let endpoint = NWEndpoint.hostPort(
             host: NWEndpoint.Host(targetIP),
@@ -526,7 +582,12 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         tcpOptions.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcpOptions)
         let nwConn = NWConnection(to: endpoint, using: params)
-        let tls = TLS13ECHConnection(connection: nwConn)
+        let handshakeDeadline = Date().addingTimeInterval(max(3, timeoutSeconds))
+        let tls = TLS13ECHConnection(
+            connection: nwConn,
+            ioTimeoutSeconds: ioTimeoutSeconds,
+            handshakeDeadline: handshakeDeadline
+        )
 
         do {
             try await tls.startTCP(timeoutSeconds: timeoutSeconds)
@@ -715,6 +776,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         }
 
         var transcript = Data()
+        var outerTranscriptPrefix = clientHelloOuterMsg
         var shMessage = firstHS.rawMessage
         var shParsed = try Self.parseServerHello(firstHS.body)
 
@@ -783,9 +845,16 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                 hpkeSender: &hpkeSender,
                 cookie: shParsed.cookie
             )
-            try await sendPlaintextRecord(contentType: 0x16, payload: Self.wrapHandshakeMessage(type: 0x01, body: outer2Body))
+            let ch2OuterMsg = Self.wrapHandshakeMessage(type: 0x01, body: outer2Body)
+            try await sendPlaintextRecord(contentType: 0x16, payload: ch2OuterMsg)
 
             transcript = msgHashHS + shMessage + ch2InnerMsg
+            // RFC 8446 §4.4.1 / RFC 9849 §7.2.1: preserve outer HRR transcript (message_hash(CH1_outer) || HRR || CH2_outer)
+            // so EncryptedExtensions can still be decrypted to harvest retry_configs if ECH is rejected on SH2.
+            let ch1OuterHash = hrrSuite.hash(clientHelloOuterMsg)
+            var outerMsgHashHS = Data([0xFE, 0x00, 0x00, UInt8(ch1OuterHash.count)])
+            outerMsgHashHS.append(ch1OuterHash)
+            outerTranscriptPrefix = outerMsgHashHS + shMessage + ch2OuterMsg
 
             let secondHS = try await readHandshakeMessage()
             guard secondHS.type == 0x02 else {
@@ -833,7 +902,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
 
         if !echAccepted {
             // Try decrypting EncryptedExtensions with outer transcript ONLY to harvest retry_configs
-            let outerTranscript = clientHelloOuterMsg + shMessage
+            let outerTranscript = outerTranscriptPrefix + shMessage
             let retryConfigs = (try? await readRetryConfigsOnECHReject(
                 suite: suite,
                 sharedSecret: sharedSecretData,
@@ -884,7 +953,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                     throw TLS13ECHError.protocolError("Certificate arrived before EncryptedExtensions")
                 }
                 let certDERs = try Self.parseCertificateMessage(hs.body)
-                verifiedLeafKey = try Self.verifyCertificateChain(certDERs, hostname: innerHost)
+                verifiedLeafKey = try await Self.verifyCertificateChain(certDERs, hostname: innerHost)
                 gotCertificate = true
                 transcript.append(hs.rawMessage)
 
@@ -943,6 +1012,8 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         state.withLock { s in
             s.writeKeys = TLS13TrafficKeys(suite: suite, secret: clientApSecret)
             s.readKeys = TLS13TrafficKeys(suite: suite, secret: serverApSecret)
+            s.isApplicationDataEstablished = true
+            s.handshakeDeadline = nil
         }
     }
 
@@ -1244,26 +1315,39 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         return certs
     }
 
-    private static func verifyCertificateChain(_ certDERs: [Data], hostname: String) throws -> SecKey {
-        let secCerts: [SecCertificate] = certDERs.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
-        guard !secCerts.isEmpty else {
-            throw TLS13ECHError.certificateVerificationFailed("Empty certificate chain")
+    private static func verifyCertificateChain(_ certDERs: [Data], hostname: String) async throws -> SecKey {
+        let boxed: UncheckedSendableBox<SecKey> = try await withCheckedThrowingContinuation { cont in
+            certVerifyQueue.async {
+                let secCerts: [SecCertificate] = certDERs.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+                guard !secCerts.isEmpty else {
+                    cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("Empty certificate chain"))
+                    return
+                }
+                let policy = SecPolicyCreateSSL(true, hostname as CFString)
+                var trustRef: SecTrust?
+                let status = SecTrustCreateWithCertificates(secCerts as CFArray, policy, &trustRef)
+                guard status == errSecSuccess, let trust = trustRef else {
+                    cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("SecTrustCreateWithCertificates status=\(status)"))
+                    return
+                }
+                let evalStatus = SecTrustEvaluateAsyncWithError(trust, certVerifyQueue) { evaluatedTrust, ok, cfError in
+                    guard ok else {
+                        let msg = (cfError as Error?)?.localizedDescription ?? "Untrusted certificate for \(hostname)"
+                        cont.resume(throwing: TLS13ECHError.certificateVerificationFailed(msg))
+                        return
+                    }
+                    guard let leafKey = SecTrustCopyKey(evaluatedTrust) else {
+                        cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("Unable to extract leaf public key"))
+                        return
+                    }
+                    cont.resume(returning: UncheckedSendableBox(value: leafKey))
+                }
+                if evalStatus != errSecSuccess {
+                    cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("SecTrustEvaluateAsyncWithError status=\(evalStatus)"))
+                }
+            }
         }
-        let policy = SecPolicyCreateSSL(true, hostname as CFString)
-        var trustRef: SecTrust?
-        let status = SecTrustCreateWithCertificates(secCerts as CFArray, policy, &trustRef)
-        guard status == errSecSuccess, let trust = trustRef else {
-            throw TLS13ECHError.certificateVerificationFailed("SecTrustCreateWithCertificates status=\(status)")
-        }
-        var cfError: CFError?
-        guard SecTrustEvaluateWithError(trust, &cfError) else {
-            let msg = (cfError as Error?)?.localizedDescription ?? "Untrusted certificate for \(hostname)"
-            throw TLS13ECHError.certificateVerificationFailed(msg)
-        }
-        guard let leafKey = SecTrustCopyKey(trust) else {
-            throw TLS13ECHError.certificateVerificationFailed("Unable to extract leaf public key")
-        }
-        return leafKey
+        return boxed.value
     }
 
     private static func verifyCertificateVerify(_ body: Data, publicKey: SecKey, transcriptHash: Data) throws {
@@ -1346,10 +1430,21 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         }
         let body = try await readExactRaw(length)
         return try state.withLock { s in
-            if outerType == 0x17, var rk = s.readKeys {
-                let decrypted = try rk.decryptRecord(recordHeader: header, ciphertextAndTag: body)
-                s.readKeys = rk
-                return decrypted
+            if var rk = s.readKeys {
+                if outerType == 0x17 {
+                    let decrypted = try rk.decryptRecord(recordHeader: header, ciphertextAndTag: body)
+                    s.readKeys = rk
+                    return decrypted
+                }
+                if !s.isApplicationDataEstablished,
+                   outerType == 0x14,
+                   body.count == 1,
+                   body[body.startIndex] == 0x01,
+                   s.handshakeCCSCount < 4 {
+                    s.handshakeCCSCount += 1
+                    return (outerType, body)
+                }
+                throw TLS13ECHError.protocolError("Unexpected plaintext TLS record after encryption established")
             }
             return (outerType, body)
         }
@@ -1362,50 +1457,140 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         try await sendRaw(record)
     }
 
-    private func startTCP(timeoutSeconds: TimeInterval) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let continuationState = OSAllocatedUnfairLock<CheckedContinuation<Void, Error>?>(initialState: cont)
-            let finish: @Sendable (Result<Void, Error>) -> Void = { result in
-                let pending = continuationState.withLock { slot -> CheckedContinuation<Void, Error>? in
-                    defer { slot = nil }
-                    return slot
-                }
-                pending?.resume(with: result)
-            }
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    finish(.success(()))
-                case .failed(let error):
-                    finish(.failure(TLS13ECHError.connectionFailed(error.localizedDescription)))
-                case .cancelled:
-                    finish(.failure(TLS13ECHError.connectionFailed("Cancelled")))
-                default:
-                    break
-                }
-            }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeoutSeconds) {
-                finish(.failure(TLS13ECHError.connectionFailed("TCP connect timed out")))
-            }
+    private func activeIOTimeout() throws -> TimeInterval {
+        let (closed, deadline) = state.withLock { ($0.isClosed, $0.handshakeDeadline) }
+        if closed {
+            throw TLS13ECHError.connectionFailed("TLS connection closed")
         }
-        connection.stateUpdateHandler = nil
+        if let deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else {
+                close()
+                throw TLS13ECHError.connectionFailed("TLS handshake timed out")
+            }
+            return remaining
+        }
+        return ioTimeoutSeconds
+    }
+
+    private func startTCP(timeoutSeconds: TimeInterval) async throws {
+        try Task.checkCancellation()
+        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let conn = self.connection
+        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            conn.stateUpdateHandler = nil
+            if shouldClose {
+                self?.close()
+            }
+            pending.resume(with: result)
+        }
+        let timeout = CancellableTimeout {
+            finish(.failure(TLS13ECHError.connectionFailed("TCP connect timed out")), true)
+        }
+        defer {
+            timeout.cancel()
+            conn.stateUpdateHandler = nil
+        }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
+                }
+                if alreadyCancelled {
+                    timeout.cancel()
+                    self.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        timeout.cancel()
+                        finish(.success(()), false)
+                    case .failed(let error):
+                        timeout.cancel()
+                        finish(.failure(TLS13ECHError.connectionFailed(error.localizedDescription)), true)
+                    case .cancelled:
+                        timeout.cancel()
+                        finish(.failure(TLS13ECHError.connectionFailed("Cancelled")), true)
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: queue)
+                timeout.schedule(on: queue, after: timeoutSeconds)
+            }
+        } onCancel: {
+            timeout.cancel()
+            self.close()
+            finish(.failure(CancellationError()), true)
+        }
     }
 
     private func sendRaw(_ data: Data) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error {
-                    cont.resume(throwing: TLS13ECHError.connectionFailed(error.localizedDescription))
-                } else {
-                    cont.resume(returning: ())
+        try Task.checkCancellation()
+        let timeoutSeconds = try activeIOTimeout()
+        let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
+        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak self] result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            if shouldClose {
+                self?.close()
+            }
+            pending.resume(with: result)
+        }
+        let timeout = CancellableTimeout {
+            finish(.failure(TLS13ECHError.connectionFailed("TLS write timed out")), true)
+        }
+        defer { timeout.cancel() }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
                 }
-            })
+                if alreadyCancelled {
+                    timeout.cancel()
+                    self.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                timeout.schedule(on: queue, after: timeoutSeconds)
+                connection.send(content: data, completion: .contentProcessed { error in
+                    timeout.cancel()
+                    if let error {
+                        finish(.failure(TLS13ECHError.connectionFailed(error.localizedDescription)), true)
+                    } else {
+                        finish(.success(()), false)
+                    }
+                })
+            }
+        } onCancel: {
+            timeout.cancel()
+            self.close()
+            finish(.failure(CancellationError()), true)
         }
     }
 
     private func readExactRaw(_ count: Int) async throws -> Data {
+        if count == 0 { return Data() }
+        let timeoutSeconds = try activeIOTimeout()
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
         while true {
+            try Task.checkCancellation()
             if let out = state.withLock({ s -> Data? in
                 guard s.rawBuffer.count >= count else { return nil }
                 let prefix = Data(s.rawBuffer.prefix(count))
@@ -1414,7 +1599,12 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             }) {
                 return out
             }
-            let chunk = try await receiveChunk()
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else {
+                close()
+                throw TLS13ECHError.connectionFailed("TLS read timed out")
+            }
+            let chunk = try await receiveChunk(timeoutSeconds: remaining)
             if chunk.isEmpty {
                 throw TLS13ECHError.unexpectedEOF
             }
@@ -1424,19 +1614,59 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         }
     }
 
-    private func receiveChunk() async throws -> Data {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
-                if let error {
-                    cont.resume(throwing: TLS13ECHError.connectionFailed(error.localizedDescription))
-                } else if let data, !data.isEmpty {
-                    cont.resume(returning: data)
-                } else if isComplete {
-                    cont.resume(returning: Data())
-                } else {
-                    cont.resume(returning: Data())
+    private func receiveChunk(timeoutSeconds: TimeInterval) async throws -> Data {
+        try Task.checkCancellation()
+        if state.withLock({ $0.isClosed }) {
+            throw TLS13ECHError.connectionFailed("TLS connection closed")
+        }
+        let gate = OSAllocatedUnfairLock<PendingOp<Data>>(initialState: PendingOp())
+        let finish: @Sendable (Result<Data, Error>, Bool) -> Void = { [weak self] result, shouldClose in
+            let pending = gate.withLock { $0.finish() }
+            guard let pending else { return }
+            if shouldClose {
+                self?.close()
+            }
+            pending.resume(with: result)
+        }
+        let timeout = CancellableTimeout {
+            finish(.failure(TLS13ECHError.connectionFailed("TLS read timed out")), true)
+        }
+        defer { timeout.cancel() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                let alreadyCancelled = gate.withLock { op -> Bool in
+                    if op.isDone || Task.isCancelled {
+                        op.isDone = true
+                        return true
+                    }
+                    op.continuation = cont
+                    return false
+                }
+                if alreadyCancelled {
+                    timeout.cancel()
+                    self.close()
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                timeout.schedule(on: queue, after: timeoutSeconds)
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+                    timeout.cancel()
+                    if let error {
+                        finish(.failure(TLS13ECHError.connectionFailed(error.localizedDescription)), true)
+                    } else if let data, !data.isEmpty {
+                        finish(.success(data), false)
+                    } else if isComplete {
+                        finish(.success(Data()), false)
+                    } else {
+                        finish(.success(Data()), false)
+                    }
                 }
             }
+        } onCancel: {
+            timeout.cancel()
+            self.close()
+            finish(.failure(CancellationError()), true)
         }
     }
 

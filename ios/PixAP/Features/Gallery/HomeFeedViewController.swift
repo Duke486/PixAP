@@ -79,6 +79,7 @@ final class HomeFeedViewController: UIViewController,
     private var feedMode: HomeFeedMode = .recommended
     private var isLoggedIn = true
     private var fetchGeneration = 0
+    private var bookmarkRequestGenerations: [Int: Int] = [:]
     private var spotlights: [SpotlightItem] = []
     private var users: [RecommendedUserItem] = []
     private var artworks: [ArtworkCardItem] = []
@@ -109,6 +110,22 @@ final class HomeFeedViewController: UIViewController,
 
     // 用户决策：首页顶部未登录状态下显示建议登录小卡片。
     private var highlightRows: [HighlightRow] {
+        Self.computeHighlightRows(
+            isLoggedIn: isLoggedIn,
+            spotlights: spotlights,
+            users: users,
+            artworks: artworks,
+            feedMode: feedMode
+        )
+    }
+
+    private static func computeHighlightRows(
+        isLoggedIn: Bool,
+        spotlights: [SpotlightItem],
+        users: [RecommendedUserItem],
+        artworks: [ArtworkCardItem],
+        feedMode: HomeFeedMode
+    ) -> [HighlightRow] {
         var rows: [HighlightRow] = []
         if !isLoggedIn {
             rows.append(.loginPrompt)
@@ -156,14 +173,43 @@ final class HomeFeedViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
-        fetchFeed(reset: true)
+        nc.addObserver(self, selector: #selector(handleOOBEDidComplete), name: .pixapOOBEDidComplete, object: nil)
+        // 用户决策：存在未完成强制 OOBE 时暂缓冷启首屏请求，待用户选定语言与网络模式（直连/ECH）完成后再发请求。
+        if SceneDelegate.isAwaitingMandatoryOOBE {
+            pendingCoreRefetch = true
+        } else {
+            fetchFeed(reset: true)
+        }
     }
 
     private var pendingCoreRefetch = false
     private var activeResetFetchTask: Task<Void, Never>?
 
+    @objc private func handleOOBEDidComplete() {
+        guard isViewLoaded else { return }
+        pendingCoreRefetch = false
+        pendingTranslationReload = false
+        // 用户决策：iPad/Mac `.formSheet` 关闭 OOBE 不会触发底层 `viewDidAppear`，
+        // 必须在收到 `.pixapOOBEDidComplete` 后立即按实时列数/语言/网络配置刷新首页。
+        (tabBarController as? PhoneTabShellController)?.applySettingsFromCore()
+        config = liveDisplayConfig()
+        let lang = PixAPRuntime.shared.settings.language
+        spotlightTitle = PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
+        moreTitle = PixAPL10n.text("more", language: lang, fallback: "更多")
+        recommendTitle = PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
+        waterfallLayout.defaultColumns = max(1, config.columns)
+        applyContentInsets()
+        waterfallLayout.invalidateLayout()
+        collectionView.reloadData()
+        fetchFeed(reset: true)
+    }
+
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
         guard isViewLoaded else { return }
+        if SceneDelegate.isAwaitingMandatoryOOBE {
+            pendingCoreRefetch = true
+            return
+        }
         if notification.name == .pixapSettingsDidChange {
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
@@ -178,6 +224,14 @@ final class HomeFeedViewController: UIViewController,
                 return
             }
             guard category.requiresFeedRefetch else { return }
+        }
+        if notification.name == .pixapMuteDidChange {
+            if isPixAPActivelyVisible {
+                filterArtworksInPlaceForLiveMutes()
+            } else {
+                pendingCoreRefetch = true
+            }
+            return
         }
         if notification.name == .pixapAccountDidChange {
             if view.window != nil {
@@ -196,9 +250,31 @@ final class HomeFeedViewController: UIViewController,
         }
     }
 
+    private func filterArtworksInPlaceForLiveMutes() {
+        let filtered = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: false)
+        guard filtered != artworks else { return }
+        artworks = filtered
+        waterfallLayout.invalidateLayout()
+        collectionView.reloadData()
+        activePager?.updateItems(artworks)
+        updateEmptyState()
+    }
+
+    private func removeArtworksInPlace(where predicate: (ArtworkCardItem) -> Bool) {
+        guard artworks.contains(where: predicate) else { return }
+        artworks.removeAll(where: predicate)
+        waterfallLayout.invalidateLayout()
+        collectionView.reloadData()
+        activePager?.updateItems(artworks)
+        updateEmptyState()
+    }
+
     @objc private func handleTranslationStateChanged() {
         guard isViewLoaded else { return }
         if view.window != nil {
+            for cell in collectionView.visibleCells {
+                (cell as? SpotlightCarouselCell)?.refreshTranslations()
+            }
             collectionView.reloadData()
         } else {
             pendingTranslationReload = true
@@ -209,17 +285,22 @@ final class HomeFeedViewController: UIViewController,
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if pendingCoreRefetch {
-            pendingCoreRefetch = false
-            pendingTranslationReload = false
-            fetchFeed(reset: true)
-        } else if pendingTranslationReload {
-            pendingTranslationReload = false
-            collectionView.reloadData()
-        } else {
-            for cell in collectionView.visibleCells {
-                (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
-                (cell as? SpotlightCarouselCell)?.ensureVisibleTranslationsIfNeeded()
+        if !SceneDelegate.isAwaitingMandatoryOOBE {
+            if pendingCoreRefetch {
+                pendingCoreRefetch = false
+                pendingTranslationReload = false
+                fetchFeed(reset: true)
+            } else if pendingTranslationReload {
+                pendingTranslationReload = false
+                for cell in collectionView.visibleCells {
+                    (cell as? SpotlightCarouselCell)?.refreshTranslations()
+                }
+                collectionView.reloadData()
+            } else {
+                for cell in collectionView.visibleCells {
+                    (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
+                    (cell as? SpotlightCarouselCell)?.ensureVisibleTranslationsIfNeeded()
+                }
             }
         }
         // Keep navigation/tab bars observing this scroll view so the native
@@ -375,8 +456,7 @@ final class HomeFeedViewController: UIViewController,
         emptyLabel.isHidden = true
 
         if mode == .recommended,
-           let cached = NativeFeedDiskCache.load(UpdatePayload.self, slot: "home"),
-           !(cached.artworks ?? []).isEmpty {
+           let cached = loadFilteredDiskSnapshot() {
             applyDecodedPayload(cached, fromCache: true)
         } else {
             artworks = []
@@ -582,54 +662,139 @@ final class HomeFeedViewController: UIViewController,
         emptyLabel.isHidden = isFetching || !artworks.isEmpty
     }
 
+    private func loadFilteredDiskSnapshot() -> UpdatePayload? {
+        guard let payload = NativeFeedDiskCache.load(
+            UpdatePayload.self,
+            slot: "home",
+            reapplyContentFilter: true,
+            allowAI: false
+        ) else {
+            return nil
+        }
+        let filteredArtworks = NativeFeedDiskCache.reapplyLiveContentFilter(
+            to: payload.artworks ?? [],
+            allowAI: false
+        )
+        guard !filteredArtworks.isEmpty else {
+            return nil
+        }
+        return UpdatePayload(
+            spotlights: payload.spotlights,
+            users: payload.users,
+            artworks: filteredArtworks,
+            config: payload.config,
+            spotlightTitle: payload.spotlightTitle,
+            moreTitle: payload.moreTitle,
+            recommendTitle: payload.recommendTitle
+        )
+    }
+
     private func restoreSnapshotIfAvailable() {
-        guard let payload = NativeFeedDiskCache.load(UpdatePayload.self, slot: "home"),
-              !(payload.artworks ?? []).isEmpty else {
+        guard let payload = loadFilteredDiskSnapshot() else {
             return
         }
         applyDecodedPayload(payload, fromCache: true)
     }
 
     private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool) {
-        let oldArtworkIDs = artworks.map(\.id)
+        let oldHighlightRows = highlightRows
+        let oldSpotlights = spotlights
+        let oldUsers = users
+        let oldArtworks = artworks
+        let oldArtworkIDs = oldArtworks.map(\.id)
+        let oldConfig = config
+        let oldSpotlightTitle = spotlightTitle
+        let oldMoreTitle = moreTitle
+        let oldRecommendTitle = recommendTitle
         let hadPreviousItems = !oldArtworkIDs.isEmpty
 
-        spotlights = payload.spotlights ?? []
-        users = payload.users ?? []
-        artworks = payload.artworks ?? []
+        let nextSpotlights = payload.spotlights ?? []
+        let nextUsers = payload.users ?? []
+        let nextArtworks = payload.artworks ?? []
         // Always derive column count & display flags from live user settings + live viewport geometry
         // (never allow a stale portrait/old-language disk cache snapshot to override current columns or language).
-        config = liveDisplayConfig()
+        let nextConfig = liveDisplayConfig()
         let lang = PixAPRuntime.shared.settings.language
-        spotlightTitle = PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
-        moreTitle = PixAPL10n.text("more", language: lang, fallback: "更多")
-        recommendTitle = PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
-
-        waterfallLayout.defaultColumns = max(1, config.columns)
-        waterfallLayout.columnSpacing = isPad ? 14 : 10
-        waterfallLayout.rowSpacing = isPad ? 14 : 10
+        let nextSpotlightTitle = PixAPL10n.text("spotlight", language: lang, fallback: "亮点")
+        let nextMoreTitle = PixAPL10n.text("more", language: lang, fallback: "更多")
+        let nextRecommendTitle = PixAPL10n.text("recommend_for_you", language: lang, fallback: "为你推荐")
+        let newHighlightRows = Self.computeHighlightRows(
+            isLoggedIn: isLoggedIn,
+            spotlights: nextSpotlights,
+            users: nextUsers,
+            artworks: nextArtworks,
+            feedMode: feedMode
+        )
 
         isWaitingForLoadMore = false
-        let newArtworkIDs = artworks.map(\.id)
+        let newArtworkIDs = nextArtworks.map(\.id)
         let isPaginationAppend = hadPreviousItems
             && newArtworkIDs.count > oldArtworkIDs.count
             && zip(oldArtworkIDs, newArtworkIDs).allSatisfy(==)
 
-        if isViewLoaded {
-            waterfallLayout.invalidateLayout()
-            if !fromCache && hadPreviousItems && !isPaginationAppend && newArtworkIDs != oldArtworkIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
-                UIView.transition(
-                    with: collectionView,
-                    duration: 0.26,
-                    options: [.transitionCrossDissolve, .allowUserInteraction]
-                ) {
-                    self.collectionView.reloadData()
-                }
-            } else {
-                collectionView.reloadData()
+        let topSectionUnchanged = oldHighlightRows == newHighlightRows
+            && oldSpotlights == nextSpotlights
+            && oldUsers == nextUsers
+            && oldConfig == nextConfig
+            && oldSpotlightTitle == nextSpotlightTitle
+            && oldMoreTitle == nextMoreTitle
+            && oldRecommendTitle == nextRecommendTitle
+
+        let canIncrementalInsert = isViewLoaded
+            && isPaginationAppend
+            && topSectionUnchanged
+            && waterfallLayout.defaultColumns == max(1, nextConfig.columns)
+            && collectionView.window != nil
+            && collectionView.numberOfSections == FeedSection.allCases.count
+            && collectionView.numberOfItems(inSection: FeedSection.highlights.rawValue) == oldHighlightRows.count
+            && collectionView.numberOfItems(inSection: FeedSection.artworks.rawValue) == oldArtworkIDs.count
+
+        if canIncrementalInsert {
+            spotlights = nextSpotlights
+            users = nextUsers
+            config = nextConfig
+            spotlightTitle = nextSpotlightTitle
+            moreTitle = nextMoreTitle
+            recommendTitle = nextRecommendTitle
+            let newIndexPaths = (oldArtworkIDs.count..<nextArtworks.count).map {
+                IndexPath(item: $0, section: FeedSection.artworks.rawValue)
             }
-            if !isPaginationAppend {
-                applyContentInsets()
+            UIView.performWithoutAnimation {
+                collectionView.performBatchUpdates {
+                    self.artworks = nextArtworks
+                    self.collectionView.insertItems(at: newIndexPaths)
+                }
+            }
+        } else {
+            spotlights = nextSpotlights
+            users = nextUsers
+            artworks = nextArtworks
+            config = nextConfig
+            spotlightTitle = nextSpotlightTitle
+            moreTitle = nextMoreTitle
+            recommendTitle = nextRecommendTitle
+
+            waterfallLayout.defaultColumns = max(1, config.columns)
+            waterfallLayout.columnSpacing = isPad ? 14 : 10
+            waterfallLayout.rowSpacing = isPad ? 14 : 10
+
+            let nothingChanged = !fromCache && topSectionUnchanged && oldArtworks == nextArtworks
+            if isViewLoaded && !nothingChanged {
+                waterfallLayout.invalidateLayout()
+                if !fromCache && hadPreviousItems && !isPaginationAppend && newArtworkIDs != oldArtworkIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                    UIView.transition(
+                        with: collectionView,
+                        duration: 0.26,
+                        options: [.transitionCrossDissolve, .allowUserInteraction]
+                    ) {
+                        self.collectionView.reloadData()
+                    }
+                } else {
+                    collectionView.reloadData()
+                }
+                if !isPaginationAppend {
+                    applyContentInsets()
+                }
             }
         }
 
@@ -651,21 +816,82 @@ final class HomeFeedViewController: UIViewController,
         fetchFeed(reset: true)
     }
 
-    private func toggleBookmark(id: Int, isPrivate: Bool) {
-        if let idx = artworks.firstIndex(where: { $0.id == id }) {
-            let old = artworks[idx]
-            let nextState = isPrivate ? true : !old.isBookmarked
-            artworks[idx] = ArtworkCardItem(
-                id: old.id, title: old.title, authorName: old.authorName, authorId: old.authorId,
-                imagePath: old.imagePath, imageUrl: old.imageUrl, width: old.width, height: old.height,
-                pageCount: old.pageCount, isBookmarked: nextState, isAI: old.isAI, isUgoira: old.isUgoira,
-                isMuted: old.isMuted, isNsfw: old.isNsfw, tags: old.tags,
-                maskMode: old.maskMode, totalBookmarks: old.totalBookmarks
-            )
-            collectionView.reloadItems(at: [IndexPath(item: idx, section: FeedSection.artworks.rawValue)])
-        }
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
+    private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+            guard loggedIn else {
+                if self.isLoggedIn {
+                    self.isLoggedIn = false
+                    self.waterfallLayout.invalidateLayout()
+                    self.collectionView.reloadData()
+                }
+                if let onRequestLogin = self.onRequestLogin {
+                    onRequestLogin()
+                } else {
+                    PixAPNavigationBus.navigate(.login)
+                }
+                return
+            }
+            guard let idx = self.artworks.firstIndex(where: { $0.id == id }) else { return }
+            let old = self.artworks[idx]
+            let previousBookmarked = old.isBookmarked
+            let nextState = explicitTarget ?? (forcePrivate == true ? true : !previousBookmarked)
+            let requestGen = (self.bookmarkRequestGenerations[id] ?? 0) + 1
+            self.bookmarkRequestGenerations[id] = requestGen
+
+            self.artworks[idx] = old.withBookmarked(nextState)
+            let indexPath = IndexPath(item: idx, section: FeedSection.artworks.rawValue)
+            if let cell = self.collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
+                cell.updateBookmarked(nextState, animated: true)
+            }
+            PixAPHaptics.impact(.light)
+            self.activePager?.updateItems(self.artworks)
+
+            let confirmed: Bool?
+            if let explicitTarget {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: explicitTarget,
+                    isPrivate: forcePrivate
+                )
+                confirmed = ok ? explicitTarget : nil
+            } else {
+                confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked,
+                    forcePrivate: forcePrivate
+                )
+            }
+
+            guard self.bookmarkRequestGenerations[id] == requestGen else { return }
+            if let confirmed {
+                if let latestIdx = self.artworks.firstIndex(where: { $0.id == id }),
+                   self.artworks[latestIdx].isBookmarked != confirmed {
+                    self.artworks[latestIdx] = self.artworks[latestIdx].withBookmarked(confirmed)
+                    let latestPath = IndexPath(item: latestIdx, section: FeedSection.artworks.rawValue)
+                    if let cell = self.collectionView.cellForItem(at: latestPath) as? ArtworkGridCell {
+                        cell.updateBookmarked(confirmed, animated: false)
+                    }
+                    self.activePager?.updateItems(self.artworks)
+                }
+            } else {
+                if let rollbackIdx = self.artworks.firstIndex(where: { $0.id == id }) {
+                    self.artworks[rollbackIdx] = self.artworks[rollbackIdx].withBookmarked(previousBookmarked)
+                    let rollbackPath = IndexPath(item: rollbackIdx, section: FeedSection.artworks.rawValue)
+                    if let cell = self.collectionView.cellForItem(at: rollbackPath) as? ArtworkGridCell {
+                        cell.updateBookmarked(previousBookmarked, animated: false)
+                    }
+                    self.activePager?.updateItems(self.artworks)
+                }
+                let lang = PixAPRuntime.shared.settings.language
+                let actionLabel = nextState
+                    ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+                    : PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+                let failedLabel = PixAPL10n.text("failed", language: lang, fallback: "失败")
+                let separator = (lang == .enUS || lang == .ko) ? " " : ""
+                NativeHUD.showError("\(actionLabel)\(separator)\(failedLabel)")
+            }
         }
     }
 
@@ -702,7 +928,7 @@ final class HomeFeedViewController: UIViewController,
                 for: indexPath
             ) as! ArtworkGridCell
             cell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(id: item.id, isPrivate: false)
+                self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
             }
             return cell
         }
@@ -852,22 +1078,20 @@ final class HomeFeedViewController: UIViewController,
         let item = artworks[indexPath.item]
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
-            onBookmark: { [weak self] isPrivate in
-                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
-            },
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteWork(id: item.id)
-                    self?.artworks.removeAll { $0.id == item.id }
-                    self?.collectionView.reloadData()
+                    self?.removeArtworksInPlace { $0.id == item.id }
                 }
             },
             onMuteAuthor: { [weak self] in
                 Task { @MainActor [weak self] in
                     await NativeCoreService.shared.muteAuthor(id: item.authorId)
-                    self?.artworks.removeAll { $0.authorId == item.authorId }
-                    self?.collectionView.reloadData()
+                    self?.removeArtworksInPlace { $0.authorId == item.authorId }
                 }
+            },
+            onSetBookmark: { [weak self] bookmarked, isPrivate in
+                self?.handleBookmarkAction(id: item.id, explicitTarget: bookmarked, forcePrivate: isPrivate)
             }
         )
     }
@@ -1029,8 +1253,8 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         super.prepareForReuse()
         onOpenMore = nil
         onSelectSpotlight = nil
-        spotlights = []
-        carousel.reloadData()
+        // Preserve `spotlights` and `carousel` scroll offset across reloads so
+        // unchanged Spotlight payloads never jump back to the leading edge.
     }
 
     override func layoutSubviews() {
@@ -1046,13 +1270,25 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     }
 
     func configure(spotlights: [SpotlightItem], title: String, moreTitle: String) {
+        if titleLabel.text != title {
+            titleLabel.text = title
+        }
+        if moreButton.configuration?.title != moreTitle {
+            var configuration = moreButton.configuration
+            configuration?.title = moreTitle
+            moreButton.configuration = configuration
+        }
+        if self.spotlights == spotlights {
+            ensureVisibleTranslationsIfNeeded()
+            return
+        }
+        let previousIDs = self.spotlights.map(\.id)
+        let nextIDs = spotlights.map(\.id)
         self.spotlights = spotlights
-        titleLabel.text = title
-        var configuration = moreButton.configuration
-        configuration?.title = moreTitle
-        moreButton.configuration = configuration
         carousel.reloadData()
-        carousel.setContentOffset(.zero, animated: false)
+        if previousIDs != nextIDs {
+            carousel.setContentOffset(.zero, animated: false)
+        }
     }
 
     private func buildView() {
@@ -1158,6 +1394,10 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         for cell in carousel.visibleCells {
             (cell as? SpotlightCardCell)?.ensureTranslationIfNeeded()
         }
+    }
+
+    func refreshTranslations() {
+        carousel.reloadData()
     }
 
     func collectionView(
@@ -1445,6 +1685,7 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
     private var users: [RecommendedUserItem] = []
+    private var lastTitle: String?
     private var avatarTokens: [UUID] = []
     private var titleLeadingConstraint: NSLayoutConstraint?
 
@@ -1473,36 +1714,42 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         onSelectUser = nil
-        users = []
         titleButton.menu = nil
-        rebuildUsers()
+        // Preserve `users` and avatar subviews across reloads so unchanged author
+        // lists never tear down and flicker during pagination or metadata refreshes.
     }
 
     func configure(users: [RecommendedUserItem], title: String, modeMenu: UIMenu) {
-        self.users = users
-        var cfg = UIButton.Configuration.plain()
-        cfg.title = title
-        cfg.image = UIImage(
-            systemName: "chevron.down",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
-        )
-        cfg.imagePlacement = .trailing
-        cfg.imagePadding = 5
-        cfg.baseForegroundColor = .label
-        cfg.contentInsets = .zero
-        let font = UIFontMetrics(forTextStyle: .title2)
-            .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = font
-            out.foregroundColor = UIColor.label
-            return out
+        if lastTitle != title {
+            lastTitle = title
+            var cfg = UIButton.Configuration.plain()
+            cfg.title = title
+            cfg.image = UIImage(
+                systemName: "chevron.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+            )
+            cfg.imagePlacement = .trailing
+            cfg.imagePadding = 5
+            cfg.baseForegroundColor = .label
+            cfg.contentInsets = .zero
+            let font = UIFontMetrics(forTextStyle: .title2)
+                .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = font
+                out.foregroundColor = UIColor.label
+                return out
+            }
+            cfg.imageColorTransformer = UIConfigurationColorTransformer { _ in .secondaryLabel }
+            titleButton.configuration = cfg
         }
-        cfg.imageColorTransformer = UIConfigurationColorTransformer { _ in .secondaryLabel }
-        titleButton.configuration = cfg
         titleButton.menu = modeMenu
         titleButton.showsMenuAsPrimaryAction = true
         scrollView.isHidden = users.isEmpty
+
+        let needsRebuild = (self.users != users) || (stackView.arrangedSubviews.count != users.count)
+        guard needsRebuild else { return }
+        self.users = users
         rebuildUsers()
     }
 

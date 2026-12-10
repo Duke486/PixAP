@@ -421,6 +421,37 @@ struct StatsContentBreakdownCard: View {
     let snapshot: StatsSnapshot
     let language: AppLanguage
 
+    /// Computes non-overflowing horizontal segment widths for breakdown bars.
+    /// Reserves `base = min(minSegmentWidth, usable / k)` for each of the `k` non-zero segments,
+    /// then distributes `remainder = max(0, usable - base * k)` proportionally so all positive widths
+    /// plus inter-segment spacing sum to exactly `totalWidth` (never overflowing container edges).
+    static func proportionalSegmentWidths(
+        values: [Int],
+        totalWidth: CGFloat,
+        spacing: CGFloat,
+        minSegmentWidth: CGFloat = 8
+    ) -> [CGFloat] {
+        let clampedValues = values.map { max(0, $0) }
+        let activeCount = clampedValues.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }
+        guard activeCount > 0, totalWidth > 0 else {
+            return Array(repeating: 0, count: values.count)
+        }
+        let usable = max(0, totalWidth - CGFloat(max(0, activeCount - 1)) * max(0, spacing))
+        guard usable > 0 else {
+            return Array(repeating: 0, count: values.count)
+        }
+        let positiveSum = clampedValues.reduce(0, +)
+        guard positiveSum > 0 else {
+            return Array(repeating: 0, count: values.count)
+        }
+        let base = min(max(0, minSegmentWidth), usable / CGFloat(activeCount))
+        let remainder = max(0, usable - base * CGFloat(activeCount))
+        return clampedValues.map { value in
+            guard value > 0 else { return 0 }
+            return base + remainder * (CGFloat(value) / CGFloat(positiveSum))
+        }
+    }
+
     private func l10n(_ key: String, _ fallback: String) -> String {
         StatsFormatters.l10n(key, language: language, fallback: fallback)
     }
@@ -448,14 +479,17 @@ struct StatsContentBreakdownCard: View {
 
                 // Segmented continuous bar
                 GeometryReader { geo in
-                    let total = max(1, mix.total)
+                    let widths = Self.proportionalSegmentWidths(
+                        values: segments.map(\.count),
+                        totalWidth: geo.size.width,
+                        spacing: 3
+                    )
                     HStack(spacing: 3) {
-                        ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                        ForEach(Array(segments.enumerated()), id: \.offset) { idx, seg in
                             if seg.count > 0 {
-                                let ratio = CGFloat(seg.count) / CGFloat(total)
                                 Capsule(style: .continuous)
                                     .fill(seg.color)
-                                    .frame(width: max(8, (geo.size.width - 9) * ratio))
+                                    .frame(width: widths[idx])
                             }
                         }
                         if mix.total == 0 {
@@ -504,16 +538,21 @@ struct StatsContentBreakdownCard: View {
                         }
 
                         GeometryReader { geo in
+                            let widths = Self.proportionalSegmentWidths(
+                                values: [ai.handDrawnCount, ai.aiCount],
+                                totalWidth: geo.size.width,
+                                spacing: 3
+                            )
                             HStack(spacing: 3) {
                                 if ai.handDrawnCount > 0 {
                                     Capsule(style: .continuous)
                                         .fill(StatsPalette.handDrawn)
-                                        .frame(width: max(8, (geo.size.width - 3) * CGFloat(ai.handDrawnShare)))
+                                        .frame(width: widths[0])
                                 }
                                 if ai.aiCount > 0 {
                                     Capsule(style: .continuous)
                                         .fill(StatsPalette.aiGenerated)
-                                        .frame(width: max(8, (geo.size.width - 3) * CGFloat(ai.aiShare)))
+                                        .frame(width: widths[1])
                                 }
                             }
                         }

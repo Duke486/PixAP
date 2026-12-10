@@ -39,6 +39,7 @@ public protocol AccountCredentialVault: Sendable {
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
 public final class KeychainAccountCredentialVault: AccountCredentialVault, @unchecked Sendable {
     public let service: String
+    private let lock = NSLock()
 
     public init(service: String = "com.duke486.pixap.account.credentials") {
         self.service = service
@@ -54,11 +55,13 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
+        let data: Data? = lock.withLock {
+            var result: AnyObject?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            guard status == errSecSuccess else { return nil }
+            return result as? Data
         }
+        guard let data else { return nil }
         return try? JSONDecoder().decode(AccountCredentialPayload.self, from: data)
         #else
         return nil
@@ -80,18 +83,38 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return true
+        return lock.withLock {
+            let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+            if updateStatus == errSecSuccess {
+                return true
+            }
+            if updateStatus == errSecItemNotFound {
+                var addQuery = baseQuery
+                addQuery[kSecValueData as String] = data
+                addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+                if addStatus == errSecSuccess {
+                    return true
+                }
+                if addStatus == errSecDuplicateItem {
+                    // Concurrent writer raced between update and add: retry update, then replace once if needed.
+                    if SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary) == errSecSuccess {
+                        return true
+                    }
+                    SecItemDelete(baseQuery as CFDictionary)
+                    return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+                }
+                return false
+            }
+            if updateStatus == errSecDuplicateItem {
+                SecItemDelete(baseQuery as CFDictionary)
+                var addQuery = baseQuery
+                addQuery[kSecValueData as String] = data
+                addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+            }
+            return false
         }
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            return addStatus == errSecSuccess
-        }
-        return false
         #else
         return false
         #endif
@@ -105,7 +128,9 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
             kSecAttrService as String: service,
             kSecAttrAccount as String: userId,
         ]
-        SecItemDelete(query as CFDictionary)
+        lock.withLock {
+            SecItemDelete(query as CFDictionary)
+        }
         #endif
     }
 
@@ -115,7 +140,9 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        SecItemDelete(query as CFDictionary)
+        lock.withLock {
+            SecItemDelete(query as CFDictionary)
+        }
         #endif
     }
 }

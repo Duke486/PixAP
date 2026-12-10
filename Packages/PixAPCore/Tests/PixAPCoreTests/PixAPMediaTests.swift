@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import XCTest
+import zlib
 @testable import PixAPCore
 
 final class PixAPMediaTests: XCTestCase {
@@ -232,6 +233,153 @@ final class PixAPMediaTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: pipeline.demoGalleryCacheURL(for: art1).path))
         let sizeAfterClear = await pipeline.cacheSizeBytes()
         XCTAssertEqual(sizeAfterClear, 0)
+    }
+
+    func testUgoiraGIFResamplingPreserves60fpsDuration() {
+        // 60 frames × 16ms = 960ms source sequence
+        let frames60fps = (0..<60).map { idx in
+            UgoiraFrameAsset(path: "/tmp/frame_\(idx).png", delayMs: 16)
+        }
+        let resampled = UgoiraEngine.resampleFramesForGIF(frames60fps)
+        XCTAssertFalse(resampled.isEmpty)
+        XCTAssertLessThan(resampled.count, frames60fps.count, "60fps sequence should drop floor-covered intermediate frames to preserve speed")
+        for item in resampled {
+            XCTAssertGreaterThanOrEqual(item.delaySeconds, 0.02 - 1e-9, "GIF frame delay must stay >= 20ms floor")
+        }
+        let totalMs = resampled.reduce(0.0) { $0 + $1.delaySeconds * 1000.0 }
+        XCTAssertGreaterThanOrEqual(totalMs, 940.0, "60fps GIF total duration must stay within 940–980ms, got \(totalMs)ms")
+        XCTAssertLessThanOrEqual(totalMs, 980.0, "60fps GIF must never slow down to ~1200ms, got \(totalMs)ms")
+
+        // Variable standard delays >= 20ms must preserve exact timing
+        let variableFrames = [
+            UgoiraFrameAsset(path: "/tmp/a.png", delayMs: 120),
+            UgoiraFrameAsset(path: "/tmp/b.png", delayMs: 360),
+        ]
+        let variableResampled = UgoiraEngine.resampleFramesForGIF(variableFrames)
+        XCTAssertEqual(variableResampled.count, 2)
+        XCTAssertEqual(variableResampled[0].delaySeconds, 0.12, accuracy: 0.001)
+        XCTAssertEqual(variableResampled[1].delaySeconds, 0.36, accuracy: 0.001)
+    }
+
+    func testZipExtractorRejectsTruncatedDeflateStream() throws {
+        // Compress a sizable realistic payload with raw DEFLATE (method 8, windowBits = -15)
+        let original = Data((0..<4096).map { UInt8(($0 * 31 + ($0 >> 3)) & 0xFF) })
+        let fullDeflated = try Self.rawDeflateCompress(original)
+        XCTAssertGreaterThan(fullDeflated.count, 20)
+
+        // Sanity check: intact DEFLATE ZIP extracts cleanly to identical bytes
+        let validZip = Self.makeZip(entries: [
+            (name: "000000.bin", method: 8, compressedData: fullDeflated, uncompressedSize: UInt32(original.count)),
+        ])
+        let validDir = tempRoot.appendingPathComponent("valid_deflate", isDirectory: true)
+        let extracted = try PureSwiftZipExtractor.extract(zipData: validZip, to: validDir)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(extracted["000000.bin"])), original)
+
+        // Truncate the DEFLATE stream before Z_STREAM_END so the archive is corrupt/incomplete
+        let truncatedDeflated = Data(fullDeflated.prefix(max(1, fullDeflated.count / 2)))
+        let truncatedZip = Self.makeZip(entries: [
+            (name: "000000.bin", method: 8, compressedData: truncatedDeflated, uncompressedSize: UInt32(original.count)),
+        ])
+        let corruptDir = tempRoot.appendingPathComponent("truncated_deflate", isDirectory: true)
+        XCTAssertThrowsError(try PureSwiftZipExtractor.extract(zipData: truncatedZip, to: corruptDir)) { error in
+            guard case UgoiraError.invalidZip = error else {
+                XCTFail("Expected UgoiraError.invalidZip for truncated deflate stream, got \(error)")
+                return
+            }
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: corruptDir.appendingPathComponent("000000.bin").path),
+            "Truncated deflate stream must never write corrupted output files"
+        )
+    }
+
+    private static func rawDeflateCompress(_ input: Data) throws -> Data {
+        var stream = z_stream()
+        let initRC = deflateInit2_(
+            &stream,
+            Z_DEFAULT_COMPRESSION,
+            Z_DEFLATED,
+            -15,
+            8,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        XCTAssertEqual(initRC, Z_OK)
+        defer { deflateEnd(&stream) }
+
+        let outLen = max(256, input.count * 2 + 64)
+        var out = Data(count: outLen)
+        let (finishRC, produced): (Int32, Int) = input.withUnsafeBytes { inRaw in
+            out.withUnsafeMutableBytes { outRaw in
+                stream.next_in = UnsafeMutablePointer<Bytef>(mutating: inRaw.bindMemory(to: Bytef.self).baseAddress!)
+                stream.avail_in = uInt(input.count)
+                stream.next_out = outRaw.bindMemory(to: Bytef.self).baseAddress!
+                stream.avail_out = uInt(outLen)
+                let rc = deflate(&stream, Z_FINISH)
+                return (rc, outLen - Int(stream.avail_out))
+            }
+        }
+        XCTAssertEqual(finishRC, Z_STREAM_END)
+        return out.prefix(produced)
+    }
+
+    private static func makeZip(
+        entries: [(name: String, method: UInt16, compressedData: Data, uncompressedSize: UInt32)]
+    ) -> Data {
+        var localArea = Data()
+        var centralDir = Data()
+        for entry in entries {
+            let nameBytes = Data(entry.name.utf8)
+            let localOffset = UInt32(localArea.count)
+            let compSize = UInt32(entry.compressedData.count)
+            let uncompSize = entry.uncompressedSize
+
+            // Local file header (30 bytes + name + compressed payload)
+            localArea.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
+            appendLE16(&localArea, 20) // version needed
+            appendLE16(&localArea, 0)  // flags
+            appendLE16(&localArea, entry.method)
+            appendLE16(&localArea, 0)  // time
+            appendLE16(&localArea, 0)  // date
+            appendLE32(&localArea, 0)  // crc32
+            appendLE32(&localArea, compSize)
+            appendLE32(&localArea, uncompSize)
+            appendLE16(&localArea, UInt16(nameBytes.count))
+            appendLE16(&localArea, 0)  // extra
+            localArea.append(nameBytes)
+            localArea.append(entry.compressedData)
+
+            // Central directory header (46 bytes + name)
+            centralDir.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
+            appendLE16(&centralDir, 20) // version made by
+            appendLE16(&centralDir, 20) // version needed
+            appendLE16(&centralDir, 0)  // flags
+            appendLE16(&centralDir, entry.method)
+            appendLE16(&centralDir, 0)  // time
+            appendLE16(&centralDir, 0)  // date
+            appendLE32(&centralDir, 0)  // crc32
+            appendLE32(&centralDir, compSize)
+            appendLE32(&centralDir, uncompSize)
+            appendLE16(&centralDir, UInt16(nameBytes.count))
+            appendLE16(&centralDir, 0)  // extra
+            appendLE16(&centralDir, 0)  // comment
+            appendLE16(&centralDir, 0)  // disk
+            appendLE16(&centralDir, 0)  // internal attr
+            appendLE32(&centralDir, 0)  // external attr
+            appendLE32(&centralDir, localOffset)
+            centralDir.append(nameBytes)
+        }
+
+        let cdOffset = UInt32(localArea.count)
+        let cdSize = UInt32(centralDir.count)
+        var eocd = Data([0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0])
+        appendLE16(&eocd, UInt16(entries.count))
+        appendLE16(&eocd, UInt16(entries.count))
+        appendLE32(&eocd, cdSize)
+        appendLE32(&eocd, cdOffset)
+        appendLE16(&eocd, 0)
+        return localArea + centralDir + eocd
     }
 
     private static func makeStoredZip(entries: [(String, Data)]) -> Data {

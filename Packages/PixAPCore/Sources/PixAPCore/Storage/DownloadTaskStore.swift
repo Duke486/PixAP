@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 public enum DownloadTaskStatus: Int, Codable, Sendable {
     case queued = 0
@@ -47,20 +46,21 @@ public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public final class DownloadTaskStore: Sendable {
+public final class DownloadTaskStore: @unchecked Sendable {
     public static let filename = "task1.db"
     private let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
     private func db() throws -> SQLiteConnection {
-        try connLock.withLock { conn in
-            if let conn { return conn }
+        try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 2, onCreate: { db in
+            try c.migrate(to: 3, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS task (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,12 +75,20 @@ public final class DownloadTaskStore: Sendable {
                     medium TEXT
                 );
                 """)
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_task_status_id ON task(status, id);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_task_url ON task(url);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_task_illust_id ON task(illust_id);")
             }, onUpgrade: { db, oldVersion, _ in
                 if oldVersion < 2, try !db.hasColumn(table: "task", column: "medium") {
                     try db.execute("ALTER TABLE task ADD medium TEXT;")
                 }
+                if oldVersion < 3 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_task_status_id ON task(status, id);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_task_url ON task(url);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_task_illust_id ON task(illust_id);")
+                }
             })
-            conn = c
+            connection = c
             return c
         }
     }
@@ -189,9 +197,9 @@ public final class DownloadTaskStore: Sendable {
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()

@@ -270,7 +270,7 @@ final class TagWrapView: UIView {
 final class DetailScrollView: UIScrollView {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === panGestureRecognizer {
-            let atTop = contentOffset.y <= -contentInset.top + 1.5
+            let atTop = contentOffset.y <= -adjustedContentInset.top + 1.5
             if atTop {
                 let velocity = panGestureRecognizer.velocity(in: self)
                 let translation = panGestureRecognizer.translation(in: self)
@@ -637,7 +637,7 @@ enum BookmarkTagEditorController {
         initiallyBookmarked: Bool = false,
         onComplete: ((Bool) -> Void)? = nil
     ) {
-        var hostRef: UIHostingController<BookmarkTagEditorSheet>?
+        weak var hostRef: UIHostingController<BookmarkTagEditorSheet>?
         let sheetView = BookmarkTagEditorSheet(
             illustId: illustId,
             initialTags: initialTags,

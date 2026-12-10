@@ -147,24 +147,41 @@ public enum PixivisionClient {
             return await buildDemoArticle(urlString: urlString, nsfwMode: nsfw, demo: demo)
         }
         let localizedURLString = localizeArticleURL(urlString, language: settings.language)
-        guard let url = URL(string: localizedURLString) else {
-            return emptyFailed(nsfwMode: nsfw)
-        }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.setValue(settings.language.acceptLanguage, forHTTPHeaderField: "Accept-Language")
-        req.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.pixivision.net/", forHTTPHeaderField: "Referer")
+        let jaFallbackURLString = localizeArticleURL(urlString, language: .ja)
 
-        do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+        var candidates: [String] = []
+        for candidate in [localizedURLString, urlString, jaFallbackURLString] {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !candidates.contains(trimmed) {
+                candidates.append(trimmed)
+            }
+        }
+
+        for candidateURLString in candidates {
+            guard let url = URL(string: candidateURLString) else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 20)
+            req.setValue(settings.language.acceptLanguage, forHTTPHeaderField: "Accept-Language")
+            req.setValue(desktopUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("https://www.pixivision.net/", forHTTPHeaderField: "Referer")
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard let http = response as? HTTPURLResponse else {
+                    return emptyFailed(nsfwMode: nsfw)
+                }
+                if http.statusCode == 404 {
+                    continue
+                }
+                guard (200..<300).contains(http.statusCode),
+                      let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                    return emptyFailed(nsfwMode: nsfw)
+                }
+                return parseHTML(html, url: candidateURLString, nsfwMode: nsfw)
+            } catch {
                 return emptyFailed(nsfwMode: nsfw)
             }
-            return parseHTML(html, url: localizedURLString, nsfwMode: nsfw)
-        } catch {
-            return emptyFailed(nsfwMode: nsfw)
         }
+        return emptyFailed(nsfwMode: nsfw)
     }
 
     private static let localizeURLRegex = try! NSRegularExpression(
@@ -719,28 +736,13 @@ public enum PixivisionClient {
                 continue
             }
 
-            // 11) Adjacent Caption (`.fab__caption`) — attach to preceding image / pixiv_illust / movie
-            if cls.contains("caption") || child.firstByClass("fab__caption") != nil {
-                let capNode = child.firstByClass("fab__caption") ?? child
-                let capText = extractCleanParagraphs(from: capNode).joined(separator: "\n")
-                if !capText.isEmpty {
-                    if let last = blocks.last,
-                       (last.type == "image" || last.type == "pixiv_illust" || last.type == "movie"),
-                       (last.caption?.isEmpty ?? true) {
-                        blocks[blocks.count - 1] = blockWithCaption(last, caption: capText)
-                    } else {
-                        blocks.append(PixivisionInterviewBlock(type: "credit", text: capText))
-                    }
-                }
-                continue
-            }
-
-            // 12) Embedded Pixiv Artwork (`.am__work` / `_feature-article-body__pixiv_illust`)
+            // 11) Embedded Pixiv Artwork (`.am__work` / `_feature-article-body__pixiv_illust`)
             if cls.contains("pixiv_illust") || child.firstByClass("am__work") != nil {
                 let workRoot = child.firstByClass("am__work") ?? child
                 if let extracted = extractWork(from: workRoot) {
                     let inlineCaption: String? = {
-                        guard let desc = workRoot.firstByClass("illust__description") else { return nil }
+                        guard let desc = workRoot.firstByClass("illust__description")
+                            ?? child.firstByClass("fab__caption") else { return nil }
                         let t = extractCleanParagraphs(from: desc).joined(separator: "\n")
                         return t.isEmpty ? nil : t
                     }()
@@ -758,7 +760,8 @@ public enum PixivisionClient {
                 continue
             }
 
-            // 13) Editorial Image (`.fab__image-block__image img` / `_feature-article-body__image`)
+            // 12) Editorial Image (`.fab__image-block__image img` / `_feature-article-body__image`)
+            // Checked BEFORE standalone caption so image blocks carrying an inline `.fab__caption` are never swallowed.
             if cls.contains("__image") || child.firstByClass("fab__image-block__image") != nil {
                 let img = child.firstByClass("fab__image-block__image")?.firstByTag("img") ?? child.firstByTag("img")
                 if let src = img.flatMap(imageSource) {
@@ -776,18 +779,40 @@ public enum PixivisionClient {
                 continue
             }
 
-            // 14) Embedded YouTube Movie (`_feature-article-body__movie`)
+            // 13) Embedded YouTube Movie (`_feature-article-body__movie`)
             if cls.contains("__movie") || child.firstDescendant(where: { $0.tag == "iframe" && (($0.attr("src")?.contains("youtube") == true) || ($0.attr("src")?.contains("youtu.be") == true)) }) != nil {
                 if let iframe = child.firstByTag("iframe"), let rawSrc = iframe.attr("src")?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSrc.isEmpty {
                     let videoId = extractYouTubeVideoId(from: rawSrc)
                     let watchUrl = videoId.map { "https://www.youtube.com/watch?v=\($0)" } ?? resolvePixivisionURL(rawSrc)
                     let thumbUrl = videoId.map { "https://img.youtube.com/vi/\($0)/hqdefault.jpg" }
+                    let inlineCap: String? = {
+                        guard let capNode = child.firstByClass("fab__caption") else { return nil }
+                        let t = extractCleanParagraphs(from: capNode).joined(separator: "\n")
+                        return t.isEmpty ? nil : t
+                    }()
                     blocks.append(PixivisionInterviewBlock(
                         type: "movie",
                         title: "YouTube",
+                        caption: inlineCap,
                         imageUrl: thumbUrl,
                         videoUrl: watchUrl
                     ))
+                }
+                continue
+            }
+
+            // 14) Standalone Adjacent Caption (`.fab__caption`) — attach to preceding image / pixiv_illust / movie
+            if cls.contains("caption") || child.firstByClass("fab__caption") != nil {
+                let capNode = child.firstByClass("fab__caption") ?? child
+                let capText = extractCleanParagraphs(from: capNode).joined(separator: "\n")
+                if !capText.isEmpty {
+                    if let last = blocks.last,
+                       (last.type == "image" || last.type == "pixiv_illust" || last.type == "movie"),
+                       (last.caption?.isEmpty ?? true) {
+                        blocks[blocks.count - 1] = blockWithCaption(last, caption: capText)
+                    } else {
+                        blocks.append(PixivisionInterviewBlock(type: "credit", text: capText))
+                    }
                 }
                 continue
             }
@@ -1239,7 +1264,6 @@ private let htmlNumericEntityRegex = try! NSRegularExpression(pattern: #"&#(x?[0
 public func decodeHTMLEntities(_ text: String) -> String {
     guard text.contains("&") else { return text }
     var result = text
-        .replacingOccurrences(of: "&amp;", with: "&")
         .replacingOccurrences(of: "&lt;", with: "<")
         .replacingOccurrences(of: "&gt;", with: ">")
         .replacingOccurrences(of: "&quot;", with: "\"")
@@ -1271,6 +1295,10 @@ public func decodeHTMLEntities(_ text: String) -> String {
             }
         }
         result = String(mutable)
+    }
+    // Decode `&amp;` LAST so already-escaped sequences like `&amp;lt;` or `&amp;#60;` are never double-decoded.
+    if result.contains("&amp;") {
+        result = result.replacingOccurrences(of: "&amp;", with: "&")
     }
     return result
 }

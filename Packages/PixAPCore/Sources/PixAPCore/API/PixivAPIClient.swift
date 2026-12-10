@@ -71,6 +71,24 @@ public actor PixivAPIClient {
         var lastUsed: Date = Date()
     }
 
+    private final class NotificationToken: @unchecked Sendable {
+        private let token: NSObjectProtocol
+
+        init(name: Notification.Name, handler: @escaping @Sendable () -> Void) {
+            self.token = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: nil
+            ) { _ in
+                handler()
+            }
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
     public let network: PixivNetworkEngine
     public let auth: AuthSessionManager
     public let settings: AppSettingsStore
@@ -81,6 +99,8 @@ public actor PixivAPIClient {
     private var estimatedSessions: [String: EstimatedSession] = [:]
     private var inFlightGETs: [String: Task<Data, Error>] = [:]
     private var rateLimitedUntil: Date?
+    private var lastObservedAccountKey: String?
+    private var accountChangeToken: NotificationToken?
 
     private let decoder = JSONDecoder()
 
@@ -99,6 +119,7 @@ public actor PixivAPIClient {
     // MARK: - In-Memory Illust Cache (for instant Detail / Save / Bookmark lookups)
 
     public func cacheIllusts(_ items: [PixivIllust]) {
+        ensureAccountObserverRegistered()
         for item in items {
             illustCache[item.id] = item
             if let idx = illustCacheOrder.firstIndex(of: item.id) {
@@ -110,6 +131,50 @@ public actor PixivAPIClient {
             let evicted = illustCacheOrder.removeFirst()
             illustCache.removeValue(forKey: evicted)
         }
+    }
+
+    public func clearAccountScopedCaches() {
+        illustCache.removeAll()
+        illustCacheOrder.removeAll()
+        estimatedSessions.removeAll()
+    }
+
+    private func ensureAccountObserverRegistered() {
+        guard accountChangeToken == nil else { return }
+        accountChangeToken = NotificationToken(name: .pixapAccountDidChange) { [weak self] in
+            Task { [weak self] in
+                await self?.handleAccountDidChangeNotification()
+            }
+        }
+    }
+
+    private func currentAccountKey() async -> String {
+        if settings.isDemoMode {
+            return "demo:\(await auth.activeAccount()?.userId ?? "guest")"
+        }
+        if let userId = await auth.activeAccount()?.userId, !userId.isEmpty {
+            return userId
+        }
+        return "guest"
+    }
+
+    @discardableResult
+    private func syncAccountContext() async -> String {
+        ensureAccountObserverRegistered()
+        let key = await currentAccountKey()
+        if let previous = lastObservedAccountKey, previous != key {
+            clearAccountScopedCaches()
+        }
+        lastObservedAccountKey = key
+        return key
+    }
+
+    private func handleAccountDidChangeNotification() async {
+        let key = await currentAccountKey()
+        if lastObservedAccountKey == nil || lastObservedAccountKey != key {
+            clearAccountScopedCaches()
+        }
+        lastObservedAccountKey = key
     }
 
     public func cachedIllust(id: Int) -> PixivIllust? {
@@ -144,7 +209,7 @@ public actor PixivAPIClient {
         let loggedIn = await auth.isLoggedIn()
         let resp: PixivIllustsResponse
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            resp = try await getNext(nextURL, requiresAuth: loggedIn)
         } else if !loggedIn {
             resp = try await getWalkthroughIllusts()
         } else {
@@ -253,6 +318,7 @@ public actor PixivAPIClient {
     // MARK: - Detail, Related, Ugoira & Comments
 
     public func getIllustDetail(id: Int, preferCache: Bool = false) async throws -> PixivIllust {
+        _ = await syncAccountContext()
         if preferCache, let cached = illustCache[id] {
             return cached
         }
@@ -832,12 +898,31 @@ public actor PixivAPIClient {
         _ = try await postForm(path: "/v1/mute/edit", form: form)
     }
 
-    public func getNext<T: Decodable>(_ nextURLString: String) async throws -> T {
-        guard let url = URL(string: nextURLString) else {
+    public func getNext<T: Decodable>(_ nextURLString: String, requiresAuth: Bool = true) async throws -> T {
+        guard let url = Self.validatedNextURL(nextURLString) else {
             throw PixAPTransportError.invalidURL(nextURLString)
         }
-        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: true)
+        let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth)
         return try decode(T.self, from: data)
+    }
+
+    internal static func validatedNextURL(_ nextURLString: String) -> URL? {
+        guard !nextURLString.contains("\\"),
+              let url = URL(string: nextURLString),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              url.scheme?.lowercased() == "https",
+              components.scheme?.lowercased() == "https",
+              url.host?.lowercased() == PixivHosts.appApi,
+              components.host?.lowercased() == PixivHosts.appApi,
+              url.user == nil,
+              components.user == nil,
+              url.password == nil,
+              components.password == nil,
+              (url.port == nil || url.port == 443),
+              (components.port == nil || components.port == 443) else {
+            return nil
+        }
+        return url
     }
 
     // MARK: - Pixiv Novel APIs (Recommended, Ranking, Follow, Bookmarks, Search, WebView Text, Series, Watchlist, Comments)
@@ -993,11 +1078,13 @@ public actor PixivAPIClient {
             query: ["novel_id": String(id)]
         )
         let nav = PixivNovelSeriesNavigation(
-            prevNovel: fallback.seriesPrev.map {
-                PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
+            prevNovel: fallback.seriesPrev.flatMap {
+                guard $0.id > 0 else { return nil }
+                return PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
             },
-            nextNovel: fallback.seriesNext.map {
-                PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
+            nextNovel: fallback.seriesNext.flatMap {
+                guard $0.id > 0 else { return nil }
+                return PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
             }
         )
         return PixivNovelWebResponse(
@@ -1164,6 +1251,8 @@ public actor PixivAPIClient {
         contentType: String?,
         requiresAuth: Bool
     ) async throws -> Data {
+        let accountKey = await syncAccountContext()
+
         if let until = rateLimitedUntil {
             let remaining = until.timeIntervalSinceNow
             if remaining > 0 {
@@ -1176,10 +1265,12 @@ public actor PixivAPIClient {
             rateLimitedUntil = nil
         }
 
-        // Single-flight deduplication for identical concurrent GET requests so rapid UI events
-        // can never stampede Pixiv with duplicate calls to the exact same endpoint.
+        // Single-flight deduplication for identical concurrent GET requests scoped by active account,
+        // network mode, auth requirement, and Accept-Language so rapid UI events cannot stampede Pixiv
+        // or cross-contaminate results across accounts.
         if method == "GET", body == nil {
-            let dedupKey = "\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
+            let networkModeKey = settings.networkMode.rawValue
+            let dedupKey = "\(accountKey)|\(networkModeKey)|\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
             if let existing = inFlightGETs[dedupKey] {
                 return try await existing.value
             }
@@ -1193,7 +1284,11 @@ public actor PixivAPIClient {
                 )
             }
             inFlightGETs[dedupKey] = task
-            defer { inFlightGETs.removeValue(forKey: dedupKey) }
+            defer {
+                if inFlightGETs[dedupKey] == task {
+                    inFlightGETs.removeValue(forKey: dedupKey)
+                }
+            }
             return try await task.value
         }
 
@@ -1215,8 +1310,11 @@ public actor PixivAPIClient {
     ) async throws -> Data {
         var didRefreshToken = false
         var transientRetries = 0
+        let isIdempotentGET = (method.uppercased() == "GET")
+        var originUserId: String?
 
         while true {
+            try Task.checkCancellation()
             var headers = PixivProtocolConstants.baseAPIHeaders(acceptLanguage: settings.language.acceptLanguage)
             if let contentType {
                 headers["Content-Type"] = contentType
@@ -1225,6 +1323,12 @@ public actor PixivAPIClient {
             if requiresAuth {
                 guard let account = await auth.activeAccount(), !account.accessToken.isEmpty else {
                     throw PixivAPIError.notLoggedIn
+                }
+                if let originUserId, account.userId != originUserId {
+                    throw CancellationError()
+                }
+                if originUserId == nil {
+                    originUserId = account.userId
                 }
                 usedToken = account.accessToken
                 headers["Authorization"] = "Bearer \(account.accessToken)"
@@ -1237,8 +1341,12 @@ public actor PixivAPIClient {
             do {
                 resp = try await network.send(req, policy: policy)
             } catch {
-                if transientRetries < 2 {
+                if Self.isCancellationError(error) || Task.isCancelled {
+                    throw error
+                }
+                if isIdempotentGET && transientRetries < 2 {
                     transientRetries += 1
+                    try await Task.sleep(nanoseconds: 150_000_000)
                     continue
                 }
                 throw error
@@ -1258,12 +1366,19 @@ public actor PixivAPIClient {
                 throw PixivAPIError.apiError(statusCode: 429, message: msg)
             }
 
-            // Handle Pixiv expired OAuth token (HTTP 400 with "OAuth" in error.message, or HTTP 401)
+            // Handle Pixiv expired OAuth token (HTTP 400 with "OAuth" in raw error.message, or HTTP 401)
             if requiresAuth && !didRefreshToken && (resp.statusCode == 400 || resp.statusCode == 401) {
-                let errMsg = Self.extractPixivErrorMessage(from: resp.data)
-                if resp.statusCode == 401 || errMsg.contains("OAuth") {
+                if resp.statusCode == 401 || Self.isOAuthExpiredError(data: resp.data) {
+                    let currentAccount = await auth.activeAccount()
+                    guard let originUserId, let currentAccount, currentAccount.userId == originUserId else {
+                        throw CancellationError()
+                    }
                     didRefreshToken = true
                     _ = try await auth.refreshActiveAccountIfNeeded(failedAccessToken: usedToken)
+                    let postRefreshAccount = await auth.activeAccount()
+                    guard let postRefreshAccount, postRefreshAccount.userId == originUserId else {
+                        throw CancellationError()
+                    }
                     continue
                 }
             }
@@ -1279,6 +1394,33 @@ public actor PixivAPIClient {
         } catch {
             throw PixivAPIError.decodingError("\(error)")
         }
+    }
+
+    private static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+    }
+
+    private static func isOAuthExpiredError(data: Data) -> Bool {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let err = json["error"] as? [String: Any] {
+            if let rawMsg = err["message"] as? String,
+               rawMsg.range(of: "OAuth", options: .caseInsensitive) != nil {
+                return true
+            }
+            if let userMsg = err["user_message"] as? String,
+               userMsg.range(of: "OAuth", options: .caseInsensitive) != nil {
+                return true
+            }
+            return false
+        }
+        if let preview = String(data: data.prefix(512), encoding: .utf8),
+           preview.range(of: "OAuth", options: .caseInsensitive) != nil {
+            return true
+        }
+        return false
     }
 
     private static func extractPixivErrorMessage(from data: Data) -> String {

@@ -37,6 +37,7 @@ final class RankingViewController: UIViewController,
         collectionViewLayout: waterfallLayout
     )
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let emptyStateLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private let guestContainer = UIStackView()
     private let guestTitleLabel = UILabel()
@@ -328,6 +329,14 @@ final class RankingViewController: UIViewController,
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
+        emptyStateLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        emptyStateLabel.textColor = .secondaryLabel
+        emptyStateLabel.textAlignment = .center
+        emptyStateLabel.numberOfLines = 0
+        emptyStateLabel.isHidden = true
+        emptyStateLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyStateLabel)
+
         // 用户决策：排行榜界面未登录状态下提示登录而非显示加载错误，样式与速览界面保持一致。
         let guestIcon = UIImageView(image: UIImage(systemName: "person.crop.circle.badge.exclamationmark"))
         guestIcon.tintColor = .secondaryLabel
@@ -367,6 +376,11 @@ final class RankingViewController: UIViewController,
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
 
+            emptyStateLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            emptyStateLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyStateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
+            emptyStateLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+
             guestContainer.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             guestContainer.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             guestContainer.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
@@ -394,6 +408,16 @@ final class RankingViewController: UIViewController,
         loginCfg.imagePadding = 8
         loginCfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 26, bottom: 12, trailing: 26)
         guestLoginButton.configuration = loginCfg
+        emptyStateLabel.text = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
+    }
+
+    private func updateEmptyState() {
+        let shouldShowEmpty = loggedIn && !isFetching && items.isEmpty && errorStateView.isHidden
+        if shouldShowEmpty {
+            let lang = PixAPRuntime.shared.settings.language
+            emptyStateLabel.text = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
+        }
+        emptyStateLabel.isHidden = !shouldShowEmpty
     }
 
     private func updateLoginVisibility() {
@@ -402,8 +426,11 @@ final class RankingViewController: UIViewController,
         guestContainer.isHidden = loggedIn
         if !loggedIn {
             errorStateView.hide()
+            emptyStateLabel.isHidden = true
             loadingIndicator.stopAnimating()
             refreshControl.endRefreshing()
+        } else {
+            updateEmptyState()
         }
     }
 
@@ -430,10 +457,14 @@ final class RankingViewController: UIViewController,
         headerBar.onSelectIndex = { [weak self] index in
             guard let self, self.activeModeKeys.indices.contains(index), index != self.selectedModeIndex else { return }
             self.selectedModeIndex = index
+            self.resetListAndScrollToTop()
             self.fetchRanking(reset: true)
         }
         headerBar.onPickDate = { [weak self] in
             self?.presentDatePicker()
+        }
+        headerBar.onResetDate = { [weak self] in
+            self?.resetToLatestDate()
         }
         headerBar.onEditModes = { [weak self] in
             self?.presentModeEditor()
@@ -471,13 +502,32 @@ final class RankingViewController: UIViewController,
         return activeModeKeys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
     }
 
-    private var formattedSelectedDate: String? {
-        guard let selectedDate else { return nil }
+    private static let pixivJSTTimeZone = TimeZone(identifier: "Asia/Tokyo") ?? TimeZone(secondsFromGMT: 9 * 3600)!
+
+    private static let rankingDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.calendar = Calendar(identifier: .gregorian)
+        df.timeZone = pixivJSTTimeZone
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: selectedDate)
+        return df
+    }()
+
+    /// Pixiv generates the previous day's ranking around 12:00 JST.
+    /// Restricting selection to JST D-1 (after 12:00 JST) or D-2 (before 12:00 JST)
+    /// prevents users from selecting an unpublished local "today" date that returns empty/400.
+    private static func latestAvailableRankingDateJST(now: Date = Date()) -> Date {
+        var jstCal = Calendar(identifier: .gregorian)
+        jstCal.timeZone = pixivJSTTimeZone
+        let hour = jstCal.component(.hour, from: now)
+        let daysBack = hour >= 12 ? -1 : -2
+        let startOfTodayJST = jstCal.startOfDay(for: now)
+        return jstCal.date(byAdding: .day, value: daysBack, to: startOfTodayJST) ?? now.addingTimeInterval(-86_400)
+    }
+
+    private var formattedSelectedDate: String? {
+        guard let selectedDate else { return nil }
+        return Self.rankingDateFormatter.string(from: selectedDate)
     }
 
     private var currentDateMenuTitle: String {
@@ -488,13 +538,39 @@ final class RankingViewController: UIViewController,
         return PixAPL10n.text("select_date", language: lang, fallback: "选择日期")
     }
 
+    private var currentResetDateMenuTitle: String? {
+        guard selectedDate != nil else { return nil }
+        let lang = PixAPRuntime.shared.settings.language
+        return PixAPL10n.text("rank_restore_latest", language: lang, fallback: "恢复最新")
+    }
+
+    private func resetToLatestDate() {
+        guard selectedDate != nil else { return }
+        PixAPHaptics.selection()
+        selectedDate = nil
+        refreshHeaderChrome()
+        resetListAndScrollToTop()
+        fetchRanking(reset: true)
+    }
+
+    private func resetListAndScrollToTop() {
+        guard isViewLoaded else { return }
+        items = []
+        nextUrl = nil
+        collectionView.reloadData()
+        waterfallLayout.invalidateLayout()
+        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        updateEmptyState()
+    }
+
     private func refreshHeaderChrome() {
         guard isViewLoaded else { return }
         headerBar.configure(
             titles: activeTitles,
             selectedIndex: selectedModeIndex,
             dateMenuTitle: currentDateMenuTitle,
-            editModesMenuTitle: editModesTitle
+            editModesMenuTitle: editModesTitle,
+            resetDateMenuTitle: currentResetDateMenuTitle
         )
     }
 
@@ -507,6 +583,7 @@ final class RankingViewController: UIViewController,
             loadMoreArmed = false
             nextUrl = nil
             errorStateView.hide()
+            emptyStateLabel.isHidden = true
             if items.isEmpty {
                 loadingIndicator.startAnimating()
             }
@@ -585,12 +662,14 @@ final class RankingViewController: UIViewController,
                     self.loadMoreArmed = true
                     self.refreshControl.endRefreshing()
                     if self.items.isEmpty {
+                        self.emptyStateLabel.isHidden = true
                         self.errorStateView.show(message: error.localizedDescription) { [weak self] in
                             self?.fetchRanking(reset: true)
                         }
                     } else {
                         NativeHUD.showError(error.localizedDescription)
                     }
+                    self.updateEmptyState()
                 }
             }
         }
@@ -620,7 +699,8 @@ final class RankingViewController: UIViewController,
             titles: activeTitles,
             selectedIndex: selectedModeIndex,
             dateMenuTitle: currentDateMenuTitle,
-            editModesMenuTitle: editModesTitle
+            editModesMenuTitle: editModesTitle,
+            resetDateMenuTitle: currentResetDateMenuTitle
         )
 
         let newIDs = items.map(\.id)
@@ -640,6 +720,7 @@ final class RankingViewController: UIViewController,
             collectionView.reloadData()
         }
         refreshControl.endRefreshing()
+        updateEmptyState()
         if !hasContent && !items.isEmpty {
             hasContent = true
             onContentReady?()
@@ -654,10 +735,11 @@ final class RankingViewController: UIViewController,
     }
 
     func presentDatePicker() {
-        let calendar = Calendar(identifier: .gregorian)
-        let minDate = calendar.date(from: DateComponents(year: 2007, month: 8, day: 13)) ?? Date(timeIntervalSince1970: 1186963200)
-        let maxDate = Date()
-        let initial = selectedDate ?? maxDate
+        var jstCalendar = Calendar(identifier: .gregorian)
+        jstCalendar.timeZone = Self.pixivJSTTimeZone
+        let minDate = jstCalendar.date(from: DateComponents(year: 2007, month: 8, day: 13)) ?? Date(timeIntervalSince1970: 1186963200)
+        let maxDate = Self.latestAvailableRankingDateJST()
+        let initial = min(maxDate, max(minDate, selectedDate ?? maxDate))
         let lang = PixAPRuntime.shared.settings.language
         let pickerTitle = PixAPL10n.text("select_date", language: lang, fallback: "选择日期")
         guard let picker = RankDatePickerController(
@@ -668,15 +750,22 @@ final class RankingViewController: UIViewController,
             cancel: PixAPL10n.text("cancel", language: lang, fallback: "取消"),
             done: PixAPL10n.text("ok", language: lang, fallback: "确定"),
             localeIdentifier: lang.localeIdentifier,
+            timeZone: Self.pixivJSTTimeZone,
+            resetTitle: currentResetDateMenuTitle,
+            onReset: selectedDate != nil ? { [weak self] in
+                self?.resetToLatestDate()
+            } : nil,
             onSelect: { [weak self] parts in
                 guard let self, let parts, parts.count == 3 else { return }
                 var comps = DateComponents()
+                comps.timeZone = Self.pixivJSTTimeZone
                 comps.year = parts[0]
                 comps.month = parts[1]
                 comps.day = parts[2]
-                if let picked = Calendar(identifier: .gregorian).date(from: comps) {
-                    self.selectedDate = picked
+                if let picked = jstCalendar.date(from: comps) {
+                    self.selectedDate = min(maxDate, max(minDate, picked))
                     self.refreshHeaderChrome()
+                    self.resetListAndScrollToTop()
                     self.fetchRanking(reset: true)
                 }
             }
@@ -693,30 +782,39 @@ final class RankingViewController: UIViewController,
     private func toggleBookmark(id: Int, isPrivate: Bool? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         let current = items[idx]
-        let nextBookmarked = isPrivate != nil ? true : !current.isBookmarked
-        items[idx] = ArtworkCardItem(
-            id: current.id,
-            title: current.title,
-            authorName: current.authorName,
-            authorId: current.authorId,
-            imagePath: current.imagePath,
-            imageUrl: current.imageUrl,
-            width: current.width,
-            height: current.height,
-            pageCount: current.pageCount,
-            isBookmarked: nextBookmarked,
-            isAI: current.isAI,
-            isUgoira: current.isUgoira,
-            isMuted: current.isMuted,
-            isNsfw: current.isNsfw,
-            tags: current.tags,
-            maskMode: current.maskMode,
-            totalBookmarks: current.totalBookmarks
-        )
+        let previousBookmarked = current.isBookmarked
+        let nextBookmarked = isPrivate != nil ? true : !previousBookmarked
+        items[idx] = current.withBookmarked(nextBookmarked)
         collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
         activePager?.updateItems(items)
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate ?? false)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let actual: Bool?
+            if let isPrivate {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: true,
+                    isPrivate: isPrivate
+                )
+                actual = ok ? true : nil
+            } else {
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked
+                )
+            }
+            guard let currentIdx = self.items.firstIndex(where: { $0.id == id }) else { return }
+            if let actual {
+                self.items[currentIdx] = self.items[currentIdx].withBookmarked(actual)
+                self.collectionView.reloadItems(at: [IndexPath(item: currentIdx, section: 0)])
+                self.activePager?.updateItems(self.items)
+            } else {
+                self.items[currentIdx] = self.items[currentIdx].withBookmarked(previousBookmarked)
+                self.collectionView.reloadItems(at: [IndexPath(item: currentIdx, section: 0)])
+                self.activePager?.updateItems(self.items)
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 
@@ -816,6 +914,7 @@ final class RankingViewController: UIViewController,
                     await NativeCoreService.shared.muteWork(id: item.id)
                     self?.items.removeAll { $0.id == item.id }
                     self?.collectionView.reloadData()
+                    self?.updateEmptyState()
                 }
             },
             onMuteAuthor: { [weak self] in
@@ -823,6 +922,7 @@ final class RankingViewController: UIViewController,
                     await NativeCoreService.shared.muteAuthor(id: item.authorId)
                     self?.items.removeAll { $0.authorId == item.authorId }
                     self?.collectionView.reloadData()
+                    self?.updateEmptyState()
                 }
             }
         )
@@ -897,6 +997,7 @@ final class RankingViewController: UIViewController,
             }
             PixAPRuntime.shared.settings.rankingModeList = resolved
             self.refreshHeaderChrome()
+            self.resetListAndScrollToTop()
             self.fetchRanking(reset: true)
         }
         editor.configureSheetIfNeeded()
@@ -951,7 +1052,9 @@ private final class RankModeSelectionController: UIViewController {
         let targetH = CGFloat(108 + rowCount * 52)
         if let sheet = sheetPresentationController {
             sheet.detents = [
-                .custom(identifier: .init("rankModesDetent")) { _ in targetH }
+                .custom(identifier: .init("rankModesDetent")) { context in
+                    min(targetH, context.maximumDetentValue)
+                }
             ]
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = 28
@@ -1025,8 +1128,14 @@ private final class RankModeSelectionController: UIViewController {
         }
         refreshPillStyles()
 
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.addSubview(gridStack)
+
         host.addSubview(topRow)
-        host.addSubview(gridStack)
+        host.addSubview(scrollView)
 
         let safe = host.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -1042,10 +1151,16 @@ private final class RankModeSelectionController: UIViewController {
             saveBtn.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
             saveBtn.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
 
-            gridStack.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 18),
-            gridStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: inset),
-            gridStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -inset),
-            gridStack.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -inset),
+            scrollView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 14),
+            scrollView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+
+            gridStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 4),
+            gridStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: inset),
+            gridStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -inset),
+            gridStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -inset),
+            gridStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -inset * 2),
         ])
     }
 

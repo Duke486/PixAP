@@ -24,6 +24,27 @@ extension UIDevice {
     }
 }
 
+/// Platform capability flags keeping Mac Catalyst sandboxed cleanly (no iOS App Group widget probes).
+enum PixAPPlatformCapabilities {
+    static var supportsAppGroupWidgets: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        return true
+        #endif
+    }
+
+    /// Returns the shared App Group container URL on iOS/iPadOS only.
+    /// Guarded with `#if !targetEnvironment(macCatalyst)` so Mac Catalyst never triggers sandbox denial logs.
+    static func appGroupContainerURL(identifier: String = StorageLocations.appGroupIdentifier) -> URL? {
+        #if !targetEnvironment(macCatalyst)
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+        #else
+        return nil
+        #endif
+    }
+}
+
 extension UIButton {
     /// On Mac Catalyst ("Optimized for Mac"), `UIButton` defaults to AppKit's flat `NSButton`
     /// style, which strips `UIButton.Configuration.glass()` / `.prominentGlass()` refraction and
@@ -48,6 +69,7 @@ final class MacFinderSaveManager: NSObject, UIDocumentPickerDelegate {
     nonisolated private static let displayNameKey = "pixap.mac.save_folder_display"
 
     private var pendingCompletion: ((URL?) -> Void)?
+    private var hookSyncTask: Task<Void, Never>?
 
     private override init() {
         super.init()
@@ -64,12 +86,26 @@ final class MacFinderSaveManager: NSObject, UIDocumentPickerDelegate {
 
     func saveFolderBookmark(for url: URL) throws {
         let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         #if targetEnvironment(macCatalyst)
+        guard accessed else {
+            throw NSError(
+                domain: "PixAP.FinderSave",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "无法获取所选访达目录的访问授权，请重新选择"]
+            )
+        }
         let options: URL.BookmarkCreationOptions = [.withSecurityScope]
         #else
+        guard accessed || FileManager.default.isWritableFile(atPath: url.path) else {
+            throw NSError(
+                domain: "PixAP.FinderSave",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "无法获取所选保存目录的访问授权，请重新选择"]
+            )
+        }
         let options: URL.BookmarkCreationOptions = []
         #endif
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let data = try url.bookmarkData(
             options: options,
             includingResourceValuesForKeys: nil,
@@ -86,11 +122,14 @@ final class MacFinderSaveManager: NSObject, UIDocumentPickerDelegate {
         syncDownloadManagerHook()
     }
 
-    /// Synchronizes `PixAPRuntime.shared.downloads.customSaveHandler` with the active Finder bookmark.
+    /// Synchronizes `PixAPRuntime.shared.downloads.customSaveHandler` with the active Finder bookmark
+    /// using a serial task chain so rapid updates or DemoMode resets never overwrite out of order.
     func syncDownloadManagerHook() {
         let hasFolder = hasConfiguredFolder
         let runtime = PixAPRuntime.shared
-        Task {
+        let previous = hookSyncTask
+        hookSyncTask = Task {
+            await previous?.value
             if hasFolder {
                 await runtime.downloads.setCustomSaveHandler { data, fileName, _ in
                     try Self.writeToBookmarkedFolder(data: data, relativeFileName: fileName)
@@ -108,8 +147,10 @@ final class MacFinderSaveManager: NSObject, UIDocumentPickerDelegate {
         var isStale = false
         #if targetEnvironment(macCatalyst)
         let resolveOptions: URL.BookmarkResolutionOptions = [.withSecurityScope]
+        let createOptions: URL.BookmarkCreationOptions = [.withSecurityScope]
         #else
         let resolveOptions: URL.BookmarkResolutionOptions = []
+        let createOptions: URL.BookmarkCreationOptions = []
         #endif
         let folderURL = try URL(
             resolvingBookmarkData: bookmark,
@@ -118,7 +159,35 @@ final class MacFinderSaveManager: NSObject, UIDocumentPickerDelegate {
             bookmarkDataIsStale: &isStale
         )
         let granted = folderURL.startAccessingSecurityScopedResource()
+        #if targetEnvironment(macCatalyst)
+        guard granted else {
+            throw NSError(
+                domain: "PixAP.FinderSave",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "已配置的访达保存目录授权失效，请在设置中重新选择"]
+            )
+        }
+        #else
+        guard granted || FileManager.default.isWritableFile(atPath: folderURL.path) else {
+            throw NSError(
+                domain: "PixAP.FinderSave",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "已配置的保存目录授权失效，请在设置中重新选择"]
+            )
+        }
+        #endif
         defer { if granted { folderURL.stopAccessingSecurityScopedResource() } }
+
+        if isStale,
+           let refreshed = try? folderURL.bookmarkData(
+               options: createOptions,
+               includingResourceValuesForKeys: nil,
+               relativeTo: nil
+           ) {
+            UserDefaults.standard.set(refreshed, forKey: bookmarkKey)
+            let name = folderURL.lastPathComponent.isEmpty ? folderURL.path : folderURL.lastPathComponent
+            UserDefaults.standard.set(name, forKey: displayNameKey)
+        }
 
         let cleanedParts = relativeFileName
             .split(separator: "/")

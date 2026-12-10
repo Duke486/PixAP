@@ -212,17 +212,29 @@ public enum SimpleHTMLParser {
             }
             guard i < n else { break }
 
-            // Handle HTML comments `<!-- ... -->` and declarations `<!...>` / `<?...>`
+            // Handle HTML comments `<!-- ... -->` (including HTML5 abrupt-closing `<!-->` / `<!--->`)
             if i + 3 < n && bytes[i + 1] == 0x21 /* '!' */ && bytes[i + 2] == 0x2D && bytes[i + 3] == 0x2D {
                 i += 4
+                if i < n && bytes[i] == 0x3E /* '>' */ {
+                    i += 1
+                    continue
+                }
+                if i + 1 < n && bytes[i] == 0x2D && bytes[i + 1] == 0x3E {
+                    i += 2
+                    continue
+                }
+                var foundEnd = false
                 while i + 2 < n {
                     if bytes[i] == 0x2D && bytes[i + 1] == 0x2D && bytes[i + 2] == 0x3E {
                         i += 3
+                        foundEnd = true
                         break
                     }
                     i += 1
                 }
-                if i + 2 >= n { i = n }
+                if !foundEnd {
+                    i = n
+                }
                 continue
             }
             if i + 1 < n && (bytes[i + 1] == 0x21 /* '!' */ || bytes[i + 1] == 0x3F /* '?' */) {
@@ -368,12 +380,45 @@ public enum SimpleHTMLParser {
                         continue
                     }
                 }
-                // Check nested `<tagName` (matters for nested `<svg>`)
+                // Check nested `<svg ...>` — scan complete opening tag and ignore self-closing `<svg ... />`
                 if tagName == "svg", i + oLen <= n && matchesCaseInsensitive(bytes: bytes, at: i, pattern: openTarget) {
                     let after = i + oLen
-                    if after >= n || bytes[after] == 0x3E || bytes[after] == 0x20 || bytes[after] == 0x09 || bytes[after] == 0x0A || bytes[after] == 0x0D || bytes[after] == 0x2F {
-                        depth += 1
-                        i = after
+                    let isBoundary = after >= n
+                        || bytes[after] == 0x3E
+                        || bytes[after] == 0x20
+                        || bytes[after] == 0x09
+                        || bytes[after] == 0x0A
+                        || bytes[after] == 0x0D
+                        || bytes[after] == 0x2F
+                    if isBoundary {
+                        var cursor = after
+                        var quote: UInt8 = 0
+                        var lastNonSpaceBeforeGT: UInt8 = 0
+                        while cursor < n {
+                            let b = bytes[cursor]
+                            if quote != 0 {
+                                if b == quote {
+                                    quote = 0
+                                    lastNonSpaceBeforeGT = b
+                                }
+                            } else {
+                                if b == 0x22 /* '"' */ || b == 0x27 /* '\'' */ {
+                                    quote = b
+                                    lastNonSpaceBeforeGT = b
+                                } else if b == 0x3E /* '>' */ {
+                                    cursor += 1
+                                    break
+                                } else if b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D && b != 0x0C {
+                                    lastNonSpaceBeforeGT = b
+                                }
+                            }
+                            cursor += 1
+                        }
+                        let isSelfClosing = (lastNonSpaceBeforeGT == 0x2F /* '/' */)
+                        if !isSelfClosing {
+                            depth += 1
+                        }
+                        i = cursor
                         continue
                     }
                 }

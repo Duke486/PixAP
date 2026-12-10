@@ -2094,4 +2094,580 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(s2.networkMode, .standard)
         XCTAssertEqual(s2.oauthNetworkMode, .standard)
     }
+
+    func testDemoModeNSFWChangeDoesNotPolluteLiveFlutterKey() {
+        // 1) Pre-populated live key must remain untouched when DemoMode mutates nsfwDisplayMode / r18FilterRule
+        let live = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        live.nsfwDisplayMode = .show
+        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(live.r18FilterRule, .show)
+
+        let demo = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: true)
+        demo.nsfwDisplayMode = .replace
+        XCTAssertEqual(demo.nsfwDisplayMode, .replace)
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "replace")
+        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(live.nsfwDisplayMode, .show)
+
+        demo.r18FilterRule = .mask
+        XCTAssertEqual(demo.r18FilterRule, .mask)
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "mask")
+        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(live.r18FilterRule, .show)
+
+        demo.r18FilterRule = .hide
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "replace")
+        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(live.nsfwDisplayMode, .show)
+
+        // 2) Clean defaults with no live key: DemoMode mutations must not create `flutter.nsfw_display_mode`
+        let freshSuite = "com.duke486.pixap.demo.nsfw.clean.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let cleanDemo = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: freshDefaults, isDemoMode: true)
+        cleanDemo.nsfwDisplayMode = .replace
+        cleanDemo.r18FilterRule = .show
+        XCTAssertNil(freshDefaults.object(forKey: "flutter.nsfw_display_mode"))
+    }
+
+    func testFullSettingsBackupV1LegacyCompatAndTagHistoryImportAndEmptyArray() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("legacy_backup"), demoMode: false)
+        let settings = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        let tagStore = TagHistoryStore(locations: locations)
+        let illustStore = IllustHistoryStore(locations: locations)
+        let novelStore = NovelHistoryStore(locations: locations)
+        defer {
+            tagStore.close()
+            illustStore.close()
+            novelStore.close()
+        }
+
+        // 1) Minimal legacy v1 JSON omitting many newer fields must still import cleanly with safe defaults
+        let v1JSON = """
+        {
+          "schemaVersion": 1,
+          "languageNum": 3,
+          "welcomePageType": "rank",
+          "crossCount": 3,
+          "themeMode": 2,
+          "networkMode": "ech",
+          "r18FilterRule": "replace",
+          "appLockEnabled": true,
+          "bookTagList": ["風景", "青空", "風景"]
+        }
+        """
+        let v1Summary = try settings.importFullBackupJSON(
+            Data(v1JSON.utf8),
+            canEnableAppLock: { false }
+        )
+        XCTAssertTrue(v1Summary.importedSettings)
+        XCTAssertTrue(v1Summary.skippedAppLockDueToUnsupportedDevice)
+        XCTAssertFalse(settings.appLockEnabled)
+        XCTAssertEqual(settings.language, .ja)
+        XCTAssertEqual(settings.welcomePageType, "rank")
+        XCTAssertEqual(settings.crossCount, 3)
+        XCTAssertEqual(settings.themeMode, 2)
+        XCTAssertEqual(settings.networkMode, .ech)
+        XCTAssertEqual(settings.oauthNetworkMode, .ech)
+        XCTAssertEqual(settings.r18FilterRule, .replace)
+        XCTAssertEqual(settings.bookTagList, ["風景", "青空"])
+        XCTAssertTrue(settings.swipeChangeArtwork)
+        XCTAssertEqual(settings.novelFontSize, 16.0, accuracy: 0.001)
+
+        // 2) Legacy `ExportTagHistoryPayload` restores BOTH `bookTags` and `tagHisotry` into `tagHistoryStore`
+        let legacyTagPayload = ExportTagHistoryPayload(
+            tagHisotry: [
+                TagHistoryRecord(name: "星空", translatedName: "starry sky", type: 0),
+                TagHistoryRecord(name: "夕焼け", translatedName: "sunset", type: 1),
+            ],
+            bookTags: ["海辺", "青空"]
+        )
+        let legacyTagData = try JSONEncoder().encode(legacyTagPayload)
+        let legacyTagSummary = try settings.importFullBackupJSON(legacyTagData, tagHistoryStore: tagStore)
+        XCTAssertTrue(legacyTagSummary.importedLegacyTagsOnly)
+        XCTAssertEqual(try tagStore.all(type: 0).map(\.name), ["星空"])
+        XCTAssertEqual(try tagStore.all(type: 1).map(\.name), ["夕焼け"])
+        XCTAssertEqual(settings.bookTagList, ["風景", "青空", "海辺"])
+
+        // 3) Empty history export array `[]` must be accepted without throwing 422
+        let emptySummary = try settings.importFullBackupJSON(
+            Data("[]".utf8),
+            illustHistoryStore: illustStore,
+            novelHistoryStore: novelStore
+        )
+        XCTAssertEqual(emptySummary, AppSettingsStore.FullBackupImportSummary())
+
+        // Unrecognized JSON object without core settings keys still throws 422
+        XCTAssertThrowsError(try settings.importFullBackupJSON(Data(#"{"unrelated": 123}"#.utf8))) { error in
+            XCTAssertEqual((error as NSError).code, 422)
+        }
+    }
+
+    func testMuteStoreImportMergesWithoutOverwritingLocalIds() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("mute_merge"), demoMode: false)
+        let mute = MuteStore(locations: locations)
+        defer { mute.close() }
+
+        // Local records occupy auto-increment id = 1 in each of the 4 mute tables
+        let localTag = try mute.addBanTag(name: "local_tag", translateName: "本地标签")
+        let localIllust = try mute.addBanIllust(illustId: "10001", name: "Local Illust")
+        let localUser = try mute.addBanUser(userId: "20001", name: "Local User")
+        let localComment = try mute.addBanComment(commentId: "30001", name: "Local Comment")
+        XCTAssertEqual(localTag.id, 1)
+        XCTAssertEqual(localIllust.id, 1)
+        XCTAssertEqual(localUser.id, 1)
+        XCTAssertEqual(localComment.id, 1)
+
+        // Backup also carries id = 1 in every table, but with distinct business keys
+        let backupPayload = MuteExportPayload(
+            banillustid: [BanIllustRecord(id: 1, illustId: "99999", name: "Backup Illust")],
+            banuserid: [BanUserRecord(id: 1, userId: "88888", name: "Backup User")],
+            bantag: [BanTagRecord(id: 1, name: "backup_tag", translateName: "备份标签")],
+            bancomment: [BanCommentRecord(id: 1, commentId: "77777", name: "Backup Comment")]
+        )
+        let backupData = try JSONEncoder().encode(backupPayload)
+
+        try mute.importJSON(backupData)
+        // Re-importing the same backup must remain idempotent without creating duplicates
+        try mute.importJSON(backupData)
+        try mute.reload()
+
+        XCTAssertEqual(mute.banTags.count, 2)
+        XCTAssertEqual(Set(mute.banTags.map(\.name)), ["local_tag", "backup_tag"])
+        XCTAssertEqual(mute.banIllusts.count, 2)
+        XCTAssertEqual(Set(mute.banIllusts.map(\.illustId)), ["10001", "99999"])
+        XCTAssertEqual(mute.banUsers.count, 2)
+        XCTAssertEqual(Set(mute.banUsers.map(\.userId)), ["20001", "88888"])
+        XCTAssertEqual(mute.banComments.count, 2)
+        XCTAssertEqual(Set(mute.banComments.map(\.commentId)), ["30001", "77777"])
+    }
+
+    func testIllustHistoryNSFWFieldsAndIllustIDSearchEscaping() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("hist_nsfw"), demoMode: false)
+        let store = IllustHistoryStore(locations: locations)
+
+        _ = try store.insert(IllustHistoryRecord(
+            illustId: 98765432,
+            userId: 101,
+            pictureUrl: "https://i.pximg.net/98765432.jpg",
+            title: "100%_pure\\art",
+            userName: "Painter_A",
+            time: 3000,
+            xRestrict: 1,
+            illustAIType: 2,
+            sanityLevel: 6
+        ))
+        _ = try store.insert(IllustHistoryRecord(
+            illustId: 11223344,
+            userId: 102,
+            pictureUrl: "https://i.pximg.net/11223344.jpg",
+            title: "1000Xpureart",
+            userName: "PainterBA",
+            time: 2000,
+            xRestrict: 2,
+            illustAIType: 1,
+            sanityLevel: 4
+        ))
+        _ = try store.insert(IllustHistoryRecord(
+            illustId: 55667788,
+            userId: 103,
+            pictureUrl: "https://i.pximg.net/55667788.jpg",
+            title: "Regular Landscape",
+            userName: "NormalUser",
+            time: 1000,
+            xRestrict: 0,
+            illustAIType: 0,
+            sanityLevel: 2
+        ))
+        store.close()
+
+        // Reopen from SQLite to verify persistence round-trip of NSFW & AI columns
+        let reopened = IllustHistoryStore(locations: locations)
+        defer { reopened.close() }
+        let loaded = try reopened.all()
+        XCTAssertEqual(loaded.count, 3)
+        XCTAssertEqual(loaded[0].illustId, 98765432)
+        XCTAssertEqual(loaded[0].xRestrict, 1)
+        XCTAssertEqual(loaded[0].illustAIType, 2)
+        XCTAssertEqual(loaded[0].sanityLevel, 6)
+        XCTAssertEqual(loaded[1].illustId, 11223344)
+        XCTAssertEqual(loaded[1].xRestrict, 2)
+        XCTAssertEqual(loaded[1].illustAIType, 1)
+        XCTAssertEqual(loaded[1].sanityLevel, 4)
+
+        // JSON export/import round-trip preserves NSFW/AI metadata
+        let exported = try reopened.exportJSON()
+        try reopened.deleteAll()
+        try reopened.importJSON(exported)
+        let afterRoundTrip = try reopened.all()
+        XCTAssertEqual(afterRoundTrip.first?.xRestrict, 1)
+        XCTAssertEqual(afterRoundTrip.first?.illustAIType, 2)
+        XCTAssertEqual(afterRoundTrip.first?.sanityLevel, 6)
+
+        // Search matches `illust_id` (exact and partial)
+        XCTAssertEqual(try reopened.search("98765432").map(\.illustId), [98765432])
+        XCTAssertEqual(try reopened.search("556677").map(\.illustId), [55667788])
+
+        // LIKE wildcards `%`, `_`, and `\` must be escaped literally
+        XCTAssertEqual(try reopened.search("100%").map(\.illustId), [98765432])
+        XCTAssertEqual(try reopened.search("Painter_").map(\.illustId), [98765432])
+        XCTAssertEqual(try reopened.search("\\art").map(\.illustId), [98765432])
+        XCTAssertEqual(try reopened.search("%").map(\.illustId), [98765432])
+        XCTAssertEqual(try reopened.search("_").map(\.illustId), [98765432])
+    }
+
+    func testBrowsingStatsGregorianCalendarAndDSTRollbackAndSQLAggregation() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("stats_reg"), demoMode: false)
+        let store = BrowsingStatsStore(locations: locations)
+        defer { store.close() }
+
+        // 1) Non-Gregorian calendars (Buddhist 2569 & Japanese Reiwa 8) normalize to Gregorian keys without hanging
+        var gregUTC = Calendar(identifier: .gregorian)
+        gregUTC.timeZone = TimeZone(secondsFromGMT: 0)!
+        let refDate = gregUTC.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 5, minute: 30))! // 14:30 +09:00
+
+        var buddhistCal = Calendar(identifier: .buddhist)
+        buddhistCal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        var japaneseCal = Calendar(identifier: .japanese)
+        japaneseCal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+
+        let buddhistKeys = BrowsingStatsStore.localDateKeys(for: refDate, calendar: buddhistCal)
+        XCTAssertEqual(buddhistKeys.day, "2026-06-15")
+        XCTAssertEqual(buddhistKeys.month, "2026-06")
+        XCTAssertEqual(buddhistKeys.hour, 14)
+
+        let japaneseKeys = BrowsingStatsStore.localDateKeys(for: refDate, calendar: japaneseCal)
+        XCTAssertEqual(japaneseKeys.day, "2026-06-15")
+        XCTAssertEqual(japaneseKeys.month, "2026-06")
+
+        // Even if legacy corrupted non-Gregorian year keys (0008..2569) exist in DB, `.all` scope stays bounded & fast
+        let acctNonGreg = "user:nongreg"
+        let corruptPayload = BrowsingStatsExportPayload(
+            events: [
+                StatsViewEventRecord(
+                    accountKey: acctNonGreg,
+                    contentType: .illust,
+                    workId: 1,
+                    authorId: 1,
+                    authorName: "Old",
+                    authorAvatarUrl: "",
+                    isR18: false,
+                    isAI: false,
+                    pageCount: 1,
+                    textLength: 0,
+                    viewedAtMs: 1_700_000_000_000,
+                    localDay: "0008-01-01",
+                    localMonth: "0008-01",
+                    localHour: 10,
+                    tags: [StatsTagInput(name: "OldTag", translatedName: nil)]
+                ),
+                StatsViewEventRecord(
+                    accountKey: acctNonGreg,
+                    contentType: .illust,
+                    workId: 2,
+                    authorId: 1,
+                    authorName: "Future",
+                    authorAvatarUrl: "",
+                    isR18: false,
+                    isAI: false,
+                    pageCount: 1,
+                    textLength: 0,
+                    viewedAtMs: 1_781_501_400_000,
+                    localDay: "2569-06-15",
+                    localMonth: "2569-06",
+                    localHour: 14,
+                    tags: [StatsTagInput(name: "NewTag", translatedName: nil)]
+                ),
+            ],
+            sessions: [],
+            hiddenTags: []
+        )
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        try store.importJSON(try enc.encode(corruptPayload))
+        let nonGregSnap = try store.buildSnapshot(
+            accountKey: acctNonGreg,
+            scope: .all,
+            anchorDate: refDate,
+            hideR18: true,
+            calendar: buddhistCal
+        )
+        XCTAssertLessThanOrEqual(nonGregSnap.trendPoints.count, 24)
+        XCTAssertEqual(nonGregSnap.totalViews, 2)
+
+        // 2) DST fall-back repeated hour (America/New_York: 2026-11-01 02:00 EDT -> 01:00 EST) must NOT drop duration
+        var nyCal = Calendar(identifier: .gregorian)
+        nyCal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        // 00:30 EDT (04:30Z) -> 02:30 EST (07:30Z) spans 3 real hours = 10,800s across the repeated 01:00 hour
+        let dstStart = gregUTC.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 4, minute: 30))!
+        let dstEnd = gregUTC.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 7, minute: 30))!
+        let dstSegments = BrowsingStatsStore.splitSessionByHour(
+            accountKey: "user:dst",
+            startedAt: dstStart,
+            endedAt: dstEnd,
+            calendar: nyCal
+        )
+        let dstTotalSec = dstSegments.reduce(0) { $0 + $1.durationSec }
+        XCTAssertEqual(dstTotalSec, 10_800, "DST fall-back session must preserve full 10,800s without early termination")
+
+        // Also test starting inside first 1 AM (01:20 EDT = 05:20Z) and ending inside second 1 AM (01:40 EST = 06:40Z) = 4,800s
+        let innerStart = gregUTC.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 5, minute: 20))!
+        let innerEnd = gregUTC.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 6, minute: 40))!
+        let innerSegments = BrowsingStatsStore.splitSessionByHour(
+            accountKey: "user:dst",
+            startedAt: innerStart,
+            endedAt: innerEnd,
+            calendar: nyCal
+        )
+        XCTAssertEqual(innerSegments.reduce(0) { $0 + $1.durationSec }, 4_800)
+
+        try store.recordUsageSession(accountKey: "user:dst", startedAt: dstStart, endedAt: dstEnd, calendar: nyCal)
+        let dstSnap = try store.buildSnapshot(
+            accountKey: "user:dst",
+            scope: .month,
+            anchorDate: dstStart,
+            hideR18: true,
+            calendar: nyCal
+        )
+        XCTAssertEqual(dstSnap.totalUsageSeconds, 10_800)
+
+        // 3) SQL `GROUP BY LOWER(tag_name)` & monthly `GROUP BY local_month, LOWER(tag_name)` tag aggregation accuracy
+        let acctAgg = "user:sqlagg"
+        let apr1 = gregUTC.date(from: DateComponents(year: 2026, month: 4, day: 2, hour: 12, minute: 0))!
+        let apr2 = gregUTC.date(from: DateComponents(year: 2026, month: 4, day: 3, hour: 12, minute: 0))!
+        let apr3 = gregUTC.date(from: DateComponents(year: 2026, month: 4, day: 4, hour: 12, minute: 0))!
+        let may1 = gregUTC.date(from: DateComponents(year: 2026, month: 5, day: 2, hour: 12, minute: 0))!
+        let may2 = gregUTC.date(from: DateComponents(year: 2026, month: 5, day: 3, hour: 12, minute: 0))!
+
+        // Case-insensitive tag variants in April (StarrySky x3, Sakura x1, noise + hidden + R18)
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 101, authorId: 1, authorName: "A", authorAvatarUrl: "",
+            isR18: false, isAI: false, pageCount: 1, textLength: 0,
+            tags: [
+                StatsTagInput(name: "StarrySky", translatedName: nil),
+                StatsTagInput(name: "10000users入り", translatedName: nil),
+                StatsTagInput(name: "MutedTag", translatedName: nil),
+            ],
+            viewedAt: apr1, calendar: gregUTC
+        )
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 102, authorId: 1, authorName: "A", authorAvatarUrl: "",
+            isR18: false, isAI: false, pageCount: 1, textLength: 0,
+            tags: [
+                StatsTagInput(name: "starrysky", translatedName: "星空"),
+                StatsTagInput(name: "Sakura", translatedName: "樱花"),
+                StatsTagInput(name: "MutedTag", translatedName: nil),
+            ],
+            viewedAt: apr2, calendar: gregUTC
+        )
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 103, authorId: 1, authorName: "A", authorAvatarUrl: "",
+            isR18: false, isAI: false, pageCount: 1, textLength: 0,
+            tags: [
+                StatsTagInput(name: "STARRYSKY", translatedName: ""),
+                StatsTagInput(name: "10000users入り", translatedName: nil),
+            ],
+            viewedAt: apr3, calendar: gregUTC
+        )
+        // R-18 work in April should be excluded when hideR18 == true
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 104, authorId: 2, authorName: "B", authorAvatarUrl: "",
+            isR18: true, isAI: false, pageCount: 1, textLength: 0,
+            tags: [StatsTagInput(name: "SecretR18", translatedName: nil)],
+            viewedAt: apr3, calendar: gregUTC
+        )
+        // May: Ocean x2 beats Sakura x1
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 201, authorId: 1, authorName: "A", authorAvatarUrl: "",
+            isR18: false, isAI: false, pageCount: 1, textLength: 0,
+            tags: [StatsTagInput(name: "Ocean", translatedName: "大海"), StatsTagInput(name: "Sakura", translatedName: "樱花")],
+            viewedAt: may1, calendar: gregUTC
+        )
+        _ = try store.recordView(
+            accountKey: acctAgg, contentType: .illust, workId: 202, authorId: 1, authorName: "A", authorAvatarUrl: "",
+            isR18: false, isAI: false, pageCount: 1, textLength: 0,
+            tags: [StatsTagInput(name: "ocean", translatedName: nil)],
+            viewedAt: may2, calendar: gregUTC
+        )
+        try store.hideTag(accountKey: acctAgg, tagName: "MutedTag")
+
+        let aggSnap = try store.buildSnapshot(
+            accountKey: acctAgg,
+            scope: .year,
+            anchorDate: may2,
+            hideR18: true,
+            calendar: gregUTC
+        )
+        XCTAssertEqual(aggSnap.topTags.map { $0.name.lowercased() }, ["starrysky", "ocean", "sakura"])
+        XCTAssertEqual(aggSnap.topTags.map(\.count), [3, 2, 2])
+        XCTAssertEqual(aggSnap.topTags[0].translatedName, "星空")
+        XCTAssertEqual(aggSnap.topTags[1].translatedName, "大海")
+        XCTAssertFalse(aggSnap.topTags.contains { $0.name.contains("users入り") || $0.name == "MutedTag" || $0.name == "SecretR18" })
+
+        XCTAssertEqual(aggSnap.monthlyTopTags.count, 2)
+        XCTAssertEqual(aggSnap.monthlyTopTags[0].monthKey, "2026-04")
+        XCTAssertEqual(aggSnap.monthlyTopTags[0].topTagName.lowercased(), "starrysky")
+        XCTAssertEqual(aggSnap.monthlyTopTags[0].topTagCount, 3)
+        XCTAssertEqual(aggSnap.monthlyTopTags[0].runnerUpTagName?.lowercased(), "sakura")
+        XCTAssertEqual(aggSnap.monthlyTopTags[1].monthKey, "2026-05")
+        XCTAssertEqual(aggSnap.monthlyTopTags[1].topTagName.lowercased(), "ocean")
+        XCTAssertEqual(aggSnap.monthlyTopTags[1].topTagCount, 2)
+        XCTAssertEqual(aggSnap.monthlyTopTags[1].runnerUpTagName?.lowercased(), "sakura")
+    }
+
+    func testLocalizationNewKeysAndNonChineseEnglishFallback() throws {
+        // 1) Verify newly added keys exist with accurate, distinct translations across all 5 languages
+        let newKeys = ["home_login_card_title", "ranking_guest_title"]
+        for key in newKeys {
+            var valuesByLang: [AppLanguage: String] = [:]
+            for language in AppLanguage.allCases {
+                let text = PixAPL10n.text(key, language: language)
+                XCTAssertFalse(text.isEmpty, "Empty value for \(key) in \(language)")
+                XCTAssertNotEqual(text, key, "Unresolved key \(key) in \(language)")
+                valuesByLang[language] = text
+            }
+            // Non-Chinese languages must not fall back to Simplified Chinese
+            XCTAssertNotEqual(valuesByLang[.ja], valuesByLang[.zhCN])
+            XCTAssertNotEqual(valuesByLang[.ko], valuesByLang[.zhCN])
+            XCTAssertNotEqual(valuesByLang[.enUS], valuesByLang[.zhCN])
+        }
+
+        // 2) Inspect the full `Localizable.xcstrings` catalog to ensure 0 missing keys and 0 leftover untranslated ja/ko entries
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // PixAPCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // PixAPCore
+        let xcstringsURL = packageRoot.appendingPathComponent("Sources/PixAPCore/Resources/Localizable.xcstrings")
+        let catalogData = try Data(contentsOf: xcstringsURL)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: catalogData) as? [String: Any])
+        let strings = try XCTUnwrap(root["strings"] as? [String: [String: Any]])
+        XCTAssertGreaterThanOrEqual(strings.count, 830)
+
+        let allowedUniversalKeys: Set<String> = [
+            "filter_dimension_r18",
+            "filter_dimension_r18g",
+            "pixivision",
+            "login_token_section_title",
+        ]
+        let langPairs: [(AppLanguage, String)] = [
+            (.enUS, "en"),
+            (.zhCN, "zh-Hans"),
+            (.zhTW, "zh-Hant"),
+            (.ja, "ja"),
+            (.ko, "ko"),
+        ]
+        var untranslatedJa: [String] = []
+        var untranslatedKo: [String] = []
+
+        for (key, entry) in strings {
+            let locs = try XCTUnwrap(entry["localizations"] as? [String: [String: Any]], "Missing localizations for \(key)")
+            var resolvedByCode: [String: String] = [:]
+            for (lang, code) in langPairs {
+                let unit = try XCTUnwrap(locs[code]?["stringUnit"] as? [String: Any], "Missing \(code) stringUnit for \(key)")
+                let expectedVal = try XCTUnwrap(unit["value"] as? String, "Missing \(code) value for \(key)")
+                XCTAssertFalse(expectedVal.isEmpty, "Empty \(code) value for \(key)")
+                XCTAssertEqual(PixAPL10n.text(key, language: lang), expectedVal, "Runtime lookup mismatch for \(key) in \(code)")
+                resolvedByCode[code] = expectedVal
+            }
+            if !allowedUniversalKeys.contains(key), let enVal = resolvedByCode["en"] {
+                if resolvedByCode["ja"] == enVal {
+                    untranslatedJa.append(key)
+                }
+                if resolvedByCode["ko"] == enVal {
+                    untranslatedKo.append(key)
+                }
+            }
+        }
+        XCTAssertTrue(untranslatedJa.isEmpty, "Found untranslated Japanese keys matching English: \(untranslatedJa.sorted())")
+        XCTAssertTrue(untranslatedKo.isEmpty, "Found untranslated Korean keys matching English: \(untranslatedKo.sorted())")
+
+        // Spot-check previously untranslated ja/ko entries
+        XCTAssertEqual(PixAPL10n.text("custom_host", language: .ja), "カスタムホスト")
+        XCTAssertEqual(PixAPL10n.text("input", language: .ja), "入力")
+        XCTAssertNotEqual(PixAPL10n.text("custom_host", language: .ko), PixAPL10n.text("custom_host", language: .enUS))
+        XCTAssertNotEqual(PixAPL10n.text("app_data", language: .ko), PixAPL10n.text("app_data", language: .enUS))
+        XCTAssertNotEqual(PixAPL10n.text("bulletin_board", language: .ko), PixAPL10n.text("bulletin_board", language: .enUS))
+
+        // 3) Missing-key fallback contract: ja / ko / enUS fall back to `.enUS` before `.zhCN`
+        for language in AppLanguage.allCases {
+            XCTAssertEqual(
+                PixAPL10n.text("__pixap_missing_regression_key__", language: language, fallback: "EN_FALLBACK"),
+                "EN_FALLBACK"
+            )
+            XCTAssertEqual(
+                PixAPL10n.text("__pixap_missing_regression_key__", language: language),
+                "__pixap_missing_regression_key__"
+            )
+        }
+        // Verify fallback chain order in `PixAPL10n.swift` (`case .ja, .ko:` must probe `.enUS` before `.zhCN`)
+        let l10nSourceURL = packageRoot.appendingPathComponent("Sources/PixAPCore/L10n/PixAPL10n.swift")
+        let l10nSource = try String(contentsOf: l10nSourceURL, encoding: .utf8)
+        let jaKoRange = try XCTUnwrap(l10nSource.range(of: "case .ja, .ko:"))
+        let jaKoTail = l10nSource[jaKoRange.upperBound...]
+        let enFallbackIdx = try XCTUnwrap(jaKoTail.range(of: "in: .enUS")?.lowerBound)
+        let zhFallbackIdx = try XCTUnwrap(jaKoTail.range(of: "in: .zhCN")?.lowerBound)
+        XCTAssertLessThan(enFallbackIdx, zhFallbackIdx, "Japanese/Korean missing-key fallback must probe .enUS before .zhCN")
+    }
+
+    func testWidgetNsfwPolicyDefaultsIsolationBackupAndFiltering() throws {
+        let suite = "test.widget.nsfw.policy.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let live = AppSettingsStore(defaults: defaults, isDemoMode: false)
+        let demo = AppSettingsStore(defaults: defaults, isDemoMode: true)
+
+        // Default must be `.never` (永不显示 NSFW)
+        XCTAssertEqual(live.widgetNsfwPolicy, .never)
+        XCTAssertEqual(demo.widgetNsfwPolicy, .never)
+
+        // DemoMode isolation
+        demo.widgetNsfwPolicy = .allowR18G
+        XCTAssertEqual(demo.widgetNsfwPolicy, .allowR18G)
+        XCTAssertEqual(live.widgetNsfwPolicy, .never)
+
+        // Backup export / import round-trip
+        live.widgetNsfwPolicy = .allowR18
+        let exported = try live.exportFullBackupJSON()
+        live.widgetNsfwPolicy = .never
+        XCTAssertEqual(live.widgetNsfwPolicy, .never)
+        _ = try live.importFullBackupJSON(exported)
+        XCTAssertEqual(live.widgetNsfwPolicy, .allowR18)
+
+        // Filtering matrix across SFW / R-18 / R-18G
+        func makeIllust(id: Int, xRestrict: Int, tags: [String] = []) -> PixivIllust {
+            PixivIllust(
+                id: id,
+                title: "t\(id)",
+                type: "illust",
+                imageUrls: PixivImageUrls(squareMedium: "https://i.pximg.net/s.jpg", medium: "https://i.pximg.net/m.jpg", large: "https://i.pximg.net/l.jpg"),
+                caption: "",
+                restrict: 0,
+                user: PixivUser(id: 1, name: "u", account: "u"),
+                tags: tags.map { PixivTag(name: $0, translatedName: nil) },
+                tools: [],
+                createDate: "2026-12-01T00:00:00+09:00",
+                pageCount: 1,
+                width: 800,
+                height: 1000,
+                sanityLevel: xRestrict > 0 ? 6 : 2,
+                xRestrict: xRestrict
+            )
+        }
+        let sfw = makeIllust(id: 1, xRestrict: 0)
+        let r18 = makeIllust(id: 2, xRestrict: 1, tags: ["R-18"])
+        let r18g = makeIllust(id: 3, xRestrict: 2, tags: ["R-18G"])
+
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(sfw, widgetPolicy: .never, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertFalse(WidgetTimelinePublisher.allowsIllust(r18, widgetPolicy: .never, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertFalse(WidgetTimelinePublisher.allowsIllust(r18g, widgetPolicy: .never, spoilerRule: .show, aiRule: .show, banAI: false))
+
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(sfw, widgetPolicy: .allowR18, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(r18, widgetPolicy: .allowR18, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertFalse(WidgetTimelinePublisher.allowsIllust(r18g, widgetPolicy: .allowR18, spoilerRule: .show, aiRule: .show, banAI: false))
+
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(sfw, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(r18, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
+        XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(r18g, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
+    }
 }

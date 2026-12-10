@@ -192,30 +192,63 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
         presenter.present(alert, animated: true)
     }
 
+    private static let allowedExternalNonHTTPSchemes: Set<String> = [
+        "sidestore",
+        "altstore",
+        "feather",
+    ]
+
     func openExternalURL(_ urlString: String) {
-        guard let url = URL(string: urlString) else { return }
-        if url.scheme == "http" || url.scheme == "https",
-           let presenter = AppRootCoordinator.visibleViewController() {
-            let safari = SFSafariViewController(url: url)
-            presenter.present(safari, animated: true)
-        } else {
-            UIApplication.shared.open(url)
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased() else { return }
+        if scheme == "http" || scheme == "https" {
+            guard let host = url.host, !host.isEmpty else { return }
+            if let presenter = AppRootCoordinator.visibleViewController(),
+               !(presenter is SFSafariViewController) {
+                let safari = SFSafariViewController(url: url)
+                presenter.present(safari, animated: true)
+            } else {
+                UIApplication.shared.open(url)
+            }
+            return
         }
+        // 用户决策：非 HTTP/HTTPS 外链仅白名单放行自签工具协议（sidestore / altstore / feather），拦截未知危险 Scheme。
+        guard Self.allowedExternalNonHTTPSchemes.contains(scheme) else { return }
+        UIApplication.shared.open(url)
     }
 
-    func shareActivityItems(_ items: [Any]) {
-        guard let presenter = AppRootCoordinator.visibleViewController() else { return }
+    func shareActivityItems(_ items: [Any], onComplete: (() -> Void)? = nil) {
+        guard let presenter = AppRootCoordinator.visibleViewController() else {
+            onComplete?()
+            return
+        }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let onComplete {
+            vc.completionWithItemsHandler = { _, _, _, _ in
+                onComplete()
+            }
+        }
         anchorPopover(of: vc, to: presenter)
         presenter.present(vc, animated: true)
     }
 
     func shareExportedData(_ data: Data, fileName: String) {
-        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        let safeName = URL(fileURLWithPath: fileName).lastPathComponent
+        let resolvedName = safeName.isEmpty ? "pixap_export.json" : safeName
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap_export_\(UUID().uuidString)", isDirectory: true)
+        let fileURL = exportDir.appendingPathComponent(resolvedName, isDirectory: false)
         do {
-            try data.write(to: fileURL, options: .atomic)
-            shareActivityItems([fileURL])
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+            shareActivityItems([fileURL]) {
+                try? FileManager.default.removeItem(at: fileURL)
+                try? FileManager.default.removeItem(at: exportDir)
+            }
         } catch {
+            try? FileManager.default.removeItem(at: fileURL)
+            try? FileManager.default.removeItem(at: exportDir)
             NativeHUD.showError(error.localizedDescription)
         }
     }
@@ -232,14 +265,34 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
     // MARK: - UIDocumentPickerDelegate
 
     nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try? Data(contentsOf: url)
-        Task { @MainActor in
-            let cb = self.pendingImportCompletion
-            self.pendingImportCompletion = nil
-            if let data { cb?(data) }
+        guard let url = urls.first else {
+            Task { @MainActor [weak self] in
+                self?.pendingImportCompletion = nil
+            }
+            return
+        }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            do {
+                let data = try Data(contentsOf: url)
+                await MainActor.run {
+                    guard let self else { return }
+                    let cb = self.pendingImportCompletion
+                    self.pendingImportCompletion = nil
+                    cb?(data)
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.pendingImportCompletion = nil
+                    NativeHUD.showError(error.localizedDescription)
+                }
+            }
         }
     }
 

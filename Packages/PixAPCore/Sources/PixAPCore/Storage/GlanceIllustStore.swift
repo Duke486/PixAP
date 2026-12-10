@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// Shared record for `glanceillustpersist.db` (`table: glanceillustpersist`, v3),
 /// read directly by both the main app and the `Tinker` Widget Extension (retiring `FMDB`).
@@ -43,10 +42,11 @@ public struct GlanceIllustRecord: Equatable, Sendable {
     }
 }
 
-public final class GlanceIllustStore: Sendable {
+public final class GlanceIllustStore: @unchecked Sendable {
     public static let table = "glanceillustpersist"
     public let path: String
-    private let connLock = OSAllocatedUnfairLock<SQLiteConnection?>(initialState: nil)
+    private let connLock = NSLock()
+    private var connection: SQLiteConnection?
 
     public init(locations: StorageLocations) {
         self.path = locations.glanceDatabasePath
@@ -60,10 +60,10 @@ public final class GlanceIllustStore: Sendable {
         if readOnly {
             return try SQLiteConnection(path: path, readOnly: true)
         }
-        return try connLock.withLock { conn in
-            if let conn { return conn }
+        return try connLock.withLock {
+            if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 3, onCreate: { db in
+            try c.migrate(to: 4, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS \(Self.table) (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,6 +79,9 @@ public final class GlanceIllustStore: Sendable {
                     thumbnail BLOB
                 );
                 """)
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time ON \(Self.table)(type, time DESC);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time_illust ON \(Self.table)(type, time, illust_id);")
+                try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_illust_id ON \(Self.table)(illust_id);")
             }, onUpgrade: { db, oldVersion, _ in
                 if oldVersion < 2 {
                     if try !db.hasColumn(table: Self.table, column: "original_url") {
@@ -93,8 +96,13 @@ public final class GlanceIllustStore: Sendable {
                         try db.execute("ALTER TABLE \(Self.table) ADD thumbnail BLOB;")
                     }
                 }
+                if oldVersion < 4 {
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time ON \(Self.table)(type, time DESC);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_type_time_illust ON \(Self.table)(type, time, illust_id);")
+                    try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_illust_id ON \(Self.table)(illust_id);")
+                }
             })
-            conn = c
+            connection = c
             return c
         }
     }
@@ -169,9 +177,9 @@ public final class GlanceIllustStore: Sendable {
     }
 
     public func close() {
-        let old = connLock.withLock { conn -> SQLiteConnection? in
-            let existing = conn
-            conn = nil
+        let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
             return existing
         }
         old?.close()

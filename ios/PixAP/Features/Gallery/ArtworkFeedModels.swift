@@ -1,3 +1,4 @@
+import Foundation
 import PixAPCore
 import UIKit
 
@@ -22,6 +23,34 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
     /// Optional so cached payloads from older builds keep decoding cleanly.
     let maskMode: String?
     let totalBookmarks: Int?
+    /// Fine-grained artwork classification flags (default `false` so legacy disk
+    /// snapshots and older call sites remain 100% compatible).
+    let isManga: Bool
+    let isR18G: Bool
+    let isSpoiler: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case authorName
+        case authorId
+        case imagePath
+        case imageUrl
+        case width
+        case height
+        case pageCount
+        case isBookmarked
+        case isAI
+        case isUgoira
+        case isMuted
+        case isNsfw
+        case tags
+        case maskMode
+        case totalBookmarks
+        case isManga
+        case isR18G
+        case isSpoiler
+    }
 
     init(
         id: Int,
@@ -40,7 +69,10 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         isNsfw: Bool?,
         tags: [String],
         maskMode: String? = nil,
-        totalBookmarks: Int? = nil
+        totalBookmarks: Int? = nil,
+        isManga: Bool = false,
+        isR18G: Bool = false,
+        isSpoiler: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -59,17 +91,185 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
         self.tags = tags
         self.maskMode = maskMode
         self.totalBookmarks = totalBookmarks
+        self.isManga = isManga
+        self.isR18G = isR18G
+        self.isSpoiler = isSpoiler
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedId = try c.decode(Int.self, forKey: .id)
+        let decodedTitle = try c.decode(String.self, forKey: .title)
+        let decodedAuthorName = try c.decode(String.self, forKey: .authorName)
+        let decodedAuthorId = try c.decode(Int.self, forKey: .authorId)
+        let decodedImagePath = try c.decodeIfPresent(String.self, forKey: .imagePath)
+        let decodedImageUrl = try c.decodeIfPresent(String.self, forKey: .imageUrl)
+        let decodedWidth = try c.decode(Int.self, forKey: .width)
+        let decodedHeight = try c.decode(Int.self, forKey: .height)
+        let decodedPageCount = try c.decode(Int.self, forKey: .pageCount)
+        let decodedIsBookmarked = try c.decode(Bool.self, forKey: .isBookmarked)
+        let decodedIsAI = try c.decode(Bool.self, forKey: .isAI)
+        let decodedIsUgoira = try c.decode(Bool.self, forKey: .isUgoira)
+        let decodedIsMuted = try c.decode(Bool.self, forKey: .isMuted)
+        let decodedIsNsfw = try c.decodeIfPresent(Bool.self, forKey: .isNsfw)
+        let decodedTags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let decodedMaskMode = try c.decodeIfPresent(String.self, forKey: .maskMode)
+        let decodedTotalBookmarks = try c.decodeIfPresent(Int.self, forKey: .totalBookmarks)
+        let decodedIsManga = try c.decodeIfPresent(Bool.self, forKey: .isManga) ?? false
+        let decodedIsR18G = try c.decodeIfPresent(Bool.self, forKey: .isR18G) ?? false
+        let decodedIsSpoiler = try c.decodeIfPresent(Bool.self, forKey: .isSpoiler) ?? false
+
+        self.id = decodedId
+        self.title = decodedTitle
+        self.authorName = decodedAuthorName
+        self.authorId = decodedAuthorId
+        self.imagePath = decodedImagePath
+        self.imageUrl = decodedImageUrl
+        self.width = decodedWidth
+        self.height = decodedHeight
+        self.pageCount = decodedPageCount
+        self.isBookmarked = decodedIsBookmarked
+        self.isAI = decodedIsAI
+        self.isUgoira = decodedIsUgoira
+        self.isMuted = decodedIsMuted
+        self.isNsfw = decodedIsNsfw
+        self.tags = decodedTags
+        self.totalBookmarks = decodedTotalBookmarks
+        self.isManga = decodedIsManga
+        self.isR18G = decodedIsR18G
+        self.isSpoiler = decodedIsSpoiler
+
+        // Defense-in-depth: when decoding through `NativeFeedDiskCache.load`, never
+        // blindly trust a stale cached `"show"` `maskMode` if live rules tightened.
+        if let allowAI = decoder.userInfo[NativeFeedDiskCache.liveContentFilterAllowAIUserInfoKey] as? Bool {
+            self.maskMode = NativeFeedDiskCache.liveMaskModeString(
+                isR18: Self.inferIsR18(isNsfw: decodedIsNsfw, isR18G: decodedIsR18G, tags: decodedTags),
+                isR18G: Self.inferIsR18G(isR18G: decodedIsR18G, tags: decodedTags),
+                isSpoiler: Self.inferIsSpoiler(isSpoiler: decodedIsSpoiler, tags: decodedTags),
+                isAI: decodedIsAI,
+                allowAI: allowAI
+            )
+        } else {
+            self.maskMode = decodedMaskMode
+        }
     }
 
     var nsfw: Bool { isNsfw ?? false }
 
+    private static let spoilerTagKeywords: [String] = [
+        "ネタバレ", "spoiler", "剧透", "劇透", "スポイラー", "스포일러", "バレ注意", "ネタバレ注意",
+    ]
+
+    static func inferIsR18G(isR18G: Bool, tags: [String]) -> Bool {
+        if isR18G { return true }
+        return tags.contains {
+            $0.caseInsensitiveCompare("R-18G") == .orderedSame
+                || $0.caseInsensitiveCompare("R18G") == .orderedSame
+        }
+    }
+
+    static func inferIsR18(isNsfw: Bool?, isR18G: Bool, tags: [String]) -> Bool {
+        if isNsfw == true || inferIsR18G(isR18G: isR18G, tags: tags) {
+            return true
+        }
+        return tags.contains {
+            let upper = $0.uppercased()
+            return upper.hasPrefix("R-18") || upper == "R18"
+        }
+    }
+
+    static func inferIsSpoiler(isSpoiler: Bool, tags: [String]) -> Bool {
+        if isSpoiler { return true }
+        return tags.contains { raw in
+            let lower = raw.lowercased()
+            return spoilerTagKeywords.contains { lower.contains($0) }
+        }
+    }
+
+    var effectiveIsR18G: Bool {
+        Self.inferIsR18G(isR18G: isR18G, tags: tags)
+    }
+
+    var effectiveIsR18: Bool {
+        Self.inferIsR18(isNsfw: isNsfw, isR18G: isR18G, tags: tags)
+    }
+
+    var effectiveIsSpoiler: Bool {
+        Self.inferIsSpoiler(isSpoiler: isSpoiler, tags: tags)
+    }
+
+    func withBookmarked(_ bookmarked: Bool) -> ArtworkCardItem {
+        ArtworkCardItem(
+            id: id,
+            title: title,
+            authorName: authorName,
+            authorId: authorId,
+            imagePath: imagePath,
+            imageUrl: imageUrl,
+            width: width,
+            height: height,
+            pageCount: pageCount,
+            isBookmarked: bookmarked,
+            isAI: isAI,
+            isUgoira: isUgoira,
+            isMuted: isMuted,
+            isNsfw: isNsfw,
+            tags: tags,
+            maskMode: maskMode,
+            totalBookmarks: totalBookmarks,
+            isManga: isManga,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler
+        )
+    }
+
+    func withMaskMode(_ newMaskMode: String?) -> ArtworkCardItem {
+        ArtworkCardItem(
+            id: id,
+            title: title,
+            authorName: authorName,
+            authorId: authorId,
+            imagePath: imagePath,
+            imageUrl: imageUrl,
+            width: width,
+            height: height,
+            pageCount: pageCount,
+            isBookmarked: isBookmarked,
+            isAI: isAI,
+            isUgoira: isUgoira,
+            isMuted: isMuted,
+            isNsfw: isNsfw,
+            tags: tags,
+            maskMode: newMaskMode,
+            totalBookmarks: totalBookmarks,
+            isManga: isManga,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler
+        )
+    }
+
+    private static func overlaySeverityRank(_ mode: String) -> Int {
+        switch mode {
+        case "replace": return 2
+        case "mask": return 1
+        default: return 0
+        }
+    }
+
     /// Resolves effective overlay mode (`"show"`, `"mask"`, `"replace"`) combining the
     /// 4-dimension content filter (R-18, R-18G, Spoiler, AI) with legacy `nsfwMode` fallback.
+    ///
+    /// Safety guard: for R-18 items, a stale `"show"` cached in `maskMode` never weakens
+    /// a stricter live `fallbackNsfwMode` (`"mask"` / `"replace"`).
     func effectiveOverlayMode(fallbackNsfwMode: String) -> String {
         if let maskMode, !maskMode.isEmpty {
+            if effectiveIsR18 && !effectiveIsR18G
+                && Self.overlaySeverityRank(fallbackNsfwMode) > Self.overlaySeverityRank(maskMode) {
+                return fallbackNsfwMode
+            }
             return maskMode
         }
-        return nsfw ? fallbackNsfwMode : "show"
+        return effectiveIsR18 ? fallbackNsfwMode : "show"
     }
 }
 
@@ -190,19 +390,238 @@ struct FeedDisplayConfig: Codable, Hashable, Sendable {
 }
 
 /// Lightweight local JSON disk cache for native feed tabs (`HomeFeedViewController`,
-/// `RankingViewController`, `SearchViewController`) so launching the app or switching
-/// tabs hydrates frame 0 synchronously in <2ms (zero 1–2s white/blank screen) and
-/// smoothly crossfades when fresh network data arrives!
+/// `RankingViewController`, `QuickViewViewController`, `SearchViewController`) so launching
+/// the app or switching tabs hydrates frame 0 synchronously in <2ms while enforcing:
+/// 1. Strict per-account + DemoMode disk isolation (`guest` vs `u<userId>`);
+/// 2. Automatic cleanup of previous account snapshots on switch/logout;
+/// 3. Fully serialized read/write/delete on a single private `ioQueue` (zero async-save vs clear race);
+/// 4. Live 4-dimension content filter & mute re-evaluation upon hydration.
+// 用户决策：QuickView 及主列表冷启必须保留本地磁盘快照水合以消除白屏等待，同时严格按账号隔离并按实时内容过滤规则重算。
 enum NativeFeedDiskCache {
-    private static func currentModePrefix() -> String {
-        PixAPRuntime.shared.isDemoMode ? "demo" : "live"
+    static let liveContentFilterAllowAIUserInfoKey = CodingUserInfoKey(
+        rawValue: "com.duke486.pixap.feedDiskCache.liveContentFilterAllowAI"
+    )!
+
+    private static let filePrefixV3 = "pixez_native_feed_v3_"
+    private static let legacyFilePrefixV2 = "pixez_native_feed_v2_"
+
+    /// Serial queue coordinating all disk reads, writes, and removals so an async
+    /// `save` can never land after an account-switch / logout `remove` or `clear`.
+    private static let ioQueue = DispatchQueue(label: "com.duke486.pixap.feedDiskCache.io", qos: .utility)
+
+    private static let authorIdNeedle = Data("\"authorId\"".utf8)
+
+    private final class AccountScopeTracker: @unchecked Sendable {
+        static let shared = AccountScopeTracker()
+
+        private let lock = NSLock()
+        private var cachedRuntimeId: ObjectIdentifier?
+        private var cachedIsDemo: Bool?
+        private var cachedSelectIndex: Int?
+        private var cachedScopeKey: String?
+        private var demoUserIdOverride: String?
+        private var demoOverrideSelectIndex: Int?
+        private var didCleanLegacyUnscoped = false
+
+        private init() {
+            NotificationCenter.default.addObserver(
+                forName: .pixapAccountDidChange,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.handleAccountDidChange()
+            }
+            NotificationCenter.default.addObserver(
+                forName: .pixapDemoModeRestartRequested,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.invalidateCache()
+            }
+        }
+
+        func invalidateCache() {
+            lock.withLock {
+                cachedRuntimeId = nil
+                cachedIsDemo = nil
+                cachedSelectIndex = nil
+                cachedScopeKey = nil
+                demoUserIdOverride = nil
+                demoOverrideSelectIndex = nil
+            }
+        }
+
+        /// Synchronously resolves the active account scope key (`"guest"` or `"u<userId>"`)
+        /// without ever blocking on the `AuthSessionManager` actor.
+        func currentScopeKey() -> String {
+            let runtime = PixAPRuntime.shared
+            let runtimeId = ObjectIdentifier(runtime)
+            let isDemo = runtime.settings.isDemoMode
+            let selectIndex = runtime.settings.accountSelectIndex
+
+            if let cached: String = lock.withLock({
+                if cachedRuntimeId == runtimeId,
+                   cachedIsDemo == isDemo,
+                   cachedSelectIndex == selectIndex,
+                   let scope = cachedScopeKey {
+                    return scope
+                }
+                return nil
+            }) {
+                return cached
+            }
+
+            let resolved = resolveScopeKeySynchronously(
+                runtime: runtime,
+                isDemo: isDemo,
+                selectIndex: selectIndex
+            )
+
+            let (previousLiveScope, shouldPurgeLegacy): (String?, Bool) = lock.withLock {
+                let prev: String?
+                if cachedIsDemo == false,
+                   let old = cachedScopeKey,
+                   old != resolved,
+                   old != "guest" {
+                    prev = old
+                } else {
+                    prev = nil
+                }
+                let purgeLegacy = !isDemo && !didCleanLegacyUnscoped
+                if purgeLegacy {
+                    didCleanLegacyUnscoped = true
+                }
+                cachedRuntimeId = runtimeId
+                cachedIsDemo = isDemo
+                cachedSelectIndex = selectIndex
+                cachedScopeKey = resolved
+                return (prev, purgeLegacy)
+            }
+
+            if let previousLiveScope {
+                NativeFeedDiskCache.removeSnapshots(modePrefix: "live", scopeKey: previousLiveScope)
+            }
+            if shouldPurgeLegacy {
+                NativeFeedDiskCache.removeLegacyUnscopedLiveSnapshots()
+            }
+            return resolved
+        }
+
+        private func resolveScopeKeySynchronously(
+            runtime: PixAPRuntime,
+            isDemo: Bool,
+            selectIndex: Int
+        ) -> String {
+            if isDemo {
+                let matchingOverride: String? = lock.withLock {
+                    if let overrideId = demoUserIdOverride,
+                       demoOverrideSelectIndex == selectIndex {
+                        return overrideId
+                    }
+                    return nil
+                }
+                if let matchingOverride {
+                    return Self.sanitizeScope(userId: matchingOverride)
+                }
+                let demoAccounts = AuthSessionManager.demoAccounts()
+                guard !demoAccounts.isEmpty else { return "guest" }
+                let idx = min(max(0, selectIndex), demoAccounts.count - 1)
+                return Self.sanitizeScope(userId: demoAccounts[idx].userId)
+            }
+            // `AccountStore.allAccounts()` is synchronous & lock-protected (no actor hop).
+            let accounts = (try? runtime.accountStore.allAccounts()) ?? []
+            guard !accounts.isEmpty else { return "guest" }
+            let idx = min(max(0, selectIndex), accounts.count - 1)
+            return Self.sanitizeScope(userId: accounts[idx].userId)
+        }
+
+        private static func sanitizeScope(userId: String?) -> String {
+            guard let raw = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return "guest"
+            }
+            let safe = raw.unicodeScalars.map { scalar -> Character in
+                if CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-" {
+                    return Character(scalar)
+                }
+                return "_"
+            }
+            let joined = String(safe)
+            return joined.isEmpty ? "guest" : "u\(joined)"
+        }
+
+        private func handleAccountDidChange() {
+            let runtime = PixAPRuntime.shared
+            let runtimeId = ObjectIdentifier(runtime)
+            let isDemo = runtime.settings.isDemoMode
+            let selectIndex = runtime.settings.accountSelectIndex
+
+            if isDemo {
+                // Demo accounts can be logged out in-memory inside `AuthSessionManager`.
+                Task.detached(priority: .utility) { [weak self] in
+                    let activeUserId = await runtime.auth.activeAccount()?.userId ?? ""
+                    guard let self else { return }
+                    let newScope = Self.sanitizeScope(userId: activeUserId)
+                    let currentSelectIdx = runtime.settings.accountSelectIndex
+                    let prevDemoScope: String? = self.lock.withLock {
+                        let prev = (self.cachedIsDemo == true && self.cachedScopeKey != newScope)
+                            ? self.cachedScopeKey
+                            : nil
+                        self.demoUserIdOverride = activeUserId
+                        self.demoOverrideSelectIndex = currentSelectIdx
+                        self.cachedRuntimeId = runtimeId
+                        self.cachedIsDemo = true
+                        self.cachedSelectIndex = currentSelectIdx
+                        self.cachedScopeKey = newScope
+                        return prev
+                    }
+                    if let prevDemoScope, prevDemoScope != "guest" {
+                        NativeFeedDiskCache.removeSnapshots(modePrefix: "demo", scopeKey: prevDemoScope)
+                    }
+                }
+                return
+            }
+
+            let resolved = resolveScopeKeySynchronously(
+                runtime: runtime,
+                isDemo: false,
+                selectIndex: selectIndex
+            )
+            let prevLiveScope: String? = lock.withLock {
+                let prev = (cachedIsDemo == false && cachedScopeKey != resolved)
+                    ? cachedScopeKey
+                    : nil
+                cachedRuntimeId = runtimeId
+                cachedIsDemo = false
+                cachedSelectIndex = selectIndex
+                cachedScopeKey = resolved
+                return prev
+            }
+            if let prevLiveScope, prevLiveScope != "guest" {
+                NativeFeedDiskCache.removeSnapshots(modePrefix: "live", scopeKey: prevLiveScope)
+            }
+        }
     }
 
-    private static func cacheURL(for slot: String) -> URL? {
-        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+    private static func currentModePrefix() -> String {
+        PixAPRuntime.shared.settings.isDemoMode ? "demo" : "live"
+    }
+
+    /// Returns the active account isolation bucket (`"guest"` or `"u<userId>"`).
+    static func currentAccountScopeKey() -> String {
+        AccountScopeTracker.shared.currentScopeKey()
+    }
+
+    private static func cachesDirectoryURL() -> URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+    }
+
+    private static func cacheURL(for slot: String, modePrefix: String? = nil, scopeKey: String? = nil) -> URL? {
+        guard let dir = cachesDirectoryURL() else {
             return nil
         }
-        let filename = "pixez_native_feed_v2_\(currentModePrefix())_\(slot).json"
+        let mode = modePrefix ?? currentModePrefix()
+        let scope = scopeKey ?? currentAccountScopeKey()
+        let filename = "\(filePrefixV3)\(mode)_\(scope)_\(slot).json"
         return dir.appendingPathComponent(filename, isDirectory: false)
     }
 
@@ -211,17 +630,286 @@ enum NativeFeedDiskCache {
               let data = try? JSONEncoder().encode(value) else {
             return
         }
-        DispatchQueue.global(qos: .utility).async {
+        ioQueue.async {
             try? data.write(to: url, options: [.atomic])
         }
     }
 
-    static func load<T: Decodable>(_ type: T.Type, slot: String) -> T? {
-        guard let url = cacheURL(for: slot),
-              let data = try? Data(contentsOf: url) else {
+    /// Loads a cached snapshot from the current `(mode, accountScope)` bucket on the
+    /// serial `ioQueue`. By default (`reapplyContentFilter == true`), any embedded
+    /// `[ArtworkCardItem]` collections are re-evaluated against live 4-dimension content
+    /// filter settings and `MuteStore.snapshot()` so stale `"show"` masks or muted works
+    /// can never leak onto frame 0 after rules tighten.
+    static func load<T: Decodable>(
+        _ type: T.Type,
+        slot: String,
+        reapplyContentFilter: Bool = true,
+        allowAI: Bool = false
+    ) -> T? {
+        guard let url = cacheURL(for: slot) else {
             return nil
         }
+        let rawData: Data? = ioQueue.sync {
+            try? Data(contentsOf: url)
+        }
+        guard let data = rawData, !data.isEmpty else {
+            return nil
+        }
+
+        if reapplyContentFilter {
+            if type == [ArtworkCardItem].self,
+               let decodedCards = try? JSONDecoder().decode([ArtworkCardItem].self, from: data) {
+                let filtered = reapplyLiveContentFilter(to: decodedCards, allowAI: allowAI)
+                return filtered as? T
+            }
+
+            let effectiveData: Data
+            if data.range(of: authorIdNeedle) != nil,
+               let sanitized = sanitizeArtworkArraysInJSON(data, allowAI: allowAI) {
+                effectiveData = sanitized
+            } else {
+                effectiveData = data
+            }
+
+            let decoder = JSONDecoder()
+            decoder.userInfo[liveContentFilterAllowAIUserInfoKey] = allowAI
+            return try? decoder.decode(type, from: effectiveData)
+        }
+
         return try? JSONDecoder().decode(type, from: data)
+    }
+
+    /// Removes the cached snapshot for `slot` in the current `(mode, accountScope)` bucket
+    /// (plus any legacy unscoped v2 file for that slot), serialized on `ioQueue`.
+    static func remove(slot: String) {
+        guard let dir = cachesDirectoryURL() else { return }
+        let currentURL = cacheURL(for: slot)
+        let legacyLiveURL = dir.appendingPathComponent("\(legacyFilePrefixV2)live_\(slot).json", isDirectory: false)
+        let legacyDemoURL = dir.appendingPathComponent("\(legacyFilePrefixV2)demo_\(slot).json", isDirectory: false)
+
+        ioQueue.async {
+            let fm = FileManager.default
+            if let currentURL {
+                try? fm.removeItem(at: currentURL)
+            }
+            try? fm.removeItem(at: legacyLiveURL)
+            try? fm.removeItem(at: legacyDemoURL)
+        }
+    }
+
+    /// Removes cached snapshots for all specified `slots`, serialized on `ioQueue`.
+    /// When `allAccounts` is `true` (default), removes matching slots across every
+    /// account bucket in the current mode so account-switch / logout callers never
+    /// leave stale private snapshots behind.
+    static func removeAll(slots: [String], allAccounts: Bool = true) {
+        guard !slots.isEmpty, let dir = cachesDirectoryURL() else { return }
+        let mode = currentModePrefix()
+        let scope = currentAccountScopeKey()
+        let slotSuffixes = slots.map { "_\($0).json" }
+
+        ioQueue.async {
+            let fm = FileManager.default
+            if allAccounts {
+                let v3Prefix = "\(filePrefixV3)\(mode)_"
+                if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                    for url in entries {
+                        let name = url.lastPathComponent
+                        let matchesV3 = name.hasPrefix(v3Prefix)
+                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        let matchesLegacyV2 = name.hasPrefix(legacyFilePrefixV2)
+                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        if matchesV3 || matchesLegacyV2 {
+                            try? fm.removeItem(at: url)
+                        }
+                    }
+                }
+            } else {
+                for slot in slots {
+                    let v3URL = dir.appendingPathComponent("\(filePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false)
+                    let legacyURL = dir.appendingPathComponent("\(legacyFilePrefixV2)\(mode)_\(slot).json", isDirectory: false)
+                    try? fm.removeItem(at: v3URL)
+                    try? fm.removeItem(at: legacyURL)
+                }
+            }
+        }
+    }
+
+    /// Purges every live-mode feed disk snapshot across all accounts (plus legacy unscoped
+    /// live v2 snapshots), serialized on `ioQueue`. Intended for logout / account cleanup.
+    static func clearAllLiveAccountSnapshots() {
+        AccountScopeTracker.shared.invalidateCache()
+        guard let dir = cachesDirectoryURL() else { return }
+        let v3LivePrefix = "\(filePrefixV3)live_"
+        let v2LivePrefix = "\(legacyFilePrefixV2)live_"
+
+        ioQueue.async {
+            let fm = FileManager.default
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+                return
+            }
+            for url in entries {
+                let name = url.lastPathComponent
+                if name.hasPrefix(v3LivePrefix) || name.hasPrefix(v2LivePrefix) {
+                    try? fm.removeItem(at: url)
+                }
+            }
+        }
+    }
+
+    private static func removeSnapshots(modePrefix: String, scopeKey: String) {
+        guard let dir = cachesDirectoryURL() else { return }
+        let prefix = "\(filePrefixV3)\(modePrefix)_\(scopeKey)_"
+        ioQueue.async {
+            let fm = FileManager.default
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+                return
+            }
+            for url in entries where url.lastPathComponent.hasPrefix(prefix) {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+
+    private static func removeLegacyUnscopedLiveSnapshots() {
+        guard let dir = cachesDirectoryURL() else { return }
+        let legacyPrefix = "\(legacyFilePrefixV2)live_"
+        ioQueue.async {
+            let fm = FileManager.default
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+                return
+            }
+            for url in entries where url.lastPathComponent.hasPrefix(legacyPrefix) {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+
+    // MARK: - Live Content Filter Re-Evaluation
+
+    /// Re-evaluates every card against live `AppSettingsStore` 4-dimension rules
+    /// (`R-18`, `R-18G`, `Spoiler`, `AI`) and `MuteStore.snapshot()`, dropping items
+    /// that must now be hidden or muted and overwriting stale `maskMode` values.
+    static func reapplyLiveContentFilter(
+        to items: [ArtworkCardItem],
+        allowAI: Bool = false
+    ) -> [ArtworkCardItem] {
+        guard !items.isEmpty else { return [] }
+        let runtime = PixAPRuntime.shared
+        let settings = runtime.settings
+        let muteSnapshot = runtime.muteStore.snapshot()
+        let banAIEnabled = settings.banAIIllust && !allowAI
+
+        var filtered: [ArtworkCardItem] = []
+        filtered.reserveCapacity(items.count)
+
+        for item in items {
+            if item.isMuted {
+                continue
+            }
+            let tagPairs: [(name: String, translated: String?)] = item.tags.map { ($0, nil) }
+            if muteSnapshot.isMuted(
+                illustId: item.id,
+                userId: item.authorId,
+                tags: tagPairs,
+                isAI: item.isAI,
+                banAIEnabled: banAIEnabled
+            ) {
+                continue
+            }
+
+            let decision = settings.evaluateContentFilter(
+                isR18: item.effectiveIsR18,
+                isR18G: item.effectiveIsR18G,
+                isSpoiler: item.effectiveIsSpoiler,
+                isAI: item.isAI,
+                allowAI: allowAI
+            )
+            switch decision {
+            case .hide:
+                continue
+            case .replace:
+                filtered.append(item.withMaskMode("replace"))
+            case .mask:
+                filtered.append(item.withMaskMode("mask"))
+            case .show:
+                filtered.append(item.withMaskMode("show"))
+            }
+        }
+
+        return filtered
+    }
+
+    fileprivate static func liveMaskModeString(
+        isR18: Bool,
+        isR18G: Bool,
+        isSpoiler: Bool,
+        isAI: Bool,
+        allowAI: Bool
+    ) -> String {
+        let decision = PixAPRuntime.shared.settings.evaluateContentFilter(
+            isR18: isR18,
+            isR18G: isR18G,
+            isSpoiler: isSpoiler,
+            isAI: isAI,
+            allowAI: allowAI
+        )
+        switch decision {
+        case .hide, .replace:
+            return "replace"
+        case .mask:
+            return "mask"
+        case .show:
+            return "show"
+        }
+    }
+
+    private static func isArtworkCardDictionary(_ dict: [String: Any]) -> Bool {
+        dict["id"] != nil
+            && dict["authorId"] != nil
+            && dict["pageCount"] != nil
+            && dict["isBookmarked"] != nil
+            && dict["isAI"] != nil
+            && dict["tags"] is [Any]
+    }
+
+    private static func sanitizeArtworkArraysInJSON(_ data: Data, allowAI: Bool) -> Data? {
+        guard let root = try? JSONSerialization.jsonObject(with: data, options: []) else {
+            return nil
+        }
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        var didModify = false
+
+        func transform(_ value: Any) -> Any {
+            if let dict = value as? [String: Any] {
+                var updated = dict
+                for (key, child) in dict {
+                    updated[key] = transform(child)
+                }
+                return updated
+            }
+            if let array = value as? [Any] {
+                if let firstDict = array.first as? [String: Any],
+                   isArtworkCardDictionary(firstDict),
+                   let subData = try? JSONSerialization.data(withJSONObject: array, options: []),
+                   let cards = try? decoder.decode([ArtworkCardItem].self, from: subData) {
+                    let filtered = reapplyLiveContentFilter(to: cards, allowAI: allowAI)
+                    if filtered != cards,
+                       let encoded = try? encoder.encode(filtered),
+                       let rebuilt = try? JSONSerialization.jsonObject(with: encoded, options: []) {
+                        didModify = true
+                        return rebuilt
+                    }
+                    return array
+                }
+                return array.map { transform($0) }
+            }
+            return value
+        }
+
+        let sanitizedRoot = transform(root)
+        guard didModify else { return data }
+        return try? JSONSerialization.data(withJSONObject: sanitizedRoot, options: [])
     }
 }
 

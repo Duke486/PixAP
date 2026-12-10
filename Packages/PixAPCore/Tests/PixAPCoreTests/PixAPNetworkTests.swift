@@ -265,6 +265,87 @@ final class PixAPNetworkTests: XCTestCase {
         XCTAssertEqual(resp.data, plain)
     }
 
+    func testSingleFlightRefreshIsolatedPerAccountOnAccountSwitch() async throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let accountStore = AccountStore(locations: locations)
+        defer { accountStore.close() }
+
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "stale_a", refreshToken: "ref_a", userId: "1001",
+            userImage: "", name: "UserA", account: "user_a", mailAddress: "a@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "stale_b", refreshToken: "ref_b", userId: "2002",
+            userImage: "", name: "UserB", account: "user_b", mailAddress: "b@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+
+        let settings = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        let hoster = HosterStore(settings: settings)
+        let engine = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: engine)
+
+        await auth.setTokenRequestOverrideForTesting { params in
+            let ref = params["refresh_token"] ?? ""
+            if ref == "ref_a" {
+                try await Task.sleep(nanoseconds: 120_000_000)
+                return Data(#"{"response":{"access_token":"fresh_a","refresh_token":"ref_a2","user":{"id":"1001","name":"UserA","account":"user_a","mail_address":"a@example.com","is_premium":false,"x_restrict":0,"is_mail_authorized":true,"profile_image_urls":{"px_170x170":""}}}}"#.utf8)
+            } else {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                return Data(#"{"response":{"access_token":"fresh_b","refresh_token":"ref_b2","user":{"id":"2002","name":"UserB","account":"user_b","mail_address":"b@example.com","is_premium":false,"x_restrict":0,"is_mail_authorized":true,"profile_image_urls":{"px_170x170":""}}}}"#.utf8)
+            }
+        }
+
+        // Start refresh for UserA, then immediately switch to UserB and refresh concurrently
+        await auth.selectAccount(at: 0)
+        let taskA = Task { try await auth.refreshActiveAccountIfNeeded(failedAccessToken: "stale_a") }
+        try await Task.sleep(nanoseconds: 15_000_000)
+        await auth.selectAccount(at: 1)
+        let taskB = Task { try await auth.refreshActiveAccountIfNeeded(failedAccessToken: "stale_b") }
+
+        let (resA, resB) = try await (taskA.value, taskB.value)
+        XCTAssertEqual(resA.userId, "1001")
+        XCTAssertEqual(resA.accessToken, "fresh_a")
+        XCTAssertEqual(resB.userId, "2002")
+        XCTAssertEqual(resB.accessToken, "fresh_b")
+    }
+
+    func testHTTP11WireCodecSkips100ContinueRejectsBadLengthAndTruncatedGzip() async throws {
+        // 1) Skips 100 Continue provisional response and reads final 200 OK body
+        let continueWire = Data(
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".utf8
+        )
+        let (resp100, keepAlive100) = try await HTTP11WireCodec.readResponse(
+            from: MockByteStream(incoming: continueWire),
+            method: "POST"
+        )
+        XCTAssertEqual(resp100.statusCode, 200)
+        XCTAssertTrue(keepAlive100)
+        XCTAssertEqual(resp100.data, Data("hello".utf8))
+
+        // 2) Negative Content-Length is rejected cleanly (never traps in reserveCapacity)
+        let negLenWire = Data("HTTP/1.1 200 OK\r\nContent-Length: -10\r\n\r\n".utf8)
+        do {
+            _ = try await HTTP11WireCodec.readResponse(from: MockByteStream(incoming: negLenWire), method: "GET")
+            XCTFail("Expected malformedHTTPResponse for negative Content-Length")
+        } catch PixAPTransportError.malformedHTTPResponse {
+            // expected
+        }
+
+        // 3) Truncated gzip body is rejected with decompressionFailed (never silently returns partial bytes)
+        let fullGzip = try Self.gzipCompress(Data(repeating: 0x41, count: 1024))
+        let truncatedGzip = Data(fullGzip.prefix(max(1, fullGzip.count - 10)))
+        var badGzipWire = Data("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: \(truncatedGzip.count)\r\n\r\n".utf8)
+        badGzipWire.append(truncatedGzip)
+        do {
+            _ = try await HTTP11WireCodec.readResponse(from: MockByteStream(incoming: badGzipWire), method: "GET")
+            XCTFail("Expected decompressionFailed for truncated gzip stream")
+        } catch PixAPTransportError.decompressionFailed {
+            // expected
+        }
+    }
+
     func testLiveECHAndCloudflareDoHSmokeIfEnabled() async throws {
         guard ProcessInfo.processInfo.environment["PIXAP_LIVE_NET_TEST"] == "1" else {
             return

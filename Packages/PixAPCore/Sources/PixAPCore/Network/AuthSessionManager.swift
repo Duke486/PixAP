@@ -16,8 +16,10 @@ public enum PixivProtocolConstants {
     public static let apiAppOSVersion = "Android 10.0"
     public static let appVersion = "5.0.166"
 
+    // 用户决策：X-Client-Time 必须强制使用 UTC 时区，防止非标准时区下鉴权签名失效。
     public static func clientTimeAndHash(date: Date = Date()) -> (time: String, hash: String) {
         let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
@@ -100,7 +102,7 @@ public actor AuthSessionManager {
 
     private var cachedAccounts: [AccountRecord] = []
     private var activeCodeVerifier: String?
-    private var inFlightRefresh: Task<AccountRecord, Error>?
+    private var inFlightRefreshes: [String: Task<AccountRecord, Error>] = [:]
     private var lastRefreshDate: Date?
 
     /// Testability hook allowing unit tests to override the token endpoint call without hitting live Pixiv.
@@ -153,6 +155,12 @@ public actor AuthSessionManager {
     }
 
     public func deleteAccount(id: Int) throws {
+        let removedKeys = cachedAccounts
+            .filter { $0.id == id }
+            .map { Self.refreshIsolationKey(for: $0) }
+        for key in removedKeys {
+            inFlightRefreshes.removeValue(forKey: key)
+        }
         if settings.isDemoMode {
             cachedAccounts.removeAll { $0.id == id }
         } else {
@@ -166,6 +174,7 @@ public actor AuthSessionManager {
     }
 
     public func logoutAll() throws {
+        inFlightRefreshes.removeAll()
         if settings.isDemoMode {
             cachedAccounts = []
         } else {
@@ -231,8 +240,9 @@ public actor AuthSessionManager {
         return try saveAuthenticatedAccount(record)
     }
 
-    /// Single-flight token refresh: concurrent callers passing the same stale `failedAccessToken`
-    /// share a single `/auth/token` network call and all receive the refreshed `AccountRecord`.
+    /// Single-flight token refresh isolated per `userId`: concurrent callers for the same account
+    /// passing the same stale `failedAccessToken` share a single `/auth/token` network call and
+    /// only receive the refreshed `AccountRecord` after persistence and `cachedAccounts` update complete.
     public func refreshActiveAccountIfNeeded(failedAccessToken: String?) async throws -> AccountRecord {
         guard let current = activeAccount() else {
             throw AuthError.notLoggedIn
@@ -240,42 +250,69 @@ public actor AuthSessionManager {
         if settings.isDemoMode {
             return current
         }
-        // If another request already refreshed the token, immediately return the fresh one!
+        // If another request already refreshed this account's token, immediately return the fresh one!
         if let failedAccessToken, !failedAccessToken.isEmpty, current.accessToken != failedAccessToken {
             return current
         }
-        // Coalesce concurrent callers into the single in-flight refresh Task
-        if let existingTask = inFlightRefresh {
+        let isolationKey = Self.refreshIsolationKey(for: current)
+        // Coalesce concurrent callers for the same userId only — switching accounts never shares another user's refresh task.
+        if let existingTask = inFlightRefreshes[isolationKey] {
             return try await existingTask.value
         }
 
         let task = Task<AccountRecord, Error> { [current] in
-            let params: [String: String] = [
-                "client_id": PixivProtocolConstants.clientId,
-                "client_secret": PixivProtocolConstants.clientSecret,
-                "grant_type": "refresh_token",
-                "refresh_token": current.refreshToken,
-                "include_policy": "true",
-            ]
-            var refreshed = try await self.performTokenExchange(params: params)
-            refreshed.id = current.id
-            refreshed.deviceToken = current.deviceToken
-            refreshed.password = current.password
-            return refreshed
+            try await self.performAndPersistRefresh(for: current)
         }
-        inFlightRefresh = task
-        do {
-            let refreshed = try await task.value
-            inFlightRefresh = nil
-            lastRefreshDate = Date()
-            try accountStore.update(refreshed)
-            cachedAccounts = try accountStore.allAccounts()
-            NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
-            return refreshed
-        } catch {
-            inFlightRefresh = nil
-            throw error
+        inFlightRefreshes[isolationKey] = task
+        defer {
+            if inFlightRefreshes[isolationKey] == task {
+                inFlightRefreshes.removeValue(forKey: isolationKey)
+            }
         }
+        return try await task.value
+    }
+
+    private func performAndPersistRefresh(for account: AccountRecord) async throws -> AccountRecord {
+        let params: [String: String] = [
+            "client_id": PixivProtocolConstants.clientId,
+            "client_secret": PixivProtocolConstants.clientSecret,
+            "grant_type": "refresh_token",
+            "refresh_token": account.refreshToken,
+            "include_policy": "true",
+        ]
+        var refreshed = try await self.performTokenExchange(params: params)
+        refreshed.id = account.id
+        refreshed.deviceToken = account.deviceToken
+        refreshed.password = account.password
+
+        lastRefreshDate = Date()
+        if !settings.isDemoMode {
+            let stillExists = cachedAccounts.contains { existing in
+                if let id = account.id, let existingId = existing.id, id == existingId {
+                    return true
+                }
+                if !account.userId.isEmpty, existing.userId == account.userId {
+                    return true
+                }
+                return account.id == nil && account.userId.isEmpty && existing.refreshToken == account.refreshToken
+            }
+            if stillExists {
+                try accountStore.update(refreshed)
+                cachedAccounts = try accountStore.allAccounts()
+                NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
+            }
+        }
+        return refreshed
+    }
+
+    private static func refreshIsolationKey(for account: AccountRecord) -> String {
+        if !account.userId.isEmpty {
+            return account.userId
+        }
+        if let id = account.id {
+            return "id:\(id)"
+        }
+        return "anon"
     }
 
     /// Synchronizes fresh profile metadata (latest avatar URL, display name, account handle)

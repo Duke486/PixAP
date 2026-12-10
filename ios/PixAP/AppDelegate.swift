@@ -67,7 +67,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             children: [
                 UIKeyCommand(
                     title: PixAPL10n.text("setting", language: lang) + "…",
-                    action: #selector(PhoneTabShellController.openPreferencesCommand),
+                    action: #selector(handleOpenPreferencesCommand),
                     input: ",",
                     modifierFlags: .command
                 )
@@ -76,21 +76,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         builder.insertChild(preferencesMenu, atStartOfMenu: .application)
 
         let navCommands: [UIMenuElement] = [
-            UIKeyCommand(title: tabs[0], action: #selector(PhoneTabShellController.selectHomeTabCommand), input: "1", modifierFlags: .command),
-            UIKeyCommand(title: tabs[1], action: #selector(PhoneTabShellController.selectRankingTabCommand), input: "2", modifierFlags: .command),
-            UIKeyCommand(title: tabs[2], action: #selector(PhoneTabShellController.selectQuickViewTabCommand), input: "3", modifierFlags: .command),
-            UIKeyCommand(title: tabs[3], action: #selector(PhoneTabShellController.selectSearchTabCommand), input: "4", modifierFlags: .command),
-            UIKeyCommand(title: tabs[4], action: #selector(PhoneTabShellController.selectMoreTabCommand), input: "5", modifierFlags: .command),
+            UIKeyCommand(title: tabs[0], action: #selector(handleSelectHomeTabCommand), input: "1", modifierFlags: .command),
+            UIKeyCommand(title: tabs[1], action: #selector(handleSelectRankingTabCommand), input: "2", modifierFlags: .command),
+            UIKeyCommand(title: tabs[2], action: #selector(handleSelectQuickViewTabCommand), input: "3", modifierFlags: .command),
+            UIKeyCommand(title: tabs[3], action: #selector(handleSelectSearchTabCommand), input: "4", modifierFlags: .command),
+            UIKeyCommand(title: tabs[4], action: #selector(handleSelectMoreTabCommand), input: "5", modifierFlags: .command),
             UIMenu(title: "", options: .displayInline, children: [
                 UIKeyCommand(
                     title: PixAPL10n.text("menu_focus_search", language: lang),
-                    action: #selector(PhoneTabShellController.focusSearchCommand),
+                    action: #selector(handleFocusSearchCommand),
                     input: "f",
                     modifierFlags: .command
                 ),
                 UIKeyCommand(
                     title: PixAPL10n.text("refresh", language: lang),
-                    action: #selector(PhoneTabShellController.refreshActiveTabCommand),
+                    action: #selector(handleRefreshActiveTabCommand),
                     input: "r",
                     modifierFlags: .command
                 ),
@@ -106,32 +106,32 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let artworkCommands: [UIMenuElement] = [
             UIKeyCommand(
                 title: PixAPL10n.text("menu_previous_artwork", language: lang),
-                action: #selector(ArtworkPagerViewController.previousArtworkCommand),
+                action: #selector(handlePreviousArtworkCommand),
                 input: UIKeyCommand.inputLeftArrow,
                 modifierFlags: []
             ),
             UIKeyCommand(
                 title: PixAPL10n.text("menu_next_artwork", language: lang),
-                action: #selector(ArtworkPagerViewController.nextArtworkCommand),
+                action: #selector(handleNextArtworkCommand),
                 input: UIKeyCommand.inputRightArrow,
                 modifierFlags: []
             ),
             UIMenu(title: "", options: .displayInline, children: [
                 UIKeyCommand(
                     title: PixAPL10n.text("save", language: lang),
-                    action: #selector(ArtworkPagerViewController.saveActiveArtworkCommand),
+                    action: #selector(handleSaveActiveArtworkCommand),
                     input: "s",
                     modifierFlags: .command
                 ),
                 UIKeyCommand(
                     title: PixAPL10n.text("menu_toggle_bookmark", language: lang),
-                    action: #selector(ArtworkPagerViewController.toggleBookmarkActiveArtworkCommand),
+                    action: #selector(handleToggleBookmarkActiveArtworkCommand),
                     input: "l",
                     modifierFlags: .command
                 ),
                 UIKeyCommand(
                     title: PixAPL10n.text("menu_close", language: lang),
-                    action: #selector(ArtworkPagerViewController.dismissPagerCommand),
+                    action: #selector(handleDismissPagerCommand),
                     input: UIKeyCommand.inputEscape,
                     modifierFlags: []
                 ),
@@ -143,5 +143,148 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             children: artworkCommands
         )
         builder.insertSibling(artworkMenu, afterMenu: navigationMenu.identifier)
+    }
+
+    // MARK: - App Lock Guarded Menu & Keyboard Command Dispatch
+
+    private static let shellCommandSelectors: Set<Selector> = [
+        #selector(handleOpenPreferencesCommand),
+        #selector(handleSelectHomeTabCommand),
+        #selector(handleSelectRankingTabCommand),
+        #selector(handleSelectQuickViewTabCommand),
+        #selector(handleSelectSearchTabCommand),
+        #selector(handleSelectMoreTabCommand),
+        #selector(handleFocusSearchCommand),
+        #selector(handleRefreshActiveTabCommand),
+    ]
+
+    private static let artworkCommandSelectors: Set<Selector> = [
+        #selector(handlePreviousArtworkCommand),
+        #selector(handleNextArtworkCommand),
+        #selector(handleSaveActiveArtworkCommand),
+        #selector(handleToggleBookmarkActiveArtworkCommand),
+        #selector(handleDismissPagerCommand),
+    ]
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if Self.shellCommandSelectors.contains(action) {
+            guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else {
+                return false
+            }
+            return activeShellController() != nil
+        }
+        if Self.artworkCommandSelectors.contains(action) {
+            guard !SceneDelegate.isAnySceneLocked else {
+                return false
+            }
+            return activeArtworkPager() != nil
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func validate(_ command: UICommand) {
+        super.validate(command)
+        if SceneDelegate.isAnySceneLocked {
+            if Self.shellCommandSelectors.contains(command.action)
+                || Self.artworkCommandSelectors.contains(command.action) {
+                command.attributes.insert(.disabled)
+            }
+            return
+        }
+        if Self.shellCommandSelectors.contains(command.action) && SceneDelegate.isAwaitingMandatoryOOBE {
+            command.attributes.insert(.disabled)
+        } else if Self.artworkCommandSelectors.contains(command.action) && activeArtworkPager() == nil {
+            command.attributes.insert(.disabled)
+        }
+    }
+
+    @MainActor
+    private func activeMainWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        if let delegate = activeScene?.delegate as? SceneDelegate, let mainWindow = delegate.window {
+            return mainWindow
+        }
+        return activeScene?.windows.first(where: { $0.rootViewController is PhoneTabShellController })
+            ?? activeScene?.windows.first(where: \.isKeyWindow)
+    }
+
+    @MainActor
+    private func activeShellController() -> PhoneTabShellController? {
+        activeMainWindow()?.rootViewController as? PhoneTabShellController
+    }
+
+    @MainActor
+    private func activeArtworkPager() -> ArtworkPagerViewController? {
+        guard var top = activeMainWindow()?.rootViewController else { return nil }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top as? ArtworkPagerViewController
+    }
+
+    @objc private func handleOpenPreferencesCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.openPreferencesCommand()
+    }
+
+    @objc private func handleSelectHomeTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.selectHomeTabCommand()
+    }
+
+    @objc private func handleSelectRankingTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.selectRankingTabCommand()
+    }
+
+    @objc private func handleSelectQuickViewTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.selectQuickViewTabCommand()
+    }
+
+    @objc private func handleSelectSearchTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.selectSearchTabCommand()
+    }
+
+    @objc private func handleSelectMoreTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.selectMoreTabCommand()
+    }
+
+    @objc private func handleFocusSearchCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.focusSearchCommand()
+    }
+
+    @objc private func handleRefreshActiveTabCommand() {
+        guard !SceneDelegate.isAnySceneLocked, !SceneDelegate.isAwaitingMandatoryOOBE else { return }
+        activeShellController()?.refreshActiveTabCommand()
+    }
+
+    @objc private func handlePreviousArtworkCommand() {
+        guard !SceneDelegate.isAnySceneLocked else { return }
+        activeArtworkPager()?.previousArtworkCommand()
+    }
+
+    @objc private func handleNextArtworkCommand() {
+        guard !SceneDelegate.isAnySceneLocked else { return }
+        activeArtworkPager()?.nextArtworkCommand()
+    }
+
+    @objc private func handleSaveActiveArtworkCommand() {
+        guard !SceneDelegate.isAnySceneLocked else { return }
+        activeArtworkPager()?.saveActiveArtworkCommand()
+    }
+
+    @objc private func handleToggleBookmarkActiveArtworkCommand() {
+        guard !SceneDelegate.isAnySceneLocked else { return }
+        activeArtworkPager()?.toggleBookmarkActiveArtworkCommand()
+    }
+
+    @objc private func handleDismissPagerCommand() {
+        guard !SceneDelegate.isAnySceneLocked else { return }
+        activeArtworkPager()?.dismissPagerCommand()
     }
 }

@@ -1270,13 +1270,21 @@ final class QuickViewViewController: UIViewController,
 
     private func updateEmptyState() {
         guard loggedIn else {
+            loadingIndicator.stopAnimating()
             emptyLabel.isHidden = true
             errorStateView.hide()
             return
         }
         let isLoading = loadingTabs.contains(currentTab)
         let isEmpty = isCurrentTabEmpty()
-        if isEmpty, let err = tabErrors[currentTab], !isLoading {
+        if isLoading && isEmpty {
+            loadingIndicator.startAnimating()
+            emptyLabel.isHidden = true
+            errorStateView.hide()
+            return
+        }
+        loadingIndicator.stopAnimating()
+        if isEmpty, let err = tabErrors[currentTab] {
             emptyLabel.isHidden = true
             let tab = currentTab
             errorStateView.show(message: err) { [weak self] in
@@ -1305,7 +1313,7 @@ final class QuickViewViewController: UIViewController,
             message = PixAPL10n.text("quick_view_empty_following", language: lang, fallback: "暂无关注的画师")
         }
         emptyLabel.text = message
-        emptyLabel.isHidden = isLoading || !isEmpty
+        emptyLabel.isHidden = !isEmpty
     }
 
     // MARK: - Actions
@@ -1405,11 +1413,7 @@ final class QuickViewViewController: UIViewController,
         if reset {
             tabErrors[tab] = nil
             if tab == currentTab {
-                errorStateView.hide()
-                if isTabEmpty(tab) {
-                    loadingIndicator.startAnimating()
-                    emptyLabel.isHidden = true
-                }
+                updateEmptyState()
             }
         }
 
@@ -1429,7 +1433,6 @@ final class QuickViewViewController: UIViewController,
             guard self.requestTokens[tab] == token else { return }
             self.loadingTabs.remove(tab)
             if self.currentTab == tab {
-                self.loadingIndicator.stopAnimating()
                 self.artworkRefresh.endRefreshing()
                 self.listRefresh.endRefreshing()
             }
@@ -1437,11 +1440,11 @@ final class QuickViewViewController: UIViewController,
             if let err = snapshot.error {
                 if self.isTabEmpty(tab) {
                     self.tabErrors[tab] = err
-                    if self.currentTab == tab {
-                        self.updateEmptyState()
-                    }
                 } else if self.currentTab == tab {
                     NativeHUD.showError(err)
+                }
+                if self.currentTab == tab {
+                    self.updateEmptyState()
                 }
                 return
             }
@@ -1610,19 +1613,11 @@ final class QuickViewViewController: UIViewController,
     }
 
     private func removeDiskSnapshot(slot: String) {
-        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            return
-        }
-        for prefix in ["live", "demo"] {
-            let url = dir.appendingPathComponent("pixez_native_feed_v2_\(prefix)_\(slot).json", isDirectory: false)
-            try? FileManager.default.removeItem(at: url)
-        }
+        NativeFeedDiskCache.remove(slot: slot)
     }
 
     private func clearDiskSnapshots() {
-        for slot in Self.allDiskCacheSlots {
-            removeDiskSnapshot(slot: slot)
-        }
+        NativeFeedDiskCache.removeAll(slots: Self.allDiskCacheSlots)
     }
 
     private func clearCursor(for tab: SubTab) {
@@ -1711,10 +1706,10 @@ final class QuickViewViewController: UIViewController,
             self?.openArtistProfile(artist)
         }
         artistCell.onToggleFollow = { [weak self] in
-            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+            self?.toggleFollowArtist(userId: artist.id, forcePrivate: false)
         }
         artistCell.onTogglePrivateFollow = { [weak self] _ in
-            self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
+            self?.toggleFollowArtist(userId: artist.id, forcePrivate: true)
         }
         artistCell.onTapArtwork = { [weak self] artIndex, _ in
             self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
@@ -1799,6 +1794,8 @@ final class QuickViewViewController: UIViewController,
                 self.activityItems.removeAll { $0.authorId == item.authorId }
                 self.bookmarkItems.removeAll { $0.authorId == item.authorId }
                 self.artworkCollectionView.reloadData()
+                self.activePager?.updateItems(self.activeArtworks)
+                self.syncDiskSnapshotForCurrentArtworkTab()
                 self.updateEmptyState()
                 if self.isCurrentTabEmpty(), !self.currentTab.filterTitles.isEmpty {
                     self.setFilterBarHidden(false, animated: true)
@@ -1906,47 +1903,60 @@ final class QuickViewViewController: UIViewController,
     private func toggleBookmark(id: Int, isPrivate: Bool = false) {
         let items = activeArtworks
         guard let activeIndex = items.firstIndex(where: { $0.id == id }) else { return }
-        let current = items[activeIndex]
-        let nextBookmarked = isPrivate ? true : !current.isBookmarked
+        let previousBookmarked = items[activeIndex].isBookmarked
+        let nextBookmarked = isPrivate ? true : !previousBookmarked
 
-        func updatedItem(from item: ArtworkCardItem) -> ArtworkCardItem {
-            ArtworkCardItem(
-                id: item.id,
-                title: item.title,
-                authorName: item.authorName,
-                authorId: item.authorId,
-                imagePath: item.imagePath,
-                imageUrl: item.imageUrl,
-                width: item.width,
-                height: item.height,
-                pageCount: item.pageCount,
-                isBookmarked: nextBookmarked,
-                isAI: item.isAI,
-                isUgoira: item.isUgoira,
-                isMuted: item.isMuted,
-                isNsfw: item.isNsfw,
-                tags: item.tags,
-                maskMode: item.maskMode,
-                totalBookmarks: item.totalBookmarks
-            )
+        applyBookmarkState(id: id, isBookmarked: nextBookmarked)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let actual: Bool?
+            if isPrivate {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: true,
+                    isPrivate: true
+                )
+                actual = ok ? true : nil
+            } else {
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked
+                )
+            }
+            if let actual {
+                self.applyBookmarkState(id: id, isBookmarked: actual)
+            } else {
+                self.applyBookmarkState(id: id, isBookmarked: previousBookmarked)
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
+    }
 
+    private func applyBookmarkState(id: Int, isBookmarked: Bool) {
         for idx in bookmarkItems.indices where bookmarkItems[idx].id == id {
-            bookmarkItems[idx] = updatedItem(from: bookmarkItems[idx])
+            bookmarkItems[idx] = bookmarkItems[idx].withBookmarked(isBookmarked)
         }
         for idx in activityItems.indices where activityItems[idx].id == id {
-            activityItems[idx] = updatedItem(from: activityItems[idx])
+            activityItems[idx] = activityItems[idx].withBookmarked(isBookmarked)
         }
-
-        let updatedActive = activeArtworks[activeIndex]
-        if let cell = artworkCollectionView.cellForItem(at: IndexPath(item: activeIndex, section: 0)) as? ArtworkGridCell {
+        if let activeIndex = activeArtworks.firstIndex(where: { $0.id == id }),
+           let cell = artworkCollectionView.cellForItem(at: IndexPath(item: activeIndex, section: 0)) as? ArtworkGridCell {
+            let updatedActive = activeArtworks[activeIndex]
             cell.configure(with: updatedActive, config: config) { [weak self] in
                 self?.toggleBookmark(id: id)
             }
         }
         activePager?.updateItems(activeArtworks)
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
+    }
+
+    private func syncDiskSnapshotForCurrentArtworkTab() {
+        guard currentTab == .bookmark || currentTab == .activity else { return }
+        let restrict = currentTab.restrictKey(for: filterIndices[currentTab] ?? 0)
+        let tag = currentTab == .bookmark ? selectedBookmarkTag : nil
+        if let slot = diskCacheSlot(for: currentTab, restrict: restrict, tag: tag) {
+            saveDiskSnapshot(tab: currentTab, slot: slot)
         }
     }
 
@@ -1957,6 +1967,8 @@ final class QuickViewViewController: UIViewController,
             bookmarkItems.removeAll { $0.id == id }
         }
         artworkCollectionView.reloadData()
+        activePager?.updateItems(activeArtworks)
+        syncDiskSnapshotForCurrentArtworkTab()
         updateEmptyState()
         if isCurrentTabEmpty(), !currentTab.filterTitles.isEmpty {
             setFilterBarHidden(false, animated: true)
@@ -2023,18 +2035,27 @@ final class QuickViewViewController: UIViewController,
         present(pager, animated: true)
     }
 
-    private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
-        guard followingItems.indices.contains(index) else { return }
-        let next = forcePrivate ? true : !followingItems[index].isFollowed
-        let userId = followingItems[index].id
+    private func toggleFollowArtist(userId: Int, forcePrivate: Bool = false) {
+        guard let index = followingItems.firstIndex(where: { $0.id == userId }) else { return }
+        let previousFollowed = followingItems[index].isFollowed
+        let next = forcePrivate ? true : !previousFollowed
         followingItems[index].isFollowed = next
         listCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
-        Task {
-            await NativeCoreService.shared.followAuthor(
-                userId: userId,
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await NativeCoreService.shared.followAuthorWithResult(
+                id: userId,
                 follow: next,
                 isPrivate: forcePrivate
             )
+            if !ok {
+                if let idx = self.followingItems.firstIndex(where: { $0.id == userId }) {
+                    self.followingItems[idx].isFollowed = previousFollowed
+                    self.listCollectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+                }
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 
@@ -2347,12 +2368,20 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     @objc private func handleToggleWatchlist() {
         PixAPHaptics.selection()
-        let next = !watchlistAdded
+        let previous = watchlistAdded
+        let next = !previous
         watchlistAdded = next
         updateWatchlistButton()
         let sid = seriesId
-        Task {
-            _ = await NativeCoreService.shared.toggleWatchlist(seriesId: sid, add: next)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await NativeCoreService.shared.toggleWatchlist(seriesId: sid, add: next)
+            if !ok {
+                self.watchlistAdded = previous
+                self.updateWatchlistButton()
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
         }
     }
 
@@ -2422,27 +2451,39 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     private func toggleBookmark(id: Int, isPrivate: Bool) {
         guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
-        let current = artworks[idx]
-        let nextState = isPrivate ? true : !current.isBookmarked
-        let updated = ArtworkCardItem(
-            id: current.id,
-            title: current.title,
-            authorName: current.authorName,
-            authorId: current.authorId,
-            imagePath: current.imagePath,
-            imageUrl: current.imageUrl,
-            width: current.width,
-            height: current.height,
-            pageCount: current.pageCount,
-            isBookmarked: nextState,
-            isAI: current.isAI,
-            isUgoira: current.isUgoira,
-            isMuted: current.isMuted,
-            isNsfw: current.isNsfw,
-            tags: current.tags,
-            maskMode: current.maskMode,
-            totalBookmarks: current.totalBookmarks
-        )
+        let previousBookmarked = artworks[idx].isBookmarked
+        let nextState = isPrivate ? true : !previousBookmarked
+        applySeriesArtworkBookmark(id: id, isBookmarked: nextState)
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let actual: Bool?
+            if isPrivate {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: true,
+                    isPrivate: true
+                )
+                actual = ok ? true : nil
+            } else {
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previousBookmarked
+                )
+            }
+            if let actual {
+                self.applySeriesArtworkBookmark(id: id, isBookmarked: actual)
+            } else {
+                self.applySeriesArtworkBookmark(id: id, isBookmarked: previousBookmarked)
+                let lang = PixAPRuntime.shared.settings.language
+                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
+            }
+        }
+    }
+
+    private func applySeriesArtworkBookmark(id: Int, isBookmarked: Bool) {
+        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
+        let updated = artworks[idx].withBookmarked(isBookmarked)
         artworks[idx] = updated
         if let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
             cell.configure(with: updated, config: config) { [weak self] in
@@ -2450,9 +2491,6 @@ final class NativeSeriesDetailViewController: UIViewController,
             }
         }
         activePager?.updateItems(artworks)
-        Task {
-            await NativeCoreService.shared.bookmarkArtwork(id: id, isPrivate: isPrivate)
-        }
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
