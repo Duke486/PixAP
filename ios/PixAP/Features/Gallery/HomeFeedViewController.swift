@@ -32,6 +32,15 @@ final class HomeFeedViewController: UIViewController,
             }
         }
 
+        static func fromSettingKey(_ key: String) -> HomeFeedMode {
+            switch key {
+            case "newest_illust": return .newestIllust
+            case "newest_manga": return .newestManga
+            case "mypixiv": return .myPixiv
+            default: return .recommended
+            }
+        }
+
         var symbolName: String {
             switch self {
             case .recommended: return "sparkles"
@@ -104,6 +113,13 @@ final class HomeFeedViewController: UIViewController,
     }
 
     private var isPad: Bool { UIDevice.current.isPadOrMac }
+    private var liveContainerWidth: CGFloat {
+        if isViewLoaded && view.bounds.width > 1 {
+            return view.bounds.width
+        }
+        return view.window?.bounds.width ?? (isPad ? 1024 : 390)
+    }
+    private var isWideCanvas: Bool { liveContainerWidth >= 600 }
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
     var onRequestLogin: (() -> Void)?
@@ -145,8 +161,15 @@ final class HomeFeedViewController: UIViewController,
         let layout = WaterfallLayout()
         waterfallLayout = layout
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let settings = PixAPRuntime.shared.settings
+        if settings.welcomePageType == "home" {
+            // 用户决策：启动页设为首页指定子分类时，冷启直接按目标分类拉取，不错误水合「为你推荐」快照。
+            self.feedMode = HomeFeedMode.fromSettingKey(settings.welcomeHomeFeedMode)
+        }
         super.init(nibName: nil, bundle: nil)
-        restoreSnapshotIfAvailable()
+        if feedMode == .recommended {
+            restoreSnapshotIfAvailable()
+        }
     }
 
     @available(*, unavailable)
@@ -174,6 +197,10 @@ final class HomeFeedViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleOOBEDidComplete), name: .pixapOOBEDidComplete, object: nil)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.waterfallLayout.invalidateLayout()
+            self.collectionView.reloadData()
+        }
         // 用户决策：存在未完成强制 OOBE 时暂缓冷启首屏请求，待用户选定语言与网络模式（直连/ECH）完成后再发请求。
         if SceneDelegate.isAwaitingMandatoryOOBE {
             pendingCoreRefetch = true
@@ -275,6 +302,7 @@ final class HomeFeedViewController: UIViewController,
             for cell in collectionView.visibleCells {
                 (cell as? SpotlightCarouselCell)?.refreshTranslations()
             }
+            waterfallLayout.invalidateLayout()
             collectionView.reloadData()
         } else {
             pendingTranslationReload = true
@@ -295,6 +323,7 @@ final class HomeFeedViewController: UIViewController,
                 for cell in collectionView.visibleCells {
                     (cell as? SpotlightCarouselCell)?.refreshTranslations()
                 }
+                waterfallLayout.invalidateLayout()
                 collectionView.reloadData()
             } else {
                 for cell in collectionView.visibleCells {
@@ -319,9 +348,19 @@ final class HomeFeedViewController: UIViewController,
         if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
             lastSyncedBoundsSize = currentSize
             let live = liveDisplayConfig()
+            let targetSpacing: CGFloat = currentSize.width >= 600 ? 14 : 10
+            var needsLayoutInvalidate = false
             if live.columns != waterfallLayout.defaultColumns || live.columns != config.columns {
                 config = live
                 waterfallLayout.defaultColumns = max(1, live.columns)
+                needsLayoutInvalidate = true
+            }
+            if waterfallLayout.columnSpacing != targetSpacing || waterfallLayout.rowSpacing != targetSpacing {
+                waterfallLayout.columnSpacing = targetSpacing
+                waterfallLayout.rowSpacing = targetSpacing
+                needsLayoutInvalidate = true
+            }
+            if needsLayoutInvalidate {
                 waterfallLayout.invalidateLayout()
             }
         }
@@ -330,6 +369,12 @@ final class HomeFeedViewController: UIViewController,
         // With `.never` adjustment the scroll view keeps a zero offset until it
         // is told otherwise, so place the first row below the top safe area.
         guard !didApplyInitialOffset else { return }
+        // On Mac Catalyst (hidden titlebar + wide floating rail), initial insets can stay 0
+        // until the user shrinks the window below 600pt. Never bounce back to top once scrolled.
+        if collectionView.contentOffset.y > 0.5 {
+            didApplyInitialOffset = true
+            return
+        }
         let insets = collectionView.adjustedContentInset
         guard insets.top > 0 || insets.bottom > 0 else { return }
         didApplyInitialOffset = true
@@ -348,8 +393,8 @@ final class HomeFeedViewController: UIViewController,
     private func configureCollectionView() {
         waterfallLayout.delegate = self
         waterfallLayout.defaultColumns = max(1, config.columns)
-        waterfallLayout.columnSpacing = isPad ? 14 : 10
-        waterfallLayout.rowSpacing = isPad ? 14 : 10
+        waterfallLayout.columnSpacing = isWideCanvas ? 14 : 10
+        waterfallLayout.rowSpacing = isWideCanvas ? 14 : 10
         waterfallLayout.sectionInsets = Self.baseSectionInsets
 
         collectionView.dataSource = self
@@ -775,8 +820,8 @@ final class HomeFeedViewController: UIViewController,
             recommendTitle = nextRecommendTitle
 
             waterfallLayout.defaultColumns = max(1, config.columns)
-            waterfallLayout.columnSpacing = isPad ? 14 : 10
-            waterfallLayout.rowSpacing = isPad ? 14 : 10
+            waterfallLayout.columnSpacing = isWideCanvas ? 14 : 10
+            waterfallLayout.rowSpacing = isWideCanvas ? 14 : 10
 
             let nothingChanged = !fromCache && topSectionUnchanged && oldArtworks == nextArtworks
             if isViewLoaded && !nothingChanged {
@@ -1110,13 +1155,20 @@ final class HomeFeedViewController: UIViewController,
               !artworks.isEmpty else {
             return
         }
-        let prefetchCount = isPad ? 12 : Self.loadMoreThreshold
+        let prefetchCount = isWideCanvas ? 12 : Self.loadMoreThreshold
         let threshold = max(artworks.count - prefetchCount, 0)
         guard indexPath.item >= threshold else { return }
         fetchFeed(reset: false)
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        didApplyInitialOffset = true
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if !didApplyInitialOffset && scrollView.contentOffset.y > 0.5 {
+            didApplyInitialOffset = true
+        }
         guard !isFetching, !isWaitingForLoadMore, let cursor = nextUrl, !cursor.isEmpty else { return }
         let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         guard scrolled > 0 else { return }
@@ -1154,7 +1206,7 @@ final class HomeFeedViewController: UIViewController,
             case .loginPrompt:
                 return HomeLoginPromptCell.preferredHeight
             case .spotlights:
-                return SpotlightCarouselCell.preferredHeight(isPad: isPad)
+                return SpotlightCarouselCell.preferredHeight(containerWidth: width)
             case .feedHeader:
                 return RecommendedUserStripCell.preferredHeight
             }
@@ -1200,20 +1252,32 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
     static let reuseIdentifier = "SpotlightCarouselCell"
 
     private static let topInset: CGFloat = 2
-    private static let titleHeight: CGFloat = 32
     private static let gap: CGFloat = 6
     private static let bottomInset: CGFloat = 2
 
-    static func preferredHeight(isPad: Bool) -> CGFloat {
-        topInset + titleHeight + gap + cardHeight(isPad: isPad) + bottomInset
+    private static func titleFont() -> UIFont {
+        UIFontMetrics(forTextStyle: .title2)
+            .scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
     }
 
-    private static func cardHeight(isPad: Bool) -> CGFloat {
-        isPad ? 168 : 144
+    private static func dynamicTitleHeight() -> CGFloat {
+        max(32, ceil(titleFont().lineHeight) + 4)
     }
 
-    private static func cardWidth(isPad: Bool) -> CGFloat {
-        isPad ? 276 : 236
+    static func preferredHeight(containerWidth: CGFloat) -> CGFloat {
+        topInset + dynamicTitleHeight() + gap + cardHeight(containerWidth: containerWidth) + bottomInset
+    }
+
+    private static func cardHeight(containerWidth: CGFloat) -> CGFloat {
+        containerWidth >= 600 ? 168 : 144
+    }
+
+    private static func cardWidth(containerWidth: CGFloat) -> CGFloat {
+        if containerWidth >= 600 {
+            return 276
+        }
+        let available = max(200, containerWidth - 52)
+        return min(236, available)
     }
 
     var onOpenMore: (() -> Void)?
@@ -1259,13 +1323,22 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let pad = UIDevice.current.isPadOrMac
-        carouselLayout.minimumLineSpacing = pad ? 14 : 10
-        let headerHeight = Self.topInset + Self.titleHeight + Self.gap + Self.bottomInset
-        let cardHeight = max(1, contentView.bounds.height - headerHeight)
-        let size = CGSize(width: Self.cardWidth(isPad: pad), height: cardHeight)
+        let containerW = contentView.bounds.width > 1
+            ? contentView.bounds.width
+            : (UIDevice.current.isPadOrMac ? 1024 : 390)
+        let isWide = containerW >= 600
+        let targetSpacing: CGFloat = isWide ? 14 : 10
+        if carouselLayout.minimumLineSpacing != targetSpacing {
+            carouselLayout.minimumLineSpacing = targetSpacing
+        }
+        let headerHeight = Self.topInset + Self.dynamicTitleHeight() + Self.gap + Self.bottomInset
+        let cardHeight = carousel.bounds.height > 1
+            ? carousel.bounds.height
+            : max(1, contentView.bounds.height - headerHeight)
+        let size = CGSize(width: Self.cardWidth(containerWidth: containerW), height: cardHeight)
         if carouselLayout.itemSize != size {
             carouselLayout.itemSize = size
+            carouselLayout.invalidateLayout()
         }
     }
 
@@ -1295,13 +1368,13 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         contentView.backgroundColor = .clear
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = UIFontMetrics(forTextStyle: .title2)
-            .scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
+        titleLabel.font = Self.titleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
         var moreConfiguration = UIButton.Configuration.filled()
         moreConfiguration.cornerStyle = .capsule
@@ -1314,9 +1387,11 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         moreConfiguration.imagePlacement = .trailing
         moreConfiguration.imagePadding = 3
         moreConfiguration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 11, bottom: 5, trailing: 9)
+        let moreFont = UIFontMetrics(forTextStyle: .footnote)
+            .scaledFont(for: .systemFont(ofSize: 13, weight: .medium))
         moreConfiguration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            outgoing.font = moreFont
             return outgoing
         }
         moreButton.configuration = moreConfiguration
@@ -1354,7 +1429,7 @@ private final class SpotlightCarouselCell: UICollectionViewCell,
         NSLayoutConstraint.activate([
             titleLead,
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.topInset),
-            titleLabel.heightAnchor.constraint(equalToConstant: Self.titleHeight),
+            titleLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
 
             moreTrail,
@@ -1592,7 +1667,8 @@ private final class SpotlightCardCell: UICollectionViewCell {
         imageToken = NativeArtworkImageLoader.shared.loadImage(
             path: item.thumbnailPath,
             url: item.thumbnailUrl,
-            maxPixelDimension: 768
+            maxPixelDimension: 768,
+            associatedView: imageView
         ) { [weak self] image in
             guard let self, self.representedItem == item, let image else { return }
             self.imageView.setArtworkImage(image, animated: true)
@@ -1616,7 +1692,7 @@ private final class SpotlightCardCell: UICollectionViewCell {
         categoryBadge.translatesAutoresizingMaskIntoConstraints = false
         categoryBadge.font = .systemFont(ofSize: 10.5, weight: .bold)
         categoryBadge.textColor = .white
-        categoryBadge.backgroundColor = .systemBlue
+        categoryBadge.backgroundColor = tintColor
         categoryBadge.layer.cornerRadius = 9
         categoryBadge.layer.cornerCurve = .continuous
         categoryBadge.clipsToBounds = true
@@ -1677,7 +1753,15 @@ private final class SpotlightCardCell: UICollectionViewCell {
 /// horizontally scrolling list of circular author avatars.
 private final class RecommendedUserStripCell: UICollectionViewCell {
     static let reuseIdentifier = "RecommendedUserStripCell"
-    static let preferredHeight: CGFloat = 56
+
+    private static func titleFont() -> UIFont {
+        UIFontMetrics(forTextStyle: .title2)
+            .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
+    }
+
+    static var preferredHeight: CGFloat {
+        max(56, ceil(titleFont().lineHeight) + 22)
+    }
 
     var onSelectUser: ((RecommendedUserItem) -> Void)?
 
@@ -1686,11 +1770,14 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     private let stackView = UIStackView()
     private var users: [RecommendedUserItem] = []
     private var lastTitle: String?
+    private var lastContentSizeCategory: UIContentSizeCategory?
     private var avatarTokens: [UUID] = []
     private var titleLeadingConstraint: NSLayoutConstraint?
+    private var titleTrailingConstraint: NSLayoutConstraint?
 
     func updateHorizontalMargins(leading: CGFloat, trailing: CGFloat) {
         titleLeadingConstraint?.constant = leading
+        titleTrailingConstraint?.constant = -trailing
         let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: trailing)
         if scrollView.contentInset != targetInset {
             scrollView.contentInset = targetInset
@@ -1720,10 +1807,13 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
     }
 
     func configure(users: [RecommendedUserItem], title: String, modeMenu: UIMenu) {
-        if lastTitle != title {
+        let currentCategory = traitCollection.preferredContentSizeCategory
+        if lastTitle != title || lastContentSizeCategory != currentCategory {
             lastTitle = title
+            lastContentSizeCategory = currentCategory
             var cfg = UIButton.Configuration.plain()
             cfg.title = title
+            cfg.titleLineBreakMode = .byTruncatingTail
             cfg.image = UIImage(
                 systemName: "chevron.down",
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
@@ -1732,8 +1822,7 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
             cfg.imagePadding = 5
             cfg.baseForegroundColor = .label
             cfg.contentInsets = .zero
-            let font = UIFontMetrics(forTextStyle: .title2)
-                .scaledFont(for: .systemFont(ofSize: 22, weight: .bold))
+            let font = Self.titleFont()
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = font
@@ -1758,8 +1847,11 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
 
         titleButton.translatesAutoresizingMaskIntoConstraints = false
         titleButton.contentHorizontalAlignment = .leading
+        titleButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        titleButton.titleLabel?.numberOfLines = 1
+        titleButton.titleLabel?.lineBreakMode = .byTruncatingTail
         titleButton.setContentHuggingPriority(.required, for: .horizontal)
-        titleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleButton.setContentCompressionResistancePriority(UILayoutPriority(760), for: .horizontal)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.showsHorizontalScrollIndicator = false
@@ -1778,10 +1870,13 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
         contentView.addSubview(scrollView)
 
         let titleLead = titleButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12)
+        let titleTrail = titleButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -12)
         titleLeadingConstraint = titleLead
+        titleTrailingConstraint = titleTrail
 
         NSLayoutConstraint.activate([
             titleLead,
+            titleTrail,
             titleButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
             scrollView.leadingAnchor.constraint(equalTo: titleButton.trailingAnchor, constant: 12),
@@ -1855,6 +1950,7 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
             path: user.avatarPath,
             url: user.avatarUrl,
             maxPixelDimension: 256,
+            associatedView: avatarView,
             completion: { [weak avatarView] image in
                 guard let avatarView, let image else { return }
                 UIView.transition(
@@ -1887,7 +1983,21 @@ private final class RecommendedUserStripCell: UICollectionViewCell {
 /// Compact native card displayed at the top of the Home feed when the user is logged out.
 private final class HomeLoginPromptCell: UICollectionViewCell {
     static let reuseIdentifier = "HomeLoginPromptCell"
-    static let preferredHeight: CGFloat = 78
+
+    private static func titleFont() -> UIFont {
+        UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
+    }
+
+    private static func subtitleFont() -> UIFont {
+        UIFontMetrics(forTextStyle: .caption1)
+            .scaledFont(for: .systemFont(ofSize: 12.5))
+    }
+
+    static var preferredHeight: CGFloat {
+        let contentH = ceil(titleFont().lineHeight) + ceil(subtitleFont().lineHeight) * 2 + 30
+        return max(78, contentH)
+    }
 
     var onTapLogin: (() -> Void)?
 
@@ -1903,6 +2013,9 @@ private final class HomeLoginPromptCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         buildView()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateCardBorderColor()
+        }
     }
 
     @available(*, unavailable)
@@ -1948,7 +2061,7 @@ private final class HomeLoginPromptCell: UICollectionViewCell {
         cardView.layer.cornerRadius = 18
         cardView.layer.cornerCurve = .continuous
         cardView.layer.borderWidth = 0.5
-        cardView.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
+        updateCardBorderColor()
         cardView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(cardView)
 
@@ -1967,11 +2080,13 @@ private final class HomeLoginPromptCell: UICollectionViewCell {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconBadge.addSubview(iconView)
 
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = Self.titleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 1
 
-        subtitleLabel.font = .systemFont(ofSize: 12.5)
+        subtitleLabel.font = Self.subtitleFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = .secondaryLabel
         subtitleLabel.numberOfLines = 2
 
@@ -2013,6 +2128,13 @@ private final class HomeLoginPromptCell: UICollectionViewCell {
             rowStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
             rowStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -10),
         ])
+    }
+
+    private func updateCardBorderColor() {
+        cardView.layer.borderColor = UIColor.separator
+            .resolvedColor(with: traitCollection)
+            .withAlphaComponent(0.22)
+            .cgColor
     }
 
     override func tintColorDidChange() {

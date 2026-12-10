@@ -22,12 +22,29 @@ enum TranslationKeychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        // 用户决策：API 密钥写入优先执行 SecItemUpdate 原子更新，仅在 errSecItemNotFound 时回退 SecItemAdd，避免先删后写失败造成旧密钥丢失。
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        guard updateStatus == errSecItemNotFound else {
+            return false
+        }
         var attributes = query
         attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        return status == errSecSuccess
+        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            return true
+        }
+        if addStatus == errSecDuplicateItem {
+            return SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary) == errSecSuccess
+        }
+        return false
     }
 
     static func loadAPIKey() -> String {
@@ -215,6 +232,26 @@ final class TranslationUsageTracker: ObservableObject {
 }
 
 /// Reactive settings & language policy store observed by SwiftUI (`MoreRootView`) and UIKit controllers.
+/// Tracks lifecycle of a system offline translation language pack download across page navigation.
+// 用户决策：系统离线语言包下载状态由单例持久跟踪，离开再返回翻译设置页不重置 UI，并支持超时降级提示与后台轮询刷新。
+enum ApplePackDownloadState: Equatable, Sendable {
+    case idle
+    case requestingSheet
+    case downloadingInBackground(startedAt: Date)
+
+    var isActive: Bool {
+        switch self {
+        case .idle: return false
+        case .requestingSheet, .downloadingInBackground: return true
+        }
+    }
+
+    var isBackgroundDownloading: Bool {
+        if case .downloadingInBackground = self { return true }
+        return false
+    }
+}
+
 /// Listens to `.pixapSettingsDidChange` and `.pixapDemoModeRestartRequested` via `PixAPCore` so both
 /// OOBE and Settings language/demo mode changes immediately update availability.
 @MainActor
@@ -324,6 +361,11 @@ final class TranslationSettingsStore: ObservableObject {
     @Published private(set) var hasAPIKey: Bool
     @Published private(set) var hasInstalledAppleOfflinePack: Bool = false
     @Published private(set) var applePairStatuses: [String: AppleLanguagePackStatus] = [:]
+    @Published private(set) var applePackDownloadStates: [String: ApplePackDownloadState] = [:]
+    @Published private(set) var applePackFeedbackMessage: String?
+    @Published private(set) var applePackFeedbackIsError: Bool = false
+
+    private static let backgroundDownloadExpirySeconds: TimeInterval = 15 * 60
 
     /// Set when a 401/402 error trips the circuit breaker; cleared when the user updates Key or passes test.
     @Published var circuitBrokenMessage: String?
@@ -441,6 +483,58 @@ final class TranslationSettingsStore: ObservableObject {
         )
     }
 
+    func applePackDownloadState(for pairID: String) -> ApplePackDownloadState {
+        applePackDownloadStates[pairID] ?? .idle
+    }
+
+    var isRequestingAnyApplePackSheet: Bool {
+        applePackDownloadStates.values.contains { $0 == .requestingSheet }
+    }
+
+    var hasBackgroundDownloadingApplePacks: Bool {
+        applePackDownloadStates.values.contains(where: \.isBackgroundDownloading)
+    }
+
+    func beginApplePackRequest(pairID: String) {
+        applePackDownloadStates[pairID] = .requestingSheet
+        applePackFeedbackMessage = nil
+        applePackFeedbackIsError = false
+    }
+
+    func markApplePackDownloadingInBackground(pairID: String, feedbackMessage: String?) {
+        if case .downloadingInBackground = applePackDownloadStates[pairID] {
+            if let feedbackMessage {
+                applePackFeedbackMessage = feedbackMessage
+                applePackFeedbackIsError = false
+            }
+            return
+        }
+        applePackDownloadStates[pairID] = .downloadingInBackground(startedAt: Date())
+        if let feedbackMessage {
+            applePackFeedbackMessage = feedbackMessage
+            applePackFeedbackIsError = false
+        }
+    }
+
+    func finishApplePackRequest(
+        pairID: String,
+        installed: Bool,
+        feedbackMessage: String?,
+        isError: Bool
+    ) {
+        applePackDownloadStates.removeValue(forKey: pairID)
+        applePackFeedbackMessage = feedbackMessage
+        applePackFeedbackIsError = isError
+        if installed {
+            applePairStatuses[pairID] = .installed
+            hasInstalledAppleOfflinePack = true
+        }
+    }
+
+    func clearApplePackDownloadState(pairID: String) {
+        applePackDownloadStates.removeValue(forKey: pairID)
+    }
+
     func refreshAppleOfflineAvailability() async {
         let targetLang = currentLanguage
         let statuses = await AppleNativeTranslationEngine.shared.checkStatuses(for: targetLang)
@@ -448,6 +542,27 @@ final class TranslationSettingsStore: ObservableObject {
         let changed = (statuses != applePairStatuses) || (anyInstalled != hasInstalledAppleOfflinePack)
         applePairStatuses = statuses
         hasInstalledAppleOfflinePack = anyInstalled
+
+        let now = Date()
+        var newlyInstalledCount = 0
+        for (pairID, dlState) in applePackDownloadStates {
+            if statuses[pairID] == .installed {
+                applePackDownloadStates.removeValue(forKey: pairID)
+                newlyInstalledCount += 1
+            } else if case .downloadingInBackground(let startedAt) = dlState,
+                      now.timeIntervalSince(startedAt) > Self.backgroundDownloadExpirySeconds {
+                applePackDownloadStates.removeValue(forKey: pairID)
+            }
+        }
+        if newlyInstalledCount > 0 {
+            applePackFeedbackIsError = false
+            applePackFeedbackMessage = PixAPL10n.text(
+                "translation_pack_installed_success",
+                language: PixAPRuntime.shared.settings.language,
+                fallback: "离线语言包已安装完成，可立即离线翻译"
+            )
+        }
+
         if anyInstalled && appleNativeFallbackEnabled && !isEnabled && defaults.object(forKey: Keys.enabled) == nil {
             isEnabled = true
         }
@@ -456,9 +571,15 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    func updateAPIKey(_ newKey: String) {
+    @discardableResult
+    func updateAPIKey(_ newKey: String) -> Bool {
         let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        TranslationKeychain.save(apiKey: trimmed)
+        guard trimmed != cachedAPIKey || circuitBrokenMessage != nil else {
+            return true
+        }
+        guard TranslationKeychain.save(apiKey: trimmed) else {
+            return false
+        }
         cachedAPIKey = trimmed
         hasAPIKey = !trimmed.isEmpty
         if hasAPIKey && !isEnabled && defaults.object(forKey: Keys.enabled) == nil {
@@ -467,6 +588,7 @@ final class TranslationSettingsStore: ObservableObject {
         circuitBrokenMessage = nil
         TranslationCircuitBreaker.shared.reset()
         broadcastStateChange()
+        return true
     }
 
     func resetAdvancedDefaults() {

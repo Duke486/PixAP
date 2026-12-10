@@ -62,16 +62,6 @@ public struct SauceNaoMatch: Equatable, Sendable {
     }
 }
 
-public struct SauceNaoResultItem: Equatable, Sendable {
-    public let similarity: String?
-    public let illust: PixivIllust
-
-    public init(similarity: String?, illust: PixivIllust) {
-        self.similarity = similarity
-        self.illust = illust
-    }
-}
-
 public struct ReverseSearchResultItem: Equatable, Sendable {
     public let engine: ReverseSearchEngine
     public let similarity: String?
@@ -114,85 +104,20 @@ public enum SauceNaoClient {
     private static let strongSimilarityThreshold: Double = 50.0
     private static let fallbackBestSimilarityThreshold: Double = 35.0
     private static let maxPixivEnrichConcurrency = 4
+    private static let sauceNaoBaseURL = URL(string: "https://saucenao.com")!
+    private static let pixivIllustIdRegex = try! NSRegularExpression(
+        pattern: #"(?:illust_id=|pixiv\.net/(?:[a-z]{2}/)?artworks/)(\d+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let pixivAuthorIdRegex = try! NSRegularExpression(
+        pattern: #"(?:member\.php\?id=|pixiv\.net/(?:[a-z]{2}/)?users/)(\d+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let similarityNumberRegex = try! NSRegularExpression(
+        pattern: #"(\d+(?:\.\d+)?)"#
+    )
 
     // MARK: - Public Search APIs
-
-    /// Backward-compatible SauceNAO Pixiv search entry point.
-    public static func search(
-        jpegData: Data,
-        apiClient: PixivAPIClient,
-        isDemoMode: Bool
-    ) async throws -> [SauceNaoResultItem] {
-        try await search(
-            jpegData: jpegData,
-            apiKey: nil,
-            apiClient: apiClient,
-            isDemoMode: isDemoMode
-        )
-    }
-
-    /// SauceNAO Pixiv search supporting an optional personal `apiKey`.
-    public static func search(
-        jpegData: Data,
-        apiKey: String?,
-        apiClient: PixivAPIClient,
-        isDemoMode: Bool
-    ) async throws -> [SauceNaoResultItem] {
-        if isDemoMode {
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            let matches = await apiClient.demo.demoSauceNaoMatches()
-            return matches.map { SauceNaoResultItem(similarity: $0.similarity, illust: $0.illust) }
-        }
-
-        let data = try await fetchSauceNaoData(jpegData: jpegData, apiKey: apiKey)
-        let rawMatches = parseRawMatches(from: data)
-        let topMatches = Array(rawMatches.prefix(12))
-
-        return await withTaskGroup(of: (Int, SauceNaoResultItem).self) { group in
-            var results = Array<SauceNaoResultItem?>(repeating: nil, count: topMatches.count)
-            var nextIndex = 0
-            let initialCount = min(Self.maxPixivEnrichConcurrency, topMatches.count)
-            while nextIndex < initialCount {
-                let idx = nextIndex
-                let match = topMatches[idx]
-                nextIndex += 1
-                group.addTask {
-                    let enriched = await Self.enrichLegacyMatch(match, apiClient: apiClient)
-                    return (idx, enriched)
-                }
-            }
-            for await (idx, item) in group {
-                results[idx] = item
-                if nextIndex < topMatches.count {
-                    let nextIdx = nextIndex
-                    let match = topMatches[nextIdx]
-                    nextIndex += 1
-                    group.addTask {
-                        let enriched = await Self.enrichLegacyMatch(match, apiClient: apiClient)
-                        return (nextIdx, enriched)
-                    }
-                }
-            }
-            return results.compactMap { $0 }
-        }
-    }
-
-    private static func enrichLegacyMatch(
-        _ match: SauceNaoMatch,
-        apiClient: PixivAPIClient
-    ) async -> SauceNaoResultItem {
-        if let detail = try? await apiClient.getIllustDetail(id: match.illustId, preferCache: true) {
-            return SauceNaoResultItem(similarity: match.similarity, illust: detail)
-        }
-        let fallbackUrl = match.fallbackThumbnailUrl ?? ""
-        let fallback = PixivIllust(
-            id: match.illustId,
-            title: match.fallbackTitle ?? "#\(match.illustId)",
-            imageUrls: PixivImageUrls(squareMedium: fallbackUrl, medium: fallbackUrl, large: fallbackUrl),
-            user: PixivUser(id: match.fallbackAuthorId ?? 0, name: match.fallbackAuthorName ?? "")
-        )
-        return SauceNaoResultItem(similarity: match.similarity, illust: fallback)
-    }
 
     /// Unified multi-engine reverse image search supporting SauceNAO, Ascii2D, and Trace.moe.
     public static func searchReverseImage(
@@ -309,29 +234,34 @@ public enum SauceNaoClient {
 
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let header = json["header"] as? [String: Any] {
-            let status: Int? = (header["status"] as? Int)
-                ?? (header["status"] as? NSNumber)?.intValue
-                ?? (header["status"] as? String).flatMap(Int.init)
+            let status = parseJSONInt(header["status"])
             let rawMessage = (header["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let lower = rawMessage.lowercased()
 
-            if let status, status < 0 {
-                if lower.contains("api key") || lower.contains("invalid key") || lower.contains("account type") {
-                    return hasApiKey
-                        ? .invalidApiKey("SauceNAO 个人 API Key 无效或已停用，请核对后重新填写。")
-                        : .rateLimited(rateLimitMessage(hasApiKey: false))
+            if let status {
+                if status == 0 && (200..<300).contains(statusCode) {
+                    // Explicit JSON success status: never fall through to raw body substring scanning
+                    // (otherwise artwork titles containing "too many requests" would falsely trigger rate-limit).
+                    return nil
                 }
-                if status == -2
-                    || lower.contains("limit")
-                    || lower.contains("exceeded")
-                    || lower.contains("30 second")
-                    || lower.contains("daily")
-                    || lower.contains("too many")
-                    || lower.contains("rate") {
-                    return .rateLimited(rateLimitMessage(hasApiKey: hasApiKey))
+                if status < 0 {
+                    if lower.contains("api key") || lower.contains("invalid key") || lower.contains("account type") {
+                        return hasApiKey
+                            ? .invalidApiKey("SauceNAO 个人 API Key 无效或已停用，请核对后重新填写。")
+                            : .rateLimited(rateLimitMessage(hasApiKey: false))
+                    }
+                    if status == -2
+                        || lower.contains("limit")
+                        || lower.contains("exceeded")
+                        || lower.contains("30 second")
+                        || lower.contains("daily")
+                        || lower.contains("too many")
+                        || lower.contains("rate") {
+                        return .rateLimited(rateLimitMessage(hasApiKey: hasApiKey))
+                    }
+                    let detail = rawMessage.isEmpty ? "错误码 \(status)" : rawMessage
+                    return .serverError("SauceNAO 搜图失败：\(detail)")
                 }
-                let detail = rawMessage.isEmpty ? "错误码 \(status)" : rawMessage
-                return .serverError("SauceNAO 搜图失败：\(detail)")
             }
         }
 
@@ -378,8 +308,7 @@ public enum SauceNaoClient {
             for (idx, entry) in results.enumerated() {
                 let header = entry["header"] as? [String: Any]
                 let d = entry["data"] as? [String: Any]
-                var illustId: Int? = (d?["pixiv_id"] as? Int) ?? (d?["pixiv_id"] as? NSNumber)?.intValue
-                if illustId == nil, let str = d?["pixiv_id"] as? String { illustId = Int(str) }
+                var illustId = parseJSONInt(d?["pixiv_id"])
                 if illustId == nil, let extUrls = d?["ext_urls"] as? [String] {
                     for u in extUrls {
                         if let id = extractPixivIllustId(from: u) { illustId = id; break }
@@ -392,9 +321,7 @@ public enum SauceNaoClient {
                 let thumb = header?["thumbnail"] as? String
                 let title = (d?["title"] as? String) ?? (d?["source"] as? String)
                 let author = extractJSONAuthor(from: d)
-                let authorId = (d?["member_id"] as? Int)
-                    ?? (d?["member_id"] as? NSNumber)?.intValue
-                    ?? (d?["member_id"] as? String).flatMap(Int.init)
+                let authorId = parseJSONInt(d?["member_id"])
 
                 let candidate = SauceNaoMatch(
                     illustId: id,
@@ -417,40 +344,25 @@ public enum SauceNaoClient {
             return filterAndSortBySimilarity(deduped, similarity: \.similarityValue)
         }
 
-        // 2) Strict HTML fallback: strip `result-hidden` completely and never blind-scan raw page links
+        // 2) Strict DOM HTML fallback via `SimpleHTMLParser`: excludes `result-hidden` / `hidden` cards
+        //    and isolates each result card subtree from sidebar/footer links.
         guard let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             return []
         }
-        let visibleHTML = stripSauceNaoHiddenSection(from: html)
-        let blocks = extractSauceNaoVisibleResultBlocks(from: visibleHTML)
+        let cards = parseSauceNaoVisibleHTMLCards(from: html)
 
         var bestById: [Int: (match: SauceNaoMatch, sim: Double, order: Int)] = [:]
-        for (idx, block) in blocks.enumerated() {
-            guard let id = extractPixivIllustId(from: block), id > 0 else { continue }
-            let rawSim = firstMatch(in: block, pattern: #"class="resultsimilarityinfo"[^>]*>([^<]+)<"#)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let simValue = parseSimilarity(rawSim)
-            let simText = formatSimilarity(simValue, rawFallback: rawSim)
-            let title = firstMatch(in: block, pattern: #"class="resulttitle"[^>]*>([\s\S]*?)</div>"#)
-                .map(stripHTMLTags)
-                .flatMap { $0.isEmpty ? nil : $0 }
-            let thumb = firstMatch(in: block, pattern: #"class="resultimage"[\s\S]*?<img[^>]+(?:data-src|src)="([^"]+)""#)
-            let authorId = firstMatch(in: block, pattern: #"(?:member\.php\?id=|pixiv\.net/(?:[a-z]{2}/)?users/)(\d+)"#)
-                .flatMap(Int.init)
-            let authorName = firstMatch(
-                in: block,
-                pattern: #"(?:member\.php\?id=\d+|pixiv\.net/(?:[a-z]{2}/)?users/\d+)[^>]*>([^<]+)<"#
-            ).map(stripHTMLTags).flatMap { $0.isEmpty ? nil : $0 }
-
+        for (idx, card) in cards.enumerated() {
+            guard let id = card.pixivId, id > 0 else { continue }
             let candidate = SauceNaoMatch(
                 illustId: id,
-                similarity: simText,
-                fallbackTitle: title,
-                fallbackAuthorName: authorName,
-                fallbackAuthorId: authorId,
-                fallbackThumbnailUrl: thumb
+                similarity: card.similarityText,
+                fallbackTitle: card.title,
+                fallbackAuthorName: card.authorName,
+                fallbackAuthorId: card.authorId,
+                fallbackThumbnailUrl: card.thumbnailURL
             )
-            let score = simValue ?? -1.0
+            let score = card.similarityValue ?? -1.0
             if let existing = bestById[id] {
                 if score > existing.sim {
                     bestById[id] = (candidate, score, existing.order)
@@ -476,11 +388,10 @@ public enum SauceNaoClient {
                 let d = entry["data"] as? [String: Any]
                 let extUrls = (d?["ext_urls"] as? [String]) ?? []
 
-                var pixivId: Int? = (d?["pixiv_id"] as? Int) ?? (d?["pixiv_id"] as? NSNumber)?.intValue
-                if pixivId == nil, let str = d?["pixiv_id"] as? String { pixivId = Int(str) }
+                var pixivId = parseJSONInt(d?["pixiv_id"]).flatMap { $0 > 0 ? $0 : nil }
                 if pixivId == nil {
                     for u in extUrls {
-                        if let id = extractPixivIllustId(from: u) { pixivId = id; break }
+                        if let id = extractPixivIllustId(from: u), id > 0 { pixivId = id; break }
                     }
                 }
 
@@ -539,47 +450,29 @@ public enum SauceNaoClient {
             return filterAndSortBySimilarity(deduped, similarity: \.similarityValue)
         }
 
-        // 2) Strict HTML fallback
+        // 2) Strict DOM HTML fallback via `SimpleHTMLParser`
         guard let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             return []
         }
-        let visibleHTML = stripSauceNaoHiddenSection(from: html)
-        let blocks = extractSauceNaoVisibleResultBlocks(from: visibleHTML)
+        let cards = parseSauceNaoVisibleHTMLCards(from: html)
 
         var bestByKey: [String: (item: ReverseSearchResultItem, sim: Double, order: Int)] = [:]
-        for (idx, block) in blocks.enumerated() {
-            let pixivId = extractPixivIllustId(from: block)
-            let firstExternal = firstMatch(in: block, pattern: #"href="(https?://[^"]+)""#)
-            let externalURL = pixivId.map { "https://www.pixiv.net/artworks/\($0)" } ?? firstExternal
-            guard pixivId != nil || externalURL != nil else { continue }
-
-            let rawSim = firstMatch(in: block, pattern: #"class="resultsimilarityinfo"[^>]*>([^<]+)<"#)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let simValue = parseSimilarity(rawSim)
-            let simText = formatSimilarity(simValue, rawFallback: rawSim)
-            let title = firstMatch(in: block, pattern: #"class="resulttitle"[^>]*>([\s\S]*?)</div>"#)
-                .map(stripHTMLTags)
-                .flatMap { $0.isEmpty ? nil : $0 }
-                ?? (pixivId.map { "Pixiv #\($0)" } ?? "SauceNAO 匹配")
-            let thumb = firstMatch(in: block, pattern: #"class="resultimage"[\s\S]*?<img[^>]+(?:data-src|src)="([^"]+)""#)
-            let authorName = firstMatch(
-                in: block,
-                pattern: #"(?:member\.php\?id=\d+|pixiv\.net/(?:[a-z]{2}/)?users/\d+)[^>]*>([^<]+)<"#
-            ).map(stripHTMLTags).flatMap { $0.isEmpty ? nil : $0 }
-
+        for (idx, card) in cards.enumerated() {
+            guard card.pixivId != nil || card.externalURL != nil else { continue }
+            let resolvedTitle = card.title ?? (card.pixivId.map { "Pixiv #\($0)" } ?? "SauceNAO 匹配")
             let item = ReverseSearchResultItem(
                 engine: .sauceNao,
-                similarity: simText,
-                similarityValue: simValue,
-                title: title,
-                subtitle: authorName,
-                thumbnailURL: thumb,
-                externalURL: externalURL,
-                pixivIllustId: pixivId,
+                similarity: card.similarityText,
+                similarityValue: card.similarityValue,
+                title: resolvedTitle,
+                subtitle: card.authorName,
+                thumbnailURL: card.thumbnailURL,
+                externalURL: card.externalURL,
+                pixivIllustId: card.pixivId,
                 illust: nil
             )
-            let dedupeKey = pixivId.map { "pixiv:\($0)" } ?? "url:\(externalURL ?? title)"
-            let score = simValue ?? -1.0
+            let dedupeKey = card.pixivId.map { "pixiv:\($0)" } ?? "url:\(card.externalURL ?? resolvedTitle)"
+            let score = card.similarityValue ?? -1.0
             if let existing = bestByKey[dedupeKey] {
                 if score > existing.sim {
                     bestByKey[dedupeKey] = (item, score, existing.order)
@@ -619,19 +512,36 @@ public enum SauceNaoClient {
         }
 
         // If color search returned no cards and we landed on `/search/color/<hash>`,
-        // automatically follow up with feature search (`/search/bovw/<hash>`).
+        // automatically follow up with feature search (`/search/bovw/<hash>`), surfacing 403/429/503 errors properly.
         if let currentStr = http.url?.absoluteString, currentStr.contains("/search/color/"),
            let bovwURL = URL(string: currentStr.replacingOccurrences(of: "/search/color/", with: "/search/bovw/")) {
             var req = URLRequest(url: bovwURL, timeoutInterval: 20)
             req.httpMethod = "GET"
             req.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
             req.setValue("text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            if let (bovwData, bovwResp) = try? await URLSession.shared.data(for: req),
-               let bovwHttp = bovwResp as? HTTPURLResponse,
-               (200..<300).contains(bovwHttp.statusCode),
-               let bovwHTML = String(data: bovwData, encoding: .utf8) ?? String(data: bovwData, encoding: .isoLatin1) {
-                return parseAscii2DHTML(bovwHTML, baseURL: bovwHttp.url ?? baseURL)
+            let bovwData: Data
+            let bovwResp: URLResponse
+            do {
+                (bovwData, bovwResp) = try await URLSession.shared.data(for: req)
+            } catch {
+                if error is CancellationError { throw error }
+                if let urlError = error as? URLError, urlError.code == .cancelled { throw error }
+                throw ReverseSearchError.serverError(sanitizeErrorText(error.localizedDescription))
             }
+            guard let bovwHttp = bovwResp as? HTTPURLResponse else {
+                throw ReverseSearchError.invalidResponse("Ascii2D 响应异常，请稍后重试")
+            }
+            let bovwHTML = String(data: bovwData, encoding: .utf8)
+                ?? String(data: bovwData, encoding: .isoLatin1)
+                ?? ""
+            if bovwHttp.statusCode == 403 || bovwHttp.statusCode == 429 || bovwHttp.statusCode == 503
+                || isCloudflareChallenge(bovwHTML) {
+                throw ReverseSearchError.rateLimited("Ascii2D 当前触发验证或访问受限，请稍后重试或切换 SauceNAO")
+            }
+            guard (200..<300).contains(bovwHttp.statusCode) else {
+                throw ReverseSearchError.serverError("Ascii2D 服务返回异常（HTTP \(bovwHttp.statusCode)），请稍后重试")
+            }
+            return parseAscii2DHTML(bovwHTML, baseURL: bovwHttp.url ?? baseURL)
         }
 
         return []
@@ -641,42 +551,36 @@ public enum SauceNaoClient {
         _ html: String,
         baseURL: URL? = URL(string: "https://ascii2d.net")
     ) -> [ReverseSearchResultItem] {
-        guard let boxRegex = try? NSRegularExpression(
-            pattern: #"<div[^>]+class="[^"]*\bitem-box\b[^"]*"[^>]*>"#,
-            options: [.caseInsensitive]
-        ) else {
-            return []
+        let document = SimpleHTMLParser.parse(html)
+        let itemBoxes = document.descendants { node in
+            node.tag == "div"
+                && node.classes.contains(where: { $0.caseInsensitiveCompare("item-box") == .orderedSame })
         }
-
-        let ns = html as NSString
-        let matches = boxRegex.matches(in: html, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return [] }
+        guard !itemBoxes.isEmpty else { return [] }
 
         var results: [ReverseSearchResultItem] = []
         var seen = Set<String>()
 
-        for i in 0..<matches.count {
-            let start = matches[i].range.location
-            let end = (i + 1 < matches.count) ? matches[i + 1].range.location : ns.length
-            let block = ns.substring(with: NSRange(location: start, length: end - start))
-
+        for box in itemBoxes {
             // Skip the query preview header box which has no `detail-box` or external links
-            guard block.range(of: "detail-box", options: .caseInsensitive) != nil else { continue }
-
-            let rawThumb = firstMatch(
-                in: block,
-                pattern: #"<img[^>]+(?:data-src|src)="([^"]+)""#
-            )
-            let thumbnailURL = resolveURL(rawThumb, baseURL: baseURL)
-
-            let detailScope: String
-            if let range = block.range(of: "detail-box", options: .caseInsensitive) {
-                detailScope = String(block[range.lowerBound...])
-            } else {
-                detailScope = block
+            guard let detailBox = box.firstDescendant(where: {
+                $0.classes.contains(where: { $0.caseInsensitiveCompare("detail-box") == .orderedSame })
+            }) else {
+                continue
             }
 
-            let links = extractLinks(from: detailScope)
+            let imageBox = box.firstDescendant(where: {
+                $0.classes.contains(where: { $0.caseInsensitiveCompare("image-box") == .orderedSame })
+            })
+            let imgNode = imageBox?.firstByTag("img") ?? box.firstByTag("img")
+            let thumbnailURL = preferredImageURL(from: imgNode, baseURL: baseURL)
+
+            let links: [(href: String, text: String)] = detailBox.allByTag("a").compactMap { anchor in
+                guard let rawHref = anchor.attr("href") else { return nil }
+                let href = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !href.isEmpty else { return nil }
+                return (href: href, text: anchor.normalizedText)
+            }
             let externalLinks = links.filter { link in
                 let lower = link.href.lowercased()
                 return (lower.hasPrefix("http://") || lower.hasPrefix("https://"))
@@ -689,7 +593,7 @@ public enum SauceNaoClient {
             var authorLink: (href: String, text: String)?
 
             for link in externalLinks {
-                if pixivId == nil, let id = extractPixivIllustId(from: link.href) {
+                if pixivId == nil, let id = extractPixivIllustId(from: link.href), id > 0 {
                     pixivId = id
                     workLink = link
                     continue
@@ -713,9 +617,8 @@ public enum SauceNaoClient {
             let dedupeKey = pixivId.map { "pixiv:\($0)" } ?? "url:\(finalExternalURL)"
             guard seen.insert(dedupeKey).inserted else { continue }
 
-            let siteLabel = firstMatch(in: detailScope, pattern: #"<small[^>]*>([\s\S]*?)</small>"#)
-                .map(stripHTMLTags)
-                .flatMap { $0.isEmpty ? nil : $0 }
+            let smallText = detailBox.firstByTag("small")?.normalizedText
+            let siteLabel = (smallText?.isEmpty == false ? smallText : nil)
                 ?? hostLabel(from: finalExternalURL)
 
             let titleText: String
@@ -792,21 +695,18 @@ public enum SauceNaoClient {
             return []
         }
 
-        var items: [ReverseSearchResultItem] = []
-        var seenFrames = Set<String>()
+        var parsedCandidates: [(idx: Int, dedupeKey: String, item: ReverseSearchResultItem, sim: Double)] = []
+        parsedCandidates.reserveCapacity(rawResults.count)
 
-        for entry in rawResults {
-            let rawSimCandidate: Double? = (entry["similarity"] as? Double)
-                ?? (entry["similarity"] as? NSNumber)?.doubleValue
-                ?? (entry["similarity"] as? String).flatMap(Double.init)
-            let rawSim = rawSimCandidate.flatMap { $0.isFinite ? $0 : nil }
+        for (idx, entry) in rawResults.enumerated() {
+            let rawSim = parseJSONDouble(entry["similarity"])
             let pct: Double? = rawSim.map { $0 <= 1.0 ? ($0 * 100.0) : $0 }
             let simText = formatSimilarity(pct, rawFallback: nil)
 
             var anilistId: Int?
             var animeTitle: String?
             if let anilist = entry["anilist"] as? [String: Any] {
-                anilistId = (anilist["id"] as? Int) ?? (anilist["id"] as? NSNumber)?.intValue
+                anilistId = parseJSONInt(anilist["id"])
                 if let titles = anilist["title"] as? [String: Any] {
                     let candidates = [
                         titles["native"] as? String,
@@ -817,7 +717,7 @@ public enum SauceNaoClient {
                         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .first(where: { !$0.isEmpty })
                 }
-            } else if let intId = (entry["anilist"] as? Int) ?? (entry["anilist"] as? NSNumber)?.intValue {
+            } else if let intId = parseJSONInt(entry["anilist"]) {
                 anilistId = intId
             }
 
@@ -825,10 +725,8 @@ public enum SauceNaoClient {
             let resolvedTitle = animeTitle ?? (filename?.isEmpty == false ? filename! : "未知番剧")
 
             let episodeLabel: String?
-            if let epInt = entry["episode"] as? Int {
+            if let epInt = parseJSONInt(entry["episode"]) {
                 episodeLabel = "第 \(epInt) 集"
-            } else if let epNum = entry["episode"] as? NSNumber {
-                episodeLabel = "第 \(epNum.intValue) 集"
             } else if let epStr = (entry["episode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !epStr.isEmpty {
                 episodeLabel = Int(epStr) != nil ? "第 \(epStr) 集" : epStr
@@ -836,10 +734,8 @@ public enum SauceNaoClient {
                 episodeLabel = nil
             }
 
-            let rawFromSec = (entry["from"] as? Double) ?? (entry["from"] as? NSNumber)?.doubleValue
-            let rawToSec = (entry["to"] as? Double) ?? (entry["to"] as? NSNumber)?.doubleValue
-            let fromSec = rawFromSec.flatMap { $0.isFinite ? $0 : nil }
-            let toSec = rawToSec.flatMap { $0.isFinite ? $0 : nil }
+            let fromSec = parseJSONDouble(entry["from"])
+            let toSec = parseJSONDouble(entry["to"])
             let timeRange: String?
             if let fromSec, let toSec {
                 let startStr = formatTimestamp(fromSec)
@@ -859,9 +755,8 @@ public enum SauceNaoClient {
 
             let bucket = safeRoundedInt((fromSec ?? 0) / 2.0, min: 0, max: 1_000_000)
             let dedupeKey = "\(anilistId ?? 0)|\(resolvedTitle)|\(episodeLabel ?? "")|\(bucket)"
-            guard seenFrames.insert(dedupeKey).inserted else { continue }
 
-            items.append(ReverseSearchResultItem(
+            let item = ReverseSearchResultItem(
                 engine: .traceMoe,
                 similarity: simText,
                 similarityValue: pct,
@@ -871,7 +766,22 @@ public enum SauceNaoClient {
                 externalURL: externalURL,
                 pixivIllustId: nil,
                 illust: nil
-            ))
+            )
+            parsedCandidates.append((idx: idx, dedupeKey: dedupeKey, item: item, sim: pct ?? -1.0))
+        }
+
+        // Sort by similarity descending BEFORE bucketing/deduping so the highest-similarity frame
+        // in every 2-second bucket is always preserved instead of being shadowed by an earlier lower-score frame.
+        parsedCandidates.sort { lhs, rhs in
+            if lhs.sim != rhs.sim { return lhs.sim > rhs.sim }
+            return lhs.idx < rhs.idx
+        }
+
+        var items: [ReverseSearchResultItem] = []
+        var seenFrames = Set<String>()
+        for candidate in parsedCandidates {
+            guard seenFrames.insert(candidate.dedupeKey).inserted else { continue }
+            items.append(candidate.item)
         }
 
         return filterAndSortBySimilarity(items, similarity: \.similarityValue)
@@ -999,9 +909,9 @@ public enum SauceNaoClient {
             list.append(ReverseSearchResultItem(
                 engine: .ascii2d,
                 similarity: nil,
-                title: "夕暮れの海辺スケッチ（站外示例）",
-                subtitle: "@demo_sketch · X / Twitter",
-                thumbnailURL: DemoGalleryCatalog.artworks[6].primaryURLString,
+                title: "海辺の無人駅・17:30（站外示例）",
+                subtitle: "@nagisaki_haru · X / Twitter",
+                thumbnailURL: (DemoGalleryCatalog.item(named: "art-03.jpg") ?? DemoGalleryCatalog.artworks[2]).primaryURLString,
                 externalURL: "https://ascii2d.net",
                 pixivIllustId: nil,
                 illust: nil
@@ -1014,9 +924,9 @@ public enum SauceNaoClient {
                     engine: .traceMoe,
                     similarity: "96.2%",
                     similarityValue: 96.2,
-                    title: "星降る山の小さな天文台",
+                    title: "星降る丘の小さな天文台",
                     subtitle: "第 4 集 · 08:21 - 08:24",
-                    thumbnailURL: DemoGalleryCatalog.artworks[0].primaryURLString,
+                    thumbnailURL: (DemoGalleryCatalog.item(named: "banner-06.jpg") ?? DemoGalleryCatalog.artworks[0]).primaryURLString,
                     externalURL: "https://anilist.co",
                     pixivIllustId: nil,
                     illust: nil
@@ -1025,9 +935,9 @@ public enum SauceNaoClient {
                     engine: .traceMoe,
                     similarity: "89.4%",
                     similarityValue: 89.4,
-                    title: "潮風の喫茶店と夏の記録",
+                    title: "午後の喫茶店とメロンソーダ",
                     subtitle: "第 11 集 · 14:05 - 14:08",
-                    thumbnailURL: DemoGalleryCatalog.artworks[4].primaryURLString,
+                    thumbnailURL: (DemoGalleryCatalog.item(named: "banner-03.jpg") ?? DemoGalleryCatalog.artworks[9]).primaryURLString,
                     externalURL: "https://anilist.co",
                     pixivIllustId: nil,
                     illust: nil
@@ -1039,12 +949,12 @@ public enum SauceNaoClient {
     // MARK: - Shared Parsing & Filtering Utilities
 
     public static func extractPixivIllustId(from text: String) -> Int? {
-        firstMatch(in: text, pattern: #"(?:illust_id=|pixiv\.net/(?:[a-z]{2}/)?artworks/)(\d+)"#).flatMap(Int.init)
+        firstCapture(in: text, regex: pixivIllustIdRegex).flatMap(Int.init)
     }
 
     public static func parseSimilarity(_ text: String?) -> Double? {
         guard let text else { return nil }
-        guard let numStr = firstMatch(in: text, pattern: #"(\d+(?:\.\d+)?)"#),
+        guard let numStr = firstCapture(in: text, regex: similarityNumberRegex),
               let value = Double(numStr),
               value.isFinite else { return nil }
         return value
@@ -1088,49 +998,151 @@ public enum SauceNaoClient {
         return []
     }
 
-    private static func stripSauceNaoHiddenSection(from html: String) -> String {
-        // SauceNAO wraps low-similarity unrelated matches inside `<div id="result-hidden">` or
-        // after `<div id="result-hidden-notification">`. Cut strictly before that marker.
-        guard let re = try? NSRegularExpression(
-            pattern: #"<div[^>]*\bid=["']result-hidden(?:-notification)?["'][^>]*>"#,
-            options: [.caseInsensitive]
-        ) else {
-            return html
-        }
-        let ns = html as NSString
-        if let match = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) {
-            return ns.substring(to: match.range.location)
-        }
-        return html
+    private struct ParsedSauceNaoHTMLCard {
+        let pixivId: Int?
+        let externalURL: String?
+        let similarityValue: Double?
+        let similarityText: String?
+        let title: String?
+        let thumbnailURL: String?
+        let authorId: Int?
+        let authorName: String?
     }
 
-    private static func extractSauceNaoVisibleResultBlocks(from html: String) -> [String] {
-        guard let re = try? NSRegularExpression(
-            pattern: #"<div[^>]*\bclass="([^"]*\bresult\b[^"]*)"[^>]*>"#,
-            options: [.caseInsensitive]
-        ) else {
-            return []
-        }
-        let ns = html as NSString
-        let matches = re.matches(in: html, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return [] }
+    private static func extractSauceNaoVisibleResultNodes(from html: String) -> [HTMLNode] {
+        let document = SimpleHTMLParser.parse(html)
+        var nodes: [HTMLNode] = []
+        var stack: [HTMLNode] = [document]
 
-        var blocks: [String] = []
-        for i in 0..<matches.count {
-            let classAttr = ns.substring(with: matches[i].range(at: 1)).lowercased()
-            if classAttr.contains("hidden") { continue }
-            let start = matches[i].range.location
-            let end = (i + 1 < matches.count) ? matches[i + 1].range.location : ns.length
-            let block = ns.substring(with: NSRange(location: start, length: end - start))
-            // Only accept actual match cards containing `resultsimilarityinfo`
-            if block.range(of: "resultsimilarityinfo", options: .caseInsensitive) != nil {
-                blocks.append(block)
+        while let node = stack.popLast() {
+            if node.isText { continue }
+            if let idAttr = node.attr("id")?.lowercased(),
+               idAttr == "result-hidden" || idAttr == "result-hidden-notification" {
+                // SauceNAO places low-similarity unrelated matches inside/after `result-hidden*`.
+                break
+            }
+            let lowerClasses = node.classes.map { $0.lowercased() }
+            if lowerClasses.contains(where: { $0.contains("hidden") }) {
+                continue
+            }
+            if node.tag == "div", lowerClasses.contains("result") {
+                if node.firstDescendant(where: {
+                    $0.classes.contains(where: { $0.caseInsensitiveCompare("resultsimilarityinfo") == .orderedSame })
+                }) != nil {
+                    nodes.append(node)
+                    continue
+                }
+            }
+            if !node.children.isEmpty {
+                stack.append(contentsOf: node.children.reversed())
             }
         }
-        return blocks
+        return nodes
+    }
+
+    private static func parseSauceNaoVisibleHTMLCards(from html: String) -> [ParsedSauceNaoHTMLCard] {
+        let resultNodes = extractSauceNaoVisibleResultNodes(from: html)
+        return resultNodes.map { node in
+            let anchors = node.allByTag("a")
+            var pixivId: Int?
+            var firstExternal: String?
+            var authorId: Int?
+            var authorName: String?
+
+            for anchor in anchors {
+                guard let rawHref = anchor.attr("href") else { continue }
+                let href = rawHref.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !href.isEmpty else { continue }
+
+                if pixivId == nil, let id = extractPixivIllustId(from: href), id > 0 {
+                    pixivId = id
+                }
+                if firstExternal == nil {
+                    let lower = href.lowercased()
+                    if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+                        firstExternal = href
+                    }
+                }
+                if authorId == nil, let uidStr = firstCapture(in: href, regex: pixivAuthorIdRegex), let uid = Int(uidStr), uid > 0 {
+                    authorId = uid
+                    let text = anchor.normalizedText
+                    if !text.isEmpty {
+                        authorName = text
+                    }
+                }
+            }
+
+            if pixivId == nil, let fallbackId = extractPixivIllustId(from: node.textContent), fallbackId > 0 {
+                pixivId = fallbackId
+            }
+
+            let externalURL = pixivId.map { "https://www.pixiv.net/artworks/\($0)" } ?? firstExternal
+
+            let rawSim = node.firstDescendant(where: {
+                $0.classes.contains(where: { $0.caseInsensitiveCompare("resultsimilarityinfo") == .orderedSame })
+            })?.normalizedText
+            let simValue = parseSimilarity(rawSim)
+            let simText = formatSimilarity(simValue, rawFallback: rawSim)
+
+            let rawTitle = node.firstDescendant(where: {
+                $0.classes.contains(where: { $0.caseInsensitiveCompare("resulttitle") == .orderedSame })
+            })?.normalizedText
+            let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
+
+            let resultImageContainer = node.firstDescendant(where: {
+                $0.classes.contains(where: { $0.caseInsensitiveCompare("resultimage") == .orderedSame })
+            })
+            let imgNode = resultImageContainer?.firstByTag("img") ?? node.firstByTag("img")
+            let thumb = preferredImageURL(from: imgNode, baseURL: sauceNaoBaseURL)
+
+            return ParsedSauceNaoHTMLCard(
+                pixivId: pixivId,
+                externalURL: externalURL,
+                similarityValue: simValue,
+                similarityText: simText,
+                title: title,
+                thumbnailURL: thumb,
+                authorId: authorId,
+                authorName: authorName
+            )
+        }
+    }
+
+    private static func isJSONBoolean(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
+    private static func parseJSONInt(_ raw: Any?) -> Int? {
+        guard let raw, !isJSONBoolean(raw) else { return nil }
+        if let i = raw as? Int { return i }
+        if let n = raw as? NSNumber {
+            let d = n.doubleValue
+            guard d.isFinite, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
+            return n.intValue
+        }
+        if let s = raw as? String {
+            return Int(s.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+
+    private static func parseJSONDouble(_ raw: Any?) -> Double? {
+        guard let raw, !isJSONBoolean(raw) else { return nil }
+        if let d = raw as? Double { return d.isFinite ? d : nil }
+        if let n = raw as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        if let s = raw as? String {
+            guard let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d.isFinite else { return nil }
+            return d
+        }
+        return nil
     }
 
     private static func parseJSONSimilarity(_ raw: Any?) -> Double? {
+        guard let raw, !isJSONBoolean(raw) else { return nil }
         if let d = raw as? Double { return d.isFinite ? d : nil }
         if let n = raw as? NSNumber {
             let d = n.doubleValue
@@ -1273,25 +1285,28 @@ public enum SauceNaoClient {
             || lower.contains("cf-challenge")
     }
 
-    private static func extractLinks(from html: String) -> [(href: String, text: String)] {
-        guard let re = try? NSRegularExpression(
-            pattern: #"<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>"#,
-            options: [.caseInsensitive]
-        ) else {
-            return []
+    private static func preferredImageURL(from imgNode: HTMLNode?, baseURL: URL?) -> String? {
+        guard let imgNode else { return nil }
+        // Prioritize lazy-loaded real image attributes over placeholder `src`.
+        let candidates = [
+            imgNode.attr("data-src"),
+            imgNode.attr("data-src2"),
+            imgNode.attr("data-original"),
+            imgNode.attr("src"),
+        ]
+        for raw in candidates {
+            if let resolved = resolveURL(raw, baseURL: baseURL) {
+                return resolved
+            }
         }
-        let ns = html as NSString
-        return re.matches(in: html, range: NSRange(location: 0, length: ns.length)).map { m in
-            let href = decodeHTMLEntities(ns.substring(with: m.range(at: 1))).trimmingCharacters(in: .whitespacesAndNewlines)
-            let text = stripHTMLTags(ns.substring(with: m.range(at: 2)))
-            return (href, text)
-        }
+        return nil
     }
 
     private static func resolveURL(_ raw: String?, baseURL: URL?) -> String? {
         guard let raw else { return nil }
-        let trimmed = decodeHTMLEntities(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("data:") else { return nil }
+        // Attributes parsed by `SimpleHTMLParser` already have HTML entities decoded once.
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.lowercased().hasPrefix("data:") else { return nil }
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
             return trimmed
         }
@@ -1315,16 +1330,10 @@ public enum SauceNaoClient {
         return host.replacingOccurrences(of: "www.", with: "")
     }
 
-    private static func firstMatch(in text: String, pattern: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+    private static func firstCapture(in text: String, regex: NSRegularExpression) -> String? {
         let ns = text as NSString
-        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               m.numberOfRanges > 1 else { return nil }
         return ns.substring(with: m.range(at: 1))
-    }
-
-    private static func stripHTMLTags(_ raw: String) -> String {
-        let stripped = raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        return decodeHTMLEntities(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

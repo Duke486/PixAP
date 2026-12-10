@@ -69,13 +69,13 @@ extension PhoneTabShellController {
                 case "spotlight_interview":
                     item = SpotlightItem(
                         id: 12176,
-                        title: "【Artist's Spotlight】凪咲ハル専訪：青空と海風を描く透明感の秘密",
-                        pureTitle: "凪咲ハル専訪",
+                        title: "【Artist's Spotlight】凪咲ハル专访：描绘青空与海风的透明感秘诀",
+                        pureTitle: "凪咲ハル专访",
                         publishDate: "2026-11-30",
                         category: "inspiration",
                         subcategoryLabel: "专访",
-                        thumbnailPath: DemoGalleryCatalog.artworks[8].primaryURLString,
-                        thumbnailUrl: nil,
+                        thumbnailPath: nil,
+                        thumbnailUrl: (DemoGalleryCatalog.item(named: "art-08.jpg") ?? DemoGalleryCatalog.artworks[7]).primaryURLString,
                         articleUrl: "https://www.pixivision.net/zh/a/12176"
                     )
                 case "spotlight_column":
@@ -86,32 +86,32 @@ extension PhoneTabShellController {
                         publishDate: "2026-11-29",
                         category: "inspiration",
                         subcategoryLabel: "专栏",
-                        thumbnailPath: DemoGalleryCatalog.artworks[13].primaryURLString,
-                        thumbnailUrl: nil,
+                        thumbnailPath: nil,
+                        thumbnailUrl: (DemoGalleryCatalog.item(named: "banner-03.jpg") ?? DemoGalleryCatalog.artworks[9]).primaryURLString,
                         articleUrl: "https://www.pixivision.net/zh/a/12231"
                     )
                 case "spotlight_news":
                     item = SpotlightItem(
                         id: 12259,
-                        title: "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！",
+                        title: "【pixiv百科全书 浏览排行榜】2026年11月 - 像素风与波普插画热词上榜！",
                         pureTitle: "11月百科浏览排行榜",
                         publishDate: "2026-11-29",
                         category: "inspiration",
                         subcategoryLabel: "趣闻",
-                        thumbnailPath: DemoGalleryCatalog.artworks[15].primaryURLString,
-                        thumbnailUrl: nil,
+                        thumbnailPath: nil,
+                        thumbnailUrl: (DemoGalleryCatalog.item(named: "banner-04.jpg") ?? DemoGalleryCatalog.artworks[17]).primaryURLString,
                         articleUrl: "https://www.pixivision.net/zh/a/12259"
                     )
                 default:
                     item = SpotlightItem(
                         id: 1,
-                        title: "小心大灰狼！ - 小红帽插画特辑 -",
-                        pureTitle: "小红帽插画特辑",
+                        title: "青空与夏日微光 - 原创插画特辑 -",
+                        pureTitle: "原创插画特辑",
                         publishDate: "2026-12-01",
                         category: "spotlight",
                         subcategoryLabel: "插画",
-                        thumbnailPath: DemoGalleryCatalog.artworks[0].primaryURLString,
-                        thumbnailUrl: nil,
+                        thumbnailPath: nil,
+                        thumbnailUrl: (DemoGalleryCatalog.item(named: "banner-02.jpg") ?? DemoGalleryCatalog.artworks[0]).primaryURLString,
                         articleUrl: "https://www.pixivision.net/zh/a/1"
                     )
                 }

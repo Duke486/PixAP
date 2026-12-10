@@ -33,15 +33,48 @@ public actor PixAPImagePipeline {
         var waiters: [UUID: CheckedContinuation<URL, Error>] = [:]
     }
 
+    private final class ObserverTokenBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var token: NSObjectProtocol?
+
+        func store(_ token: NSObjectProtocol) {
+            lock.withLock {
+                if let old = self.token {
+                    NotificationCenter.default.removeObserver(old)
+                }
+                self.token = token
+            }
+        }
+
+        deinit {
+            lock.withLock {
+                if let token {
+                    NotificationCenter.default.removeObserver(token)
+                    self.token = nil
+                }
+            }
+        }
+    }
+
+    private struct ActivePruneState {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
     private var inFlight: [String: InFlightEntry] = [:]
     private let progressRegistry = OSAllocatedUnfairLock<ProgressRegistry>(initialState: ProgressRegistry())
     private let lruTouchRegistry = OSAllocatedUnfairLock<[String: Date]>(initialState: [:])
     private var writesSincePrune = 0
-    private var activePruneTask: Task<Void, Never>?
+    private var activePrune: ActivePruneState?
+    private let settingsObserverBox = ObserverTokenBox()
 
-    public static let defaultMaxDiskCacheBytes: Int64 = 400 * 1024 * 1024
+    public static let defaultMaxDiskCacheBytes: Int64 = Int64(AppSettingsStore.defaultImageCacheLimitMB) * 1024 * 1024
     public static let defaultMaxDiskCacheAge: TimeInterval = 14 * 24 * 60 * 60
     private static let lruTouchThrottleInterval: TimeInterval = 10 * 60
+
+    public nonisolated var configuredMaxDiskCacheBytes: Int64 {
+        Int64(max(128, settings.imageCacheLimitMB)) * 1024 * 1024
+    }
 
     public init(
         locations: StorageLocations,
@@ -59,6 +92,18 @@ public actor PixAPImagePipeline {
         self.nowProvider = nowProvider
         try? FileManager.default.createDirectory(at: locations.imageCacheDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: locations.demoGalleryCacheDirectory, withIntermediateDirectories: true)
+
+        let token = NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: settings,
+            queue: nil
+        ) { [weak self] note in
+            guard AppSettingsStore.changeCategory(from: note).contains(.storage) else { return }
+            Task(priority: .utility) { [weak self] in
+                await self?.trimDiskCacheIfNeeded()
+            }
+        }
+        settingsObserverBox.store(token)
     }
 
     private static func defaultDemoGalleryFetch(url: URL) async throws -> (Data, Int) {
@@ -169,6 +214,15 @@ public actor PixAPImagePipeline {
             return demoURL
         }
         if let demoItem = DemoGalleryCatalog.item(forRemoteURL: reference) {
+            #if DEBUG
+            if let localDir = ProcessInfo.processInfo.environment["PIXAP_DEMO_GALLERY_LOCAL_DIR"],
+               !localDir.isEmpty {
+                let candidate = URL(fileURLWithPath: localDir).appendingPathComponent(demoItem.file)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+            #endif
             return freshDemoGalleryCacheURL(for: demoItem)
         }
         if FileManager.default.fileExists(atPath: reference) {
@@ -381,31 +435,120 @@ public actor PixAPImagePipeline {
         }
     }
 
-    private func clearActivePruneTask() {
-        activePruneTask = nil
+    /// Prefetches a remote image directly into the disk cache as raw bytes without decoding
+    /// into `CGImage`/`UIImage`, keeping prefetch CPU and memory overhead minimal.
+    /// Coalesces with any active download for the same URL and respects task cancellation.
+    @discardableResult
+    public func prefetchToDisk(for reference: String) async -> URL? {
+        guard !reference.isEmpty, !Task.isCancelled else { return nil }
+        if let local = cachedFileURLIfPresent(for: reference) {
+            return local
+        }
+        return try? await fetchImageFileURL(for: reference, onProgress: nil)
+    }
+
+    /// Convenience alias for disk-only raw-byte prefetching without bitmap decoding.
+    @discardableResult
+    public func prefetchImage(for reference: String) async -> URL? {
+        await prefetchToDisk(for: reference)
+    }
+
+    /// Prefetches a bounded batch of remote images strictly to disk (no bitmap decoding),
+    /// skipping entries already present on disk and stopping promptly if cancelled.
+    public func prefetchToDisk(for references: [String], maxConcurrent: Int = 2) async {
+        var seen = Set<String>()
+        let pending = references.filter { ref in
+            !ref.isEmpty && seen.insert(ref).inserted && cachedFileURLIfPresent(for: ref) == nil
+        }
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+        let limit = max(1, min(maxConcurrent, 4))
+        await withTaskGroup(of: Void.self) { group in
+            var nextIndex = 0
+            let initialCount = min(limit, pending.count)
+            while nextIndex < initialCount {
+                let ref = pending[nextIndex]
+                nextIndex += 1
+                group.addTask { [weak self] in
+                    guard !Task.isCancelled else { return }
+                    _ = await self?.prefetchToDisk(for: ref)
+                }
+            }
+            for await _ in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
+                if nextIndex < pending.count {
+                    let ref = pending[nextIndex]
+                    nextIndex += 1
+                    group.addTask { [weak self] in
+                        guard !Task.isCancelled else { return }
+                        _ = await self?.prefetchToDisk(for: ref)
+                    }
+                }
+            }
+        }
+    }
+
+    private func clearActivePruneTask(id: UUID) {
+        if activePrune?.id == id {
+            activePrune = nil
+        }
     }
 
     /// Bounded LRU disk cache maintenance running asynchronously off-actor on a low-priority utility task,
-    /// covering both `imageCacheDirectory` and `ugoiraCacheDirectory` without blocking active image loads.
+    /// honoring the live `settings.imageCacheLimitMB` cap across both `imageCacheDirectory` and `ugoiraCacheDirectory`.
     public func pruneDiskCacheIfNeeded(
-        maxBytes: Int64 = PixAPImagePipeline.defaultMaxDiskCacheBytes,
+        maxBytes: Int64? = nil,
         maxAge: TimeInterval = PixAPImagePipeline.defaultMaxDiskCacheAge
     ) {
         guard !settings.isDemoMode else { return }
-        guard activePruneTask == nil else { return }
+        guard activePrune == nil else { return }
+        let effectiveMaxBytes = maxBytes ?? configuredMaxDiskCacheBytes
         let imageDir = locations.imageCacheDirectory
         let ugoiraDir = locations.ugoiraCacheDirectory
         let now = nowProvider()
-        activePruneTask = Task.detached(priority: .utility) { [weak self] in
+        let pruneId = UUID()
+        let task = Task.detached(priority: .utility) { [weak self] in
             Self.performDiskCachePrune(
                 imageCacheDir: imageDir,
                 ugoiraCacheDir: ugoiraDir,
-                maxBytes: maxBytes,
+                maxBytes: effectiveMaxBytes,
                 maxAge: maxAge,
                 now: now
             )
-            await self?.clearActivePruneTask()
+            await self?.clearActivePruneTask(id: pruneId)
         }
+        activePrune = ActivePruneState(id: pruneId, task: task)
+    }
+
+    /// Immediately trims the disk cache off-actor against the current `settings.imageCacheLimitMB` cap
+    /// (e.g., right after the user lowers the cap in settings) and awaits completion.
+    public func trimDiskCacheIfNeeded(
+        maxBytes: Int64? = nil,
+        maxAge: TimeInterval = PixAPImagePipeline.defaultMaxDiskCacheAge
+    ) async {
+        guard !settings.isDemoMode else { return }
+        if let existing = activePrune {
+            await existing.task.value
+        }
+        let effectiveMaxBytes = maxBytes ?? configuredMaxDiskCacheBytes
+        let imageDir = locations.imageCacheDirectory
+        let ugoiraDir = locations.ugoiraCacheDirectory
+        let now = nowProvider()
+        let pruneId = UUID()
+        let task = Task.detached(priority: .utility) { [weak self] in
+            Self.performDiskCachePrune(
+                imageCacheDir: imageDir,
+                ugoiraCacheDir: ugoiraDir,
+                maxBytes: effectiveMaxBytes,
+                maxAge: maxAge,
+                now: now
+            )
+            await self?.clearActivePruneTask(id: pruneId)
+        }
+        activePrune = ActivePruneState(id: pruneId, task: task)
+        await task.value
     }
 
     private nonisolated static func performDiskCachePrune(
@@ -522,11 +665,6 @@ public actor PixAPImagePipeline {
                 try? fm.removeItem(at: fileURL)
             }
         }
-    }
-
-    public func fetchImageData(for reference: String) async throws -> Data {
-        let fileURL = try await fetchImageFileURL(for: reference)
-        return try Data(contentsOf: fileURL)
     }
 
     private func directorySizeBytes(_ dir: URL) -> Int64 {

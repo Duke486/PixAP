@@ -1,6 +1,10 @@
 import PixAPCore
 import UIKit
 
+extension Notification.Name {
+    static let pixapCommentCountDidChange = Notification.Name("com.duke486.pixap.commentCountDidChange")
+}
+
 /// Native iOS sheet controller for viewing and posting artwork comments.
 ///
 /// Supports cursor pagination, `NativeErrorStateView` retry, expandable threaded replies,
@@ -9,7 +13,7 @@ import UIKit
 final class ArtworkCommentsSheetController: UIViewController,
     UITableViewDataSource,
     UITableViewDelegate,
-    UITextFieldDelegate,
+    UITextViewDelegate,
     UICollectionViewDataSource,
     UICollectionViewDelegateFlowLayout {
 
@@ -21,6 +25,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private let artworkID: Int
     private let isNovel: Bool
     private let translationContext: TranslationContext
+    var onCommentCountChanged: ((Int) -> Void)?
 
     private let glassBackdrop = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let headerSeparator = UIView()
@@ -37,8 +42,13 @@ final class ArtworkCommentsSheetController: UIViewController,
     private let replyLabel = UILabel()
     private let clearReplyButton = UIButton(type: .system)
     private let stampButton = UIButton(type: .system)
-    private let textField = UITextField()
+    private let inputTextView = UITextView()
+    private let placeholderLabel = UILabel()
     private let sendButton = UIButton(type: .system)
+    private var inputBarHeightConstraint: NSLayoutConstraint?
+    private var lastInputTextWidth: CGFloat = 0
+    private static let inputBarMinHeight: CGFloat = 46
+    private static let inputBarMaxLines: Int = 4
 
     private let stampTray = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private lazy var stampCollectionView: UICollectionView = {
@@ -84,17 +94,18 @@ final class ArtworkCommentsSheetController: UIViewController,
     private var showingOriginalIDs: Set<Int> = []
     private var activeTranslationHandles: [Int: TranslationHandle] = [:]
     private var replyingToID: Int?
-    private var replyingToName: String?
     private var replyingParentThreadID: Int?
 
     init(
         artworkID: Int,
         translationContext: TranslationContext = .none,
-        isNovel: Bool = false
+        isNovel: Bool = false,
+        onCommentCountChanged: ((Int) -> Void)? = nil
     ) {
         self.artworkID = artworkID
         self.isNovel = isNovel
         self.translationContext = translationContext
+        self.onCommentCountChanged = onCommentCountChanged
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -164,6 +175,11 @@ final class ArtworkCommentsSheetController: UIViewController,
             lastStampCollectionWidth = w
             stampCollectionView.collectionViewLayout.invalidateLayout()
         }
+        let textW = inputTextView.bounds.width
+        if textW > 10 && abs(textW - lastInputTextWidth) > 0.5 {
+            lastInputTextWidth = textW
+            updateInputBarHeight(animated: false)
+        }
         updateBottomTableInset()
     }
 
@@ -174,6 +190,21 @@ final class ArtworkCommentsSheetController: UIViewController,
         } else {
             title = base
         }
+    }
+
+    private func notifyCommentCountChanged(count: Int, delta: Int) {
+        let clamped = max(0, count)
+        onCommentCountChanged?(clamped)
+        NotificationCenter.default.post(
+            name: .pixapCommentCountDidChange,
+            object: nil,
+            userInfo: [
+                "artworkID": artworkID,
+                "isNovel": isNovel,
+                "count": clamped,
+                "delta": delta,
+            ]
+        )
     }
 
     private func resumeVisibleCommentTranslations() {
@@ -220,11 +251,11 @@ final class ArtworkCommentsSheetController: UIViewController,
 
     private func configureGlassChrome() {
         // On iPad, PadBottomGlassSheetPresentationController uses a `.custom` modal container
-        // that needs an explicit Liquid Glass backdrop. On iPhone `.pageSheet`, iOS 26/27
-        // already provides the native Liquid Glass sheet surface — adding a second full-screen
-        // UIGlassEffect causes double-wrapped glass washout.
-        let needsCustomBackdrop = (navigationController?.modalPresentationStyle == .custom)
-            || (UIDevice.current.isPadOrMac)
+        // that needs an explicit Liquid Glass backdrop. Under standard `.pageSheet` (iPhone or iPad),
+        // iOS 26/27 already provides the native Liquid Glass sheet surface — adding a second
+        // full-screen UIGlassEffect causes double-wrapped glass washout.
+        let presentationStyle = navigationController?.modalPresentationStyle ?? modalPresentationStyle
+        let needsCustomBackdrop = (presentationStyle == .custom)
         glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
         glassBackdrop.isUserInteractionEnabled = false
         glassBackdrop.isHidden = !needsCustomBackdrop
@@ -333,7 +364,7 @@ final class ArtworkCommentsSheetController: UIViewController,
         replyBanner.contentView.addSubview(clearReplyButton)
 
         inputBar.translatesAutoresizingMaskIntoConstraints = false
-        inputBar.cornerConfiguration = .capsule()
+        inputBar.cornerConfiguration = .corners(radius: 23)
 
         var stampCfg = UIButton.Configuration.plain()
         stampCfg.image = UIImage(
@@ -347,12 +378,27 @@ final class ArtworkCommentsSheetController: UIViewController,
         stampButton.accessibilityLabel = l10n("comment_stamps", fallback: "贴纸表情")
         stampButton.addTarget(self, action: #selector(handleToggleStampTray), for: .touchUpInside)
 
-        textField.translatesAutoresizingMaskIntoConstraints = false
-        textField.placeholder = l10n("add_comment_placeholder", fallback: "添加评论…")
-        textField.font = .preferredFont(forTextStyle: .body)
-        textField.returnKeyType = .send
-        textField.delegate = self
-        textField.addTarget(self, action: #selector(handleTextChanged), for: .editingChanged)
+        inputTextView.translatesAutoresizingMaskIntoConstraints = false
+        inputTextView.backgroundColor = .clear
+        inputTextView.font = .preferredFont(forTextStyle: .body)
+        inputTextView.adjustsFontForContentSizeCategory = true
+        inputTextView.textColor = .label
+        inputTextView.textContainerInset = UIEdgeInsets(top: 11, left: 2, bottom: 11, right: 2)
+        inputTextView.textContainer.lineFragmentPadding = 0
+        inputTextView.isScrollEnabled = false
+        inputTextView.showsVerticalScrollIndicator = true
+        inputTextView.returnKeyType = .default
+        inputTextView.delegate = self
+        inputTextView.accessibilityLabel = l10n("add_comment_placeholder", fallback: "添加评论…")
+
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        placeholderLabel.text = l10n("add_comment_placeholder", fallback: "添加评论…")
+        placeholderLabel.font = .preferredFont(forTextStyle: .body)
+        placeholderLabel.adjustsFontForContentSizeCategory = true
+        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.numberOfLines = 1
+        placeholderLabel.lineBreakMode = .byTruncatingTail
+        placeholderLabel.isUserInteractionEnabled = false
 
         var sendCfg = UIButton.Configuration.filled()
         sendCfg.cornerStyle = .capsule
@@ -367,7 +413,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         sendButton.addTarget(self, action: #selector(handleSend), for: .touchUpInside)
 
         inputBar.contentView.addSubview(stampButton)
-        inputBar.contentView.addSubview(textField)
+        inputBar.contentView.addSubview(placeholderLabel)
+        inputBar.contentView.addSubview(inputTextView)
         inputBar.contentView.addSubview(sendButton)
 
         stampTray.translatesAutoresizingMaskIntoConstraints = false
@@ -385,6 +432,8 @@ final class ArtworkCommentsSheetController: UIViewController,
         view.addSubview(bottomDockStack)
 
         let safe = view.safeAreaLayoutGuide
+        let barHeight = inputBar.heightAnchor.constraint(equalToConstant: Self.inputBarMinHeight)
+        inputBarHeightConstraint = barHeight
         NSLayoutConstraint.activate([
             bottomDockStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 14),
             bottomDockStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -14),
@@ -392,20 +441,24 @@ final class ArtworkCommentsSheetController: UIViewController,
 
             replyBanner.heightAnchor.constraint(equalToConstant: 32),
 
-            inputBar.heightAnchor.constraint(equalToConstant: 46),
+            barHeight,
 
             stampButton.leadingAnchor.constraint(equalTo: inputBar.contentView.leadingAnchor, constant: 6),
-            stampButton.centerYAnchor.constraint(equalTo: inputBar.contentView.centerYAnchor),
+            stampButton.bottomAnchor.constraint(equalTo: inputBar.contentView.bottomAnchor, constant: -5),
             stampButton.widthAnchor.constraint(equalToConstant: 36),
             stampButton.heightAnchor.constraint(equalToConstant: 36),
 
-            textField.leadingAnchor.constraint(equalTo: stampButton.trailingAnchor, constant: 4),
-            textField.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
-            textField.topAnchor.constraint(equalTo: inputBar.contentView.topAnchor),
-            textField.bottomAnchor.constraint(equalTo: inputBar.contentView.bottomAnchor),
+            inputTextView.leadingAnchor.constraint(equalTo: stampButton.trailingAnchor, constant: 4),
+            inputTextView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            inputTextView.topAnchor.constraint(equalTo: inputBar.contentView.topAnchor),
+            inputTextView.bottomAnchor.constraint(equalTo: inputBar.contentView.bottomAnchor),
+
+            placeholderLabel.leadingAnchor.constraint(equalTo: inputTextView.leadingAnchor, constant: 2),
+            placeholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: sendButton.leadingAnchor, constant: -8),
+            placeholderLabel.topAnchor.constraint(equalTo: inputTextView.topAnchor, constant: 11),
 
             sendButton.trailingAnchor.constraint(equalTo: inputBar.contentView.trailingAnchor, constant: -6),
-            sendButton.centerYAnchor.constraint(equalTo: inputBar.contentView.centerYAnchor),
+            sendButton.bottomAnchor.constraint(equalTo: inputBar.contentView.bottomAnchor, constant: -6),
             sendButton.widthAnchor.constraint(equalToConstant: 34),
             sendButton.heightAnchor.constraint(equalToConstant: 34),
 
@@ -471,7 +524,7 @@ final class ArtworkCommentsSheetController: UIViewController,
             keyboardOverlap = 0
         }
 
-        if !isHiding && textField.isFirstResponder && (keyboardOverlap > 0 || endFrameHeight > 80) {
+        if !isHiding && inputTextView.isFirstResponder && (keyboardOverlap > 0 || endFrameHeight > 80) {
             expandSheetToLargeDetentIfNeeded()
         }
 
@@ -488,10 +541,46 @@ final class ArtworkCommentsSheetController: UIViewController,
     }
 
     private func estimatedDockHeight() -> CGFloat {
-        var height: CGFloat = 46
+        var height: CGFloat = inputBarHeightConstraint?.constant ?? Self.inputBarMinHeight
         if !replyBanner.isHidden { height += 32 + 6 }
         if !stampTray.isHidden { height += 196 + 6 }
         return height
+    }
+
+    private func updateInputBarHeight(animated: Bool) {
+        guard let barHeightConstraint = inputBarHeightConstraint else { return }
+        let availableWidth = inputTextView.bounds.width
+        guard availableWidth > 10 else { return }
+        let font = inputTextView.font ?? .preferredFont(forTextStyle: .body)
+        let verticalInset = inputTextView.textContainerInset.top + inputTextView.textContainerInset.bottom
+        let maxHeight = ceil(font.lineHeight * CGFloat(Self.inputBarMaxLines) + verticalInset)
+        let fitted = inputTextView.sizeThatFits(CGSize(width: availableWidth, height: .greatestFiniteMagnitude)).height
+        let targetHeight = min(max(Self.inputBarMinHeight, ceil(fitted)), maxHeight)
+        let shouldScroll = ceil(fitted) > maxHeight + 1.0
+
+        if inputTextView.isScrollEnabled != shouldScroll {
+            inputTextView.isScrollEnabled = shouldScroll
+        }
+        guard abs(barHeightConstraint.constant - targetHeight) > 0.5 else { return }
+        barHeightConstraint.constant = targetHeight
+        let apply = {
+            self.bottomDockStack.layoutIfNeeded()
+            self.view.layoutIfNeeded()
+            self.updateBottomTableInset()
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: 0.16,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                animations: apply
+            )
+        } else {
+            apply()
+        }
+        if shouldScroll {
+            inputTextView.scrollRangeToVisible(inputTextView.selectedRange)
+        }
     }
 
     private func desiredBottomTableInset(keyboardOverlapOverride: CGFloat? = nil) -> CGFloat {
@@ -528,7 +617,7 @@ final class ArtworkCommentsSheetController: UIViewController,
     private func setStampTrayVisible(_ visible: Bool, animated: Bool = true) {
         guard stampTray.isHidden == visible else { return }
         if visible {
-            textField.resignFirstResponder()
+            inputTextView.resignFirstResponder()
         }
         var cfg = stampButton.configuration
         cfg?.image = UIImage(
@@ -628,7 +717,11 @@ final class ArtworkCommentsSheetController: UIViewController,
                 self.parentComments = snapshot.items
                 self.nextUrl = snapshot.nextUrl
                 if let total = snapshot.totalComments {
+                    let changed = self.totalCommentsCount != total
                     self.totalCommentsCount = total
+                    if changed {
+                        self.notifyCommentCountChanged(count: total, delta: 0)
+                    }
                 }
                 self.updateTitle()
                 self.rebuildDisplayRows()
@@ -666,8 +759,12 @@ final class ArtworkCommentsSheetController: UIViewController,
             }
             self.nextUrl = snapshot.nextUrl
             if let total = snapshot.totalComments {
+                let changed = self.totalCommentsCount != total
                 self.totalCommentsCount = total
                 self.updateTitle()
+                if changed {
+                    self.notifyCommentCountChanged(count: total, delta: 0)
+                }
             }
             let existingIDs = Set(self.parentComments.map(\.id))
             let deduped = snapshot.items.filter { !existingIDs.contains($0.id) }
@@ -759,39 +856,39 @@ final class ArtworkCommentsSheetController: UIViewController,
         setStampTrayVisible(stampTray.isHidden, animated: true)
     }
 
-    @objc private func handleTextChanged() {
-        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    private func handleTextChanged() {
+        let rawText = inputTextView.text ?? ""
+        placeholderLabel.isHidden = !rawText.isEmpty
+        let hasText = !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         sendButton.isEnabled = hasText && !isSendingComment
     }
 
     private func beginReply(to item: CommentDisplayItem, parentThreadId: Int?) {
         PixAPHaptics.selection()
         replyingToID = item.id
-        replyingToName = item.userName
         replyingParentThreadID = parentThreadId ?? item.id
         let prefix = l10n("replying_to_prefix", fallback: "回复")
         replyLabel.text = "\(prefix) @\(item.userName)"
         replyBanner.isHidden = false
-        textField.placeholder = "\(prefix) @\(item.userName)…"
+        placeholderLabel.text = "\(prefix) @\(item.userName)…"
         setStampTrayVisible(false, animated: true)
         view.layoutIfNeeded()
         updateBottomTableInset()
-        textField.becomeFirstResponder()
+        inputTextView.becomeFirstResponder()
     }
 
     @objc private func clearReplyTarget() {
         replyingToID = nil
-        replyingToName = nil
         replyingParentThreadID = nil
         replyBanner.isHidden = true
-        textField.placeholder = l10n("add_comment_placeholder", fallback: "添加评论…")
+        placeholderLabel.text = l10n("add_comment_placeholder", fallback: "添加评论…")
         view.layoutIfNeeded()
         updateBottomTableInset()
     }
 
     @objc private func handleSend() {
         guard !isSendingComment else { return }
-        let trimmed = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = inputTextView.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return }
         isSendingComment = true
         sendButton.isEnabled = false
@@ -811,10 +908,15 @@ final class ArtworkCommentsSheetController: UIViewController,
             guard let self else { return }
             self.isSendingComment = false
             if ok {
-                self.textField.text = ""
+                self.inputTextView.text = ""
                 self.handleTextChanged()
-                self.textField.resignFirstResponder()
+                self.updateInputBarHeight(animated: true)
+                self.inputTextView.resignFirstResponder()
                 self.clearReplyTarget()
+                let nextCount = (self.totalCommentsCount ?? self.parentComments.count) + 1
+                self.totalCommentsCount = nextCount
+                self.updateTitle()
+                self.notifyCommentCountChanged(count: nextCount, delta: 1)
                 PixAPHaptics.notification(.success)
                 self.refreshAfterPosting(threadId: threadId)
             } else {
@@ -846,6 +948,10 @@ final class ArtworkCommentsSheetController: UIViewController,
             if ok {
                 self.setStampTrayVisible(false, animated: true)
                 self.clearReplyTarget()
+                let nextCount = (self.totalCommentsCount ?? self.parentComments.count) + 1
+                self.totalCommentsCount = nextCount
+                self.updateTitle()
+                self.notifyCommentCountChanged(count: nextCount, delta: 1)
                 PixAPHaptics.notification(.success)
                 self.refreshAfterPosting(threadId: threadId)
             } else {
@@ -877,9 +983,38 @@ final class ArtworkCommentsSheetController: UIViewController,
         NativeCoreService.shared.muteComment(commentId: item.id, summary: summaryText)
 
         activeTranslationHandles.removeValue(forKey: item.id)?.cancel()
+        translatedComments.removeValue(forKey: item.id)
+        showingOriginalIDs.remove(item.id)
+
+        // Prune any reply-thread state owned by this comment so muted parent threads never leak memory.
+        if let orphanedReplies = repliesByParentID.removeValue(forKey: item.id) {
+            for reply in orphanedReplies {
+                activeTranslationHandles.removeValue(forKey: reply.id)?.cancel()
+                translatedComments.removeValue(forKey: reply.id)
+                showingOriginalIDs.remove(reply.id)
+            }
+        }
+        repliesNextUrlByParentID.removeValue(forKey: item.id)
+        expandedParentIDs.remove(item.id)
+        loadingReplyParentIDs.remove(item.id)
+        replyGenerationByParentID.removeValue(forKey: item.id)
+        replyTasksByParentID.removeValue(forKey: item.id)?.cancel()
+
+        if replyingToID == item.id || replyingParentThreadID == item.id {
+            clearReplyTarget()
+        }
+
         parentComments.removeAll { $0.id == item.id }
         for key in Array(repliesByParentID.keys) {
             repliesByParentID[key]?.removeAll { $0.id == item.id }
+        }
+        if let current = totalCommentsCount {
+            let nextCount = max(0, current - 1)
+            totalCommentsCount = nextCount
+            updateTitle()
+            notifyCommentCountChanged(count: nextCount, delta: -1)
+        } else {
+            notifyCommentCountChanged(count: parentComments.count, delta: -1)
         }
         rebuildDisplayRows()
         emptyLabel.isHidden = !parentComments.isEmpty
@@ -887,18 +1022,18 @@ final class ArtworkCommentsSheetController: UIViewController,
         NativeHUD.showSuccess(l10n("comment_muted", fallback: "已屏蔽此评论"))
     }
 
-    // MARK: - UITextFieldDelegate
+    // MARK: - UITextViewDelegate
 
-    func textFieldDidBeginEditing(_ textField: UITextField) {
+    func textViewDidBeginEditing(_ textView: UITextView) {
         if !stampTray.isHidden {
             setStampTrayVisible(false, animated: true)
         }
         expandSheetToLargeDetentIfNeeded()
     }
 
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        handleSend()
-        return false
+    func textViewDidChange(_ textView: UITextView) {
+        handleTextChanged()
+        updateInputBarHeight(animated: true)
     }
 
     // MARK: - UITableViewDataSource & Delegate
@@ -1180,865 +1315,5 @@ final class ArtworkCommentsSheetController: UIViewController,
         }
         pendingTableHeightUpdateWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
-    }
-}
-
-private final class CommentTableCell: UITableViewCell {
-    static let reuseIdentifier = "CommentTableCell"
-
-    private let replyGuideLine = UIView()
-    private let avatarView = UIImageView()
-    private let headerRow = UIStackView()
-    private let nameLabel = UILabel()
-    private let dateLabel = UILabel()
-    private let headerSpacer = UIView()
-    private let bodyStack = UIStackView()
-    private let bodyLabel = UILabel()
-    private let stampContainer = UIView()
-    private let stampImageView = UIImageView()
-    private let stampEmojiFallbackLabel = UILabel()
-    private let repliesToggleContainer = UIView()
-    private let repliesToggleButton = UIButton(type: .system)
-    private let translateToggleButton = TranslationRevealAnimator.makeToggleButton(accessibilityLabel: "切换评论原文与译文")
-    private let replyButton = UIButton(type: .system)
-
-    private var avatarLeadingConstraint: NSLayoutConstraint!
-    private var avatarWidthConstraint: NSLayoutConstraint!
-    private var avatarHeightConstraint: NSLayoutConstraint!
-
-    private(set) var displayedCommentID: Int?
-    private var avatarToken: UUID?
-    private var stampToken: UUID?
-    private var onReply: (() -> Void)?
-    private var onToggleTranslation: (() -> Void)?
-    private var onToggleReplies: (() -> Void)?
-
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        buildView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        displayedCommentID = nil
-        TranslationRevealAnimator.cancelAnimations(on: bodyLabel)
-        NativeArtworkImageLoader.shared.cancel(avatarToken)
-        NativeArtworkImageLoader.shared.cancel(stampToken)
-        avatarToken = nil
-        stampToken = nil
-        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-        stampImageView.image = nil
-        stampEmojiFallbackLabel.text = nil
-        stampEmojiFallbackLabel.isHidden = true
-        stampContainer.isHidden = true
-        repliesToggleContainer.isHidden = true
-        translateToggleButton.isHidden = true
-        replyGuideLine.isHidden = true
-        onReply = nil
-        onToggleTranslation = nil
-        onToggleReplies = nil
-    }
-
-    func configure(
-        with item: CommentDisplayItem,
-        isReply: Bool,
-        isExpandedReplies: Bool,
-        isLoadingReplies: Bool,
-        loadedReplyCount: Int,
-        translatedText: String?,
-        showingOriginal: Bool,
-        onToggleTranslation: @escaping () -> Void,
-        onReply: @escaping () -> Void,
-        onToggleReplies: @escaping () -> Void
-    ) {
-        let lang = PixAPRuntime.shared.settings.language
-        self.displayedCommentID = item.id
-        self.onReply = onReply
-        self.onToggleTranslation = onToggleTranslation
-        self.onToggleReplies = onToggleReplies
-
-        avatarLeadingConstraint.constant = isReply ? 54 : 16
-        let avatarSide: CGFloat = isReply ? 28 : 36
-        avatarWidthConstraint.constant = avatarSide
-        avatarHeightConstraint.constant = avatarSide
-        avatarView.layer.cornerRadius = avatarSide / 2
-        replyGuideLine.isHidden = !isReply
-
-        var replyCfg = replyButton.configuration ?? UIButton.Configuration.plain()
-        replyCfg.title = PixAPL10n.text("reply_comment", language: lang, fallback: "回复")
-        replyButton.configuration = replyCfg
-
-        nameLabel.text = item.userName
-        dateLabel.text = item.date
-        dateLabel.isHidden = item.date.isEmpty
-        let hasTranslation = (translatedText != nil) && TranslationService.shared.isFeatureAvailable
-        let displayText = (hasTranslation && !showingOriginal) ? (translatedText ?? item.comment) : item.comment
-        bodyLabel.text = displayText
-        bodyLabel.isHidden = item.comment.isEmpty
-        setHasTranslation(hasTranslation, showingOriginal: showingOriginal)
-
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.avatarPath, url: item.avatarUrl) {
-            avatarView.image = cached
-        } else {
-            avatarToken = NativeArtworkImageLoader.shared.loadImage(path: item.avatarPath, url: item.avatarUrl) { [weak self] img in
-                guard let self, let img else { return }
-                UIView.transition(with: self.avatarView, duration: 0.2, options: .transitionCrossDissolve) {
-                    self.avatarView.image = img
-                }
-            }
-        }
-
-        if let stampUrl = item.stampUrl, !stampUrl.isEmpty {
-            stampContainer.isHidden = false
-            let fallbackEmoji = PixivOfficialStamp.catalog.first { $0.urlString == stampUrl }?.label ?? "✨"
-            stampEmojiFallbackLabel.text = fallbackEmoji
-            stampEmojiFallbackLabel.isHidden = false
-            if !PixAPRuntime.shared.isDemoMode {
-                if let cached = NativeArtworkImageLoader.shared.cachedImage(path: nil, url: stampUrl) {
-                    stampImageView.image = cached
-                    stampEmojiFallbackLabel.isHidden = true
-                } else {
-                    stampToken = NativeArtworkImageLoader.shared.loadImage(path: nil, url: stampUrl) { [weak self] img in
-                        guard let self, let img else { return }
-                        self.stampImageView.image = img
-                        self.stampEmojiFallbackLabel.isHidden = true
-                    }
-                }
-            }
-        } else {
-            stampContainer.isHidden = true
-        }
-
-        if !isReply && item.hasReplies {
-            repliesToggleContainer.isHidden = false
-            var toggleCfg = UIButton.Configuration.plain()
-            toggleCfg.cornerStyle = .capsule
-            toggleCfg.background.backgroundColor = UIColor.secondarySystemFill.withAlphaComponent(0.7)
-            toggleCfg.baseForegroundColor = .secondaryLabel
-            toggleCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
-            toggleCfg.imagePadding = 5
-            if isLoadingReplies {
-                toggleCfg.showsActivityIndicator = true
-                toggleCfg.title = PixAPL10n.text("loading_replies", language: lang, fallback: "加载回复中…")
-            } else if isExpandedReplies {
-                toggleCfg.image = UIImage(
-                    systemName: "chevron.up",
-                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-                )
-                let collapseText = PixAPL10n.text("collapse_replies", language: lang, fallback: "收起回复")
-                toggleCfg.title = loadedReplyCount > 0 ? "\(collapseText) (\(loadedReplyCount))" : collapseText
-            } else {
-                toggleCfg.image = UIImage(
-                    systemName: "chevron.down",
-                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-                )
-                let expandText = PixAPL10n.text("expand_replies", language: lang, fallback: "展开回复")
-                toggleCfg.title = loadedReplyCount > 0 ? "\(expandText) (\(loadedReplyCount))" : expandText
-            }
-            toggleCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = .systemFont(ofSize: 12, weight: .semibold)
-                return out
-            }
-            repliesToggleButton.configuration = toggleCfg
-            repliesToggleButton.isEnabled = !isLoadingReplies
-        } else {
-            repliesToggleContainer.isHidden = true
-        }
-    }
-
-    func setHasTranslation(_ available: Bool, showingOriginal: Bool) {
-        translateToggleButton.isHidden = !(available && TranslationService.shared.isFeatureAvailable)
-        TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
-    }
-
-    func applyTranslatedText(_ text: String, showingOriginal: Bool, animated: Bool) {
-        TranslationRevealAnimator.updateToggleButton(translateToggleButton, showingOriginal: showingOriginal)
-        TranslationRevealAnimator.applyMagicSweep(to: bodyLabel, newText: text, animated: animated)
-    }
-
-    func measuredContentHeight() -> CGFloat {
-        let width = contentView.bounds.width > 1 ? contentView.bounds.width : bounds.width
-        guard width > 1 else { return bounds.height }
-        return contentView.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
-    }
-
-    private func buildView() {
-        backgroundColor = .clear
-        selectionStyle = .none
-
-        replyGuideLine.translatesAutoresizingMaskIntoConstraints = false
-        replyGuideLine.backgroundColor = UIColor.separator.withAlphaComponent(0.45)
-        replyGuideLine.layer.cornerRadius = 1
-        replyGuideLine.isHidden = true
-        contentView.addSubview(replyGuideLine)
-
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-        avatarView.contentMode = .scaleAspectFill
-        avatarView.tintColor = .tertiaryLabel
-        avatarView.backgroundColor = .tertiarySystemFill
-        avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-        avatarView.layer.cornerRadius = 18
-        avatarView.clipsToBounds = true
-        contentView.addSubview(avatarView)
-
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        nameLabel.textColor = .label
-        nameLabel.numberOfLines = 1
-        nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        dateLabel.translatesAutoresizingMaskIntoConstraints = false
-        dateLabel.font = .preferredFont(forTextStyle: .caption2)
-        dateLabel.textColor = .secondaryLabel
-        dateLabel.numberOfLines = 1
-        dateLabel.lineBreakMode = .byClipping
-        dateLabel.setContentHuggingPriority(.required, for: .horizontal)
-        dateLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-
-        headerSpacer.translatesAutoresizingMaskIntoConstraints = false
-        headerSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        headerSpacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        translateToggleButton.isHidden = true
-        translateToggleButton.setContentHuggingPriority(.required, for: .horizontal)
-        translateToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        translateToggleButton.addTarget(self, action: #selector(handleToggleTranslation), for: .touchUpInside)
-
-        var replyCfg = UIButton.Configuration.plain()
-        replyCfg.title = PixAPL10n.text("reply_comment", language: PixAPRuntime.shared.settings.language, fallback: "回复")
-        replyCfg.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 2)
-        replyCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 12, weight: .medium)
-            return out
-        }
-        replyButton.configuration = replyCfg
-        replyButton.translatesAutoresizingMaskIntoConstraints = false
-        replyButton.setContentHuggingPriority(.required, for: .horizontal)
-        replyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
-
-        headerRow.axis = .horizontal
-        headerRow.alignment = .center
-        headerRow.distribution = .fill
-        headerRow.spacing = 6
-        headerRow.translatesAutoresizingMaskIntoConstraints = false
-        headerRow.addArrangedSubview(nameLabel)
-        headerRow.addArrangedSubview(dateLabel)
-        headerRow.addArrangedSubview(headerSpacer)
-        headerRow.addArrangedSubview(translateToggleButton)
-        headerRow.addArrangedSubview(replyButton)
-        contentView.addSubview(headerRow)
-
-        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.font = .preferredFont(forTextStyle: .subheadline)
-        bodyLabel.textColor = .label
-        bodyLabel.numberOfLines = 0
-        bodyLabel.lineBreakMode = .byWordWrapping
-        bodyLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-
-        stampImageView.translatesAutoresizingMaskIntoConstraints = false
-        stampImageView.contentMode = .scaleAspectFit
-        stampImageView.layer.cornerRadius = 10
-        stampImageView.clipsToBounds = true
-
-        stampEmojiFallbackLabel.translatesAutoresizingMaskIntoConstraints = false
-        stampEmojiFallbackLabel.font = .systemFont(ofSize: 40)
-        stampEmojiFallbackLabel.textAlignment = .center
-        stampEmojiFallbackLabel.backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.55)
-        stampEmojiFallbackLabel.layer.cornerRadius = 12
-        stampEmojiFallbackLabel.layer.cornerCurve = .continuous
-        stampEmojiFallbackLabel.clipsToBounds = true
-        stampEmojiFallbackLabel.isHidden = true
-
-        stampContainer.translatesAutoresizingMaskIntoConstraints = false
-        stampContainer.isHidden = true
-        stampContainer.addSubview(stampEmojiFallbackLabel)
-        stampContainer.addSubview(stampImageView)
-
-        repliesToggleButton.translatesAutoresizingMaskIntoConstraints = false
-        repliesToggleButton.addTarget(self, action: #selector(handleToggleReplies), for: .touchUpInside)
-        repliesToggleContainer.translatesAutoresizingMaskIntoConstraints = false
-        repliesToggleContainer.isHidden = true
-        repliesToggleContainer.addSubview(repliesToggleButton)
-
-        bodyStack.axis = .vertical
-        bodyStack.alignment = .fill
-        bodyStack.spacing = 6
-        bodyStack.translatesAutoresizingMaskIntoConstraints = false
-        bodyStack.addArrangedSubview(bodyLabel)
-        bodyStack.addArrangedSubview(stampContainer)
-        bodyStack.addArrangedSubview(repliesToggleContainer)
-        contentView.addSubview(bodyStack)
-
-        avatarLeadingConstraint = avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16)
-        avatarWidthConstraint = avatarView.widthAnchor.constraint(equalToConstant: 36)
-        avatarHeightConstraint = avatarView.heightAnchor.constraint(equalToConstant: 36)
-
-        let bodyBottom = bodyStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12)
-        bodyBottom.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            replyGuideLine.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 34),
-            replyGuideLine.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            replyGuideLine.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-            replyGuideLine.widthAnchor.constraint(equalToConstant: 2),
-
-            avatarLeadingConstraint,
-            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            avatarWidthConstraint,
-            avatarHeightConstraint,
-            contentView.bottomAnchor.constraint(greaterThanOrEqualTo: avatarView.bottomAnchor, constant: 12),
-
-            headerRow.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            headerRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-            headerRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
-
-            translateToggleButton.widthAnchor.constraint(equalToConstant: 24),
-            translateToggleButton.heightAnchor.constraint(equalToConstant: 24),
-            replyButton.heightAnchor.constraint(equalToConstant: 24),
-
-            bodyStack.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
-            bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            bodyStack.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 4),
-            bodyStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
-            bodyBottom,
-
-            stampImageView.topAnchor.constraint(equalTo: stampContainer.topAnchor),
-            stampImageView.leadingAnchor.constraint(equalTo: stampContainer.leadingAnchor),
-            stampImageView.bottomAnchor.constraint(equalTo: stampContainer.bottomAnchor),
-            stampImageView.widthAnchor.constraint(equalToConstant: 72),
-            stampImageView.heightAnchor.constraint(equalToConstant: 72),
-
-            stampEmojiFallbackLabel.topAnchor.constraint(equalTo: stampImageView.topAnchor),
-            stampEmojiFallbackLabel.leadingAnchor.constraint(equalTo: stampImageView.leadingAnchor),
-            stampEmojiFallbackLabel.trailingAnchor.constraint(equalTo: stampImageView.trailingAnchor),
-            stampEmojiFallbackLabel.bottomAnchor.constraint(equalTo: stampImageView.bottomAnchor),
-
-            repliesToggleButton.topAnchor.constraint(equalTo: repliesToggleContainer.topAnchor, constant: 2),
-            repliesToggleButton.leadingAnchor.constraint(equalTo: repliesToggleContainer.leadingAnchor),
-            repliesToggleButton.bottomAnchor.constraint(equalTo: repliesToggleContainer.bottomAnchor),
-            repliesToggleButton.trailingAnchor.constraint(lessThanOrEqualTo: repliesToggleContainer.trailingAnchor),
-        ])
-    }
-
-    @objc private func handleToggleTranslation() {
-        onToggleTranslation?()
-    }
-
-    @objc private func handleReply() {
-        onReply?()
-    }
-
-    @objc private func handleToggleReplies() {
-        onToggleReplies?()
-    }
-}
-
-private final class LoadMoreRepliesCell: UITableViewCell {
-    static let reuseIdentifier = "LoadMoreRepliesCell"
-
-    private let guideLine = UIView()
-    private let titleLabel = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .medium)
-
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .clear
-        selectionStyle = .none
-
-        guideLine.translatesAutoresizingMaskIntoConstraints = false
-        guideLine.backgroundColor = UIColor.separator.withAlphaComponent(0.45)
-        guideLine.layer.cornerRadius = 1
-        contentView.addSubview(guideLine)
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        titleLabel.textColor = .tintColor
-        contentView.addSubview(titleLabel)
-
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.hidesWhenStopped = true
-        contentView.addSubview(spinner)
-
-        NSLayoutConstraint.activate([
-            guideLine.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 34),
-            guideLine.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            guideLine.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
-            guideLine.widthAnchor.constraint(equalToConstant: 2),
-
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 54),
-            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
-
-            spinner.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
-            spinner.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(title: String, isLoading: Bool) {
-        titleLabel.text = title
-        if isLoading {
-            spinner.startAnimating()
-        } else {
-            spinner.stopAnimating()
-        }
-    }
-}
-
-private final class CommentStampCell: UICollectionViewCell {
-    static let reuseIdentifier = "CommentStampCell"
-
-    private let tileView = UIView()
-    private let emojiLabel = UILabel()
-    private let imageView = UIImageView()
-    private var token: UUID?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        tileView.translatesAutoresizingMaskIntoConstraints = false
-        tileView.backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.55)
-        tileView.layer.cornerRadius = 14
-        tileView.layer.cornerCurve = .continuous
-        tileView.clipsToBounds = true
-        contentView.addSubview(tileView)
-
-        emojiLabel.translatesAutoresizingMaskIntoConstraints = false
-        emojiLabel.font = .systemFont(ofSize: 28)
-        emojiLabel.textAlignment = .center
-        tileView.addSubview(emojiLabel)
-
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFit
-        tileView.addSubview(imageView)
-
-        NSLayoutConstraint.activate([
-            tileView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            tileView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            tileView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            tileView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            emojiLabel.centerXAnchor.constraint(equalTo: tileView.centerXAnchor),
-            emojiLabel.centerYAnchor.constraint(equalTo: tileView.centerYAnchor),
-
-            imageView.topAnchor.constraint(equalTo: tileView.topAnchor, constant: 4),
-            imageView.leadingAnchor.constraint(equalTo: tileView.leadingAnchor, constant: 4),
-            imageView.trailingAnchor.constraint(equalTo: tileView.trailingAnchor, constant: -4),
-            imageView.bottomAnchor.constraint(equalTo: tileView.bottomAnchor, constant: -4),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            let scale: CGFloat = isHighlighted ? 0.90 : 1.0
-            UIView.animate(withDuration: 0.12, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                self.tileView.transform = CGAffineTransform(scaleX: scale, y: scale)
-            }
-        }
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        NativeArtworkImageLoader.shared.cancel(token)
-        token = nil
-        imageView.image = nil
-        emojiLabel.isHidden = false
-    }
-
-    func configure(with stamp: PixivOfficialStamp) {
-        emojiLabel.text = stamp.label
-        emojiLabel.isHidden = false
-        imageView.image = nil
-        accessibilityLabel = stamp.label
-
-        guard !PixAPRuntime.shared.isDemoMode else { return }
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: nil, url: stamp.urlString) {
-            imageView.image = cached
-            emojiLabel.isHidden = true
-        } else {
-            token = NativeArtworkImageLoader.shared.loadImage(path: nil, url: stamp.urlString) { [weak self] img in
-                guard let self, let img else { return }
-                self.imageView.image = img
-                self.emojiLabel.isHidden = true
-            }
-        }
-    }
-}
-
-// MARK: - iPad Bottom-Edge-Attached Liquid Glass Sheet Presentation
-
-/// Presents a phone-style bottom-edge-attached Liquid Glass sheet on iPad:
-/// emerges directly from the bottom screen edge, slightly wider than a narrow
-/// form sheet (`520pt`), with top 28pt continuous corners, grabber pill,
-/// tap-outside dismissal, and interactive medium/large detent dragging.
-final class PadBottomGlassSheetTransition: NSObject, UIViewControllerTransitioningDelegate {
-    private let preferredWidth: CGFloat
-
-    init(preferredWidth: CGFloat = 520) {
-        self.preferredWidth = preferredWidth
-        super.init()
-    }
-
-    func presentationController(
-        forPresented presented: UIViewController,
-        presenting: UIViewController?,
-        source: UIViewController
-    ) -> UIPresentationController? {
-        PadBottomGlassSheetPresentationController(
-            presentedViewController: presented,
-            presenting: presenting,
-            preferredWidth: preferredWidth
-        )
-    }
-
-    func animationController(
-        forPresented presented: UIViewController,
-        presenting: UIViewController,
-        source: UIViewController
-    ) -> UIViewControllerAnimatedTransitioning? {
-        PadBottomSheetAnimator(isPresenting: true)
-    }
-
-    func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        PadBottomSheetAnimator(isPresenting: false)
-    }
-}
-
-private final class PadBottomGlassSheetPresentationController: UIPresentationController, UIGestureRecognizerDelegate {
-    private enum Detent {
-        case medium
-        case large
-    }
-
-    private let preferredWidth: CGFloat
-    private var currentDetent: Detent = .medium
-    private let dimmingView = UIView()
-    private let grabberView = UIView()
-    private var panGesture: UIPanGestureRecognizer?
-    private var dragStartHeight: CGFloat = 0
-
-    init(
-        presentedViewController: UIViewController,
-        presenting: UIViewController?,
-        preferredWidth: CGFloat
-    ) {
-        self.preferredWidth = preferredWidth
-        super.init(presentedViewController: presentedViewController, presenting: presenting)
-    }
-
-    private func sheetWidth(in bounds: CGRect) -> CGFloat {
-        min(max(bounds.width - 32, 320), preferredWidth)
-    }
-
-    private func height(for detent: Detent, in bounds: CGRect) -> CGFloat {
-        let maxH = max(360, bounds.height - (containerView?.safeAreaInsets.top ?? 24) - 24)
-        switch detent {
-        case .medium:
-            return min(maxH, max(540, round(bounds.height * 0.62)))
-        case .large:
-            return min(maxH, round(bounds.height * 0.90))
-        }
-    }
-
-    override var frameOfPresentedViewInContainerView: CGRect {
-        guard let container = containerView else { return .zero }
-        let bounds = container.bounds
-        let width = sheetWidth(in: bounds)
-        let h = height(for: currentDetent, in: bounds)
-        let x = floor((bounds.width - width) / 2.0)
-        return CGRect(x: x, y: bounds.height - h, width: width, height: h)
-    }
-
-    override func presentationTransitionWillBegin() {
-        guard let container = containerView, let presentedView = presentedView else { return }
-
-        dimmingView.backgroundColor = UIColor.black.withAlphaComponent(0.24)
-        dimmingView.alpha = 0
-        dimmingView.frame = container.bounds
-        dimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleBackdropTap))
-        dimmingView.addGestureRecognizer(tap)
-        container.insertSubview(dimmingView, at: 0)
-
-        presentedView.clipsToBounds = true
-        presentedView.layer.cornerRadius = 28
-        presentedView.layer.cornerCurve = .continuous
-        presentedView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        presentedView.layer.borderWidth = 0.5
-        presentedView.layer.borderColor = UIColor.separator.withAlphaComponent(0.28).cgColor
-
-        presentedViewController.additionalSafeAreaInsets.top = 14
-
-        grabberView.backgroundColor = UIColor.label.withAlphaComponent(0.24)
-        grabberView.layer.cornerRadius = 2.5
-        grabberView.isUserInteractionEnabled = false
-        grabberView.translatesAutoresizingMaskIntoConstraints = false
-        presentedView.addSubview(grabberView)
-        NSLayoutConstraint.activate([
-            grabberView.topAnchor.constraint(equalTo: presentedView.topAnchor, constant: 8),
-            grabberView.centerXAnchor.constraint(equalTo: presentedView.centerXAnchor),
-            grabberView.widthAnchor.constraint(equalToConstant: 38),
-            grabberView.heightAnchor.constraint(equalToConstant: 5),
-        ])
-
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSheetPan(_:)))
-        pan.delegate = self
-        presentedView.addGestureRecognizer(pan)
-        panGesture = pan
-
-        if let coordinator = presentedViewController.transitionCoordinator {
-            coordinator.animate(alongsideTransition: { _ in
-                self.dimmingView.alpha = 1
-            })
-        } else {
-            dimmingView.alpha = 1
-        }
-    }
-
-    override func presentationTransitionDidEnd(_ completed: Bool) {
-        if !completed {
-            dimmingView.removeFromSuperview()
-        }
-    }
-
-    override func dismissalTransitionWillBegin() {
-        if let coordinator = presentedViewController.transitionCoordinator {
-            coordinator.animate(alongsideTransition: { _ in
-                self.dimmingView.alpha = 0
-            })
-        } else {
-            dimmingView.alpha = 0
-        }
-    }
-
-    override func containerViewWillLayoutSubviews() {
-        super.containerViewWillLayoutSubviews()
-        guard let container = containerView, let presentedView = presentedView else { return }
-        dimmingView.frame = container.bounds
-        if panGesture?.state != .began && panGesture?.state != .changed {
-            presentedView.frame = frameOfPresentedViewInContainerView
-        }
-    }
-
-    @objc private func handleBackdropTap() {
-        presentedViewController.dismiss(animated: true)
-    }
-
-    func expandToLargeDetentIfNeeded(animated: Bool = true) {
-        guard currentDetent != .large else { return }
-        currentDetent = .large
-        guard let presentedView else { return }
-        let targetFrame = frameOfPresentedViewInContainerView
-        guard targetFrame.height > 1 else { return }
-        let apply = {
-            presentedView.transform = .identity
-            presentedView.frame = targetFrame
-            presentedView.layoutIfNeeded()
-        }
-        if animated && !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(springDuration: 0.34, bounce: 0.06, animations: apply)
-        } else {
-            apply()
-        }
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === panGesture,
-              let pan = gestureRecognizer as? UIPanGestureRecognizer,
-              let presentedView = presentedView else { return true }
-        let location = pan.location(in: presentedView)
-        if let nav = presentedViewController as? UINavigationController,
-           let commentsVC = nav.topViewController as? ArtworkCommentsSheetController,
-           commentsVC.isPointInsideStampTray(location, in: presentedView) {
-            return false
-        }
-        let vel = pan.velocity(in: presentedView)
-        let tr = pan.translation(in: presentedView)
-        let dy = abs(vel.y) > 1 ? vel.y : tr.y
-        let dx = abs(vel.x) > 1 ? vel.x : tr.x
-        guard abs(dy) > abs(dx) else { return false }
-
-        // Always allow dragging from the top grabber/navigation bar area.
-        if location.y <= 76 {
-            return true
-        }
-        // Elsewhere, when the comment table is at the top (or hasn't scrolled down),
-        // pulling downward immediately shrinks/dismisses the sheet instead of bouncing the list.
-        if dy > 0,
-           let nav = presentedViewController as? UINavigationController,
-           let commentsVC = nav.topViewController as? ArtworkCommentsSheetController {
-            return commentsVC.isTableAtTop
-        }
-        return false
-    }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        guard gestureRecognizer === panGesture else { return false }
-        if let nav = presentedViewController as? UINavigationController,
-           let commentsVC = nav.topViewController as? ArtworkCommentsSheetController,
-           commentsVC.isGestureInsideStampTray(otherGestureRecognizer) {
-            return false
-        }
-        return otherGestureRecognizer is UIPanGestureRecognizer
-    }
-
-    @objc private func handleSheetPan(_ pan: UIPanGestureRecognizer) {
-        guard let container = containerView, let presentedView = presentedView else { return }
-        let bounds = container.bounds
-        let mediumH = height(for: .medium, in: bounds)
-        let largeH = height(for: .large, in: bounds)
-        let translationY = pan.translation(in: container).y
-        let velocityY = pan.velocity(in: container).y
-
-        switch pan.state {
-        case .began:
-            dragStartHeight = presentedView.frame.height
-        case .changed:
-            let proposedH = dragStartHeight - translationY
-            if proposedH >= mediumH {
-                // Smoothly stretch between medium and large detents with rubber-band above large.
-                let clampedH: CGFloat
-                if proposedH <= largeH {
-                    clampedH = proposedH
-                } else {
-                    clampedH = largeH + (proposedH - largeH) * 0.22
-                }
-                presentedView.frame = CGRect(
-                    x: presentedView.frame.minX,
-                    y: bounds.height - clampedH,
-                    width: presentedView.frame.width,
-                    height: clampedH
-                )
-                presentedView.transform = .identity
-            } else {
-                // Keep medium height and slide downward toward bottom edge to dismiss.
-                let drop = mediumH - proposedH
-                presentedView.frame = CGRect(
-                    x: presentedView.frame.minX,
-                    y: bounds.height - mediumH,
-                    width: presentedView.frame.width,
-                    height: mediumH
-                )
-                presentedView.transform = CGAffineTransform(translationX: 0, y: max(0, drop))
-                let fadeProgress = min(1, max(0, drop / (mediumH * 0.65)))
-                dimmingView.alpha = 1 - fadeProgress * 0.8
-            }
-        case .ended, .cancelled, .failed:
-            let currentDrop = presentedView.transform.ty
-            let currentH = presentedView.frame.height
-            let shouldDismiss = pan.state == .ended
-                && (currentDrop > 100 || (currentDrop > 16 && velocityY > 550) || (currentDetent == .medium && velocityY > 900))
-            if shouldDismiss {
-                presentedViewController.dismiss(animated: true)
-                return
-            }
-            if pan.state == .ended {
-                if velocityY > 420 && currentDetent == .large {
-                    currentDetent = .medium
-                } else if velocityY < -420 || currentH > (mediumH + largeH) * 0.5 {
-                    currentDetent = .large
-                } else {
-                    currentDetent = .medium
-                }
-            }
-            let targetFrame = frameOfPresentedViewInContainerView
-            UIView.animate(springDuration: 0.36, bounce: 0.08) {
-                presentedView.transform = .identity
-                presentedView.frame = targetFrame
-                self.dimmingView.alpha = 1
-            }
-        default:
-            break
-        }
-    }
-}
-
-private final class PadBottomSheetAnimator: NSObject, UIViewControllerAnimatedTransitioning {
-    private let isPresenting: Bool
-
-    init(isPresenting: Bool) {
-        self.isPresenting = isPresenting
-        super.init()
-    }
-
-    func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
-        isPresenting ? 0.42 : 0.30
-    }
-
-    func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
-        let container = transitionContext.containerView
-        if isPresenting {
-            guard let toVC = transitionContext.viewController(forKey: .to),
-                  let toView = transitionContext.view(forKey: .to) else {
-                transitionContext.completeTransition(false)
-                return
-            }
-            let finalFrame = transitionContext.finalFrame(for: toVC)
-            toView.frame = finalFrame
-            toView.transform = CGAffineTransform(translationX: 0, y: finalFrame.height + 24)
-            container.addSubview(toView)
-
-            UIView.animate(
-                springDuration: 0.42,
-                bounce: 0.08,
-                initialSpringVelocity: 0,
-                delay: 0,
-                options: [.allowUserInteraction],
-                animations: {
-                    toView.transform = .identity
-                },
-                completion: { finished in
-                    transitionContext.completeTransition(finished && !transitionContext.transitionWasCancelled)
-                }
-            )
-        } else {
-            guard let fromView = transitionContext.view(forKey: .from) else {
-                transitionContext.completeTransition(false)
-                return
-            }
-            let offscreenY = fromView.frame.height + 24
-            UIView.animate(
-                springDuration: 0.30,
-                bounce: 0.0,
-                initialSpringVelocity: 0,
-                delay: 0,
-                options: [.curveEaseIn],
-                animations: {
-                    fromView.transform = CGAffineTransform(translationX: 0, y: offscreenY)
-                },
-                completion: { finished in
-                    if !transitionContext.transitionWasCancelled {
-                        fromView.removeFromSuperview()
-                    }
-                    transitionContext.completeTransition(finished && !transitionContext.transitionWasCancelled)
-                }
-            )
-        }
     }
 }

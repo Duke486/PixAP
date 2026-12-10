@@ -1218,15 +1218,23 @@ struct MoreRootView: View {
             let inset = model.railInset
             // 用户决策：iPad 横屏分栏下适当加宽「更多」一级栏宽度，保持双卡片与设置条目舒展耐看。
             GeometryReader { geo in
+                let totalWidth = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
+                // `model.railInset` is measured from the physical screen edge and already includes
+                // `view.safeAreaInsets.left`; subtract SwiftUI's leading safe area to prevent double-counting.
+                let effectiveRailPadding = totalWidth >= 600
+                    ? max(0, inset - geo.safeAreaInsets.leading)
+                    : 0
+                let availableWidth = max(0, geo.size.width - effectiveRailPadding)
                 let isLandscapeWide = geo.size.width > geo.size.height && geo.size.width >= 960
+                let isCompactSplit = availableWidth < 720
                 ZStack {
                     Color.pixapGroupedBackground.ignoresSafeArea()
                     NavigationSplitView {
                         MoreMenuListView(model: model, split: true)
                             .navigationSplitViewColumnWidth(
-                                min: isLandscapeWide ? 364 : 308,
-                                ideal: isLandscapeWide ? 416 : 352,
-                                max: isLandscapeWide ? 468 : 404
+                                min: isLandscapeWide ? 364 : (isCompactSplit ? 256 : 308),
+                                ideal: isLandscapeWide ? 416 : (isCompactSplit ? 280 : 352),
+                                max: isLandscapeWide ? 468 : (isCompactSplit ? 312 : 404)
                             )
                             .toolbar(removing: .sidebarToggle)
                     } detail: {
@@ -1236,7 +1244,7 @@ struct MoreRootView: View {
                         }
                         .id(model.selected ?? SettingsDestination.quality.rawValue)
                     }
-                    .padding(.leading, inset)
+                    .padding(.leading, effectiveRailPadding)
                 }
             }
         } else {

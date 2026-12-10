@@ -8,6 +8,7 @@ private final class InterviewLinkPillWrapView: UIView {
     private static let font = UIFont.systemFont(ofSize: 13, weight: .semibold)
     private static let hSpacing: CGFloat = 8
     private static let vSpacing: CGFloat = 8
+    private static let sizingButton = UIButton(type: .system)
 
     struct ActionChip {
         let title: String
@@ -16,28 +17,60 @@ private final class InterviewLinkPillWrapView: UIView {
         let handler: () -> Void
     }
 
+    struct ChipMeasureSpec {
+        let title: String
+        let symbol: String
+        let isPrimary: Bool
+    }
+
+    private static func makeButtonConfiguration(
+        title: String,
+        symbol: String,
+        isPrimary: Bool
+    ) -> UIButton.Configuration {
+        var cfg = isPrimary ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = isPrimary ? .tintColor : .tertiarySystemFill
+        cfg.baseForegroundColor = isPrimary ? .white : .label
+        cfg.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        )
+        cfg.imagePadding = 5
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        cfg.title = title
+        cfg.titleLineBreakMode = .byTruncatingTail
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = Self.font
+            return out
+        }
+        return cfg
+    }
+
+    private static func measuredButtonSize(for spec: ChipMeasureSpec, maxWidth: CGFloat) -> CGSize {
+        sizingButton.configuration = makeButtonConfiguration(
+            title: spec.title,
+            symbol: spec.symbol,
+            isPrimary: spec.isPrimary
+        )
+        let size = sizingButton.sizeThatFits(CGSize(width: maxWidth, height: 36))
+        return CGSize(
+            width: min(ceil(size.width), maxWidth),
+            height: max(30, ceil(size.height))
+        )
+    }
+
     func configure(chips: [ActionChip]) {
         buttons.forEach { $0.removeFromSuperview() }
         buttons.removeAll()
         for chip in chips {
             let btn = UIButton(type: .system)
-            var cfg = chip.isPrimary ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
-            cfg.cornerStyle = .capsule
-            cfg.baseBackgroundColor = chip.isPrimary ? .systemBlue : .tertiarySystemFill
-            cfg.baseForegroundColor = chip.isPrimary ? .white : .label
-            cfg.image = UIImage(
-                systemName: chip.symbol,
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            btn.configuration = Self.makeButtonConfiguration(
+                title: chip.title,
+                symbol: chip.symbol,
+                isPrimary: chip.isPrimary
             )
-            cfg.imagePadding = 5
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-            cfg.title = chip.title
-            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                var out = incoming
-                out.font = Self.font
-                return out
-            }
-            btn.configuration = cfg
             let action = chip.handler
             btn.addAction(UIAction { _ in action() }, for: .touchUpInside)
             addSubview(btn)
@@ -54,7 +87,7 @@ private final class InterviewLinkPillWrapView: UIView {
         var y: CGFloat = 0
         var rowH: CGFloat = 0
         for btn in buttons {
-            let size = btn.sizeThatFits(CGSize(width: maxW, height: 34))
+            let size = btn.sizeThatFits(CGSize(width: maxW, height: 36))
             let w = min(ceil(size.width), maxW)
             let h = max(30, ceil(size.height))
             if x > 0 && x + w > maxW {
@@ -68,24 +101,29 @@ private final class InterviewLinkPillWrapView: UIView {
         }
     }
 
-    static func measuredHeight(titles: [String], maxWidth: CGFloat) -> CGFloat {
-        guard !titles.isEmpty, maxWidth > 0 else { return 0 }
+    static func measuredHeight(specs: [ChipMeasureSpec], maxWidth: CGFloat) -> CGFloat {
+        guard !specs.isEmpty, maxWidth > 0 else { return 0 }
         var x: CGFloat = 0
         var y: CGFloat = 0
         var rowH: CGFloat = 0
-        let chipH: CGFloat = 31
-        for title in titles {
-            let textW = ceil((title as NSString).size(withAttributes: [.font: font]).width) + 44
-            let w = min(textW, maxWidth)
+        for spec in specs {
+            let measured = measuredButtonSize(for: spec, maxWidth: maxWidth)
+            let w = measured.width
+            let h = measured.height
             if x > 0 && x + w > maxWidth {
                 x = 0
                 y += rowH + vSpacing
                 rowH = 0
             }
             x += w + hSpacing
-            rowH = max(rowH, chipH)
+            rowH = max(rowH, h)
         }
         return y + rowH
+    }
+
+    static func measuredHeight(titles: [String], maxWidth: CGFloat, symbol: String = "arrow.up.right") -> CGFloat {
+        let specs = titles.map { ChipMeasureSpec(title: $0, symbol: symbol, isPrimary: false) }
+        return measuredHeight(specs: specs, maxWidth: maxWidth)
     }
 }
 
@@ -116,15 +154,22 @@ final class InterviewProfileCell: UICollectionViewCell {
         }
     }
 
-    private static func chipTitles(for block: SpotlightArticleViewController.InterviewBlock) -> [String] {
-        var titles: [String] = []
+    private static func chipSpecs(for block: SpotlightArticleViewController.InterviewBlock) -> [InterviewLinkPillWrapView.ChipMeasureSpec] {
+        let lang = PixAPRuntime.shared.settings.language
+        let pixivProfileTitle = PixAPL10n.text("spotlight_pixiv_profile", language: lang, fallback: "Pixiv 主页")
+        let externalLinkTitle = PixAPL10n.text("spotlight_external_link", language: lang, fallback: "外部链接")
+        var specs: [InterviewLinkPillWrapView.ChipMeasureSpec] = []
         if (block.userId ?? 0) > 0 {
-            titles.append("Pixiv 主页")
+            specs.append(.init(title: pixivProfileTitle, symbol: "person.crop.circle.fill", isPrimary: true))
         }
         for link in externalLinks(for: block) {
-            titles.append(link.label.isEmpty ? "外部链接" : link.label)
+            specs.append(.init(
+                title: link.label.isEmpty ? externalLinkTitle : link.label,
+                symbol: "arrow.up.right",
+                isPrimary: false
+            ))
         }
-        return titles
+        return specs
     }
 
     static func exactHeight(
@@ -148,10 +193,10 @@ final class InterviewProfileCell: UICollectionViewCell {
             ).height)
             y += bioH
         }
-        let titles = chipTitles(for: block)
-        if !titles.isEmpty {
+        let specs = chipSpecs(for: block)
+        if !specs.isEmpty {
             y += 14
-            y += InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
+            y += InterviewLinkPillWrapView.measuredHeight(specs: specs, maxWidth: innerW)
         }
         return y + pad + 2
     }
@@ -162,7 +207,6 @@ final class InterviewProfileCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 20
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
         contentView.clipsToBounds = true
 
         portraitView.contentMode = .scaleAspectFill
@@ -172,11 +216,19 @@ final class InterviewProfileCell: UICollectionViewCell {
         portraitView.layer.cornerRadius = 16
         portraitView.layer.cornerCurve = .continuous
         portraitView.layer.borderWidth = 0.5
-        portraitView.layer.borderColor = UIColor.separator.withAlphaComponent(0.25).cgColor
         portraitView.clipsToBounds = true
         contentView.addSubview(portraitView)
 
-        badgeLabel.text = "受访创作者"
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
+
+        badgeLabel.text = PixAPL10n.text(
+            "spotlight_interviewee_badge",
+            language: PixAPRuntime.shared.settings.language,
+            fallback: "受访创作者"
+        )
         badgeLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
         badgeLabel.textColor = .systemTeal
         contentView.addSubview(badgeLabel)
@@ -197,6 +249,11 @@ final class InterviewProfileCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateBorderColors() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).resolvedColor(with: traitCollection).cgColor
+        portraitView.layer.borderColor = UIColor.separator.withAlphaComponent(0.25).resolvedColor(with: traitCollection).cgColor
     }
 
     override func prepareForReuse() {
@@ -239,16 +296,22 @@ final class InterviewProfileCell: UICollectionViewCell {
         onTapPixivAuthor: @escaping (Int, String) -> Void,
         onTapLink: @escaping (SpotlightArticleViewController.InterviewLink) -> Void
     ) {
+        let lang = PixAPRuntime.shared.settings.language
         currentBlock = block
+        badgeLabel.text = PixAPL10n.text("spotlight_interviewee_badge", language: lang, fallback: "受访创作者")
         let artistName = (block.speakerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        nameLabel.text = artistName.isEmpty ? "Pixiv 创作者" : artistName
+        nameLabel.text = artistName.isEmpty
+            ? PixAPL10n.text("spotlight_pixiv_creator", language: lang, fallback: "Pixiv 创作者")
+            : artistName
         updateBio(displayBio, animated: false)
 
+        let pixivProfileTitle = PixAPL10n.text("spotlight_pixiv_profile", language: lang, fallback: "Pixiv 主页")
+        let externalLinkTitle = PixAPL10n.text("spotlight_external_link", language: lang, fallback: "外部链接")
         var chips: [InterviewLinkPillWrapView.ActionChip] = []
         if let uid = block.userId, uid > 0 {
             let resolvedName = artistName.isEmpty ? "#\(uid)" : artistName
             chips.append(.init(
-                title: "Pixiv 主页",
+                title: pixivProfileTitle,
                 symbol: "person.crop.circle.fill",
                 isPrimary: true,
                 handler: { onTapPixivAuthor(uid, resolvedName) }
@@ -256,7 +319,7 @@ final class InterviewProfileCell: UICollectionViewCell {
         }
         for link in Self.externalLinks(for: block) {
             chips.append(.init(
-                title: link.label.isEmpty ? "外部链接" : link.label,
+                title: link.label.isEmpty ? externalLinkTitle : link.label,
                 symbol: "arrow.up.right",
                 isPrimary: false,
                 handler: { onTapLink(link) }
@@ -315,7 +378,7 @@ final class InterviewProfileCell: UICollectionViewCell {
         if !linksWrap.isHidden, let block = currentBlock {
             y += 14
             let linksH = InterviewLinkPillWrapView.measuredHeight(
-                titles: Self.chipTitles(for: block),
+                specs: Self.chipSpecs(for: block),
                 maxWidth: innerW
             )
             linksWrap.frame = CGRect(x: pad, y: y, width: innerW, height: linksH)
@@ -410,6 +473,18 @@ final class InterviewParagraphCell: UICollectionViewCell {
 
     private static let bodyFont = UIFont.systemFont(ofSize: 15, weight: .regular)
 
+    private static func linkSpecs(for links: [SpotlightArticleViewController.InterviewLink]) -> [InterviewLinkPillWrapView.ChipMeasureSpec] {
+        let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
+        return links.map { link in
+            let isPixivUser = link.url.contains("/users/")
+            return .init(
+                title: link.label.isEmpty ? openLinkTitle : link.label,
+                symbol: isPixivUser ? "person.crop.circle.fill" : "arrow.up.right",
+                isPrimary: isPixivUser
+            )
+        }
+    }
+
     static func exactHeight(
         forWidth width: CGFloat,
         text: String,
@@ -432,8 +507,7 @@ final class InterviewParagraphCell: UICollectionViewCell {
         }
         if !links.isEmpty {
             if !trimmed.isEmpty { y += 12 }
-            let titles = links.map { $0.label.isEmpty ? "查看链接" : $0.label }
-            y += InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
+            y += InterviewLinkPillWrapView.measuredHeight(specs: linkSpecs(for: links), maxWidth: innerW)
         }
         return y + pad + 2
     }
@@ -444,7 +518,10 @@ final class InterviewParagraphCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 16
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         bodyLabel.font = Self.bodyFont
         bodyLabel.textColor = .label
@@ -456,6 +533,10 @@ final class InterviewParagraphCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateBorderColors() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).resolvedColor(with: traitCollection).cgColor
     }
 
     override func prepareForReuse() {
@@ -494,10 +575,11 @@ final class InterviewParagraphCell: UICollectionViewCell {
     ) {
         currentLinks = links
         updateText(text, animated: false)
+        let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
         let chips: [InterviewLinkPillWrapView.ActionChip] = links.map { link in
             let isPixivUser = link.url.contains("/users/")
             return .init(
-                title: link.label.isEmpty ? "查看链接" : link.label,
+                title: link.label.isEmpty ? openLinkTitle : link.label,
                 symbol: isPixivUser ? "person.crop.circle.fill" : "arrow.up.right",
                 isPrimary: isPixivUser,
                 handler: { onTapLink(link) }
@@ -527,8 +609,7 @@ final class InterviewParagraphCell: UICollectionViewCell {
         }
         if !currentLinks.isEmpty {
             if !currentText.isEmpty { y += 12 }
-            let titles = currentLinks.map { $0.label.isEmpty ? "查看链接" : $0.label }
-            let lh = InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
+            let lh = InterviewLinkPillWrapView.measuredHeight(specs: Self.linkSpecs(for: currentLinks), maxWidth: innerW)
             linksWrap.frame = CGRect(x: pad, y: y, width: innerW, height: lh)
             linksWrap.layoutIfNeeded()
         }
@@ -670,7 +751,10 @@ final class InterviewAnswerCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         avatarView.contentMode = .scaleAspectFill
         avatarView.backgroundColor = .tertiarySystemFill
@@ -694,6 +778,10 @@ final class InterviewAnswerCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateBorderColors() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).resolvedColor(with: traitCollection).cgColor
     }
 
     override func prepareForReuse() {
@@ -811,8 +899,11 @@ final class InterviewImageCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).cgColor
         contentView.clipsToBounds = true
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         imagePlaceholder.backgroundColor = .tertiarySystemFill
         contentView.addSubview(imagePlaceholder)
@@ -835,6 +926,10 @@ final class InterviewImageCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateBorderColors() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).resolvedColor(with: traitCollection).cgColor
     }
 
     override func prepareForReuse() {
@@ -943,8 +1038,11 @@ final class InterviewMovieCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).cgColor
         contentView.clipsToBounds = true
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         thumbView.contentMode = .scaleAspectFill
         thumbView.clipsToBounds = true
@@ -982,6 +1080,10 @@ final class InterviewMovieCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func updateBorderColors() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.20).resolvedColor(with: traitCollection).cgColor
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         imageLoadGeneration &+= 1
@@ -997,7 +1099,13 @@ final class InterviewMovieCell: UICollectionViewCell {
         thumbnailUrl: String?,
         caption: String?
     ) {
-        let labelText = (caption?.isEmpty == false) ? caption! : "\(title) · 点击播放 ↗"
+        let lang = PixAPRuntime.shared.settings.language
+        let labelText = (caption?.isEmpty == false)
+            ? caption!
+            : String(
+                format: PixAPL10n.text("spotlight_video_tap_to_play_format", language: lang, fallback: "%@ · 点击播放 ↗"),
+                title
+            )
         badgeLabel.text = "  \(labelText)  "
 
         imageLoadGeneration &+= 1
@@ -1054,6 +1162,7 @@ final class InterviewQuoteCell: UICollectionViewCell {
     private var currentText = ""
     private var currentSource: String?
     private var currentLinks: [SpotlightArticleViewController.InterviewLink] = []
+    private var currentAccentColor: UIColor = .tintColor
 
     private static let bodyFont = UIFont.systemFont(ofSize: 14.5, weight: .regular)
     private static let sourceFont = UIFont.systemFont(ofSize: 12.5, weight: .medium)
@@ -1087,7 +1196,8 @@ final class InterviewQuoteCell: UICollectionViewCell {
             y += 10 + 18
         }
         if !links.isEmpty {
-            let titles = links.map { $0.label.isEmpty ? "查看链接" : $0.label }
+            let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
+            let titles = links.map { $0.label.isEmpty ? openLinkTitle : $0.label }
             y += 12 + InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
         }
         return y + pad + 2
@@ -1099,6 +1209,10 @@ final class InterviewQuoteCell: UICollectionViewCell {
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.6
         contentView.clipsToBounds = true
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         contentView.addSubview(accentBar)
 
@@ -1164,6 +1278,10 @@ final class InterviewQuoteCell: UICollectionViewCell {
         setNeedsLayout()
     }
 
+    private func updateBorderColors() {
+        contentView.layer.borderColor = currentAccentColor.withAlphaComponent(0.24).resolvedColor(with: traitCollection).cgColor
+    }
+
     func configure(
         title: String?,
         text: String,
@@ -1172,13 +1290,14 @@ final class InterviewQuoteCell: UICollectionViewCell {
         accentColor: UIColor,
         onTapLink: @escaping (SpotlightArticleViewController.InterviewLink) -> Void
     ) {
+        currentAccentColor = accentColor
         accentBar.backgroundColor = accentColor
         quoteIcon.tintColor = accentColor
         badgeLabel.textColor = accentColor
         contentView.backgroundColor = UIColor { traits in
             accentColor.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.14 : 0.07)
         }
-        contentView.layer.borderColor = accentColor.withAlphaComponent(0.24).cgColor
+        updateBorderColors()
 
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         currentTitle = (cleanTitle?.isEmpty == false) ? cleanTitle : nil
@@ -1186,9 +1305,10 @@ final class InterviewQuoteCell: UICollectionViewCell {
         badgeLabel.isHidden = currentTitle == nil
 
         currentLinks = links
+        let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
         let chips: [InterviewLinkPillWrapView.ActionChip] = links.map { link in
             .init(
-                title: link.label.isEmpty ? "查看链接" : link.label,
+                title: link.label.isEmpty ? openLinkTitle : link.label,
                 symbol: "arrow.up.right",
                 isPrimary: false,
                 handler: { onTapLink(link) }
@@ -1238,7 +1358,8 @@ final class InterviewQuoteCell: UICollectionViewCell {
 
         if !currentLinks.isEmpty {
             y += 12
-            let titles = currentLinks.map { $0.label.isEmpty ? "查看链接" : $0.label }
+            let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
+            let titles = currentLinks.map { $0.label.isEmpty ? openLinkTitle : $0.label }
             let lh = InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
             linksWrap.frame = CGRect(x: leftX, y: y, width: innerW, height: lh)
             linksWrap.layoutIfNeeded()
@@ -1316,6 +1437,7 @@ final class InterviewCalloutCell: UICollectionViewCell {
     private var currentTitle: String?
     private var currentText = ""
     private var currentLinks: [SpotlightArticleViewController.InterviewLink] = []
+    private var currentAccentColor: UIColor = .tintColor
 
     private static let bodyFont = UIFont.systemFont(ofSize: 14.5, weight: .regular)
 
@@ -1345,7 +1467,8 @@ final class InterviewCalloutCell: UICollectionViewCell {
             y += max(20, h)
         }
         if !links.isEmpty {
-            let titles = links.map { $0.label.isEmpty ? "查看链接" : $0.label }
+            let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
+            let titles = links.map { $0.label.isEmpty ? openLinkTitle : $0.label }
             y += 12 + InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
         }
         return y + pad + 2
@@ -1356,6 +1479,10 @@ final class InterviewCalloutCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 18
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.8
+        updateBorderColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColors()
+        }
 
         headerPill.font = .systemFont(ofSize: 11.5, weight: .bold)
         headerPill.textColor = .white
@@ -1400,6 +1527,10 @@ final class InterviewCalloutCell: UICollectionViewCell {
         setNeedsLayout()
     }
 
+    private func updateBorderColors() {
+        contentView.layer.borderColor = currentAccentColor.withAlphaComponent(0.30).resolvedColor(with: traitCollection).cgColor
+    }
+
     func configure(
         title: String?,
         text: String,
@@ -1407,10 +1538,11 @@ final class InterviewCalloutCell: UICollectionViewCell {
         accentColor: UIColor,
         onTapLink: @escaping (SpotlightArticleViewController.InterviewLink) -> Void
     ) {
+        currentAccentColor = accentColor
         contentView.backgroundColor = UIColor { traits in
             accentColor.withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.15 : 0.08)
         }
-        contentView.layer.borderColor = accentColor.withAlphaComponent(0.30).cgColor
+        updateBorderColors()
         headerPill.backgroundColor = accentColor
 
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1423,9 +1555,10 @@ final class InterviewCalloutCell: UICollectionViewCell {
         }
 
         currentLinks = links
+        let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
         let chips: [InterviewLinkPillWrapView.ActionChip] = links.map { link in
             .init(
-                title: link.label.isEmpty ? "查看链接" : link.label,
+                title: link.label.isEmpty ? openLinkTitle : link.label,
                 symbol: "arrow.up.right",
                 isPrimary: false,
                 handler: { onTapLink(link) }
@@ -1461,7 +1594,8 @@ final class InterviewCalloutCell: UICollectionViewCell {
         }
         if !currentLinks.isEmpty {
             y += 12
-            let titles = currentLinks.map { $0.label.isEmpty ? "查看链接" : $0.label }
+            let openLinkTitle = PixAPL10n.text("spotlight_open_link", language: PixAPRuntime.shared.settings.language, fallback: "查看链接")
+            let titles = currentLinks.map { $0.label.isEmpty ? openLinkTitle : $0.label }
             let lh = InterviewLinkPillWrapView.measuredHeight(titles: titles, maxWidth: innerW)
             linksWrap.frame = CGRect(x: pad, y: y, width: innerW, height: lh)
             linksWrap.layoutIfNeeded()

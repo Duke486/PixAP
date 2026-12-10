@@ -18,7 +18,6 @@ public struct AccountRecord: Codable, Equatable, Sendable, Identifiable {
     public var isMailAuthorized: Int
 
     public var isPremiumBool: Bool { isPremium != 0 }
-    public var isMailAuthorizedBool: Bool { isMailAuthorized != 0 }
     public var userIdInt: Int? { Int(userId) }
 
     public init(
@@ -421,11 +420,6 @@ public final class AccountStore: @unchecked Sendable {
         try conn.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
     }
 
-    public func deleteByUserId(_ userId: String) throws {
-        credentialVault?.delete(userId: userId)
-        try db(forWrite: true).execute("DELETE FROM \(Self.table) WHERE user_id = ?;", params: [.text(userId)])
-    }
-
     public func deleteAll() throws {
         credentialVault?.deleteAll()
         try db(forWrite: true).execute("DELETE FROM \(Self.table);")
@@ -470,7 +464,7 @@ public final class AccountStore: @unchecked Sendable {
                 password: record.password
             )
             if saveToVaultWithRetry(payload, forUserId: record.userId, vault: vault), let rowId = record.id {
-                try? conn.execute("""
+                _ = try? conn.execute("""
                 UPDATE \(Self.table)
                 SET access_token = ?, refresh_token = ?, device_token = ?, password = ?
                 WHERE id = ?;

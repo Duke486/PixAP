@@ -119,17 +119,6 @@ public actor AuthSessionManager {
         }
     }
 
-    public func reloadAccounts() {
-        if settings.isDemoMode {
-            cachedAccounts = Self.demoAccounts()
-            return
-        }
-        cachedAccounts = (try? accountStore.allAccounts()) ?? []
-        if !cachedAccounts.isEmpty && settings.accountSelectIndex >= cachedAccounts.count {
-            settings.accountSelectIndex = 0
-        }
-    }
-
     public func allAccounts() -> [AccountRecord] {
         cachedAccounts
     }

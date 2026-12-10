@@ -129,9 +129,25 @@ public struct PixivIllustSeriesSummary: Codable, Equatable, Sendable {
     public var id: Int
     public var title: String
 
+    enum CodingKeys: String, CodingKey {
+        case id, title
+    }
+
     public init(id: Int, title: String) {
         self.id = id
         self.title = title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let intId = try? c.decodeIfPresent(Int.self, forKey: .id) {
+            self.id = intId
+        } else if let strId = try? c.decodeIfPresent(String.self, forKey: .id), let intId = Int(strId) {
+            self.id = intId
+        } else {
+            self.id = 0
+        }
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
     }
 }
 
@@ -243,17 +259,17 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
         self.caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
         self.restrict = try c.decodeIfPresent(Int.self, forKey: .restrict) ?? 0
         self.user = try c.decodeIfPresent(PixivUser.self, forKey: .user) ?? PixivUser(id: 0, name: "")
-        self.tags = try c.decodeIfPresent([PixivTag].self, forKey: .tags) ?? []
-        self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+        self.tags = (try? c.decodeIfPresent(LossyDecodableArray<PixivTag>.self, forKey: .tags))?.elements ?? []
+        self.tools = (try? c.decodeIfPresent(LossyDecodableArray<String>.self, forKey: .tools))?.elements ?? []
         self.createDate = try c.decodeIfPresent(String.self, forKey: .createDate) ?? ""
         self.pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 1
         self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 800
         self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 1000
         self.sanityLevel = try c.decodeIfPresent(Int.self, forKey: .sanityLevel) ?? 2
         self.xRestrict = try c.decodeIfPresent(Int.self, forKey: .xRestrict) ?? 0
-        self.series = try c.decodeIfPresent(PixivIllustSeriesSummary.self, forKey: .series)
-        self.metaSinglePage = try c.decodeIfPresent(PixivMetaSinglePage.self, forKey: .metaSinglePage)
-        self.metaPages = try c.decodeIfPresent([PixivMetaPage].self, forKey: .metaPages) ?? []
+        self.series = try? c.decodeIfPresent(PixivIllustSeriesSummary.self, forKey: .series)
+        self.metaSinglePage = try? c.decodeIfPresent(PixivMetaSinglePage.self, forKey: .metaSinglePage)
+        self.metaPages = (try? c.decodeIfPresent(LossyDecodableArray<PixivMetaPage>.self, forKey: .metaPages))?.elements ?? []
         self.totalView = try c.decodeIfPresent(Int.self, forKey: .totalView) ?? 0
         self.totalBookmarks = try c.decodeIfPresent(Int.self, forKey: .totalBookmarks) ?? 0
         self.isBookmarked = try c.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
@@ -269,12 +285,39 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
         "ネタバレ", "spoiler", "剧透", "劇透", "スポイラー", "스포일러", "バレ注意", "ネタバレ注意",
     ]
 
+    private static func normalizedRestrictionTag(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(trimmed.unicodeScalars.count)
+        for scalar in trimmed.unicodeScalars {
+            let v = scalar.value
+            if v >= 0xFF01 && v <= 0xFF5E, let ascii = UnicodeScalar(v - 0xFEE0) {
+                scalars.append(ascii)
+            } else {
+                scalars.append(scalar)
+            }
+        }
+        var s = String(scalars).lowercased()
+        while s.hasPrefix("#") {
+            s.removeFirst()
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // 用户决策：R-18G 判定按规范化前缀优先匹配（兼容 R-18G1000users入り / r18g500users入り 等派生热度标签），防止滑入 R-18 绕过 R-18G 隐藏规则。
     public var isR18G: Bool {
-        xRestrict >= 2 || tags.contains { $0.name.caseInsensitiveCompare("R-18G") == .orderedSame }
+        xRestrict >= 2 || tags.contains { tag in
+            let norm = Self.normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18g") || norm.hasPrefix("r18g")
+        }
     }
 
     public var isR18Only: Bool {
-        !isR18G && (xRestrict == 1 || tags.contains { $0.name.hasPrefix("R-18") })
+        !isR18G && (xRestrict == 1 || tags.contains { tag in
+            let norm = Self.normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18") || norm.hasPrefix("r18")
+        })
     }
 
     public var isNsfw: Bool {
@@ -524,7 +567,7 @@ public struct PixivUserPreview: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.user = try c.decode(PixivUser.self, forKey: .user)
-        self.illusts = try c.decodeIfPresent([PixivIllust].self, forKey: .illusts) ?? []
+        self.illusts = (try? c.decodeIfPresent(LossyDecodableArray<PixivIllust>.self, forKey: .illusts))?.elements ?? []
         self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
     }
 }
@@ -619,6 +662,18 @@ public struct PixivSpotlightArticle: Codable, Equatable, Sendable, Identifiable 
         self.publishDate = publishDate
         self.category = category
         self.subcategoryLabel = subcategoryLabel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.pureTitle = try? c.decodeIfPresent(String.self, forKey: .pureTitle)
+        self.thumbnail = (try? c.decodeIfPresent(String.self, forKey: .thumbnail)) ?? ""
+        self.articleUrl = (try? c.decodeIfPresent(String.self, forKey: .articleUrl)) ?? ""
+        self.publishDate = (try? c.decodeIfPresent(String.self, forKey: .publishDate)) ?? ""
+        self.category = try? c.decodeIfPresent(String.self, forKey: .category)
+        self.subcategoryLabel = try? c.decodeIfPresent(String.self, forKey: .subcategoryLabel)
     }
 
     public var shortPublishDate: String {
@@ -788,9 +843,9 @@ public struct PixivIllustsResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.illusts = try c.decodeIfPresent([PixivIllust].self, forKey: .illusts) ?? []
+        self.illusts = (try? c.decodeIfPresent(LossyDecodableArray<PixivIllust>.self, forKey: .illusts))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
-        self.rankingIllusts = try c.decodeIfPresent([PixivIllust].self, forKey: .rankingIllusts)
+        self.rankingIllusts = (try? c.decodeIfPresent(LossyDecodableArray<PixivIllust>.self, forKey: .rankingIllusts))?.elements
     }
 }
 
@@ -814,7 +869,7 @@ public struct PixivUserPreviewsResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.userPreviews = try c.decodeIfPresent([PixivUserPreview].self, forKey: .userPreviews) ?? []
+        self.userPreviews = (try? c.decodeIfPresent(LossyDecodableArray<PixivUserPreview>.self, forKey: .userPreviews))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
@@ -838,7 +893,7 @@ public struct PixivCommentsResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.comments = try c.decodeIfPresent([PixivComment].self, forKey: .comments) ?? []
+        self.comments = (try? c.decodeIfPresent(LossyDecodableArray<PixivComment>.self, forKey: .comments))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
         self.totalComments = try c.decodeIfPresent(Int.self, forKey: .totalComments)
     }
@@ -860,7 +915,7 @@ public struct PixivSpotlightResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.spotlightArticles = try c.decodeIfPresent([PixivSpotlightArticle].self, forKey: .spotlightArticles) ?? []
+        self.spotlightArticles = (try? c.decodeIfPresent(LossyDecodableArray<PixivSpotlightArticle>.self, forKey: .spotlightArticles))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
@@ -875,13 +930,27 @@ public struct PixivTrendTagsResponse: Codable, Sendable {
     public init(trendTags: [PixivTrendTag]) {
         self.trendTags = trendTags
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.trendTags = (try? c.decodeIfPresent(LossyDecodableArray<PixivTrendTag>.self, forKey: .trendTags))?.elements ?? []
+    }
 }
 
 public struct PixivAutocompleteResponse: Codable, Sendable {
     public var tags: [PixivTag]
 
+    enum CodingKeys: String, CodingKey {
+        case tags
+    }
+
     public init(tags: [PixivTag]) {
         self.tags = tags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tags = (try? c.decodeIfPresent(LossyDecodableArray<PixivTag>.self, forKey: .tags))?.elements ?? []
     }
 }
 
@@ -897,6 +966,12 @@ public struct PixivBookmarkTagsResponse: Codable, Sendable {
     public init(bookmarkTags: [PixivBookmarkTag], nextUrl: String? = nil) {
         self.bookmarkTags = bookmarkTags
         self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bookmarkTags = (try? c.decodeIfPresent(LossyDecodableArray<PixivBookmarkTag>.self, forKey: .bookmarkTags))?.elements ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
 
@@ -916,28 +991,7 @@ public struct PixivWatchlistMangaResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // Tolerant per-item decoding matching Dart `tryParse`, guarded against null/non-object infinite loops
-        if var array = try? c.nestedUnkeyedContainer(forKey: .series) {
-            var parsed: [PixivWatchlistMangaSeries] = []
-            while !array.isAtEnd {
-                let indexBefore = array.currentIndex
-                if (try? array.decodeNil()) == true {
-                    if array.currentIndex <= indexBefore { break }
-                    continue
-                }
-                if let item = try? array.decode(PixivWatchlistMangaSeries.self) {
-                    parsed.append(item)
-                } else {
-                    _ = try? array.decode(AnyJSONDiscard.self)
-                }
-                if array.currentIndex <= indexBefore {
-                    break
-                }
-            }
-            self.series = parsed
-        } else {
-            self.series = []
-        }
+        self.series = (try? c.decodeIfPresent(LossyDecodableArray<PixivWatchlistMangaSeries>.self, forKey: .series))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
@@ -957,6 +1011,13 @@ public struct PixivIllustSeriesResponse: Codable, Sendable {
         self.illustSeriesDetail = illustSeriesDetail
         self.illusts = illusts
         self.nextUrl = nextUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.illustSeriesDetail = try c.decode(PixivIllustSeriesDetail.self, forKey: .illustSeriesDetail)
+        self.illusts = (try? c.decodeIfPresent(LossyDecodableArray<PixivIllust>.self, forKey: .illusts))?.elements ?? []
+        self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
 
@@ -1059,8 +1120,8 @@ public struct PixivMuteListResponse: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mutedTags = try c.decodeIfPresent([PixivMutedTag].self, forKey: .mutedTags) ?? []
-        self.mutedUsers = try c.decodeIfPresent([PixivMutedUser].self, forKey: .mutedUsers) ?? []
+        self.mutedTags = (try? c.decodeIfPresent(LossyDecodableArray<PixivMutedTag>.self, forKey: .mutedTags))?.elements ?? []
+        self.mutedUsers = (try? c.decodeIfPresent(LossyDecodableArray<PixivMutedUser>.self, forKey: .mutedUsers))?.elements ?? []
         self.mutedTagsCount = try c.decodeIfPresent(Int.self, forKey: .mutedTagsCount) ?? self.mutedTags.count
         self.mutedUsersCount = try c.decodeIfPresent(Int.self, forKey: .mutedUsersCount) ?? self.mutedUsers.count
     }
@@ -1106,7 +1167,7 @@ public struct PixivNovelMarkersResponse: Codable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.markedNovels = try c.decodeIfPresent([PixivMarkedNovel].self, forKey: .markedNovels) ?? []
+        self.markedNovels = (try? c.decodeIfPresent(LossyDecodableArray<PixivMarkedNovel>.self, forKey: .markedNovels))?.elements ?? []
         self.nextUrl = try c.decodeIfPresent(String.self, forKey: .nextUrl)
     }
 }
@@ -1464,13 +1525,38 @@ public enum PixivLinkParser {
 /// 2. Creation `tools` metadata (e.g. NovelAI, Stable Diffusion, Midjourney, ComfyUI, Flux)
 /// 3. Tags and translated tags (exact matches & safe prefixes/suffixes, guarded against anti-AI tags
 ///    and English/Japanese substrings like `maid`, `rain`, `kawaii`, `isekai`, `PaintTool SAI`, `アイ`).
+// 用户决策：AI 作品多维判定结合官方元数据、tools 与低误杀 Tag/译名；短词 ai/nai/lora 仅匹配原始 tag.name（防止日文角色名「アイ」译为 "Ai" 误杀手绘作品），反 AI 标记须为明确短语（防止「AIイラスト無断転載禁止」误放行）。
 public enum PixivAIDetector {
     private static let antiAIMarkers: [String] = [
-        "禁止", "お断り", "不使用", "反対", "拒否", "不可", "ダメ",
+        "ai禁止", "ai学習禁止", "ai学习禁止", "ai學習禁止", "ai使用禁止",
+        "ai生成禁止", "生成ai禁止", "ai読み込み禁止", "ai読込禁止",
+        "ai利用禁止", "ai取り込み禁止", "ai取込禁止", "aiイラスト禁止",
+        "ai画像禁止", "ai素材禁止", "ai編集禁止", "ai加工禁止",
+        "aiトレーニング禁止", "ai訓練禁止", "ai训练禁止",
+        "禁止ai", "禁止ai学习", "禁止ai學習", "禁止ai训练", "禁止ai訓練", "禁止ai生成", "禁止ai使用",
+        "反ai", "抵制ai", "拒绝ai", "拒絕ai",
+        "ai不使用", "不使用ai", "ai未使用", "未使用ai",
+        "aiお断り", "ai学習お断り", "ai生成お断り", "生成aiお断り",
+        "ai反対", "生成ai反対", "ai学習反対",
+        "ai拒否", "ai学習拒否", "ai生成拒否",
+        "ai不可", "ai学習不可", "ai使用不可", "ai利用不可", "ai生成不可",
+        "aiダメ", "ai学習ダメ", "aiだめ", "ai学習だめ",
+        "aiではない", "ai生成ではない", "aiイラストではない", "ai絵ではない", "生成aiではない",
+        "aiじゃない", "ai生成じゃない", "aiイラストじゃない", "生成aiじゃない",
+        "aiなし", "ai無し", "無ai", "无ai",
+        "非ai", "非生成ai", "非ai生成", "不是ai",
         "noai", "no_ai", "no-ai", "no ai",
         "notai", "not_ai", "not-ai", "not ai",
+        "nonai", "non_ai", "non-ai", "non ai",
         "anti-ai", "anti_ai", "antiai", "anti ai",
-        "非ai", "非生成ai", "手描き", "手绘", "手繪",
+        "without ai", "zero ai", "human made", "human-made", "human drawn",
+        "手描き", "手绘", "手繪",
+    ]
+
+    /// Short ambiguous tokens that are safe as exact original tags (e.g. `#AI`, `#LoRA`),
+    /// but must NOT trigger on `translatedName` alone (e.g. character name `アイ` -> `"Ai"`, `ローラ` -> `"Lora"`).
+    private static let ambiguousTranslatedExactTags: Set<String> = [
+        "ai", "nai", "lora",
     ]
 
     private static let aiToolExactNames: Set<String> = [
@@ -1576,10 +1662,14 @@ public enum PixivAIDetector {
             return true
         }
         return tags.contains { tag in
-            if isAITag(tag.name) {
+            let normalizedName = normalize(tag.name)
+            if !normalizedName.isEmpty && containsAntiAIMarker(normalizedName) {
+                return false
+            }
+            if isAITag(tag.name, isTranslated: false) {
                 return true
             }
-            if let translated = tag.translatedName, isAITag(translated) {
+            if let translated = tag.translatedName, isAITag(translated, isTranslated: true) {
                 return true
             }
             return false
@@ -1595,10 +1685,19 @@ public enum PixivAIDetector {
     }
 
     public static func isAITag(_ rawTag: String) -> Bool {
+        isAITag(rawTag, isTranslated: false)
+    }
+
+    public static func isAITag(_ rawTag: String, isTranslated: Bool) -> Bool {
         let norm = normalize(rawTag)
         guard !norm.isEmpty else { return false }
         if containsAntiAIMarker(norm) { return false }
-        if aiExactTags.contains(norm) { return true }
+        if aiExactTags.contains(norm) {
+            if isTranslated && ambiguousTranslatedExactTags.contains(norm) {
+                return false
+            }
+            return true
+        }
         if aiTagPrefixes.contains(where: { norm.hasPrefix($0) }) { return true }
         if aiTagSuffixes.contains(where: { norm.hasSuffix($0) }) { return true }
         return false
@@ -1608,8 +1707,8 @@ public enum PixivAIDetector {
         antiAIMarkers.contains { normalized.contains($0) }
     }
 
-    /// Converts fullwidth ASCII (`U+FF01...U+FF5E`) & ideographic space (`U+3000`) to ASCII,
-    /// strips leading `#`, lowercases, and collapses runs of whitespace — while preserving
+    /// Converts fullwidth ASCII (`U+FF01...U+FF5E`), ideographic space (`U+3000`), and NBSP (`U+00A0`)
+    /// to ASCII, strips leading `#`, lowercases, and collapses runs of whitespace — while preserving
     /// Japanese Katakana/Hiragana/Kanji untouched.
     private static func normalize(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1621,7 +1720,7 @@ public enum PixivAIDetector {
             let v = scalar.value
             if v >= 0xFF01 && v <= 0xFF5E, let ascii = UnicodeScalar(v - 0xFEE0) {
                 converted.append(ascii)
-            } else if v == 0x3000 {
+            } else if v == 0x3000 || v == 0x00A0 {
                 converted.append(Unicode.Scalar(UInt8(0x20)))
             } else {
                 converted.append(scalar)
@@ -1633,10 +1732,90 @@ public enum PixivAIDetector {
             s.removeFirst()
         }
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.contains("  ") || s.contains("\t") || s.contains("\n") {
+        if s.contains("  ") || s.contains("\t") || s.contains("\n") || s.contains("\r") {
             s = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         return s
+    }
+}
+
+// MARK: - Tolerant Lossy Collection Decoding
+
+/// Decodes a JSON array element-by-element, safely discarding `null` or malformed elements
+/// (using `AnyJSONDiscard` with strict forward-index progress guard) so a single corrupt item
+/// never breaks an entire API response page.
+public struct LossyDecodableArray<Element: Decodable>: Decodable {
+    public let elements: [Element]
+
+    public init(elements: [Element] = []) {
+        self.elements = elements
+    }
+
+    public init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var parsed: [Element] = []
+        while !container.isAtEnd {
+            let indexBefore = container.currentIndex
+            if (try? container.decodeNil()) == true {
+                if container.currentIndex <= indexBefore { break }
+                continue
+            }
+            if let element = try? container.decode(Element.self) {
+                parsed.append(element)
+            } else {
+                _ = try? container.decode(AnyJSONDiscard.self)
+            }
+            if container.currentIndex <= indexBefore {
+                break
+            }
+        }
+        self.elements = parsed
+    }
+}
+
+public extension PixivNovelWatchlistItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
+        self.maskText = try? c.decodeIfPresent(String.self, forKey: .maskText)
+        self.publishedContentCount = (try? c.decodeIfPresent(Int.self, forKey: .publishedContentCount)) ?? 0
+        self.lastPublishedContentDatetime = (try? c.decodeIfPresent(String.self, forKey: .lastPublishedContentDatetime)) ?? ""
+        self.latestContentId = (try? c.decodeIfPresent(Int.self, forKey: .latestContentId)) ?? 0
+        self.user = try? c.decodeIfPresent(PixivUser.self, forKey: .user)
+    }
+}
+
+public extension PixivNovelWatchlistResponse {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.series = (try? c.decodeIfPresent(LossyDecodableArray<PixivNovelWatchlistItem>.self, forKey: .series))?.elements ?? []
+        self.nextUrl = try? c.decodeIfPresent(String.self, forKey: .nextUrl)
+    }
+}
+
+public extension PixivNovelEmbeddedIllustContainer {
+    private enum LossyCodingKeys: String, CodingKey {
+        case illust
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: LossyCodingKeys.self)
+        self.illust = try? c.decodeIfPresent(Inner.self, forKey: .illust)
+    }
+}
+
+public extension PixivNovelUploadedImage {
+    private enum LossyCodingKeys: String, CodingKey {
+        case novelImageId
+        case urls
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: LossyCodingKeys.self)
+        self.novelImageId = try? c.decodeIfPresent(String.self, forKey: .novelImageId)
+        self.urls = (try? c.decodeIfPresent(PixivNovelUploadedImageURLs.self, forKey: .urls)) ?? PixivNovelUploadedImageURLs()
     }
 }
 

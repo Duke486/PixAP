@@ -59,7 +59,7 @@ async function handleLatest(request, url, env, ctx) {
   const hasPeriodParam = url.searchParams.has("f");
   const hasDebugParam = url.searchParams.has("debug");
   const isDebugRequested = request.method === "GET" && url.searchParams.get("debug") === "1";
-  const isAuthorizedDebug = isDebugRequested && isAuthorizedStatsRequest(request, url, env);
+  const isAuthorizedDebug = isDebugRequested && (await isAuthorizedStatsRequest(request, env));
   const disableCache = hasPeriodParam || hasDebugParam;
 
   // Fetch release FIRST so 502 upstream failures never inflate D1 counters on client retries.
@@ -118,14 +118,15 @@ function shouldCountAnonymousRequest(request) {
   return true;
 }
 
-function isAuthorizedStatsRequest(request, url, env) {
+async function isAuthorizedStatsRequest(request, env) {
   const expectedToken = env.STATS_TOKEN;
-  if (!expectedToken) return false;
+  if (typeof expectedToken !== "string" || !expectedToken) return false;
+  // Strictly accept ONLY `Authorization: Bearer <token>`; never read secrets from URL query strings.
   const authHeader = request.headers.get("Authorization") || "";
-  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  const queryToken = url.searchParams.get("token") || "";
-  const provided = bearerToken || queryToken;
-  return Boolean(provided && timingSafeEqualString(provided, expectedToken));
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const provided = match ? match[1].trim() : "";
+  if (!provided) return false;
+  return timingSafeEqualString(provided, expectedToken);
 }
 
 function parsePeriodFlags(raw) {
@@ -501,9 +502,10 @@ async function handleStats(request, url, env) {
     });
   }
 
-  if (!isAuthorizedStatsRequest(request, url, env)) {
+  if (!(await isAuthorizedStatsRequest(request, env))) {
     return jsonResponse({ error: "unauthorized" }, 401, {
       "Cache-Control": "no-store",
+      "WWW-Authenticate": 'Bearer realm="pixap-stats"',
     });
   }
 
@@ -584,6 +586,7 @@ async function handleStats(request, url, env) {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         "Referrer-Policy": "no-referrer",
         "X-Frame-Options": "DENY",
         "X-Content-Type-Options": "nosniff",
@@ -594,14 +597,19 @@ async function handleStats(request, url, env) {
   return jsonResponse(summary, 200, { "Cache-Control": "no-store" });
 }
 
-function timingSafeEqualString(a, b) {
+async function timingSafeEqualString(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
   const enc = new TextEncoder();
-  const bufA = enc.encode(a);
-  const bufB = enc.encode(b);
-  if (bufA.byteLength !== bufB.byteLength) return false;
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(digestA);
+  const bytesB = new Uint8Array(digestB);
+  if (bytesA.byteLength !== 32 || bytesB.byteLength !== 32) return false;
   let diff = 0;
-  for (let i = 0; i < bufA.byteLength; i++) {
-    diff |= bufA[i] ^ bufB[i];
+  for (let i = 0; i < 32; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
   }
   return diff === 0;
 }

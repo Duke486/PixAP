@@ -78,7 +78,8 @@ final class PixAPAPITests: XCTestCase {
         let previews = await demo.userPreviews(onlyFollowing: false)
         XCTAssertEqual(previews.userPreviews.count, 8)
         let artist2 = previews.userPreviews.first { $0.user.id == 2 }
-        XCTAssertTrue(artist2?.illusts.contains(where: { $0.id == 10 && $0.isNsfw }) == true, "Artist 2 work 10 must be harmless NSFW test card")
+        XCTAssertEqual(artist2?.illusts.count, 3)
+        XCTAssertTrue(artist2?.illusts[1].isNsfw == true, "Artist 2 second preview slot must be harmless NSFW test card")
 
         await demo.setBookmark(illustId: 2, bookmarked: true)
         let isBookmarked = await demo.isBookmarked(2)
@@ -1263,5 +1264,164 @@ final class PixAPAPITests: XCTestCase {
         // Valid Pixiv App API HTTPS URL passes validation
         XCTAssertNotNil(PixivAPIClient.validatedNextURL("https://app-api.pixiv.net/v1/illust/recommended?offset=30"))
         XCTAssertNotNil(PixivAPIClient.validatedNextURL("https://app-api.pixiv.net:443/v1/illust/recommended?offset=30"))
+    }
+
+    func testWaveN1AIDetectorR18GPrefixAndLossyDecoding() throws {
+        let img = PixivImageUrls(squareMedium: "sq", medium: "m", large: "l")
+        let user = PixivUser(id: 1, name: "Creator")
+
+        // 1) PixivAIDetector false-positive & anti-AI regressions:
+        //    - Character name "アイ" translated as "Ai" / "AI" must NOT be flagged as AI.
+        //    - "AIイラスト無断転載禁止" (prohibiting repost of an AI illustration) IS AI.
+        //    - "AI学習禁止" / "AI禁止" / "AIイラストではない" (anti-AI tags) must NOT be flagged.
+        XCTAssertFalse(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "アイ", translatedName: "Ai")]),
+            "Character tag アイ translated to 'Ai' must NOT trigger AI detection"
+        )
+        XCTAssertFalse(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "アイ", translatedName: "AI")]),
+            "Character tag アイ translated to 'AI' must NOT trigger AI detection"
+        )
+        XCTAssertTrue(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "AIイラスト無断転載禁止")]),
+            "AIイラスト無断転載禁止 describes an AI work and MUST be flagged as AI"
+        )
+        XCTAssertFalse(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "AI学習禁止")]),
+            "AI学習禁止 is an anti-AI training notice and must NOT be flagged"
+        )
+        XCTAssertFalse(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "AI禁止")]),
+            "AI禁止 must NOT be flagged as AI"
+        )
+        XCTAssertFalse(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "AIイラストではない")]),
+            "AIイラストではない must NOT be flagged as AI"
+        )
+        XCTAssertTrue(
+            PixivAIDetector.isAI(officialAIType: 1, tags: [PixivTag(name: "AI", translatedName: nil)]),
+            "Original tag 'AI' must still be flagged as AI"
+        )
+
+        // 2) R-18G prefix bypass (`R-18G1000users入り` / `r18g500users入り`) must classify as R-18G, NOT R-18 only
+        let r18gPrefixed = PixivIllust(
+            id: 7001,
+            title: "R18G Prefix",
+            imageUrls: img,
+            user: user,
+            tags: [PixivTag(name: "R-18G1000users入り")],
+            xRestrict: 0
+        )
+        XCTAssertTrue(r18gPrefixed.isR18G)
+        XCTAssertFalse(r18gPrefixed.isR18Only)
+        XCTAssertTrue(r18gPrefixed.isNsfw)
+
+        let r18gCompact = PixivIllust(
+            id: 7002,
+            title: "r18g Compact",
+            imageUrls: img,
+            user: user,
+            tags: [PixivTag(name: "r18g500users入り")],
+            xRestrict: 0
+        )
+        XCTAssertTrue(r18gCompact.isR18G)
+        XCTAssertFalse(r18gCompact.isR18Only)
+
+        let r18OnlyPrefixed = PixivIllust(
+            id: 7003,
+            title: "R18 Prefix",
+            imageUrls: img,
+            user: user,
+            tags: [PixivTag(name: "R-181000users入り")],
+            xRestrict: 0
+        )
+        XCTAssertFalse(r18OnlyPrefixed.isR18G)
+        XCTAssertTrue(r18OnlyPrefixed.isR18Only)
+
+        // 3) Lossy decoding on PixivSpotlightResponse, PixivNovelWatchlistResponse & PixivIllustSeriesSummary
+        let spotlightJSON = """
+        {
+          "spotlight_articles": [
+            null,
+            "broken",
+            123,
+            {"missing_required": true},
+            {
+              "id": 12288,
+              "title": "Summer Skies Feature",
+              "pure_title": "Summer Skies",
+              "thumbnail": "https://i.pximg.net/spot.jpg",
+              "article_url": "https://www.pixivision.net/en/a/12288",
+              "publish_date": "2026-12-01",
+              "category": "illustration",
+              "subcategory_label": "Illustration"
+            }
+          ],
+          "next_url": "https://app-api.pixiv.net/v1/spotlight/articles?offset=10"
+        }
+        """
+        let spotlightResp = try JSONDecoder().decode(PixivSpotlightResponse.self, from: Data(spotlightJSON.utf8))
+        XCTAssertEqual(spotlightResp.spotlightArticles.count, 1)
+        XCTAssertEqual(spotlightResp.spotlightArticles[0].id, 12288)
+        XCTAssertEqual(spotlightResp.spotlightArticles[0].title, "Summer Skies Feature")
+        XCTAssertEqual(spotlightResp.nextUrl, "https://app-api.pixiv.net/v1/spotlight/articles?offset=10")
+
+        let novelWatchlistJSON = """
+        {
+          "series": [
+            null,
+            42,
+            [],
+            {"broken": true},
+            {
+              "id": 303,
+              "title": "Harbor Tales",
+              "url": "https://i.pximg.net/novel303.jpg",
+              "published_content_count": 8,
+              "last_published_content_datetime": "2026-12-05T12:00:00+09:00",
+              "latest_content_id": 9903,
+              "user": {
+                "id": 15,
+                "name": "Novelist",
+                "account": "novelist15",
+                "profile_image_urls": {"medium": "https://i.pximg.net/u15.jpg"}
+              }
+            }
+          ],
+          "next_url": "https://app-api.pixiv.net/v1/watchlist/novel?offset=30"
+        }
+        """
+        let novelWatchResp = try JSONDecoder().decode(PixivNovelWatchlistResponse.self, from: Data(novelWatchlistJSON.utf8))
+        XCTAssertEqual(novelWatchResp.series.count, 1)
+        XCTAssertEqual(novelWatchResp.series[0].id, 303)
+        XCTAssertEqual(novelWatchResp.series[0].title, "Harbor Tales")
+        XCTAssertEqual(novelWatchResp.series[0].publishedContentCount, 8)
+        XCTAssertEqual(novelWatchResp.series[0].user?.id, 15)
+
+        let strIdSeries = try JSONDecoder().decode(
+            PixivIllustSeriesSummary.self,
+            from: Data(#"{"id": "42", "title": null}"#.utf8)
+        )
+        XCTAssertEqual(strIdSeries.id, 42)
+        XCTAssertEqual(strIdSeries.title, "")
+
+        let emptySeries = try JSONDecoder().decode(PixivIllustSeriesSummary.self, from: Data("{}".utf8))
+        XCTAssertEqual(emptySeries.id, 0)
+        XCTAssertEqual(emptySeries.title, "")
+
+        // Malformed nested `series` inside PixivIllust must decode to nil without failing the illust
+        let malformedSeriesIllustJSON = """
+        {
+          "id": 9988,
+          "title": "Lossy Series Illust",
+          "type": "illust",
+          "image_urls": {"square_medium": "s", "medium": "m", "large": "l"},
+          "user": {"id": 1, "name": "U"},
+          "series": "not_an_object"
+        }
+        """
+        let lossyIllust = try JSONDecoder().decode(PixivIllust.self, from: Data(malformedSeriesIllustJSON.utf8))
+        XCTAssertEqual(lossyIllust.id, 9988)
+        XCTAssertNil(lossyIllust.series)
     }
 }

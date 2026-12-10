@@ -10,11 +10,11 @@ enum TranslationCacheHit: Equatable, Sendable {
 }
 
 /// Thread-safe two-tier translation cache:
-/// - L1: In-memory LRU (`maxMemoryEntries = 2_000`) for 0ms scrolling re-hits.
+/// - L1: O(1) doubly-linked in-memory LRU (`maxMemoryEntries = 4_000`) for 0ms scrolling re-hits.
 /// - L2: Persistent SQLite3 in `Library/Caches/pixap_translation.sqlite3` (`maxDiskEntries = 50_000`,
-///   30-day inactivity TTL), storing positive translations (shared across models) and persistent
-///   negative entries ONLY for explicit R-18 policy refusals (5 days). Non-R-18 refusals use a
-///   short in-memory cooldown only and are never persisted to SQLite.
+///   30-day inactivity TTL, incremental `auto_vacuum`), storing positive translations (shared across
+///   models) and persistent negative entries ONLY for explicit R-18 policy refusals (5 days). Non-R-18
+///   refusals use a short in-memory cooldown only and are never persisted to SQLite.
 actor TranslationCacheStore {
     static let shared = TranslationCacheStore()
 
@@ -28,49 +28,67 @@ actor TranslationCacheStore {
         reason == "r18_refused" || reason == "r18_content_filter"
     }
 
-    private struct MemoryEntry {
-        let value: TranslationCacheHit
-        let expiresAt: TimeInterval?
-        var accessTick: UInt64
-    }
-
-    /// Fast lock-protected L1 memory tier accessible synchronously from any thread (including MainActor)
-    /// so cached titles/tags/comments resolve in 0ms without spawning a Task or hopping actors.
+    /// Fast lock-protected O(1) doubly-linked LRU L1 memory tier accessible synchronously from any
+    /// thread (including MainActor) so cached titles/tags/comments resolve in 0ms without spawning
+    /// a Task, hopping actors, or sorting thousands of entries under the lock.
     private final class L1MemoryTier: @unchecked Sendable {
+        private final class Node {
+            let key: String
+            var value: TranslationCacheHit
+            var expiresAt: TimeInterval?
+            var prev: Node?
+            var next: Node?
+
+            init(key: String, value: TranslationCacheHit, expiresAt: TimeInterval?) {
+                self.key = key
+                self.value = value
+                self.expiresAt = expiresAt
+            }
+        }
+
         private let lock = NSLock()
-        private var map: [String: MemoryEntry] = [:]
-        private var accessCounter: UInt64 = 0
+        private var map: [String: Node] = [:]
+        private var head: Node? // Most recently used
+        private var tail: Node? // Least recently used
+
+        deinit {
+            unlinkAllLocked()
+        }
 
         func get(key: String, now: TimeInterval) -> TranslationCacheHit? {
             lock.lock()
             defer { lock.unlock() }
-            guard var entry = map[key] else { return nil }
-            if let exp = entry.expiresAt, exp <= now {
+            guard let node = map[key] else { return nil }
+            if let exp = node.expiresAt, exp <= now {
+                removeNodeLocked(node)
                 map.removeValue(forKey: key)
                 return nil
             }
-            accessCounter &+= 1
-            entry.accessTick = accessCounter
-            map[key] = entry
-            return entry.value
+            moveToHeadLocked(node)
+            return node.value
         }
 
         func put(key: String, value: TranslationCacheHit, expiresAt: TimeInterval?) {
             lock.lock()
             defer { lock.unlock() }
-            accessCounter &+= 1
-            map[key] = MemoryEntry(value: value, expiresAt: expiresAt, accessTick: accessCounter)
-            if map.count > TranslationCacheStore.maxMemoryEntries {
-                let sorted = map.sorted { $0.value.accessTick < $1.value.accessTick }
-                let removeCount = max(1, TranslationCacheStore.maxMemoryEntries / 5)
-                for (evictKey, _) in sorted.prefix(removeCount) {
-                    map.removeValue(forKey: evictKey)
-                }
+            if let existing = map[key] {
+                existing.value = value
+                existing.expiresAt = expiresAt
+                moveToHeadLocked(existing)
+                return
+            }
+            let node = Node(key: key, value: value, expiresAt: expiresAt)
+            map[key] = node
+            insertAtHeadLocked(node)
+            while map.count > TranslationCacheStore.maxMemoryEntries, let lru = tail {
+                removeNodeLocked(lru)
+                map.removeValue(forKey: lru.key)
             }
         }
 
         func clear() {
             lock.lock()
+            unlinkAllLocked()
             map.removeAll()
             lock.unlock()
         }
@@ -79,6 +97,50 @@ actor TranslationCacheStore {
             lock.lock()
             defer { lock.unlock() }
             return map.count
+        }
+
+        private func insertAtHeadLocked(_ node: Node) {
+            node.prev = nil
+            node.next = head
+            head?.prev = node
+            head = node
+            if tail == nil {
+                tail = node
+            }
+        }
+
+        private func removeNodeLocked(_ node: Node) {
+            let prev = node.prev
+            let next = node.next
+            if let prev {
+                prev.next = next
+            } else {
+                head = next
+            }
+            if let next {
+                next.prev = prev
+            } else {
+                tail = prev
+            }
+            node.prev = nil
+            node.next = nil
+        }
+
+        private func moveToHeadLocked(_ node: Node) {
+            guard node !== head else { return }
+            removeNodeLocked(node)
+            insertAtHeadLocked(node)
+        }
+
+        private func unlinkAllLocked() {
+            var cursor = head
+            while let node = cursor {
+                cursor = node.next
+                node.prev = nil
+                node.next = nil
+            }
+            head = nil
+            tail = nil
         }
     }
 
@@ -282,7 +344,7 @@ actor TranslationCacheStore {
         pendingAccessTouches.removeAll()
         openDatabaseIfNeeded()
         guard let db else { return }
-        sqlite3_exec(db, "DELETE FROM translations; DELETE FROM negative_cache; VACUUM;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM translations; DELETE FROM negative_cache; PRAGMA incremental_vacuum(64); VACUUM;", nil, nil, nil)
     }
 
     /// Persists buffered LRU access timestamps (called when the app enters the background).
@@ -326,7 +388,11 @@ actor TranslationCacheStore {
             return
         }
         db = handle
+        // Enable incremental auto_vacuum before schema creation so newly created DBs reclaim freed pages
+        // smoothly via periodic `PRAGMA incremental_vacuum(64)`. Upgrade legacy DBs (auto_vacuum == 0) once.
+        let currentAutoVacuum = querySingleInt64(handle, sql: "PRAGMA auto_vacuum;")
         let schema = """
+        PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS translations (
@@ -345,6 +411,21 @@ actor TranslationCacheStore {
         DELETE FROM negative_cache WHERE reason NOT IN ('r18_refused', 'r18_content_filter');
         """
         sqlite3_exec(handle, schema, nil, nil, nil)
+        if currentAutoVacuum == 0 {
+            // Existing legacy DB had `auto_vacuum = NONE`; one-time VACUUM commits `auto_vacuum = INCREMENTAL`.
+            let afterAutoVacuum = querySingleInt64(handle, sql: "PRAGMA auto_vacuum;")
+            if afterAutoVacuum != 2 {
+                sqlite3_exec(handle, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM;", nil, nil, nil)
+            }
+        }
+    }
+
+    private func querySingleInt64(_ handle: OpaquePointer, sql: String) -> Int64? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return sqlite3_column_int64(stmt, 0)
     }
 
     private func deleteNegative(key: String) {
@@ -371,6 +452,7 @@ actor TranslationCacheStore {
             ORDER BY last_accessed_at DESC
             LIMIT -1 OFFSET \(Self.maxDiskEntries)
         );
+        PRAGMA incremental_vacuum(64);
         """
         sqlite3_exec(db, sql, nil, nil, nil)
     }

@@ -487,7 +487,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         case 0: homeFeed.scrollToTop()
         case 1: rankingFeed.scrollToTop()
         case 2: quickViewFeed.scrollToTop()
-        case 3: searchFeed.scrollToTop()
+        case 3:
+            // 用户决策：双击或再次点击「搜索」Tab 时直接聚焦搜索框并弹出键盘（iPhone 底部 Tab 与 iPad 侧栏共用）。
+            if searchNav.viewControllers.count > 1 {
+                searchNav.popToRootViewController(animated: true)
+            }
+            searchFeed.handleSearchTabReselect()
         case 4: moreModel.popToRoot()
         default: break
         }

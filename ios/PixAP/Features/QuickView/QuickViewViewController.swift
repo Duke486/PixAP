@@ -1,216 +1,7 @@
 import PixAPCore
 import UIKit
 
-// MARK: - Watchlist Series Cell
-
-private final class WatchlistSeriesCell: UICollectionViewCell {
-    static let reuseIdentifier = "WatchlistSeriesCell"
-
-    private let card = UIView()
-    private let coverView = UIImageView()
-    private let countPill = UILabel()
-    private let titleLabel = UILabel()
-    private let authorLabel = UILabel()
-    private let updatedLabel = UILabel()
-    private let viewLatestButton = UIButton(type: .system)
-    private var coverToken: UUID?
-    private var translationHandle: TranslationHandle?
-    private var generation = 0
-
-    var onViewLatest: (() -> Void)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        buildView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        NativeArtworkImageLoader.shared.cancel(coverToken)
-        translationHandle?.cancel()
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        generation += 1
-        NativeArtworkImageLoader.shared.cancel(coverToken)
-        coverToken = nil
-        translationHandle?.cancel()
-        translationHandle = nil
-        coverView.image = nil
-        onViewLatest = nil
-    }
-
-    private func buildView() {
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
-
-        card.backgroundColor = .pixapCardBackground
-        card.layer.cornerRadius = 18
-        card.layer.cornerCurve = .continuous
-        card.clipsToBounds = true
-        card.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(card)
-
-        coverView.contentMode = .scaleAspectFill
-        coverView.clipsToBounds = true
-        coverView.layer.cornerRadius = 12
-        coverView.layer.cornerCurve = .continuous
-        coverView.backgroundColor = .tertiarySystemFill
-        coverView.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(coverView)
-
-        countPill.font = .systemFont(ofSize: 11, weight: .semibold)
-        countPill.textColor = .white
-        countPill.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        countPill.textAlignment = .center
-        countPill.layer.cornerRadius = 9
-        countPill.clipsToBounds = true
-        countPill.translatesAutoresizingMaskIntoConstraints = false
-        coverView.addSubview(countPill)
-
-        titleLabel.font = .systemFont(ofSize: 15.5, weight: .semibold)
-        titleLabel.textColor = .label
-        titleLabel.numberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        authorLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        authorLabel.textColor = .secondaryLabel
-        authorLabel.numberOfLines = 1
-        authorLabel.lineBreakMode = .byTruncatingTail
-        authorLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        updatedLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        updatedLabel.textColor = .tertiaryLabel
-        updatedLabel.numberOfLines = 1
-        updatedLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        var latestCfg = UIButton.Configuration.filled()
-        latestCfg.cornerStyle = .capsule
-        latestCfg.title = PixAPL10n.text("watchlist_view_latest", language: PixAPRuntime.shared.settings.language, fallback: "查看最新")
-        latestCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
-        latestCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 12.5, weight: .semibold)
-            return out
-        }
-        viewLatestButton.configuration = latestCfg
-        viewLatestButton.translatesAutoresizingMaskIntoConstraints = false
-        viewLatestButton.addTarget(self, action: #selector(handleViewLatest), for: .touchUpInside)
-
-        let stack = UIStackView(arrangedSubviews: [titleLabel, authorLabel, updatedLabel])
-        stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = 3
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
-        card.addSubview(viewLatestButton)
-
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            coverView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            coverView.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            coverView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            coverView.widthAnchor.constraint(equalToConstant: 96),
-
-            countPill.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 5),
-            countPill.trailingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: -5),
-            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
-            countPill.heightAnchor.constraint(equalToConstant: 18),
-
-            stack.leadingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: 12),
-            stack.topAnchor.constraint(equalTo: coverView.topAnchor, constant: 2),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-
-            viewLatestButton.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
-            viewLatestButton.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
-        ])
-    }
-
-    func configure(with item: WatchlistSeriesItem) {
-        generation += 1
-        let gen = generation
-        titleLabel.text = item.title
-        authorLabel.text = item.authorName
-        authorLabel.isHidden = item.authorName.isEmpty
-        if !item.updatedAt.isEmpty {
-            updatedLabel.text = String(item.updatedAt.prefix(10))
-            updatedLabel.isHidden = false
-        } else {
-            updatedLabel.isHidden = true
-        }
-        if item.count > 0 {
-            countPill.text = " \(item.count) "
-            countPill.isHidden = false
-        } else {
-            countPill.isHidden = true
-        }
-        viewLatestButton.isHidden = item.latestContentId <= 0
-
-        NativeArtworkImageLoader.shared.cancel(coverToken)
-        coverToken = nil
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(
-            path: item.coverPath,
-            url: item.coverUrl,
-            maxPixelDimension: 512
-        ) {
-            coverView.setArtworkImage(cached, animated: false)
-        } else {
-            coverView.image = nil
-            coverView.alpha = 0
-            coverToken = NativeArtworkImageLoader.shared.loadImage(
-                path: item.coverPath,
-                url: item.coverUrl,
-                maxPixelDimension: 512
-            ) { [weak self] image in
-                guard let self, self.generation == gen else { return }
-                self.coverView.setArtworkImage(image, animated: true)
-            }
-        }
-
-        translationHandle?.cancel()
-        if !item.title.isEmpty && TranslationService.shared.canTranslate {
-            let orig = item.title
-            translationHandle = TranslationService.shared.translate(
-                text: orig,
-                priority: .normal,
-                context: .none,
-                debounceMs: 200
-            ) { [weak self] result in
-                guard let self, self.generation == gen else { return }
-                if case .translated(let translated, let fromCache) = result, translated != orig {
-                    TranslationRevealAnimator.applyMagicSweep(
-                        to: self.titleLabel,
-                        newText: translated,
-                        animated: !fromCache
-                    )
-                }
-            }
-        }
-    }
-
-    @objc private func handleViewLatest() {
-        onViewLatest?()
-    }
-}
-
 // MARK: - Passthrough Header Containers
-
-private final class QuickViewPassthroughView: UIView {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
-    }
-}
 
 private final class QuickViewPassthroughStackView: UIStackView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -235,6 +26,15 @@ final class QuickViewViewController: UIViewController,
         case activity = 1
         case watchlist = 2
         case following = 3
+
+        static func fromSettingKey(_ key: String) -> SubTab {
+            switch key {
+            case "activity": return .activity
+            case "watchlist": return .watchlist
+            case "following": return .following
+            default: return .bookmark
+            }
+        }
 
         var quickViewTab: QuickViewTab {
             switch self {
@@ -306,6 +106,7 @@ final class QuickViewViewController: UIViewController,
     private var activityNextUrl: String?
     private var watchlistItems: [WatchlistSeriesItem] = []
     private var watchlistNextUrl: String?
+    private var watchlistNsfwBySeriesId: [Int: Bool] = [:]
     private var followingItems: [UserPreviewItem] = []
     private var followingNextUrl: String?
     private var loadedTabs: Set<SubTab> = []
@@ -419,7 +220,7 @@ final class QuickViewViewController: UIViewController,
     // 用户决策：速览所有含筛选胶囊的分栏（收藏、动态、关注）保持现有位置不变；上滑浏览内容时平滑自动隐藏筛选栏并透传点击，轻微下滑、位于/回到顶部或切换分栏时重新浮现。
     private let headerStack = QuickViewPassthroughStackView()
     private let primaryControl = LiquidGlassSegmentedControl(items: SubTab.allCases.map(\.title))
-    private let filterRowContainer = QuickViewPassthroughView()
+    private let filterRowContainer = PassthroughContainerView()
     private let filterRow = QuickViewPassthroughStackView()
     private let filterControl = LiquidGlassSegmentedControl()
     private let tagFilterButton = UIButton(type: .system)
@@ -431,6 +232,11 @@ final class QuickViewViewController: UIViewController,
     private var filterBarAnimationToken = 0
     private var scrollFilterUpdateSuppressionDepth = 0
     private var lastLayoutBoundsSize: CGSize = .zero
+    private var didApplyInitialArtworkOffset = false
+    private var didApplyInitialListOffset = false
+    private static let watchlistR18Regex = try? NSRegularExpression(
+        pattern: #"(?i)(?:^|[\s\[\(【「（/_-])(?:r-?18g?|18禁|nsfw)(?:$|[\s\]\)】」）/_-])"#
+    )
 
     // Lists
     private let waterfallLayout = WaterfallLayout()
@@ -446,6 +252,9 @@ final class QuickViewViewController: UIViewController,
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private let guestContainer = UIStackView()
+    private let guestTitleLabel = UILabel()
+    private let guestSubtitleLabel = UILabel()
+    private let guestLoginButton = UIButton(type: .system)
     private var tabErrors: [SubTab: String] = [:]
 
     private var isPad: Bool {
@@ -463,6 +272,11 @@ final class QuickViewViewController: UIViewController,
     }
 
     init() {
+        let settings = PixAPRuntime.shared.settings
+        if settings.welcomePageType == "quick_view" {
+            // 用户决策：启动页设为速览具体子页（如动态/追更/关注）时，冷启即定位并直接水合该子页磁盘快照。
+            self.currentTab = SubTab.fromSettingKey(settings.welcomeQuickViewTab)
+        }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -542,16 +356,22 @@ final class QuickViewViewController: UIViewController,
             primaryControl.configure(titles: SubTab.allCases.map(\.title), selectedIndex: currentTab.rawValue)
             suppressControlEvents = false
             syncFilterControls()
+            updateHeaderAxis()
         }
+        updateGuestCopy()
+        updateEmptyState()
         resetFilterBarForCurrentTab(animated: false)
         loadedTabs.removeAll()
         if isPixAPActivelyVisible {
             fetch(tab: currentTab, reset: true, force: true)
+        } else {
+            pendingTranslationReload = true
         }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        updateGuestCopy()
         syncNsfwModeFromDefaults()
         if !loadedTabs.contains(currentTab) && !loadingTabs.contains(currentTab) {
             fetch(tab: currentTab, reset: true)
@@ -603,10 +423,45 @@ final class QuickViewViewController: UIViewController,
         withScrollFilterUpdatesSuppressed {
             updateHeaderAxis()
             applyLayoutMetrics()
+            applyInitialScrollOffsetIfNeeded()
         }
         if boundsChanged {
             listLayout.invalidateLayout()
             syncFilterScrollAnchor(for: activeScrollView)
+        }
+    }
+
+    private func applyInitialScrollOffsetIfNeeded() {
+        guard isViewLoaded, view.bounds.height > 1 else { return }
+        if !didApplyInitialArtworkOffset,
+           artworkCollectionView.window != nil,
+           artworkCollectionView.adjustedContentInset.top > 0,
+           !artworkCollectionView.isDragging,
+           !artworkCollectionView.isDecelerating {
+            didApplyInitialArtworkOffset = true
+            let top = CGPoint(
+                x: -artworkCollectionView.adjustedContentInset.left,
+                y: -artworkCollectionView.adjustedContentInset.top
+            )
+            artworkCollectionView.setContentOffset(top, animated: false)
+            if currentTab == .bookmark || currentTab == .activity {
+                syncFilterScrollAnchor(for: artworkCollectionView)
+            }
+        }
+        if !didApplyInitialListOffset,
+           listCollectionView.window != nil,
+           listCollectionView.adjustedContentInset.top > 0,
+           !listCollectionView.isDragging,
+           !listCollectionView.isDecelerating {
+            didApplyInitialListOffset = true
+            let top = CGPoint(
+                x: -listCollectionView.adjustedContentInset.left,
+                y: -listCollectionView.adjustedContentInset.top
+            )
+            listCollectionView.setContentOffset(top, animated: false)
+            if currentTab == .watchlist || currentTab == .following {
+                syncFilterScrollAnchor(for: listCollectionView)
+            }
         }
     }
 
@@ -649,6 +504,7 @@ final class QuickViewViewController: UIViewController,
         activityNextUrl = nil
         watchlistItems = []
         watchlistNextUrl = nil
+        watchlistNsfwBySeriesId.removeAll()
         followingItems = []
         followingNextUrl = nil
         bookmarkTagsGeneration += 1
@@ -718,7 +574,7 @@ final class QuickViewViewController: UIViewController,
 
     private func buildHeader() {
         primaryControl.preferredControlHeight = 40
-        primaryControl.selectedSegmentIndex = 0
+        primaryControl.selectedSegmentIndex = currentTab.rawValue
         primaryControl.apportionsSegmentWidthsByContent = true
         primaryControl.setContentHuggingPriority(.required, for: .horizontal)
         primaryControl.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -797,29 +653,23 @@ final class QuickViewViewController: UIViewController,
         guestIcon.contentMode = .scaleAspectFit
         guestIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .light)
 
-        let lang = PixAPRuntime.shared.settings.language
-        let guestTitle = UILabel()
-        guestTitle.text = PixAPL10n.text("quick_view_guest_title", language: lang, fallback: "登录后查看收藏与动态")
-        guestTitle.font = .systemFont(ofSize: 18, weight: .semibold)
-        guestTitle.textColor = .label
-        guestTitle.textAlignment = .center
+        guestTitleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        guestTitleLabel.textColor = .label
+        guestTitleLabel.textAlignment = .center
 
-        let guestSub = UILabel()
-        guestSub.text = PixAPL10n.text("quick_view_guest_subtitle", language: lang, fallback: "同步你的 Pixiv 收藏、关注画师新作与追更系列")
-        guestSub.font = .systemFont(ofSize: 14)
-        guestSub.textColor = .secondaryLabel
-        guestSub.textAlignment = .center
-        guestSub.numberOfLines = 0
+        guestSubtitleLabel.font = .systemFont(ofSize: 14)
+        guestSubtitleLabel.textColor = .secondaryLabel
+        guestSubtitleLabel.textAlignment = .center
+        guestSubtitleLabel.numberOfLines = 0
 
-        let loginBtn = UIButton(type: .system)
         var loginCfg = UIButton.Configuration.prominentGlass()
         loginCfg.cornerStyle = .capsule
-        loginCfg.title = PixAPL10n.text("quick_view_login_button", language: lang, fallback: "登录 Pixiv")
         loginCfg.image = UIImage(systemName: "person.fill")
         loginCfg.imagePadding = 8
         loginCfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 26, bottom: 12, trailing: 26)
-        loginBtn.configuration = loginCfg
-        loginBtn.addTarget(self, action: #selector(handleLoginTap), for: .touchUpInside)
+        guestLoginButton.configuration = loginCfg
+        guestLoginButton.addTarget(self, action: #selector(handleLoginTap), for: .touchUpInside)
+        updateGuestCopy()
 
         guestContainer.axis = .vertical
         guestContainer.alignment = .center
@@ -827,10 +677,10 @@ final class QuickViewViewController: UIViewController,
         guestContainer.isHidden = true
         guestContainer.translatesAutoresizingMaskIntoConstraints = false
         guestContainer.addArrangedSubview(guestIcon)
-        guestContainer.addArrangedSubview(guestTitle)
-        guestContainer.addArrangedSubview(guestSub)
-        guestContainer.setCustomSpacing(20, after: guestSub)
-        guestContainer.addArrangedSubview(loginBtn)
+        guestContainer.addArrangedSubview(guestTitleLabel)
+        guestContainer.addArrangedSubview(guestSubtitleLabel)
+        guestContainer.setCustomSpacing(20, after: guestSubtitleLabel)
+        guestContainer.addArrangedSubview(guestLoginButton)
         view.addSubview(guestContainer)
 
         view.addSubview(errorStateView)
@@ -855,6 +705,15 @@ final class QuickViewViewController: UIViewController,
             errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
         ])
+    }
+
+    private func updateGuestCopy() {
+        let lang = PixAPRuntime.shared.settings.language
+        guestTitleLabel.text = PixAPL10n.text("quick_view_guest_title", language: lang, fallback: "登录后查看收藏与动态")
+        guestSubtitleLabel.text = PixAPL10n.text("quick_view_guest_subtitle", language: lang, fallback: "同步你的 Pixiv 收藏、关注画师新作与追更系列")
+        var loginCfg = guestLoginButton.configuration ?? UIButton.Configuration.prominentGlass()
+        loginCfg.title = PixAPL10n.text("quick_view_login_button", language: lang, fallback: "登录 Pixiv")
+        guestLoginButton.configuration = loginCfg
     }
 
     private func updateHeaderAxis() {
@@ -915,11 +774,13 @@ final class QuickViewViewController: UIViewController,
         let topInset: CGFloat = hasSecondRow ? 94 : 52
         withScrollFilterUpdatesSuppressed {
             if abs(artworkCollectionView.contentInset.top - topInset) > 0.5 {
-                let wasAtTop = artworkCollectionView.window != nil
-                    && abs(artworkCollectionView.contentOffset.y + artworkCollectionView.adjustedContentInset.top) < 2
+                let wasAtTop = !didApplyInitialArtworkOffset
+                    || (artworkCollectionView.window != nil
+                        && abs(artworkCollectionView.contentOffset.y + artworkCollectionView.adjustedContentInset.top) < 2)
                 artworkCollectionView.contentInset.top = topInset
                 artworkCollectionView.verticalScrollIndicatorInsets.top = topInset
-                if wasAtTop {
+                if wasAtTop && artworkCollectionView.window != nil && artworkCollectionView.adjustedContentInset.top > 0 {
+                    didApplyInitialArtworkOffset = true
                     artworkCollectionView.setContentOffset(
                         CGPoint(
                             x: -artworkCollectionView.adjustedContentInset.left,
@@ -930,11 +791,13 @@ final class QuickViewViewController: UIViewController,
                 }
             }
             if abs(listCollectionView.contentInset.top - topInset) > 0.5 {
-                let wasAtTop = listCollectionView.window != nil
-                    && abs(listCollectionView.contentOffset.y + listCollectionView.adjustedContentInset.top) < 2
+                let wasAtTop = !didApplyInitialListOffset
+                    || (listCollectionView.window != nil
+                        && abs(listCollectionView.contentOffset.y + listCollectionView.adjustedContentInset.top) < 2)
                 listCollectionView.contentInset.top = topInset
                 listCollectionView.verticalScrollIndicatorInsets.top = topInset
-                if wasAtTop {
+                if wasAtTop && listCollectionView.window != nil && listCollectionView.adjustedContentInset.top > 0 {
+                    didApplyInitialListOffset = true
                     listCollectionView.setContentOffset(
                         CGPoint(
                             x: -listCollectionView.adjustedContentInset.left,
@@ -1491,6 +1354,7 @@ final class QuickViewViewController: UIViewController,
                     let seen = Set(self.watchlistItems.map(\.id))
                     self.watchlistItems.append(contentsOf: snapshot.series.filter { !seen.contains($0.id) })
                 }
+                self.refreshWatchlistNsfwHintsFromCache(for: snapshot.series)
             case .following:
                 self.followingNextUrl = snapshot.nextUrl
                 if reset {
@@ -1562,6 +1426,7 @@ final class QuickViewViewController: UIViewController,
         case .watchlist:
             guard let items = cached.series, !items.isEmpty else { return false }
             watchlistItems = items.map { $0.toModel() }
+            refreshWatchlistNsfwHintsFromCache(for: watchlistItems)
         case .following:
             guard let items = cached.users, !items.isEmpty else { return false }
             followingItems = items.map { $0.toModel() }
@@ -1684,7 +1549,11 @@ final class QuickViewViewController: UIViewController,
             )
             if let seriesCell = cell as? WatchlistSeriesCell, watchlistItems.indices.contains(indexPath.item) {
                 let series = watchlistItems[indexPath.item]
-                seriesCell.configure(with: series)
+                seriesCell.configure(
+                    with: series,
+                    nsfwMode: config.effectiveNsfwMode,
+                    isNsfw: isWatchlistSeriesNsfw(series)
+                )
                 seriesCell.onViewLatest = { [weak self] in
                     guard let self, series.latestContentId > 0 else { return }
                     self.openLatestArtwork(id: series.latestContentId, fallbackSeries: series)
@@ -2006,6 +1875,47 @@ final class QuickViewViewController: UIViewController,
     }
     #endif
 
+    private func isWatchlistSeriesNsfw(_ item: WatchlistSeriesItem) -> Bool {
+        if let cached = watchlistNsfwBySeriesId[item.id] {
+            return cached
+        }
+        let lowerTitle = item.title.lowercased()
+        if lowerTitle.contains("r-18") || lowerTitle.contains("r-18g") || lowerTitle.contains("18禁") {
+            return true
+        }
+        if let regex = Self.watchlistR18Regex {
+            let nsTitle = item.title as NSString
+            if regex.firstMatch(in: item.title, range: NSRange(location: 0, length: nsTitle.length)) != nil {
+                return true
+            }
+        }
+        if let url = item.coverUrl?.lowercased(), url.contains("limit_r18") {
+            return true
+        }
+        return false
+    }
+
+    private func refreshWatchlistNsfwHintsFromCache(for items: [WatchlistSeriesItem]) {
+        let candidates = items.filter { $0.latestContentId > 0 && watchlistNsfwBySeriesId[$0.id] == nil }
+        guard !candidates.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            var updates: [Int: Bool] = [:]
+            for item in candidates {
+                if let cached = await PixAPRuntime.shared.api.cachedIllust(id: item.latestContentId),
+                   cached.isNsfw || cached.xRestrict > 0 {
+                    updates[item.id] = true
+                }
+            }
+            guard let self, !updates.isEmpty else { return }
+            for (seriesId, flagged) in updates {
+                self.watchlistNsfwBySeriesId[seriesId] = flagged
+            }
+            if self.currentTab == .watchlist && self.isViewLoaded {
+                self.listCollectionView.reloadData()
+            }
+        }
+    }
+
     private func openLatestArtwork(id: Int, fallbackSeries: WatchlistSeriesItem) {
         let card = ArtworkCardItem(
             id: id,
@@ -2021,7 +1931,7 @@ final class QuickViewViewController: UIViewController,
             isAI: false,
             isUgoira: false,
             isMuted: false,
-            isNsfw: false,
+            isNsfw: isWatchlistSeriesNsfw(fallbackSeries),
             tags: []
         )
         let pager = ArtworkPagerViewController(
@@ -2096,527 +2006,5 @@ extension QuickViewViewController: UICollectionViewDelegateFlowLayout {
             ? 136
             : NativeArtistPreviewCell.preferredHeight(forWidth: cardWidth)
         return CGSize(width: cardWidth, height: height)
-    }
-}
-
-// MARK: - Native Series Detail ViewController (launched from Watchlist)
-
-final class NativeSeriesDetailViewController: UIViewController,
-    UICollectionViewDataSource,
-    UICollectionViewDelegate,
-    WaterfallLayoutDelegate,
-    ArtworkZoomSourceProviding
-{
-    private let seriesId: Int
-    private var artworks: [ArtworkCardItem] = []
-    private var nextUrl: String?
-    private var watchlistAdded = false
-    private var isLoading = false
-    private var fetchGeneration = 0
-    private var lastSyncedBoundsSize: CGSize = .zero
-    private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
-    private weak var activePager: ArtworkPagerViewController?
-
-    private let waterfall = WaterfallLayout()
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
-    private let refresh = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
-    private let emptyLabel = UILabel()
-    private let errorStateView = NativeErrorStateView()
-    private var pendingCoreRefetch = false
-    private var rawSeriesTitle: String = ""
-    private var translatedSeriesTitle: String?
-    private var lastTranslatedSeriesTitleSource: String = ""
-    private var seriesTitleTranslationHandle: TranslationHandle?
-
-    init(seriesId: Int, initialTitle: String) {
-        self.seriesId = seriesId
-        self.rawSeriesTitle = initialTitle
-        super.init(nibName: nil, bundle: nil)
-        self.title = initialTitle
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("Use init(seriesId:initialTitle:)")
-    }
-
-    deinit {
-        seriesTitleTranslationHandle?.cancel()
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .pixapGroupedBackground
-        config = liveDisplayConfig()
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .close,
-            target: self,
-            action: #selector(handleClose)
-        )
-        navigationController?.enableSystemEdgeSwipeBack()
-        updateWatchlistButton()
-
-        waterfall.delegate = self
-        applyLayoutMetrics()
-
-        collectionView.backgroundColor = .clear
-        collectionView.alwaysBounceVertical = true
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
-        collectionView.refreshControl = refresh
-        view.addSubview(collectionView)
-
-        loadingIndicator.hidesWhenStopped = true
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(loadingIndicator)
-
-        emptyLabel.font = .preferredFont(forTextStyle: .callout)
-        emptyLabel.textColor = .secondaryLabel
-        emptyLabel.textAlignment = .center
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
-
-        view.addSubview(errorStateView)
-
-        let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-
-            errorStateView.topAnchor.constraint(equalTo: safe.topAnchor),
-            errorStateView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            errorStateView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            errorStateView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
-        ])
-
-        NotificationCenter.default.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
-
-        translateSeriesTitleIfNeeded()
-        fetch(reset: true)
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        navigationController?.enableSystemEdgeSwipeBack()
-        if pendingCoreRefetch {
-            pendingCoreRefetch = false
-            updateWatchlistButton()
-            fetch(reset: true)
-        }
-        translateSeriesTitleIfNeeded()
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        seriesTitleTranslationHandle?.cancel()
-        seriesTitleTranslationHandle = nil
-        if translatedSeriesTitle == nil {
-            lastTranslatedSeriesTitleSource = ""
-        }
-    }
-
-    override func viewSafeAreaInsetsDidChange() {
-        super.viewSafeAreaInsetsDidChange()
-        applyLayoutMetrics()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let currentSize = view.bounds.size
-        if currentSize.width > 1, currentSize.height > 1, currentSize != lastSyncedBoundsSize {
-            lastSyncedBoundsSize = currentSize
-            let live = liveDisplayConfig()
-            if live.columns != waterfall.defaultColumns || live.columns != config.columns {
-                config = live
-                waterfall.defaultColumns = max(1, live.columns)
-                waterfall.invalidateLayout()
-            }
-        }
-        applyLayoutMetrics()
-    }
-
-    private func liveDisplayConfig() -> FeedDisplayConfig {
-        let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
-            ? view.bounds.size
-            : view.window?.bounds.size
-        return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
-    }
-
-    private func applyLayoutMetrics() {
-        guard isViewLoaded else { return }
-        let pad = UIDevice.current.isPadOrMac && view.bounds.width >= 600
-        let side: CGFloat = pad ? 16 : 12
-        let spacing: CGFloat = pad ? 14 : 10
-        let safe = view.safeAreaInsets
-        let additional = additionalSafeAreaInsets
-        let systemLeft = max(0, safe.left - additional.left)
-        let systemRight = max(0, safe.right - additional.right)
-        let leftInset = side + max(systemLeft, additional.left)
-        let rightInset = side + systemRight
-        let targetCols = max(1, config.columns)
-        let targetInsets = UIEdgeInsets(top: 12, left: leftInset, bottom: 20, right: rightInset)
-        if waterfall.defaultColumns != targetCols
-            || waterfall.columnSpacing != spacing
-            || waterfall.rowSpacing != spacing
-            || waterfall.sectionInsets != targetInsets {
-            waterfall.defaultColumns = targetCols
-            waterfall.columnSpacing = spacing
-            waterfall.rowSpacing = spacing
-            waterfall.sectionInsets = targetInsets
-            waterfall.invalidateLayout()
-        }
-    }
-
-    @objc private func handleCoreStateDidChange(_ notification: Notification) {
-        guard isViewLoaded else { return }
-        if notification.name == .pixapSettingsDidChange {
-            let category = AppSettingsStore.changeCategory(from: notification)
-            if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
-                config = liveDisplayConfig()
-                waterfall.defaultColumns = max(1, config.columns)
-                waterfall.invalidateLayout()
-                collectionView.reloadData()
-                return
-            }
-            guard category.requiresFeedRefetch else { return }
-        }
-        updateWatchlistButton()
-        if isPixAPActivelyVisible {
-            pendingCoreRefetch = false
-            fetch(reset: true)
-        } else {
-            pendingCoreRefetch = true
-        }
-    }
-
-    @objc private func handleTranslationStateChanged() {
-        lastTranslatedSeriesTitleSource = ""
-        if !TranslationService.shared.canTranslate {
-            seriesTitleTranslationHandle?.cancel()
-            seriesTitleTranslationHandle = nil
-            translatedSeriesTitle = nil
-            title = rawSeriesTitle
-        } else {
-            translateSeriesTitleIfNeeded()
-        }
-        collectionView.reloadData()
-    }
-
-    private func translateSeriesTitleIfNeeded() {
-        let trimmed = rawSeriesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if !TranslationService.shared.isFeatureAvailable {
-            title = trimmed
-            return
-        }
-        if let tr = translatedSeriesTitle, !tr.isEmpty, lastTranslatedSeriesTitleSource == trimmed {
-            title = tr
-            return
-        }
-        guard TranslationService.shared.canTranslate, trimmed != lastTranslatedSeriesTitleSource else { return }
-        lastTranslatedSeriesTitleSource = trimmed
-        seriesTitleTranslationHandle?.cancel()
-        seriesTitleTranslationHandle = TranslationService.shared.translate(
-            text: trimmed,
-            priority: .high,
-            context: TranslationContext(artworkTitle: trimmed, knownTags: [], isR18: false)
-        ) { [weak self] result in
-            guard let self, self.rawSeriesTitle.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
-            if case .translated(let out, _) = result, !out.isEmpty {
-                self.translatedSeriesTitle = out
-                self.title = out
-            }
-        }
-    }
-
-    private func updateWatchlistButton() {
-        let lang = PixAPRuntime.shared.settings.language
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: watchlistAdded
-                ? PixAPL10n.text("watchlist_added", language: lang, fallback: "已追更")
-                : PixAPL10n.text("watchlist_add", language: lang, fallback: "加入追更"),
-            style: watchlistAdded ? .plain : .prominent,
-            target: self,
-            action: #selector(handleToggleWatchlist)
-        )
-    }
-
-    @objc private func handleClose() {
-        dismiss(animated: true)
-    }
-
-    @objc private func handleRefresh() {
-        fetch(reset: true)
-    }
-
-    @objc private func handleToggleWatchlist() {
-        PixAPHaptics.selection()
-        let previous = watchlistAdded
-        let next = !previous
-        watchlistAdded = next
-        updateWatchlistButton()
-        let sid = seriesId
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let ok = await NativeCoreService.shared.toggleWatchlist(seriesId: sid, add: next)
-            if !ok {
-                self.watchlistAdded = previous
-                self.updateWatchlistButton()
-                let lang = PixAPRuntime.shared.settings.language
-                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
-            }
-        }
-    }
-
-    private func fetch(reset: Bool) {
-        if reset {
-            fetchGeneration += 1
-            isLoading = true
-            errorStateView.hide()
-            emptyLabel.isHidden = true
-            if artworks.isEmpty {
-                loadingIndicator.startAnimating()
-            }
-        } else {
-            guard !isLoading, let cursor = nextUrl, !cursor.isEmpty else { return }
-            isLoading = true
-        }
-        let gen = fetchGeneration
-        let sid = seriesId
-        let cursor = reset ? nil : nextUrl
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let snapshot = await NativeCoreService.shared.fetchSeriesIllusts(seriesId: sid, nextUrl: cursor)
-            guard self.fetchGeneration == gen else { return }
-            self.isLoading = false
-            self.loadingIndicator.stopAnimating()
-            self.refresh.endRefreshing()
-            if let err = snapshot.error {
-                if self.artworks.isEmpty {
-                    self.emptyLabel.isHidden = true
-                    self.errorStateView.show(message: err) { [weak self] in
-                        self?.fetch(reset: true)
-                    }
-                } else {
-                    NativeHUD.showError(err)
-                }
-                return
-            }
-            self.errorStateView.hide()
-            if !snapshot.title.isEmpty {
-                if snapshot.title != self.rawSeriesTitle {
-                    self.rawSeriesTitle = snapshot.title
-                    self.translatedSeriesTitle = nil
-                    self.lastTranslatedSeriesTitleSource = ""
-                    self.title = snapshot.title
-                }
-                self.translateSeriesTitleIfNeeded()
-            }
-            self.watchlistAdded = snapshot.watchlistAdded
-            self.updateWatchlistButton()
-            self.config = self.liveDisplayConfig()
-            self.nextUrl = snapshot.nextUrl
-            if reset {
-                self.artworks = snapshot.artworks
-            } else {
-                let seen = Set(self.artworks.map(\.id))
-                self.artworks.append(contentsOf: snapshot.artworks.filter { !seen.contains($0.id) })
-            }
-            let lang = PixAPRuntime.shared.settings.language
-            self.emptyLabel.text = PixAPL10n.text("empty_feed", language: lang, fallback: "暂无内容")
-            self.emptyLabel.isHidden = !self.artworks.isEmpty
-            self.waterfall.defaultColumns = max(1, self.config.columns)
-            self.waterfall.invalidateLayout()
-            self.collectionView.reloadData()
-            self.activePager?.updateItems(self.artworks)
-        }
-    }
-
-    private func toggleBookmark(id: Int, isPrivate: Bool) {
-        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
-        let previousBookmarked = artworks[idx].isBookmarked
-        let nextState = isPrivate ? true : !previousBookmarked
-        applySeriesArtworkBookmark(id: id, isBookmarked: nextState)
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let actual: Bool?
-            if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: true,
-                    isPrivate: true
-                )
-                actual = ok ? true : nil
-            } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked
-                )
-            }
-            if let actual {
-                self.applySeriesArtworkBookmark(id: id, isBookmarked: actual)
-            } else {
-                self.applySeriesArtworkBookmark(id: id, isBookmarked: previousBookmarked)
-                let lang = PixAPRuntime.shared.settings.language
-                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
-            }
-        }
-    }
-
-    private func applySeriesArtworkBookmark(id: Int, isBookmarked: Bool) {
-        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
-        let updated = artworks[idx].withBookmarked(isBookmarked)
-        artworks[idx] = updated
-        if let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
-            cell.configure(with: updated, config: config) { [weak self] in
-                self?.toggleBookmark(id: id, isPrivate: false)
-            }
-        }
-        activePager?.updateItems(artworks)
-    }
-
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        artworks.count
-    }
-
-    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
-            for: indexPath
-        )
-        if let artworkCell = cell as? ArtworkGridCell, artworks.indices.contains(indexPath.item) {
-            let item = artworks[indexPath.item]
-            artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(id: item.id, isPrivate: false)
-            }
-        }
-        return cell
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
-        guard artworks.indices.contains(indexPath.item) else { return }
-        let pager = ArtworkPagerViewController(
-            items: artworks,
-            initialIndex: indexPath.item,
-            nsfwMode: config.effectiveNsfwMode,
-            zoomSource: self
-        )
-        pager.modalPresentationStyle = .fullScreen
-        let options = pager.makeZoomOptions()
-        pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
-            guard let self, let pager else { return nil }
-            return self.sourceImageView(forArtworkID: pager.currentArtworkID)
-        }
-        activePager = pager
-        present(pager, animated: true)
-    }
-
-    func collectionView(
-        _ collectionView: UICollectionView,
-        willDisplay cell: UICollectionViewCell,
-        forItemAt indexPath: IndexPath
-    ) {
-        (cell as? ArtworkGridCell)?.ensureTranslationIfNeeded()
-        if !isLoading, !artworks.isEmpty, indexPath.item >= max(artworks.count - 6, 0) {
-            fetch(reset: false)
-        }
-    }
-
-    func collectionView(
-        _ collectionView: UICollectionView,
-        didEndDisplaying cell: UICollectionViewCell,
-        forItemAt indexPath: IndexPath
-    ) {
-        (cell as? ArtworkGridCell)?.cancelTranslation()
-    }
-
-    func collectionView(
-        _ collectionView: UICollectionView,
-        contextMenuConfigurationForItemAt indexPath: IndexPath,
-        point: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        guard artworks.indices.contains(indexPath.item) else { return nil }
-        let item = artworks[indexPath.item]
-        return ArtworkContextMenuFactory.makeConfiguration(
-            for: item,
-            onBookmark: { [weak self] isPrivate in
-                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
-            },
-            onMuteWork: { [weak self] in
-                Task { @MainActor [weak self] in
-                    await NativeCoreService.shared.muteWork(id: item.id)
-                    self?.artworks.removeAll { $0.id == item.id }
-                    self?.waterfall.invalidateLayout()
-                    self?.collectionView.reloadData()
-                }
-            },
-            onMuteAuthor: { [weak self] in
-                Task { @MainActor [weak self] in
-                    await NativeCoreService.shared.muteAuthor(id: item.authorId)
-                    self?.artworks.removeAll { $0.authorId == item.authorId }
-                    self?.waterfall.invalidateLayout()
-                    self?.collectionView.reloadData()
-                }
-            }
-        )
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard !isLoading, let cursor = nextUrl, !cursor.isEmpty else { return }
-        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        guard scrolled > 0 else { return }
-        let remaining = scrollView.contentSize.height - (scrolled + scrollView.bounds.height)
-        if remaining < 650 { fetch(reset: false) }
-    }
-
-    func waterfallLayout(_ layout: WaterfallLayout, heightForItemAt indexPath: IndexPath, width: CGFloat) -> CGFloat {
-        guard artworks.indices.contains(indexPath.item) else { return max(1, width * 1.25) }
-        return ArtworkGridCell.preferredHeight(for: artworks[indexPath.item], width: width, pureImageMode: config.pureImageMode)
-    }
-
-    func waterfallLayout(_ layout: WaterfallLayout, columnCountForSection section: Int) -> Int {
-        let cvSize = collectionView.bounds.size
-        let liveSize = (cvSize.width > 1 && cvSize.height > 1)
-            ? cvSize
-            : ((view.bounds.width > 1 && view.bounds.height > 1) ? view.bounds.size : view.window?.bounds.size)
-        let live = NativeCoreService.shared.currentDisplayConfig(containerSize: liveSize)
-        if config.columns != live.columns {
-            config = live
-        }
-        return max(1, live.columns)
-    }
-
-    func sourceImageView(forArtworkID id: Int) -> UIView? {
-        guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return nil }
-        let path = IndexPath(item: idx, section: 0)
-        if let cell = collectionView.cellForItem(at: path) as? ArtworkGridCell {
-            return cell.transitionImageView
-        }
-        collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
-        collectionView.layoutIfNeeded()
-        return (collectionView.cellForItem(at: path) as? ArtworkGridCell)?.transitionImageView
-    }
-
-    func requestMoreArtworksForPager() {
-        fetch(reset: false)
     }
 }

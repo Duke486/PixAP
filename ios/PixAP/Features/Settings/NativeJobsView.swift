@@ -24,6 +24,15 @@ struct NativeJobsView: View {
     @State private var loading = false
     @State private var showClearAllConfirm = false
     @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
+    @State private var themeMode: Int = PixAPRuntime.shared.settings.themeMode
+
+    private var preferredColorScheme: ColorScheme? {
+        switch themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
 
     private func l10n(_ key: String, fallback: String? = nil) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
@@ -173,8 +182,9 @@ struct NativeJobsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .navigationTitle(title)
+        .navigationTitle(l10n("task_progress", fallback: title.isEmpty ? "任务进度" : title))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -219,9 +229,11 @@ struct NativeJobsView: View {
         }
         .onAppear {
             language = PixAPRuntime.shared.settings.language
+            themeMode = PixAPRuntime.shared.settings.themeMode
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
             language = PixAPRuntime.shared.settings.language
+            themeMode = PixAPRuntime.shared.settings.themeMode
         }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
         .refreshable {
@@ -317,9 +329,19 @@ struct NativeBoardView: View {
     let title: String
 
     @State private var items: [BoardNotice] = []
+    @State private var renderedContents: [String: AttributedString] = [:]
     @State private var loading = false
     @State private var failed = false
     @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
+    @State private var themeMode: Int = PixAPRuntime.shared.settings.themeMode
+
+    private var preferredColorScheme: ColorScheme? {
+        switch themeMode {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
+    }
 
     private func l10n(_ key: String, fallback: String? = nil) -> String {
         PixAPL10n.text(key, language: language, fallback: fallback)
@@ -371,7 +393,7 @@ struct NativeBoardView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Text(renderedAttributedText(from: item.content))
+                            Text(renderedContents[item.stableId] ?? renderedAttributedText(from: item.content))
                                 .font(.subheadline)
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
@@ -385,8 +407,9 @@ struct NativeBoardView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
-        .navigationTitle(title)
+        .navigationTitle(l10n("bulletin_board", fallback: title.isEmpty ? "告示板" : title))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
         .refreshable {
             await load(refresh: true)
         }
@@ -395,9 +418,11 @@ struct NativeBoardView: View {
         }
         .onAppear {
             language = PixAPRuntime.shared.settings.language
+            themeMode = PixAPRuntime.shared.settings.themeMode
         }
         .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
             language = PixAPRuntime.shared.settings.language
+            themeMode = PixAPRuntime.shared.settings.themeMode
         }
         .environment(\.locale, Locale(identifier: language.localeIdentifier))
     }
@@ -408,6 +433,12 @@ struct NativeBoardView: View {
         failed = false
         let result = await NativeCoreService.shared.fetchBoardNotices(refresh: refresh)
         items = result.items
+        var parsed: [String: AttributedString] = [:]
+        parsed.reserveCapacity(result.items.count)
+        for item in result.items {
+            parsed[item.stableId] = renderedAttributedText(from: item.content)
+        }
+        renderedContents = parsed
         failed = result.failed
         loading = false
     }

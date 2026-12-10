@@ -377,6 +377,275 @@ final class PixAPNetworkTests: XCTestCase {
         XCTAssertNotNil(resolvedIP, "Cloudflare DoH should resolve i.pximg.net IPv4")
     }
 
+    func testRFC8484DNSWireEncodeAndParseWithCompressionPointer() throws {
+        // 1) Encode RFC 8484 binary DNS query for QTYPE=HTTPS(65), QCLASS=IN(1)
+        let query = try AliDnsECHConfigProvider.encodeHTTPSQuery(domain: "cloudflare-ech.com")
+        let qBytes = [UInt8](query)
+        XCTAssertGreaterThanOrEqual(qBytes.count, 12 + 20 + 4)
+        // Header: ID=0x0000, Flags=0x0100 (RD=1), QDCOUNT=1, AN/NS/AR=0
+        XCTAssertEqual(Array(qBytes[0..<12]), [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        // Trailing QTYPE=65 (0x0041) & QCLASS=1 (0x0001)
+        XCTAssertEqual(Array(qBytes.suffix(4)), [0x00, 0x41, 0x00, 0x01])
+        // QNAME begins with length 14 + "cloudflare-ech" + length 3 + "com" + 0x00
+        XCTAssertEqual(qBytes[12], 14)
+        XCTAssertEqual(String(bytes: qBytes[13..<27], encoding: .utf8), "cloudflare-ech")
+        XCTAssertEqual(qBytes[27], 3)
+        XCTAssertEqual(String(bytes: qBytes[28..<31], encoding: .utf8), "com")
+        XCTAssertEqual(qBytes[31], 0x00)
+
+        XCTAssertThrowsError(try AliDnsECHConfigProvider.encodeHTTPSQuery(domain: "   "))
+        XCTAssertThrowsError(try AliDnsECHConfigProvider.encodeHTTPSQuery(domain: "bad..domain"))
+
+        // 2) Synthesize a valid RFC 9849 ECHConfigList and an RFC 8484 binary DNS response
+        //    using DNS compression pointers (`0xC0 0x0C`) and an explicit TTL (420s).
+        let serverPub = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
+        let publicName = Data("cloudflare-ech.com".utf8)
+        var echContents = Data()
+        echContents.append(77) // config_id
+        echContents.append(contentsOf: [0x00, 0x20]) // X25519
+        echContents.append(contentsOf: [0x00, UInt8(serverPub.count)])
+        echContents.append(serverPub)
+        echContents.append(contentsOf: [0x00, 0x04, 0x00, 0x01, 0x00, 0x01]) // HKDF-SHA256 + AES-128-GCM
+        echContents.append(64)
+        echContents.append(UInt8(publicName.count))
+        echContents.append(publicName)
+        echContents.append(contentsOf: [0x00, 0x00])
+
+        var singleConfig = Data([0xFE, 0x0D, UInt8((echContents.count >> 8) & 0xFF), UInt8(echContents.count & 0xFF)])
+        singleConfig.append(echContents)
+        var configList = Data([UInt8((singleConfig.count >> 8) & 0xFF), UInt8(singleConfig.count & 0xFF)])
+        configList.append(singleConfig)
+
+        var httpsRData = Data([0x00, 0x01, 0x00]) // priority = 1, target = "."
+        // SvcParamKey 4 (ipv4hint): 104.18.88.1, 104.18.88.2
+        httpsRData.append(contentsOf: [0x00, 0x04, 0x00, 0x08, 104, 18, 88, 1, 104, 18, 88, 2])
+        // SvcParamKey 5 (ech): configList
+        httpsRData.append(contentsOf: [0x00, 0x05, UInt8((configList.count >> 8) & 0xFF), UInt8(configList.count & 0xFF)])
+        httpsRData.append(configList)
+
+        var wireResp = Data([
+            0x00, 0x00, // ID
+            0x81, 0x80, // QR=1, RD=1, RA=1, RCODE=0
+            0x00, 0x01, // QDCOUNT = 1
+            0x00, 0x02, // ANCOUNT = 2 (1 A record + 1 HTTPS record)
+            0x00, 0x00, // NSCOUNT = 0
+            0x00, 0x00, // ARCOUNT = 0
+        ])
+        // Question section copied from query (starts at offset 12, so 0xC0 0x0C points here!)
+        wireResp.append(query.dropFirst(12))
+
+        // Answer 1: compressed pointer 0xC0 0x0C, TYPE=A(1), CLASS=IN(1), TTL=60, RDLENGTH=4
+        wireResp.append(contentsOf: [
+            0xC0, 0x0C,
+            0x00, 0x01,
+            0x00, 0x01,
+            0x00, 0x00, 0x00, 0x3C,
+            0x00, 0x04,
+            104, 18, 88, 1,
+        ])
+
+        // Answer 2: compressed pointer 0xC0 0x0C, TYPE=HTTPS(65), CLASS=IN(1), TTL=420 (0x000001A4)
+        wireResp.append(contentsOf: [
+            0xC0, 0x0C,
+            0x00, 0x41,
+            0x00, 0x01,
+            0x00, 0x00, 0x01, 0xA4,
+            UInt8((httpsRData.count >> 8) & 0xFF), UInt8(httpsRData.count & 0xFF),
+        ])
+        wireResp.append(httpsRData)
+
+        let parsed = try AliDnsECHConfigProvider.parseDNSWireResponse(wireResp)
+        XCTAssertEqual(parsed.ttl, 420)
+        XCTAssertEqual(parsed.ipv4Hints, ["104.18.88.1", "104.18.88.2"])
+        XCTAssertEqual(parsed.configs.count, 1)
+        XCTAssertEqual(parsed.configs[0].configId, 77)
+        XCTAssertEqual(parsed.configs[0].publicName, "cloudflare-ech.com")
+        XCTAssertEqual(parsed.configs[0].publicKey, serverPub)
+
+        // Error cases: query packet (QR=0), NXDOMAIN (RCODE=3), truncated header
+        XCTAssertThrowsError(try AliDnsECHConfigProvider.parseDNSWireResponse(query))
+        var nxdomain = wireResp
+        nxdomain[3] = 0x83
+        XCTAssertThrowsError(try AliDnsECHConfigProvider.parseDNSWireResponse(nxdomain))
+        XCTAssertThrowsError(try AliDnsECHConfigProvider.parseDNSWireResponse(Data([0x00, 0x01, 0x02])))
+    }
+
+    func testHTTP3VarintQPACKFrameCodecAndDualEngineHealthTracker() throws {
+        // 1) HTTP3Varint round-trip across 1 / 2 / 4 / 8 byte encodings
+        let varintCases: [(UInt64, Int)] = [
+            (0, 1),
+            (37, 1),
+            (63, 1),
+            (64, 2),
+            (15_293, 2),
+            (16_383, 2),
+            (16_384, 4),
+            (494_878_333, 4),
+            (1_073_741_823, 4),
+            (1_073_741_824, 8),
+            (151_288_809_941_952_652, 8),
+            (HTTP3Varint.maxValue, 8),
+        ]
+        for (value, expectedLen) in varintCases {
+            let encoded = try HTTP3Varint.encode(value)
+            XCTAssertEqual(encoded.count, expectedLen, "Unexpected varint byte length for \(value)")
+            var offset = 0
+            let decoded = HTTP3Varint.decode(encoded, offset: &offset)
+            XCTAssertEqual(decoded, value)
+            XCTAssertEqual(offset, expectedLen)
+        }
+        XCTAssertThrowsError(try HTTP3Varint.encode(HTTP3Varint.maxValue + 1))
+
+        // Partial varint must return nil without advancing offset
+        var partialOffset = 0
+        XCTAssertNil(HTTP3Varint.decode(Data([0x80, 0x01]), offset: &partialOffset))
+        XCTAssertEqual(partialOffset, 0)
+
+        // 2) QPACKHuffman decode (RFC 7541 Appendix C vector) & round-trip & invalid padding rejection
+        let rfc7541Vector = Data([0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff])
+        let decodedVector = try QPACKHuffman.decode(rfc7541Vector)
+        XCTAssertEqual(String(data: decodedVector, encoding: .utf8), "www.example.com")
+
+        let samplePath = Data("https://app-api.pixiv.net/v1/illust/recommended?filter=for_ios".utf8)
+        let huffEncoded = QPACKHuffman.encode(samplePath)
+        XCTAssertLessThan(huffEncoded.count, samplePath.count)
+        XCTAssertEqual(try QPACKHuffman.decode(huffEncoded), samplePath)
+        // Non-1s trailing padding (all zeros for 1 byte after valid code) must be rejected
+        XCTAssertThrowsError(try QPACKHuffman.decode(Data([0xFF, 0xFF, 0xFF, 0xFF]))) // EOS symbol
+
+        // 3) QPACKStaticCodec encode/decode round-trip (plain & Huffman) + request encoding
+        let headers: [(name: String, value: String)] = [
+            (":method", "GET"),
+            (":scheme", "https"),
+            (":authority", "app-api.pixiv.net"),
+            (":path", "/v1/illust/recommended?filter=for_ios"),
+            ("user-agent", "PixivIOSApp/7.13.3"),
+            ("authorization", "Bearer super_secret_token"),
+            ("x-client-hash", "0123456789abcdef0123456789abcdef"),
+        ]
+        for useHuffman in [false, true] {
+            let encoded = QPACKStaticCodec.encode(headers, useHuffman: useHuffman)
+            let decoded = try QPACKStaticCodec.decode(encoded)
+            XCTAssertEqual(decoded.count, headers.count)
+            for (lhs, rhs) in zip(decoded, headers) {
+                XCTAssertEqual(lhs.name, rhs.name)
+                XCTAssertEqual(lhs.value, rhs.value)
+            }
+        }
+
+        let req = PixAPHTTPRequest(
+            method: "GET",
+            url: URL(string: "https://app-api.pixiv.net/v1/illust/detail?illust_id=123")!,
+            headers: [
+                "Host": "app-api.pixiv.net",
+                "Connection": "keep-alive",
+                "User-Agent": "PixAP-Test/1.0",
+            ]
+        )
+        let decodedReqHeaders = try QPACKStaticCodec.decode(QPACKStaticCodec.encodeRequest(req))
+        XCTAssertTrue(decodedReqHeaders.contains(where: { $0.name == ":method" && $0.value == "GET" }))
+        XCTAssertTrue(decodedReqHeaders.contains(where: { $0.name == ":authority" && $0.value == "app-api.pixiv.net" }))
+        XCTAssertTrue(decodedReqHeaders.contains(where: { $0.name == ":path" && $0.value == "/v1/illust/detail?illust_id=123" }))
+        XCTAssertFalse(decodedReqHeaders.contains(where: { $0.name == "connection" || $0.name == "host" }))
+
+        // 4) HTTP3FrameCodec encode/decode + GREASE frame identification & stream skipping
+        let preface = try HTTP3FrameCodec.encodeControlStreamPreface(settings: [(id: 0x06, value: 16_384)])
+        XCTAssertEqual(preface.first, 0x00)
+        var fOffset = 1
+        let settingsFrame = try XCTUnwrap(try HTTP3FrameCodec.decodeNextFrame(from: preface, offset: &fOffset))
+        XCTAssertEqual(settingsFrame.type, HTTP3Frame.typeSettings)
+        XCTAssertEqual(fOffset, preface.count)
+
+        XCTAssertTrue(HTTP3FrameCodec.isGreaseFrameType(0x21))
+        XCTAssertTrue(HTTP3FrameCodec.isGreaseFrameType(0x21 + 0x1F * 3))
+        XCTAssertFalse(HTTP3FrameCodec.isGreaseFrameType(HTTP3Frame.typeData))
+        XCTAssertFalse(HTTP3FrameCodec.isGreaseFrameType(HTTP3Frame.typeHeaders))
+
+        var streamWire = Data()
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(type: 0x21, payload: Data("grease-before".utf8)))
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(
+            type: HTTP3Frame.typeHeaders,
+            payload: QPACKStaticCodec.encode([(":status", "100")])
+        ))
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(
+            type: HTTP3Frame.typeHeaders,
+            payload: QPACKStaticCodec.encode([
+                (":status", "200"),
+                ("content-type", "application/json"),
+                ("content-length", "11"),
+            ], useHuffman: true)
+        ))
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(type: 0x21 + 0x1F, payload: Data("grease-mid".utf8)))
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(type: HTTP3Frame.typeData, payload: Data("{\"ok\":true}".utf8)))
+        streamWire.append(try HTTP3FrameCodec.encodeFrame(
+            type: HTTP3Frame.typeHeaders,
+            payload: QPACKStaticCodec.encode([("x-trailer", "done")])
+        ))
+
+        var parser = HTTP3ResponseStreamParser(method: "GET")
+        // Feed in 3-byte chunks to stress incremental frame boundaries & GREASE skipping
+        var cursor = 0
+        while cursor < streamWire.count {
+            let end = min(streamWire.count, cursor + 3)
+            try parser.feed(Data(streamWire[cursor..<end]))
+            cursor = end
+        }
+        let h3Resp = try parser.finish()
+        XCTAssertEqual(h3Resp.statusCode, 200)
+        XCTAssertEqual(h3Resp.data, Data("{\"ok\":true}".utf8))
+
+        // 5) DualEngineHealthTracker failover & cooldown state transitions
+        final class ClockBox: @unchecked Sendable {
+            var now = Date(timeIntervalSince1970: 1_800_000_000)
+        }
+        let clock = ClockBox()
+        let tracker = DualEngineHealthTracker(
+            ipCooldownSeconds: 60,
+            http3CooldownSeconds: 45,
+            http3PreferenceAfterECHFailureSeconds: 60,
+            http3FailureThreshold: 2,
+            now: { clock.now }
+        )
+
+        let host = "app-api.pixiv.net"
+        XCTAssertEqual(tracker.preferredEngine(for: host, defaultEngine: .ech), .ech)
+        XCTAssertFalse(tracker.isHTTP3InCooldown(for: host))
+
+        // ECH failure immediately prefers HTTP/3 for 60s and cools down the failing IP
+        tracker.recordFailure(host: host, engine: .ech, ip: "104.18.1.1")
+        XCTAssertEqual(tracker.preferredEngine(for: host, defaultEngine: .ech), .http3)
+        XCTAssertTrue(tracker.isIPInCooldown("104.18.1.1", engine: .ech))
+        XCTAssertEqual(
+            tracker.prioritizeIPs(["104.18.1.1", "104.18.1.2"], engine: .ech),
+            ["104.18.1.2", "104.18.1.1"]
+        )
+
+        // Advance past 60s -> ECH preference and IP cooldown both expire
+        clock.now = clock.now.addingTimeInterval(61)
+        XCTAssertEqual(tracker.preferredEngine(for: host, defaultEngine: .ech), .ech)
+        XCTAssertFalse(tracker.isIPInCooldown("104.18.1.1", engine: .ech))
+
+        // Two consecutive HTTP/3 failures trigger 45s HTTP/3 cooldown and fall back to ECH
+        tracker.recordFailure(host: host, engine: .http3, ip: "104.18.2.1")
+        XCTAssertFalse(tracker.isHTTP3InCooldown(for: host))
+        tracker.recordFailure(host: host, engine: .http3, ip: "104.18.2.2")
+        XCTAssertTrue(tracker.isHTTP3InCooldown(for: host))
+        XCTAssertEqual(tracker.preferredEngine(for: host, defaultEngine: .http3), .ech)
+
+        // Advance past 45s -> HTTP/3 cooldown expires
+        clock.now = clock.now.addingTimeInterval(46)
+        XCTAssertFalse(tracker.isHTTP3InCooldown(for: host))
+        XCTAssertEqual(tracker.preferredEngine(for: host, defaultEngine: .http3), .http3)
+
+        // Recording HTTP/3 success clears IP cooldown & failure streak
+        tracker.recordFailure(host: host, engine: .http3, ip: "104.18.2.3")
+        XCTAssertTrue(tracker.isIPInCooldown("104.18.2.3", engine: .http3))
+        tracker.recordSuccess(host: host, engine: .http3, ip: "104.18.2.3")
+        XCTAssertFalse(tracker.isIPInCooldown("104.18.2.3", engine: .http3))
+        tracker.recordFailure(host: host, engine: .http3, ip: "104.18.2.4")
+        XCTAssertFalse(tracker.isHTTP3InCooldown(for: host), "Streak must have reset after success")
+    }
+
     private static func gzipCompress(_ input: Data) throws -> Data {
         var stream = z_stream()
         let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))

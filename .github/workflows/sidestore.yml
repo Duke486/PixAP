@@ -32,9 +32,26 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # Fetch recent stable releases containing PixAP-iOS.ipa (up to 5 for rollback support).
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-            | jq '[.[] | select((.draft | not) and (.prerelease | not) and any(.assets[]?; .name == "PixAP-iOS.ipa"))] | .[0:5]' \
+          # Fetch all pages of stable releases containing PixAP-iOS.ipa, ordered by
+          # SemVer descending (then published_at descending) so an older Draft published
+          # later never displaces the newest stable release at versions[0].
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -s '
+              def semver_key:
+                ((.tag_name // "") | ltrimstr("v") | ltrimstr("V") | split("+")[0]) as $clean
+                | ($clean | split("-")[0] | split(".")) as $parts
+                | (if ($clean | contains("-")) then 0 else 1 end) as $is_stable
+                | if ($parts | length > 0 and all(.[]; test("^[0-9]+$"))) then
+                    [1, ($parts[0] // "0" | tonumber), ($parts[1] // "0" | tonumber), ($parts[2] // "0" | tonumber), ($parts[3] // "0" | tonumber), $is_stable]
+                  else
+                    [0, 0, 0, 0, 0, 0]
+                  end;
+              add // []
+              | [.[] | select((.draft | not) and (.prerelease | not) and any(.assets[]?; .name == "PixAP-iOS.ipa"))]
+              | sort_by([semver_key, (.published_at // .created_at // "")])
+              | reverse
+              | .[0:5]
+            ' \
             > "$RUNNER_TEMP/releases.json"
 
           count=$(jq 'length' "$RUNNER_TEMP/releases.json")

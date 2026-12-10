@@ -1,4 +1,6 @@
+import ImageIO
 import PixAPCore
+import SafariServices
 import UIKit
 
 /// Native Apple-first artwork detail screen.
@@ -21,7 +23,10 @@ import UIKit
 /// - Related works show a GPU shimmer skeleton while loading and a subtle
 ///   `———— 暂无 ————` empty indicator when no recommendations exist, with zero
 ///   bottom-scroll twitching.
-final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate {
+final class ArtworkDetailViewController: UIViewController,
+    UIScrollViewDelegate,
+    UITextViewDelegate,
+    UIAdaptivePresentationControllerDelegate {
 
     enum RelatedLoadState {
         case loading
@@ -29,7 +34,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         case empty
     }
 
-    private enum JumpButtonMode: Equatable {
+    enum JumpButtonMode: Equatable {
         case hidden
         case toInfo
         case toTop
@@ -61,7 +66,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     private let padSplitStack = UIStackView()
     private let padLeftContainer = UIView()
-    private let padAmbientGlowView = UIImageView()
+    let padAmbientGlowView = UIImageView()
     private let padAmbientMaskLayer = CAGradientLayer()
     let padLeftScroll = DetailScrollView()
     private let padDivider = UIView()
@@ -76,10 +81,10 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var activeDetailsConstraints: [NSLayoutConstraint] = []
 
     let mediaStack = UIStackView()
-    private let detailsStack = UIStackView()
+    let detailsStack = UIStackView()
 
     // Liquid Glass info module card (Author + Title + Meta + Caption + Tags)
-    private let infoGlassCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    let infoGlassCard = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     let infoCardTintView = UIView()
     private let infoContentStack = UIStackView()
 
@@ -102,6 +107,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     weak var bottomEdgeReflectionView: UIImageView?
     var bottomEdgeVisibleHeightConstraint: NSLayoutConstraint?
+    var bottomEdgeReflectionAppliedKey: String?
 
     // Dynamic theme palette extracted from page 0
     var currentPalette: ArtworkDynamicPalette = .neutralDefault
@@ -126,33 +132,41 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private let authorAvatar = UIImageView()
     private let authorNameLabel = UILabel()
     private let followButton = UIButton(type: .system)
+    let authorRecentStripView = AuthorRecentWorksStripView()
+    private var authorRecentWorks: [ArtworkCardItem] = []
+    private var authorRecentWorksFetchedUserId: Int = 0
+    private var didScheduleAuthorRecentWorks = false
+    private var authorRecentWorksDelayWorkItem: DispatchWorkItem?
+    private var authorRecentWorksTask: Task<Void, Never>?
+
     let seriesBannerView = SeriesBannerView()
     private let titleHeaderRow = UIStackView()
     private let titleTextStack = UIStackView()
-    private let titleLabel = UILabel()
-    private let originalTitleLabel = UILabel()
-    private let translationToggleButton = TranslationRevealAnimator.makeToggleButton(accessibilityLabel: "切换作品原文与译文")
+    let titleLabel = UILabel()
+    let originalTitleLabel = UILabel()
+    let translationToggleButton = TranslationRevealAnimator.makeToggleButton(accessibilityLabel: "切换作品原文与译文")
     private let metaLabel = UILabel()
     let metadataBadgesView = MetadataBadgeWrapView()
-    private let captionLabel = UILabel()
+    let captionTextView = UITextView()
+    var lastCaptionRenderedKey: String = ""
     let tagsContainer = TagWrapView()
     private var settingsObserver: NSObjectProtocol?
 
     // AI Translation state
-    private var showingOriginalTranslation = false
-    private var translatedTitle: String?
-    private var translatedSeriesTitle: String?
-    private var translatedCaption: String?
-    private var aiTranslatedTags: [String: String] = [:]
-    private var titleTranslationHandle: TranslationHandle?
-    private var seriesTitleTranslationHandle: TranslationHandle?
-    private var captionTranslationHandle: TranslationHandle?
-    private var tagTranslationHandles: [TranslationHandle] = []
+    var showingOriginalTranslation = false
+    var translatedTitle: String?
+    var translatedSeriesTitle: String?
+    var translatedCaption: String?
+    var aiTranslatedTags: [String: String] = [:]
+    var titleTranslationHandle: TranslationHandle?
+    var seriesTitleTranslationHandle: TranslationHandle?
+    var captionTranslationHandle: TranslationHandle?
+    var tagTranslationHandles: [TranslationHandle] = []
     private var translationStateObserver: NSObjectProtocol?
-    private var lastTranslatedTitleSource = ""
-    private var lastTranslatedSeriesTitleSource = ""
-    private var lastTranslatedCaptionSource = ""
-    private var lastTranslatedTagKey = ""
+    var lastTranslatedTitleSource = ""
+    var lastTranslatedSeriesTitleSource = ""
+    var lastTranslatedCaptionSource = ""
+    var lastTranslatedTagKey = ""
 
     private let relatedHeaderLabel = UILabel()
     private let relatedSlotContainer = UIView()
@@ -163,13 +177,17 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     var relatedState: RelatedLoadState = .loading
     private var relatedNextUrl: String?
     private var isLoadingMoreRelated = false
+    private var relatedBookmarkGenerations: [Int: UInt64] = [:]
+    private var quickJumpFinishWorkItem: DispatchWorkItem?
+    private var pdfExportTask: Task<Void, Never>?
+    private weak var pdfProgressAlert: UIAlertController?
 
     // Floating top bar (left Back + right Quick Jump [iPhone] + More circular Liquid Glass buttons)
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
-    private let jumpButton = UIButton(type: .system)
+    let jumpButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
-    private var jumpButtonMode: JumpButtonMode = .hidden
+    var jumpButtonMode: JumpButtonMode = .hidden
 
     // Centered bottom floating Liquid Glass Action Bar
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -183,7 +201,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private var lastPadLeftScrollY: CGFloat = 0
     private var lastPadRightScrollY: CGFloat = 0
     private var didFetchDetail = false
-    private var didCompleteDetailFetch = false
+    var didCompleteDetailFetch = false
     private var commentCountIsLowerBound = false
     private var isMangaArtwork: Bool
     private var isNavigatingToTag = false
@@ -191,12 +209,12 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
     // 用户决策：首次打开大于 3 张图的作品时，淡入全屏暗化聚光灯引导高亮右上角下翻按钮，
     // 并在引导出现前短暂锁定顶部滚动防止手快下翻导致按钮变成回顶；点击「我知道了」或点下翻按钮后永久不再显示。
-    private var multiPageJumpGuideView: MultiPageJumpCoachMarkView?
-    private var scrollLockedForMultiPageGuide = false
-    private var scrollUnlockSafetyWorkItem: DispatchWorkItem?
+    var multiPageJumpGuideView: MultiPageJumpCoachMarkView?
+    var scrollLockedForMultiPageGuide = false
+    var scrollUnlockSafetyWorkItem: DispatchWorkItem?
     var isViewCurrentlyVisible = false
     private var statsRecordedArtworkID: Int?
-    private var pendingMultiPageGuideRecheckAfterModal = false
+    var pendingMultiPageGuideRecheckAfterModal = false
 
     /// Fired whenever the multi-page spotlight coach mark is shown (`true`) or dismissed/torn down (`false`),
     /// allowing `ArtworkPagerViewController` to lock/unlock horizontal artwork paging.
@@ -233,6 +251,10 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     deinit {
         padStageFallbackWorkItem?.cancel()
         scrollUnlockSafetyWorkItem?.cancel()
+        quickJumpFinishWorkItem?.cancel()
+        authorRecentWorksDelayWorkItem?.cancel()
+        authorRecentWorksTask?.cancel()
+        pdfExportTask?.cancel()
         ugoiraFetchTask?.cancel()
         if let player = ugoiraPlayer {
             Task { @MainActor in
@@ -255,7 +277,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
-    private func l10n(_ key: String, fallback: String) -> String {
+    func l10n(_ key: String, fallback: String) -> String {
         PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
     }
 
@@ -284,6 +306,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             self.rebuildMoreMenu()
             self.rebuildBookmarkMenu()
             self.updateFollowAppearance()
+            self.authorRecentStripView.updateLocalization()
             self.renderDetails()
         }
 
@@ -423,6 +446,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if isBeingDismissed || isMovingFromParent {
             padStageFallbackWorkItem?.cancel()
             padStageFallbackWorkItem = nil
+            quickJumpFinishWorkItem?.cancel()
+            quickJumpFinishWorkItem = nil
+            authorRecentWorksDelayWorkItem?.cancel()
+            authorRecentWorksDelayWorkItem = nil
+            authorRecentWorksTask?.cancel()
+            authorRecentWorksTask = nil
+            pdfExportTask?.cancel()
+            pdfExportTask = nil
             stopAndReleaseUgoira()
             mediaImageTokens.forEach { NativeArtworkImageLoader.shared.cancel($0) }
             mediaImageTokens.removeAll()
@@ -488,7 +519,15 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if coversScreen {
             pauseUgoiraForLifecycle()
         }
+        if viewControllerToPresent.presentationController?.delegate == nil {
+            viewControllerToPresent.presentationController?.delegate = self
+        }
         super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        recheckMultiPageJumpGuideAfterModalDismissal()
+        syncUgoiraPlaybackState()
     }
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
@@ -624,7 +663,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         ])
     }
 
-    private func resolvedContainerSize() -> CGSize {
+    func resolvedContainerSize() -> CGSize {
         if view.bounds.width > 10 && view.bounds.height > 10 { return view.bounds.size }
         if let winSize = view.window?.bounds.size, winSize.width > 10 && winSize.height > 10 { return winSize }
         if let sceneSize = UIApplication.shared.connectedScenes
@@ -670,6 +709,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 if !(detail.related ?? []).isEmpty {
                     renderRelatedArtworks()
                 }
+            }
+            if isTwoColumnActive {
+                refreshPadAmbientGlowIfNeeded(animated: false)
+            } else {
+                refreshBottomEdgeReflectionIfNeeded(animated: false)
             }
             return
         }
@@ -722,6 +766,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             hasAppliedInitialPadRightOffset = false
             updatePadLeftVerticalAlignment()
             updatePadRightScrollInsets()
+            refreshPadAmbientGlowIfNeeded(animated: false)
         } else {
             hasAppliedInitialPadRightOffset = false
             padSplitStack.isHidden = true
@@ -737,6 +782,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             phoneContentStack.addArrangedSubview(detailsStack)
             phoneContentStack.setCustomSpacing(-42, after: mediaStack)
             phoneContentStack.bringSubviewToFront(detailsStack)
+            refreshBottomEdgeReflectionIfNeeded(animated: false)
         }
 
         relatedMasonryView.columns = targetCols
@@ -857,7 +903,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
-    private func updatePadAmbientGlowVisibility(animated: Bool) {
+    func updatePadAmbientGlowVisibility(animated: Bool) {
         let shouldShow = isTwoColumnActive && isPadVerticallyCentered && padAmbientGlowView.image != nil
         let targetAlpha: CGFloat = shouldShow
             ? (traitCollection.userInterfaceStyle == .dark ? 0.30 : 0.22)
@@ -982,9 +1028,14 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         } else {
             let atTop = phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 8
             if atTop {
-                let infoTopInView = infoGlassCard.convert(CGPoint.zero, to: view).y
-                let infoBelowScreen = infoTopInView > view.bounds.height - 44
-                nextMode = infoBelowScreen ? .toInfo : .hidden
+                if multiPageJumpGuideView != nil && (!didCompleteDetailFetch || mediaStack.bounds.height <= 20) {
+                    // Preserve active spotlight guide across intermediate layout frames until dimensions stabilize.
+                    nextMode = .toInfo
+                } else {
+                    let infoTopInView = infoGlassCard.convert(CGPoint.zero, to: view).y
+                    let infoBelowScreen = infoTopInView > view.bounds.height - 44
+                    nextMode = infoBelowScreen ? .toInfo : .hidden
+                }
             } else {
                 nextMode = .toTop
             }
@@ -1045,7 +1096,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         performQuickJump(emitHaptic: true)
     }
 
-    private func performQuickJump(emitHaptic: Bool) {
+    func performQuickJump(emitHaptic: Bool) {
         guard !isTwoColumnActive else { return }
         if multiPageJumpGuideView != nil {
             dismissMultiPageJumpGuide(markSeen: true, triggerJump: false)
@@ -1063,6 +1114,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             phoneScrollView.setContentOffset(target, animated: !reduceMotion)
         case .toInfo:
             // Immediately cancel all intermediate pages and prioritize ONLY the last page + related artworks!
+            quickJumpFinishWorkItem?.cancel()
             isJumpingToDetails = true
             updateVisibleMediaPages(force: true, prioritizeLastPage: true)
             phoneScrollView.layoutIfNeeded()
@@ -1072,205 +1124,56 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             let maxOffsetY = max(minOffsetY, phoneScrollView.contentSize.height - phoneScrollView.bounds.height + phoneScrollView.contentInset.bottom)
             let targetY = min(max(minOffsetY, infoRectInScroll.minY - desiredTopClearance), maxOffsetY)
             phoneScrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: !reduceMotion)
-            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.05 : 0.42)) { [weak self] in
+            let finishWork = DispatchWorkItem { [weak self] in
                 guard let self else { return }
+                self.quickJumpFinishWorkItem = nil
                 self.isJumpingToDetails = false
                 self.updateVisibleMediaPages(force: true, prioritizeLastPage: true)
                 self.checkRelatedFillAndPagination()
             }
-        }
-    }
-
-    // MARK: - Multi-Page (>3 Pages) Quick-Jump Spotlight Guide
-
-    private var effectivePageCount: Int {
-        max(detail.pages.count, detail.expectedPageCount ?? 1, initialCard.pageCount)
-    }
-
-    private var isEligibleForMultiPageJumpGuide: Bool {
-        !PixAPRuntime.shared.settings.didShowMultiPageJumpGuide
-            && !isTwoColumnActive
-            && effectivePageCount > 3
-    }
-
-    private func setScrollLockedForMultiPageGuide(_ locked: Bool) {
-        guard scrollLockedForMultiPageGuide != locked else { return }
-        scrollLockedForMultiPageGuide = locked
-        phoneScrollView.isScrollEnabled = !locked
-        if !locked {
-            scrollUnlockSafetyWorkItem?.cancel()
-            scrollUnlockSafetyWorkItem = nil
-        }
-    }
-
-    var hasActiveModalPresentation: Bool {
-        presentedViewController != nil
-            || parent?.presentedViewController != nil
-            || parent?.parent?.presentedViewController != nil
-            || navigationController?.presentedViewController != nil
-    }
-
-    /// Prevents a fast user from scrolling away from the top of a >3-page artwork before the
-    /// one-time spotlight guide appears (which would flip the top-right jump button into "to top").
-    private func lockTopScrollBeforeMultiPageGuideIfNeeded() {
-        guard isEligibleForMultiPageJumpGuide,
-              multiPageJumpGuideView == nil,
-              !hasActiveModalPresentation else {
-            releaseScrollLockIfMultiPageGuideUnavailable()
-            return
-        }
-        let atTop = phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 8
-        guard atTop else { return }
-        setScrollLockedForMultiPageGuide(true)
-
-        // Safety valve: never keep scrolling locked indefinitely if full detail fetch stalls offline.
-        scrollUnlockSafetyWorkItem?.cancel()
-        let safety = DispatchWorkItem { [weak self] in
-            guard let self, self.multiPageJumpGuideView == nil else { return }
-            self.setScrollLockedForMultiPageGuide(false)
-        }
-        scrollUnlockSafetyWorkItem = safety
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: safety)
-    }
-
-    private func releaseScrollLockIfMultiPageGuideUnavailable() {
-        if multiPageJumpGuideView == nil {
-            setScrollLockedForMultiPageGuide(false)
-        }
-    }
-
-    private func recheckMultiPageJumpGuideAfterModalDismissal() {
-        guard pendingMultiPageGuideRecheckAfterModal,
-              !hasActiveModalPresentation,
-              isViewCurrentlyVisible else { return }
-        pendingMultiPageGuideRecheckAfterModal = false
-        DispatchQueue.main.async { [weak self] in
-            guard let self,
-                  !self.hasActiveModalPresentation,
-                  self.isViewCurrentlyVisible else { return }
-            self.view.layoutIfNeeded()
-            self.updateJumpButtonState(animated: false)
-            self.presentMultiPageJumpGuideIfNeeded()
-        }
-    }
-
-    private func spotlightCenterInView() -> CGPoint {
-        jumpButton.convert(CGPoint(x: jumpButton.bounds.midX, y: jumpButton.bounds.midY), to: view)
-    }
-
-    private func presentMultiPageJumpGuideIfNeeded() {
-        guard isViewCurrentlyVisible,
-              multiPageJumpGuideView == nil,
-              view.window != nil else { return }
-
-        // Never mount the spotlight coach mark behind an active sheet/overFullScreen/alert modal.
-        guard !hasActiveModalPresentation else {
-            pendingMultiPageGuideRecheckAfterModal = true
-            releaseScrollLockIfMultiPageGuideUnavailable()
-            if let modal = presentedViewController
-                ?? parent?.presentedViewController
-                ?? parent?.parent?.presentedViewController
-                ?? navigationController?.presentedViewController,
-               modal.isBeingDismissed,
-               let tc = modal.transitionCoordinator {
-                tc.animate(alongsideTransition: nil) { [weak self] _ in
-                    self?.recheckMultiPageJumpGuideAfterModalDismissal()
-                }
-            }
-            return
-        }
-
-        guard isEligibleForMultiPageJumpGuide else {
-            releaseScrollLockIfMultiPageGuideUnavailable()
-            return
-        }
-
-        // Wait briefly for `fetchFullDetail()` if initial placeholder had only 1 short page.
-        guard jumpButtonMode == .toInfo, !jumpButton.isHidden, jumpButton.bounds.width > 1 else {
-            if didCompleteDetailFetch {
-                releaseScrollLockIfMultiPageGuideUnavailable()
-            }
-            return
-        }
-
-        // Cancel safety timer once the guide itself is presented and dismissible by the user.
-        pendingMultiPageGuideRecheckAfterModal = false
-        scrollUnlockSafetyWorkItem?.cancel()
-        scrollUnlockSafetyWorkItem = nil
-        setScrollLockedForMultiPageGuide(true)
-
-        let guide = MultiPageJumpCoachMarkView(
-            title: l10n("multi_page_jump_guide_title", fallback: "直达作品简介"),
-            message: l10n(
-                "multi_page_jump_guide_message",
-                fallback: "多图作品在顶部时，点击右上角下翻按钮即可一键直达作品简介与相关推荐。"
-            ),
-            acknowledgeTitle: l10n("got_it", fallback: "我知道了"),
-            spotlightLabel: l10n("artwork_info", fallback: "作品简介")
-        )
-        guide.frame = view.bounds
-        guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        guide.updateSpotlight(center: spotlightCenterInView())
-        guide.onAcknowledge = { [weak self] in
-            self?.dismissMultiPageJumpGuide(markSeen: true, triggerJump: false)
-        }
-        guide.onTapSpotlight = { [weak self] in
-            self?.dismissMultiPageJumpGuide(markSeen: true, triggerJump: true)
-        }
-        view.addSubview(guide)
-        view.bringSubviewToFront(guide)
-        multiPageJumpGuideView = guide
-        onMultiPageJumpGuideVisibilityChanged?(true)
-        guide.presentAnimated()
-    }
-
-    private func syncMultiPageJumpGuideLayout() {
-        guard let guide = multiPageJumpGuideView else { return }
-        if isTwoColumnActive || jumpButtonMode != .toInfo || jumpButton.isHidden {
-            dismissMultiPageJumpGuide(markSeen: false, triggerJump: false)
-            return
-        }
-        guide.updateSpotlight(center: spotlightCenterInView())
-    }
-
-    private func dismissMultiPageJumpGuide(markSeen: Bool, triggerJump: Bool) {
-        if markSeen {
-            PixAPRuntime.shared.settings.didShowMultiPageJumpGuide = true
-        }
-        let wasShowing = multiPageJumpGuideView != nil
-        let guide = multiPageJumpGuideView
-        multiPageJumpGuideView = nil
-        setScrollLockedForMultiPageGuide(false)
-        if wasShowing {
-            onMultiPageJumpGuideVisibilityChanged?(false)
-        }
-        guide?.dismissAnimated {}
-        if triggerJump {
-            performQuickJump(emitHaptic: false)
-        }
-    }
-
-    private func tearDownMultiPageJumpGuideWithoutMarkingSeen() {
-        scrollUnlockSafetyWorkItem?.cancel()
-        scrollUnlockSafetyWorkItem = nil
-        let wasShowing = multiPageJumpGuideView != nil
-        if let guide = multiPageJumpGuideView {
-            multiPageJumpGuideView = nil
-            guide.removeFromSuperview()
-        }
-        setScrollLockedForMultiPageGuide(false)
-        if wasShowing {
-            onMultiPageJumpGuideVisibilityChanged?(false)
+            quickJumpFinishWorkItem = finishWork
+            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.05 : 0.42), execute: finishWork)
         }
     }
 
     private func rebuildMoreMenu() {
-        let saveAll = UIAction(
-            title: l10n("save_all_pages", fallback: "保存全部原图"),
-            image: UIImage(systemName: "square.and.arrow.down.on.square")
-        ) { [weak self] _ in
-            self?.performSaveAllPages()
+        let isMultiPage = effectivePageCount > 1 && !detail.isUgoira
+        var primaryItems: [UIMenuElement] = []
+
+        if detail.isUgoira {
+            let saveUgoira = UIAction(
+                title: l10n("save_ugoira_gif", fallback: "保存动图 GIF"),
+                image: UIImage(systemName: "arrow.down.circle")
+            ) { [weak self] _ in
+                self?.performSave(pageIndex: 0)
+            }
+            primaryItems.append(saveUgoira)
+        } else if isMultiPage {
+            let saveAll = UIAction(
+                title: l10n("save_all_pages", fallback: "保存全部原图"),
+                image: UIImage(systemName: "square.and.arrow.down.on.square")
+            ) { [weak self] _ in
+                self?.performSaveAllPages()
+            }
+            let exportPDF = UIAction(
+                title: l10n("export_as_pdf", fallback: "导出为 PDF"),
+                image: UIImage(systemName: "doc.richtext")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.exportAllPagesAsPDF(sourceView: self.moreButton)
+            }
+            primaryItems.append(saveAll)
+            primaryItems.append(exportPDF)
+        } else {
+            let saveSingle = UIAction(
+                title: l10n("save_original_image", fallback: "保存原图"),
+                image: UIImage(systemName: "arrow.down.circle")
+            ) { [weak self] _ in
+                self?.performSave(pageIndex: 0)
+            }
+            primaryItems.append(saveSingle)
         }
+
         let copyImage = UIAction(
             title: l10n("copy_original_image", fallback: "复制原图"),
             image: UIImage(systemName: "photo.on.rectangle")
@@ -1327,7 +1230,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             self.onDismiss()
         }
         let dangerMenu = UIMenu(options: .displayInline, children: [muteWork, muteAuthor])
-        moreButton.menu = UIMenu(title: "", children: [saveAll, copyImage, copyInfo, shareAction, copyLink, dangerMenu])
+        primaryItems.append(contentsOf: [copyImage, copyInfo, shareAction, copyLink, dangerMenu])
+        moreButton.menu = UIMenu(title: "", children: primaryItems)
     }
 
     private func buildFloatingBottomBar() {
@@ -1473,6 +1377,17 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             followButton.centerYAnchor.constraint(equalTo: authorCard.centerYAnchor),
         ])
 
+        authorRecentStripView.isHidden = true
+        authorRecentStripView.onSelectItem = { [weak self] authorItems, idx in
+            guard let self else { return }
+            self.onOpenRelated(authorItems, idx) { [weak self] targetId in
+                self?.authorRecentStripView.sourceImageView(for: targetId)
+            }
+        }
+        authorRecentStripView.onTapSeeAll = { [weak self] in
+            self?.handleOpenAuthor()
+        }
+
         titleLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 20, weight: .bold))
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 0
@@ -1519,29 +1434,26 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
         metadataBadgesView.isHidden = true
 
-        captionLabel.font = .preferredFont(forTextStyle: .body)
-        captionLabel.textColor = .label
-        captionLabel.numberOfLines = 0
+        captionTextView.isEditable = false
+        captionTextView.isScrollEnabled = false
+        captionTextView.isSelectable = true
+        captionTextView.backgroundColor = .clear
+        captionTextView.textContainerInset = .zero
+        captionTextView.textContainer.lineFragmentPadding = 0
+        captionTextView.font = .preferredFont(forTextStyle: .body)
+        captionTextView.adjustsFontForContentSizeCategory = true
+        captionTextView.textColor = .label
+        captionTextView.dataDetectorTypes = [.link]
+        captionTextView.delegate = self
+        captionTextView.setContentCompressionResistancePriority(.required, for: .vertical)
+        captionTextView.setContentHuggingPriority(.required, for: .vertical)
+        updateCaptionLinkColors()
 
         tagsContainer.onSelectTag = { [weak self] tag in
-            guard let self, !self.isNavigatingToTag, !self.isBeingDismissed else { return }
-            self.isNavigatingToTag = true
-            let presenter = self.presentingViewController
-            if let presenter {
-                presenter.dismiss(animated: true) {
-                    // Defer one runloop turn so UIKit's `.zoom` dismissal fully settles
-                    // before presenting the Search Results modal stack.
-                    DispatchQueue.main.async {
-                        NativeCoreService.shared.openTag(tag)
-                    }
-                }
-            } else {
-                self.isNavigatingToTag = false
-                NativeCoreService.shared.openTag(tag)
-            }
+            self?.navigateToTagSearch(tag)
         }
 
-        [authorCard, seriesBannerView, titleHeaderRow, metaLabel, metadataBadgesView, captionLabel, tagsContainer]
+        [authorCard, authorRecentStripView, seriesBannerView, titleHeaderRow, metaLabel, metadataBadgesView, captionTextView, tagsContainer]
             .forEach { infoContentStack.addArrangedSubview($0) }
 
         if translationStateObserver == nil {
@@ -1569,6 +1481,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self?.relatedMasonryView.sourceImageView(for: targetId)
             }
         }
+        relatedMasonryView.onToggleBookmark = { [weak self] item, _ in
+            self?.handleRelatedCardBookmarkToggle(item)
+        }
         relatedMasonryView.onLeadBatchSettled = { [weak self] in
             self?.advancePadLoadStageIfReady()
         }
@@ -1595,10 +1510,10 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         ])
     }
 
-    private func renderDetails() {
+    func renderDetails() {
         authorNameLabel.text = detail.authorName
         applyCurrentTitlePresentation(animated: false)
-        titleHeaderRow.isHidden = detail.title.isEmpty && stripHTML(detail.caption).isEmpty
+        titleHeaderRow.isHidden = detail.title.isEmpty && plainCaptionText(from: detail.caption).isEmpty
 
         applyCurrentSeriesPresentation()
 
@@ -1626,9 +1541,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
 
         relatedHeaderLabel.text = l10n("related_artworks", fallback: "相关作品")
 
-        let cleanCaption = stripHTML(detail.caption)
+        let cleanCaption = plainCaptionText(from: detail.caption)
         applyCurrentCaptionPresentation(originalCaption: cleanCaption, animated: false)
-        captionLabel.isHidden = cleanCaption.isEmpty
+        captionTextView.isHidden = cleanCaption.isEmpty
 
         let useTranslatedTags = TranslationService.shared.isFeatureAvailable && !showingOriginalTranslation
         tagsContainer.configure(
@@ -1672,8 +1587,20 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         renderRelatedArtworks()
     }
 
+    private func resolvedRelatedGridWidth() -> CGFloat {
+        if relatedSlotContainer.bounds.width > 20 {
+            return relatedSlotContainer.bounds.width
+        }
+        let containerSize = resolvedContainerSize()
+        if isTwoColumnActive {
+            return max(240, floor(containerSize.width * 0.44 - 32))
+        }
+        return max(240, floor(containerSize.width - 24))
+    }
+
     private func renderRelatedArtworks() {
         let cols = resolvedRelatedColumns(for: resolvedContainerSize(), twoColumn: isTwoColumnActive)
+        let targetWidth = resolvedRelatedGridWidth()
         relatedSkeletonView.columns = cols
 
         if let related = detail.related, !related.isEmpty {
@@ -1687,7 +1614,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             relatedMasonryView.configure(
                 items: related,
                 columns: cols,
-                nsfwMode: detail.nsfwMode
+                nsfwMode: detail.nsfwMode,
+                targetWidth: targetWidth
             )
             updateVisibleRelatedCards(force: true)
             advancePadLoadStageIfReady()
@@ -1709,7 +1637,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             relatedMasonryView.setCollapsed(true)
             relatedEmptyView.setCollapsed(false)
             attachRelatedSlotView(relatedEmptyView)
-            relatedMasonryView.configure(items: [], columns: cols, nsfwMode: detail.nsfwMode)
+            relatedMasonryView.configure(items: [], columns: cols, nsfwMode: detail.nsfwMode, targetWidth: targetWidth)
             advancePadLoadStageIfReady()
         case .loaded:
             relatedHeaderLabel.isHidden = false
@@ -1718,6 +1646,142 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             relatedMasonryView.setCollapsed(true)
             relatedEmptyView.setCollapsed(false)
             attachRelatedSlotView(relatedEmptyView)
+        }
+    }
+
+    /// Direct bookmark heart toggle on a related artwork card: mirrors `ArtworkGridCell`
+    /// with optimistic UI update, rollback on failure, haptics, and `settings.defaultPrivateLike`.
+    private func handleRelatedCardBookmarkToggle(_ item: ArtworkCardItem) {
+        let id = item.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
+            guard loggedIn else {
+                PixAPNavigationBus.navigate(.login)
+                return
+            }
+            guard var related = self.detail.related,
+                  let idx = related.firstIndex(where: { $0.id == id }) else {
+                return
+            }
+            let previous = related[idx].isBookmarked
+            let optimistic = !previous
+            let gen = (self.relatedBookmarkGenerations[id] ?? 0) &+ 1
+            self.relatedBookmarkGenerations[id] = gen
+
+            related[idx] = related[idx].withBookmarked(optimistic)
+            self.detail.related = related
+            self.relatedMasonryView.updateBookmarked(id: id, bookmarked: optimistic, animated: true)
+            PixAPHaptics.impact(.light)
+
+            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: id,
+                currentlyBookmarked: previous,
+                forcePrivate: nil
+            )
+            guard self.relatedBookmarkGenerations[id] == gen else { return }
+
+            if let confirmed {
+                if var latest = self.detail.related,
+                   let latestIdx = latest.firstIndex(where: { $0.id == id }),
+                   latest[latestIdx].isBookmarked != confirmed {
+                    latest[latestIdx] = latest[latestIdx].withBookmarked(confirmed)
+                    self.detail.related = latest
+                    self.relatedMasonryView.updateBookmarked(id: id, bookmarked: confirmed, animated: false)
+                }
+            } else {
+                if var latest = self.detail.related,
+                   let rollbackIdx = latest.firstIndex(where: { $0.id == id }) {
+                    latest[rollbackIdx] = latest[rollbackIdx].withBookmarked(previous)
+                    self.detail.related = latest
+                    self.relatedMasonryView.updateBookmarked(id: id, bookmarked: previous, animated: false)
+                }
+                PixAPHaptics.notification(.error)
+                let lang = PixAPRuntime.shared.settings.language
+                let actionLabel = optimistic
+                    ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+                    : PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+                let failedLabel = PixAPL10n.text("failed", language: lang, fallback: "失败")
+                let separator = (lang == .enUS || lang == .ko) ? " " : ""
+                NativeHUD.showError("\(actionLabel)\(separator)\(failedLabel)")
+            }
+        }
+    }
+
+    // MARK: - Author Recent Works Horizontal Strip (Strictly Idle-Gated per AGENTS.md #5)
+
+    // 用户决策：详情页作者近作横向预览条严格在主图首图加载完成后延迟懒加载，绝不抢占主图带宽。
+    func scheduleAuthorRecentWorksFetchIfReady() {
+        let targetAuthorId = detail.authorId
+        guard targetAuthorId > 0,
+              authorRecentWorksFetchedUserId != targetAuthorId,
+              !didScheduleAuthorRecentWorks,
+              !isBeingDismissed,
+              view.window != nil else {
+            return
+        }
+        didScheduleAuthorRecentWorks = true
+        authorRecentWorksDelayWorkItem?.cancel()
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.authorRecentWorksDelayWorkItem = nil
+            guard !self.isBeingDismissed,
+                  self.view.window != nil,
+                  self.detail.authorId == targetAuthorId else {
+                self.didScheduleAuthorRecentWorks = false
+                return
+            }
+            self.fetchAuthorRecentWorks(userId: targetAuthorId)
+        }
+        authorRecentWorksDelayWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func fetchAuthorRecentWorks(userId: Int) {
+        authorRecentWorksTask?.cancel()
+        let currentArtworkId = artworkID
+        let preferManga = isMangaArtwork
+        authorRecentWorksTask = Task { @MainActor [weak self] in
+            let primaryType = preferManga ? "manga" : "illust"
+            var page = await NativeCoreService.shared.fetchUserWorksPage(userId: userId, workType: primaryType)
+            guard let self, !Task.isCancelled else { return }
+            var candidates = page.items.filter { $0.id != currentArtworkId }
+            if candidates.isEmpty && primaryType == "manga" {
+                page = await NativeCoreService.shared.fetchUserWorksPage(userId: userId, workType: "illust")
+                guard !Task.isCancelled else { return }
+                candidates = page.items.filter { $0.id != currentArtworkId }
+            }
+            self.authorRecentWorksTask = nil
+            guard self.detail.authorId == userId, !self.isBeingDismissed else { return }
+            self.authorRecentWorksFetchedUserId = userId
+
+            let filtered = Array(
+                NativeFeedDiskCache.reapplyLiveContentFilter(to: candidates, allowAI: false)
+                    .prefix(10)
+            )
+            self.authorRecentWorks = filtered
+            guard !filtered.isEmpty else {
+                self.authorRecentStripView.isHidden = true
+                return
+            }
+            self.authorRecentStripView.configure(
+                items: filtered,
+                nsfwMode: self.detail.nsfwMode,
+                palette: self.currentPalette,
+                traitCollection: self.traitCollection
+            )
+            if self.authorRecentStripView.isHidden {
+                self.authorRecentStripView.isHidden = false
+                if self.view.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                    self.authorRecentStripView.alpha = 0
+                    UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                        self.authorRecentStripView.alpha = 1
+                    }
+                } else {
+                    self.authorRecentStripView.alpha = 1
+                }
+            }
         }
     }
 
@@ -1925,6 +1989,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             }
             let pagesChanged = decoded.pages != self.detail.pages || decoded.isUgoira != self.detail.isUgoira
             self.detail = decoded
+            self.rebuildMoreMenu()
             self.applyLandscapeTopSafeInsetIfNeeded()
             if pagesChanged {
                 self.renderMediaPages()
@@ -1933,6 +1998,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
                 self.fetchUgoiraFramesAsyncIfNeeded()
             }
             self.renderDetails()
+            if (self.pageLoadedTiers[0] ?? 0) >= 3 || self.isPrimaryMediaIdle {
+                self.scheduleAuthorRecentWorksFetchIfReady()
+            }
             self.recordBrowsingStatsIfVisible()
             self.view.layoutIfNeeded()
             self.updateJumpButtonState(animated: false)
@@ -2219,6 +2287,11 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             PixAPHaptics.impact(.medium)
             self?.performSaveAllPages()
         })
+        sheet.addAction(UIAlertAction(title: l10n("export_as_pdf", fallback: "导出为 PDF"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            PixAPHaptics.impact(.medium)
+            self.exportAllPagesAsPDF(sourceView: self.saveButton)
+        })
         sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = saveButton
@@ -2240,6 +2313,212 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         } else {
             performSave(pageIndex: currentPage)
         }
+    }
+
+    // MARK: - Multi-Page Single-File PDF Export (Zero External Dependencies)
+
+    private func exportAllPagesAsPDF(sourceView: UIView) {
+        let pages = detail.pages
+        guard pages.count > 1, !detail.isUgoira else { return }
+
+        pdfExportTask?.cancel()
+        let artworkId = artworkID
+        let rawTitle = detail.title
+        let totalPages = pages.count
+
+        let progressAlert = UIAlertController(
+            title: l10n("exporting_pdf_title", fallback: "正在生成 PDF"),
+            message: "0 / \(totalPages)",
+            preferredStyle: .alert
+        )
+        progressAlert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel) { [weak self] _ in
+            self?.pdfExportTask?.cancel()
+            self?.pdfExportTask = nil
+        })
+        pdfProgressAlert = progressAlert
+        present(progressAlert, animated: true)
+
+        pdfExportTask = Task { @MainActor [weak self, weak sourceView] in
+            guard let self else { return }
+            defer { self.pdfExportTask = nil }
+
+            var resolvedFileURLs: [URL] = []
+            resolvedFileURLs.reserveCapacity(totalPages)
+
+            for (idx, page) in pages.enumerated() {
+                if Task.isCancelled {
+                    await self.dismissPDFProgressAlertIfNeeded()
+                    return
+                }
+                if let fileURL = await Self.resolvePageFileURLForPDF(page) {
+                    resolvedFileURLs.append(fileURL)
+                }
+                if Task.isCancelled {
+                    await self.dismissPDFProgressAlertIfNeeded()
+                    return
+                }
+                self.pdfProgressAlert?.message = "\(idx + 1) / \(totalPages)"
+            }
+
+            guard !Task.isCancelled else {
+                await self.dismissPDFProgressAlertIfNeeded()
+                return
+            }
+
+            guard !resolvedFileURLs.isEmpty else {
+                await self.dismissPDFProgressAlertIfNeeded()
+                NativeHUD.showError(self.l10n("export_pdf_failed", fallback: "导出 PDF 失败"))
+                return
+            }
+
+            let pdfURL: URL? = await Task.detached(priority: .userInitiated) {
+                Self.renderPagesToTemporaryPDF(
+                    fileURLs: resolvedFileURLs,
+                    title: rawTitle,
+                    artworkId: artworkId
+                )
+            }.value
+
+            await self.dismissPDFProgressAlertIfNeeded()
+
+            guard !Task.isCancelled else {
+                if let pdfURL {
+                    try? FileManager.default.removeItem(at: pdfURL)
+                }
+                return
+            }
+
+            guard let pdfURL else {
+                NativeHUD.showError(self.l10n("export_pdf_failed", fallback: "导出 PDF 失败"))
+                return
+            }
+
+            guard self.view.window != nil, !self.isBeingDismissed else {
+                try? FileManager.default.removeItem(at: pdfURL)
+                return
+            }
+
+            let activity = UIActivityViewController(activityItems: [pdfURL], applicationActivities: nil)
+            activity.completionWithItemsHandler = { _, _, _, _ in
+                try? FileManager.default.removeItem(at: pdfURL)
+            }
+            if let pop = activity.popoverPresentationController {
+                if let sourceView, sourceView.window != nil {
+                    pop.sourceView = sourceView
+                    pop.sourceRect = sourceView.bounds
+                } else if self.moreButton.window != nil {
+                    pop.sourceView = self.moreButton
+                    pop.sourceRect = self.moreButton.bounds
+                } else {
+                    pop.sourceView = self.view
+                    pop.sourceRect = CGRect(
+                        x: self.view.bounds.midX,
+                        y: self.view.bounds.midY,
+                        width: 1,
+                        height: 1
+                    )
+                }
+            }
+            self.present(activity, animated: true)
+        }
+    }
+
+    private func dismissPDFProgressAlertIfNeeded() async {
+        guard let alert = pdfProgressAlert else { return }
+        pdfProgressAlert = nil
+        guard alert.presentingViewController != nil else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            alert.dismiss(animated: true) {
+                continuation.resume()
+            }
+        }
+    }
+
+    private static func resolvePageFileURLForPDF(_ page: ArtworkDetailPayload.PageImage) async -> URL? {
+        let localCandidates = [page.originalPath, page.previewPath, page.lowPreviewPath]
+        for rawPath in localCandidates {
+            if let path = rawPath, !path.isEmpty {
+                let resolved = DemoAssetBundle.filePath(for: path) ?? path
+                if FileManager.default.fileExists(atPath: resolved) {
+                    return URL(fileURLWithPath: resolved)
+                }
+            }
+        }
+        let remoteCandidates = [page.originalUrl, page.previewUrl, page.lowPreviewUrl]
+        for rawUrl in remoteCandidates {
+            guard let urlStr = rawUrl, !urlStr.isEmpty else { continue }
+            if let fileURL = try? await PixAPRuntime.shared.imagePipeline.fetchImageFileURL(for: urlStr) {
+                return fileURL
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func sanitizedPDFFileName(title: String, artworkId: Int) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let forbidden = CharacterSet(charactersIn: "/\\:?*\"<>|\n\r\t\0")
+        let cleaned = trimmed
+            .components(separatedBy: forbidden)
+            .joined(separator: "_")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". _"))
+        if cleaned.isEmpty {
+            return "PixAP_\(artworkId).pdf"
+        }
+        let capped = String(cleaned.prefix(56))
+        return "\(capped)_\(artworkId).pdf"
+    }
+
+    private nonisolated static func renderPagesToTemporaryPDF(
+        fileURLs: [URL],
+        title: String,
+        artworkId: Int
+    ) -> URL? {
+        let fileName = sanitizedPDFFileName(title: title, artworkId: artworkId)
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString.prefix(8))_\(fileName)")
+        try? FileManager.default.removeItem(at: destination)
+
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextTitle as String: title.isEmpty ? "Pixiv #\(artworkId)" : title,
+            kCGPDFContextCreator as String: "PixAP",
+        ]
+
+        var wroteAnyPage = false
+        let renderer = UIGraphicsPDFRenderer(bounds: .zero, format: format)
+        do {
+            try renderer.writePDF(to: destination) { ctx in
+                for fileURL in fileURLs {
+                    if Task.isCancelled { break }
+                    autoreleasepool {
+                        guard let image = UIImage(contentsOfFile: fileURL.path) else { return }
+                        let rawW = max(1, image.size.width * image.scale)
+                        let rawH = max(1, image.size.height * image.scale)
+                        let maxPageSide: CGFloat = 4096
+                        let scale = min(1.0, maxPageSide / max(rawW, rawH))
+                        let pageRect = CGRect(
+                            origin: .zero,
+                            size: CGSize(
+                                width: max(1, (rawW * scale).rounded()),
+                                height: max(1, (rawH * scale).rounded())
+                            )
+                        )
+                        ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+                        image.draw(in: pageRect)
+                        wroteAnyPage = true
+                    }
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+
+        if Task.isCancelled || !wroteAnyPage {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+        return destination
     }
 
     @objc private func handleOpenComments() {
@@ -2266,248 +2545,37 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         present(nav, animated: true)
     }
 
-    // MARK: - AI Translation
+    /// Dismisses the full contiguous chain of nested `ArtworkPagerViewController` instances
+    /// (e.g. opened via related artworks or author recent works) before navigating to tag search,
+    /// ensuring no orphaned detail pagers remain stacked behind the search results sheet.
+    private func navigateToTagSearch(_ tag: String) {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isNavigatingToTag, !isBeingDismissed else { return }
+        isNavigatingToTag = true
 
-    private var currentTranslationContext: TranslationContext {
-        let isR18 = detail.isNsfw || detail.tags.contains {
-            let low = $0.name.lowercased()
-            return low == "r-18" || low == "r-18g" || low.contains("r-18")
+        var topPager: UIViewController?
+        if let ownPager = parent?.parent as? ArtworkPagerViewController {
+            topPager = ownPager
+        } else if let ownPager = parent as? ArtworkPagerViewController {
+            topPager = ownPager
         }
-        let knownTags = detail.tags.prefix(6).map { tag -> String in
-            if let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines), !official.isEmpty {
-                return official
+        while let currentPager = topPager,
+              let parentPager = currentPager.presentingViewController as? ArtworkPagerViewController {
+            topPager = parentPager
+        }
+
+        let dismissHost = topPager?.presentingViewController ?? presentingViewController
+        if let dismissHost, dismissHost.presentedViewController != nil {
+            dismissHost.dismiss(animated: true) {
+                // Defer one runloop turn so UIKit's `.zoom` dismissal fully settles
+                // before presenting the Search Results modal stack.
+                DispatchQueue.main.async {
+                    NativeCoreService.shared.openTag(trimmed)
+                }
             }
-            if let ai = aiTranslatedTags[tag.name], !ai.isEmpty {
-                return ai
-            }
-            return tag.name
-        }
-        return TranslationContext(artworkTitle: detail.title, knownTags: knownTags, isR18: isR18)
-    }
-
-    private func cancelTranslations() {
-        titleTranslationHandle?.cancel()
-        titleTranslationHandle = nil
-        seriesTitleTranslationHandle?.cancel()
-        seriesTitleTranslationHandle = nil
-        captionTranslationHandle?.cancel()
-        captionTranslationHandle = nil
-        tagTranslationHandles.forEach { $0.cancel() }
-        tagTranslationHandles.removeAll()
-        // Allow `viewDidAppear` -> `triggerDetailTranslationsIfNeeded()` to retry any field
-        // whose translation was still in flight when the view disappeared.
-        if translatedTitle == nil {
-            lastTranslatedTitleSource = ""
-        }
-        if translatedSeriesTitle == nil {
-            lastTranslatedSeriesTitleSource = ""
-        }
-        if translatedCaption == nil {
-            lastTranslatedCaptionSource = ""
-        }
-        if aiTranslatedTags.isEmpty {
-            lastTranslatedTagKey = ""
-        }
-    }
-
-    private func handleTranslationStateChanged() {
-        lastTranslatedTitleSource = ""
-        lastTranslatedSeriesTitleSource = ""
-        lastTranslatedCaptionSource = ""
-        lastTranslatedTagKey = ""
-        if !TranslationService.shared.canTranslate {
-            cancelTranslations()
-            translatedTitle = nil
-            translatedSeriesTitle = nil
-            translatedCaption = nil
-            aiTranslatedTags.removeAll()
-            showingOriginalTranslation = false
-        }
-        renderDetails()
-    }
-
-    @objc private func handleToggleTranslation() {
-        showingOriginalTranslation.toggle()
-        TranslationRevealAnimator.updateToggleButton(translationToggleButton, showingOriginal: showingOriginalTranslation)
-        applyCurrentSeriesPresentation()
-        applyCurrentTitlePresentation(animated: true)
-        applyCurrentCaptionPresentation(originalCaption: stripHTML(detail.caption), animated: true)
-        tagsContainer.configure(
-            tags: detail.tags,
-            aiTranslations: aiTranslatedTags,
-            preferTranslatedOnly: TranslationService.shared.isFeatureAvailable && !showingOriginalTranslation,
-            palette: currentPalette,
-            traitCollection: traitCollection
-        )
-    }
-
-    private func updateTranslationToggleVisibility() {
-        let hasAnyTranslatedContent = (translatedTitle != nil)
-            || (translatedSeriesTitle != nil)
-            || (translatedCaption != nil)
-            || !aiTranslatedTags.isEmpty
-            || detail.tags.contains { !($0.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
-        let shouldShow = TranslationService.shared.isFeatureAvailable
-            && (TranslationService.shared.canTranslate || hasAnyTranslatedContent)
-            && hasAnyTranslatedContent
-        translationToggleButton.isHidden = !shouldShow
-        TranslationRevealAnimator.updateToggleButton(translationToggleButton, showingOriginal: showingOriginalTranslation)
-    }
-
-    private func applyCurrentSeriesPresentation() {
-        guard let sid = detail.seriesId, sid > 0,
-              let rawSeries = detail.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawSeries.isEmpty else {
-            seriesBannerView.isHidden = true
-            return
-        }
-        let displayTitle: String
-        if !showingOriginalTranslation,
-           TranslationService.shared.isFeatureAvailable,
-           let translated = translatedSeriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !translated.isEmpty {
-            displayTitle = translated
         } else {
-            displayTitle = rawSeries
-        }
-        seriesBannerView.configure(title: displayTitle, palette: currentPalette, traitCollection: traitCollection)
-        seriesBannerView.isHidden = false
-    }
-
-    private func applyCurrentTitlePresentation(animated: Bool) {
-        titleLabel.isHidden = detail.title.isEmpty
-        guard !detail.title.isEmpty else {
-            originalTitleLabel.isHidden = true
-            return
-        }
-        if let translated = translatedTitle, TranslationService.shared.isFeatureAvailable {
-            TranslationRevealAnimator.applyDetailTitleShift(
-                primaryLabel: titleLabel,
-                originalSubtitleLabel: originalTitleLabel,
-                translatedText: translated,
-                originalText: detail.title,
-                showingOriginal: showingOriginalTranslation,
-                animated: animated,
-                layoutContainer: detailsStack
-            )
-        } else {
-            titleLabel.text = detail.title
-            originalTitleLabel.text = nil
-            originalTitleLabel.isHidden = true
-        }
-    }
-
-    private func applyCurrentCaptionPresentation(originalCaption: String, animated: Bool) {
-        guard !originalCaption.isEmpty else { return }
-        if !showingOriginalTranslation,
-           TranslationService.shared.isFeatureAvailable,
-           let translated = translatedCaption,
-           !translated.isEmpty {
-            TranslationRevealAnimator.applyMagicSweep(to: captionLabel, newText: translated, animated: animated)
-        } else {
-            TranslationRevealAnimator.applyMagicSweep(to: captionLabel, newText: originalCaption, animated: animated)
-        }
-    }
-
-    private func triggerDetailTranslationsIfNeeded() {
-        guard TranslationService.shared.canTranslate else { return }
-        let context = currentTranslationContext
-
-        // 1) Artwork Title (P0 Critical — instant dispatch)
-        let rawTitle = detail.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rawTitle.isEmpty && rawTitle != lastTranslatedTitleSource {
-            lastTranslatedTitleSource = rawTitle
-            titleTranslationHandle?.cancel()
-            titleTranslationHandle = TranslationService.shared.translate(
-                text: rawTitle,
-                priority: .critical,
-                context: TranslationContext(artworkTitle: nil, knownTags: context.knownTags, isR18: context.isR18)
-            ) { [weak self] result in
-                guard let self, self.detail.title.trimmingCharacters(in: .whitespacesAndNewlines) == rawTitle else { return }
-                if case .translated(let translated, let fromCache) = result, translated != rawTitle {
-                    self.translatedTitle = translated
-                    self.updateTranslationToggleVisibility()
-                    if !self.showingOriginalTranslation {
-                        self.applyCurrentTitlePresentation(animated: !fromCache)
-                    }
-                }
-            }
-        }
-
-        // 1b) Manga / Illustration Series Title (High priority)
-        let rawSeriesTitle = detail.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if let sid = detail.seriesId, sid > 0, !rawSeriesTitle.isEmpty, rawSeriesTitle != lastTranslatedSeriesTitleSource {
-            lastTranslatedSeriesTitleSource = rawSeriesTitle
-            seriesTitleTranslationHandle?.cancel()
-            seriesTitleTranslationHandle = TranslationService.shared.translate(
-                text: rawSeriesTitle,
-                priority: .high,
-                context: context
-            ) { [weak self] result in
-                guard let self,
-                      self.detail.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines) == rawSeriesTitle else {
-                    return
-                }
-                if case .translated(let translated, _) = result, !translated.isEmpty, translated != rawSeriesTitle {
-                    self.translatedSeriesTitle = translated
-                    self.updateTranslationToggleVisibility()
-                    if !self.showingOriginalTranslation {
-                        self.applyCurrentSeriesPresentation()
-                    }
-                }
-            }
-        }
-
-        // 2) Artwork Caption (Progressive P0 chunk 0 + P1 concurrent chunks)
-        let cleanCaption = stripHTML(detail.caption).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanCaption.isEmpty && cleanCaption != lastTranslatedCaptionSource {
-            lastTranslatedCaptionSource = cleanCaption
-            captionTranslationHandle?.cancel()
-            captionTranslationHandle = TranslationService.shared.translateLongText(
-                text: cleanCaption,
-                context: context
-            ) { [weak self] translated, fromCache, _ in
-                guard let self, stripHTML(self.detail.caption).trimmingCharacters(in: .whitespacesAndNewlines) == cleanCaption else { return }
-                self.translatedCaption = translated
-                self.updateTranslationToggleVisibility()
-                if !self.showingOriginalTranslation {
-                    self.applyCurrentCaptionPresentation(originalCaption: cleanCaption, animated: !fromCache)
-                }
-            }
-        }
-
-        // 3) Missing Tag Translations (P1 micro-batch; only for tags lacking official `translatedName`)
-        let tagKey = detail.tags.map(\.name).joined(separator: "|")
-        if !detail.tags.isEmpty && tagKey != lastTranslatedTagKey {
-            lastTranslatedTagKey = tagKey
-            tagTranslationHandles.forEach { $0.cancel() }
-            tagTranslationHandles.removeAll()
-
-            for tag in detail.tags {
-                let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                guard official.isEmpty else { continue }
-                let handle = TranslationService.shared.translate(
-                    text: tag.name,
-                    priority: .high,
-                    context: TranslationContext(artworkTitle: detail.title, knownTags: [], isR18: context.isR18)
-                ) { [weak self] result in
-                    guard let self else { return }
-                    if case .translated(let translated, _) = result, !translated.isEmpty {
-                        self.aiTranslatedTags[tag.name] = translated
-                        self.updateTranslationToggleVisibility()
-                        if !self.showingOriginalTranslation {
-                            self.tagsContainer.configure(
-                                tags: self.detail.tags,
-                                aiTranslations: self.aiTranslatedTags,
-                                preferTranslatedOnly: true,
-                                palette: self.currentPalette,
-                                traitCollection: self.traitCollection
-                            )
-                        }
-                    }
-                }
-                tagTranslationHandles.append(handle)
-            }
+            isNavigatingToTag = false
+            NativeCoreService.shared.openTag(trimmed)
         }
     }
 
@@ -2522,15 +2590,30 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     }
 
     private func loadImageAsync(path: String?, url: String?) async -> UIImage? {
-        if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: url) {
+        // Fast synchronous RAM lookup (zero disk I/O on MainActor).
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: path, url: url) {
             return cached
         }
         guard (path?.isEmpty == false) || (url?.isEmpty == false) else { return nil }
-        return await withCheckedContinuation { continuation in
+
+        // Perform local disk decode strictly off the main thread.
+        if let localPath = path, !localPath.isEmpty {
+            let localImg: UIImage? = await Task.detached(priority: .userInitiated) {
+                NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil)
+            }.value
+            guard view.window != nil || presentedViewController?.view.window != nil else { return nil }
+            if let localImg {
+                return localImg
+            }
+        }
+
+        let loaded: UIImage? = await withCheckedContinuation { continuation in
             NativeArtworkImageLoader.shared.loadImage(path: path, url: url, priority: true) { image in
                 continuation.resume(returning: image)
             }
         }
+        guard view.window != nil || presentedViewController?.view.window != nil else { return nil }
+        return loaded
     }
 
     private func resolvePageImage(at pageIndex: Int, preferOriginal: Bool) async -> UIImage? {
@@ -2541,7 +2624,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         let safeIndex = min(max(0, pageIndex), pages.count - 1)
         let page = pages[safeIndex]
 
-        if let cachedOriginal = NativeArtworkImageLoader.shared.cachedOrLocalImage(
+        if let cachedOriginal = NativeArtworkImageLoader.shared.cachedImage(
             path: page.originalPath,
             url: page.originalUrl
         ) {
@@ -2555,7 +2638,7 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         if pageImageViews.indices.contains(safeIndex), let displayed = pageImageViews[safeIndex].image {
             return displayed
         }
-        if let cachedPreview = NativeArtworkImageLoader.shared.cachedOrLocalImage(
+        if let cachedPreview = NativeArtworkImageLoader.shared.cachedImage(
             path: page.previewPath,
             url: page.previewUrl
         ) {
@@ -2582,6 +2665,8 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         Task { @MainActor [weak self, weak sourceView, weak presenter] in
             guard let self else { return }
             let image = await self.resolvePageImage(at: targetPage, preferOriginal: false)
+            let targetPresenter = presenter ?? self
+            guard targetPresenter.view.window != nil, !targetPresenter.isBeingDismissed else { return }
             var items: [Any] = []
             if let image {
                 items.append(image)
@@ -2591,7 +2676,6 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             }
             items.append(url)
             let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
-            let targetPresenter = presenter ?? self
             if let pop = activity.popoverPresentationController {
                 if let sourceView, sourceView.window != nil {
                     pop.sourceView = sourceView
@@ -2613,7 +2697,9 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
     private func copyPageImageToPasteboard(pageIndex: Int) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let image = await self.resolvePageImage(at: pageIndex, preferOriginal: true) {
+            let image = await self.resolvePageImage(at: pageIndex, preferOriginal: true)
+            guard self.view.window != nil || self.presentedViewController?.view.window != nil else { return }
+            if let image {
                 UIPasteboard.general.image = image
                 NativeHUD.showSuccess(self.l10n("image_copied", fallback: "已复制图片"))
             } else {
@@ -2684,6 +2770,43 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         (presenter ?? self).present(nav, animated: true)
     }
 
+    /// Scrolls the active artwork media scroll view so page `index` is visibly framed on screen
+    /// when returning from full-screen zoom after swiping to a different page.
+    private func scrollToMediaPage(at index: Int, animated: Bool) {
+        guard renderedPages.indices.contains(index),
+              let container = pageContainers[index] else { return }
+        let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
+        activeScroll.layoutIfNeeded()
+        guard activeScroll.bounds.height > 20 else { return }
+
+        let hostView = (index == renderedPages.count - 1) ? (container.superview ?? container) : container
+        let pageFrame = hostView.convert(hostView.bounds, to: activeScroll)
+        guard pageFrame.height > 1 else { return }
+
+        let visibleRect = CGRect(origin: activeScroll.contentOffset, size: activeScroll.bounds.size)
+        let intersection = visibleRect.intersection(pageFrame)
+        let minVisibleNeeded = min(pageFrame.height, visibleRect.height) * 0.55
+
+        if intersection.isNull || intersection.height < minVisibleNeeded {
+            let minOffsetY = -activeScroll.contentInset.top
+            let maxOffsetY = max(
+                minOffsetY,
+                activeScroll.contentSize.height - activeScroll.bounds.height + activeScroll.contentInset.bottom
+            )
+            let desiredY: CGFloat
+            if pageFrame.height < activeScroll.bounds.height {
+                desiredY = pageFrame.midY - activeScroll.bounds.height * 0.5
+            } else {
+                desiredY = pageFrame.minY
+            }
+            let clampedY = min(max(minOffsetY, desiredY), maxOffsetY)
+            activeScroll.setContentOffset(CGPoint(x: 0, y: clampedY), animated: animated)
+        }
+
+        updateVisibleMediaPages(force: true)
+        updateJumpButtonState(animated: false)
+    }
+
     @objc func handleImageTap(_ gesture: UITapGestureRecognizer) {
         guard let tappedContainer = gesture.view else { return }
         let tappedIndex = tappedContainer.tag
@@ -2728,14 +2851,37 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
             )
         )
         viewerRef = viewer
+        viewer.onCurrentPageChanged = { [weak self] pageIdx in
+            self?.scrollToMediaPage(at: pageIdx, animated: false)
+        }
         viewer.modalPresentationStyle = .fullScreen
         let zoomOptions = viewer.makeZoomOptions()
-        viewer.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak tappedContainer] _ in
+        viewer.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak viewerRef, weak tappedContainer] _ in
             guard let self else { return tappedContainer }
-            if self.pageImageViews.indices.contains(safeIndex) {
-                let iv = self.pageImageViews[safeIndex]
+            let rawIdx = viewerRef?.currentPageIndex ?? safeIndex
+            let targetIndex = min(max(0, rawIdx), max(0, self.pageImageViews.count - 1))
+            self.scrollToMediaPage(at: targetIndex, animated: false)
+
+            if self.pageImageViews.indices.contains(targetIndex) {
+                let iv = self.pageImageViews[targetIndex]
+                if iv.image == nil {
+                    let page = self.renderedPages.indices.contains(targetIndex) ? self.renderedPages[targetIndex] : nil
+                    let seed = viewerRef?.currentDisplayedImage
+                        ?? page.flatMap {
+                            NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: $0.previewPath, url: $0.previewUrl)
+                                ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: $0.originalPath, url: $0.originalUrl)
+                        }
+                    if let seed {
+                        iv.image = seed
+                        iv.alpha = 1
+                        self.pageContainers[targetIndex]?.backgroundColor = .clear
+                    }
+                }
                 if iv.image != nil && iv.alpha > 0.1 {
                     return iv
+                }
+                if let container = self.pageContainers[targetIndex] {
+                    return container
                 }
             }
             return tappedContainer
@@ -2816,33 +2962,31 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if scrollView === phoneScrollView || scrollView === padLeftScroll {
+            quickJumpFinishWorkItem?.cancel()
+            quickJumpFinishWorkItem = nil
             isJumpingToDetails = false
-            if isTwoColumnActive || !wasInDetailsZone {
-                updateVisibleMediaPages(force: true)
-            }
         }
-        if scrollView === phoneScrollView || scrollView === padRightScroll {
-            updateVisibleRelatedCards(force: true)
-        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        handleScrollDidSettle(scrollView)
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard !decelerate else { return }
-        if scrollView === phoneScrollView || scrollView === padLeftScroll {
-            isJumpingToDetails = false
-            if isTwoColumnActive || !wasInDetailsZone {
-                updateVisibleMediaPages(force: true)
-            }
-        }
-        if scrollView === phoneScrollView || scrollView === padRightScroll {
-            updateVisibleRelatedCards(force: true)
-        }
+        handleScrollDidSettle(scrollView)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        handleScrollDidSettle(scrollView)
+    }
+
+    private func handleScrollDidSettle(_ scrollView: UIScrollView) {
         if scrollView === phoneScrollView || scrollView === padLeftScroll {
+            quickJumpFinishWorkItem?.cancel()
+            quickJumpFinishWorkItem = nil
             isJumpingToDetails = false
             if isTwoColumnActive || !wasInDetailsZone {
                 updateVisibleMediaPages(force: true)
@@ -2853,19 +2997,225 @@ final class ArtworkDetailViewController: UIViewController, UIScrollViewDelegate 
         }
     }
 
-    private func stripHTML(_ html: String) -> String {
+    // MARK: - Rich Caption HTML Rendering & Native Pixiv Link Routing
+
+    private static let captionLinkDetector: NSDataDetector? = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+
+    func textView(
+        _ textView: UITextView,
+        primaryActionFor textItem: UITextItem,
+        defaultAction: UIAction
+    ) -> UIAction? {
+        if case let .link(url) = textItem.content {
+            return UIAction { [weak self] _ in
+                self?.handleCaptionLinkTap(url)
+            }
+        }
+        return defaultAction
+    }
+
+    private func handleCaptionLinkTap(_ rawURL: URL) {
+        let resolvedURL = Self.unwrapPixivJumpURL(rawURL) ?? rawURL
+        if let target = PixivLinkParser.parse(url: resolvedURL) {
+            PixAPHaptics.selection()
+            switch target {
+            case .artwork(let id):
+                guard id > 0, id != artworkID else { return }
+                DeepLinkRouter.route(target)
+            case .user(let id):
+                guard id > 0 else { return }
+                if id == detail.authorId {
+                    handleOpenAuthor()
+                } else {
+                    DeepLinkRouter.route(target)
+                }
+            case .illustSeries(_, let seriesId):
+                guard seriesId > 0 else { return }
+                openSeriesDetail(seriesId: seriesId, title: "系列 #\(seriesId)")
+            case .tag(let name):
+                navigateToTagSearch(name)
+            case .novel, .novelSeries, .spotlight:
+                DeepLinkRouter.route(target)
+            }
+            return
+        }
+
+        let host = resolvedURL.host?.lowercased() ?? ""
+        if host == "pixiv.me" || host == "www.pixiv.me" {
+            PixAPHaptics.selection()
+            _ = DeepLinkRouter.handle(url: resolvedURL)
+            return
+        }
+
+        let scheme = resolvedURL.scheme?.lowercased() ?? ""
+        if (scheme == "http" || scheme == "https"), !host.isEmpty {
+            PixAPHaptics.selection()
+            let safari = SFSafariViewController(url: resolvedURL)
+            present(safari, animated: true)
+        }
+    }
+
+    private static func unwrapPixivJumpURL(_ url: URL) -> URL? {
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        let isPixivJump = (host.isEmpty || host == "pixiv.net" || host.hasSuffix(".pixiv.net"))
+            && path.hasSuffix("/jump.php")
+        guard isPixivJump, let rawQuery = url.query, !rawQuery.isEmpty else {
+            return nil
+        }
+        let candidateRaw: String
+        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let explicitUrl = comps.queryItems?.first(where: { $0.name.lowercased() == "url" })?.value,
+           !explicitUrl.isEmpty {
+            candidateRaw = explicitUrl
+        } else {
+            candidateRaw = rawQuery.removingPercentEncoding ?? rawQuery
+        }
+        guard let decoded = URL(string: candidateRaw),
+              let scheme = decoded.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            return nil
+        }
+        return decoded
+    }
+
+    private static func resolveSafeCaptionURL(from href: String) -> URL? {
+        let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidateURL: URL?
+        if trimmed.hasPrefix("/") {
+            candidateURL = URL(string: "https://www.pixiv.net\(trimmed)")
+        } else {
+            candidateURL = URL(string: trimmed)
+        }
+        guard let url = candidateURL else { return nil }
+        let unwrapped = unwrapPixivJumpURL(url) ?? url
+        guard let scheme = unwrapped.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || scheme == "pixiv" || scheme == "pixez" else {
+            return nil
+        }
+        return unwrapped
+    }
+
+    func plainCaptionText(from html: String) -> String {
         guard !html.isEmpty else { return "" }
-        let replaced = html
-            .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&#039;", with: "'")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-        return replaced.trimmingCharacters(in: .whitespacesAndNewlines)
+        let root = SimpleHTMLParser.parse(html)
+        return root.textContent
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func buildPlainTextCaptionAttributedString(from text: String) -> NSAttributedString {
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let mutable = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: bodyFont,
+                .foregroundColor: UIColor.label,
+            ]
+        )
+        applyAutoDetectedLinks(to: mutable)
+        return mutable
+    }
+
+    func buildRichCaptionAttributedString(fromHTML html: String) -> NSAttributedString {
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let boldDesc = bodyFont.fontDescriptor.withSymbolicTraits(.traitBold)
+        let boldFont = boldDesc.map { UIFont(descriptor: $0, size: bodyFont.pointSize) } ?? bodyFont
+        let italicDesc = bodyFont.fontDescriptor.withSymbolicTraits(.traitItalic)
+        let italicFont = italicDesc.map { UIFont(descriptor: $0, size: bodyFont.pointSize) } ?? bodyFont
+
+        let root = SimpleHTMLParser.parse(html)
+        let mutable = NSMutableAttributedString()
+
+        func appendNode(_ node: HTMLNode, activeLink: URL?, isBold: Bool, isItalic: Bool) {
+            if node.isText {
+                guard let raw = node.text, !raw.isEmpty else { return }
+                let text = raw.replacingOccurrences(of: "\u{00A0}", with: " ")
+                var attrs: [NSAttributedString.Key: Any] = [
+                    .font: isBold ? boldFont : (isItalic ? italicFont : bodyFont),
+                    .foregroundColor: UIColor.label,
+                ]
+                if let activeLink {
+                    attrs[.link] = activeLink
+                }
+                mutable.append(NSAttributedString(string: text, attributes: attrs))
+                return
+            }
+
+            if node.tag == "br" {
+                mutable.append(NSAttributedString(string: "\n", attributes: [
+                    .font: bodyFont,
+                    .foregroundColor: UIColor.label,
+                ]))
+                return
+            }
+
+            var nextLink = activeLink
+            if node.tag == "a", let href = node.attr("href") {
+                nextLink = Self.resolveSafeCaptionURL(from: href) ?? activeLink
+            }
+            let nextBold = isBold || node.tag == "strong" || node.tag == "b"
+            let nextItalic = isItalic || node.tag == "em" || node.tag == "i"
+
+            for child in node.children {
+                appendNode(child, activeLink: nextLink, isBold: nextBold, isItalic: nextItalic)
+            }
+        }
+
+        appendNode(root, activeLink: nil, isBold: false, isItalic: false)
+
+        // Trim leading/trailing whitespace & newlines while preserving all internal links.
+        let fullStr = mutable.string as NSString
+        var start = 0
+        var end = fullStr.length
+        let ws = CharacterSet.whitespacesAndNewlines
+        while start < end,
+              let scalar = UnicodeScalar(fullStr.character(at: start)),
+              ws.contains(scalar) {
+            start += 1
+        }
+        while end > start,
+              let scalar = UnicodeScalar(fullStr.character(at: end - 1)),
+              ws.contains(scalar) {
+            end -= 1
+        }
+        let trimmed: NSMutableAttributedString
+        if start > 0 || end < fullStr.length {
+            trimmed = NSMutableAttributedString(
+                attributedString: mutable.attributedSubstring(from: NSRange(location: start, length: max(0, end - start)))
+            )
+        } else {
+            trimmed = mutable
+        }
+
+        applyAutoDetectedLinks(to: trimmed)
+        return trimmed
+    }
+
+    private func applyAutoDetectedLinks(to attributed: NSMutableAttributedString) {
+        guard attributed.length > 0, let detector = Self.captionLinkDetector else { return }
+        let fullRange = NSRange(location: 0, length: attributed.length)
+        let matches = detector.matches(in: attributed.string, options: [], range: fullRange)
+        for match in matches {
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" || scheme == "pixiv" || scheme == "pixez" else {
+                continue
+            }
+            var hasExistingLink = false
+            attributed.enumerateAttribute(.link, in: match.range, options: []) { value, _, stop in
+                if value != nil {
+                    hasExistingLink = true
+                    stop.pointee = true
+                }
+            }
+            if !hasExistingLink {
+                let resolved = Self.unwrapPixivJumpURL(url) ?? url
+                attributed.addAttribute(.link, value: resolved, range: match.range)
+            }
+        }
     }
 }

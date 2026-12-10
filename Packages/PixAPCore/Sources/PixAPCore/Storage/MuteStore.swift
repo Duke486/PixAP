@@ -126,42 +126,69 @@ public struct MuteExportPayload: Codable, Equatable, Sendable {
     public var banuserid: [BanUserRecord]
     public var bantag: [BanTagRecord]
     public var bancomment: [BanCommentRecord]?
+    public var novelMutedKeywords: [String]?
 
     public init(
         banillustid: [BanIllustRecord],
         banuserid: [BanUserRecord],
         bantag: [BanTagRecord],
-        bancomment: [BanCommentRecord]? = nil
+        bancomment: [BanCommentRecord]? = nil,
+        novelMutedKeywords: [String]? = nil
     ) {
         self.banillustid = banillustid
         self.banuserid = banuserid
         self.bantag = bantag
         self.bancomment = bancomment
+        self.novelMutedKeywords = novelMutedKeywords
     }
 }
 
-/// Manages all 4 mute/shield SQLite databases with exact legacy filenames and table names:
+private enum NovelCaptionPlainText {
+    private static let brRegex = try! NSRegularExpression(pattern: #"(?i)<br\s*/?>"#)
+    private static let tagRegex = try! NSRegularExpression(pattern: #"<[^>]+>"#)
+
+    static func stripHTML(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        var text = raw
+        if text.contains("<") {
+            let brRange = NSRange(location: 0, length: (text as NSString).length)
+            text = brRegex.stringByReplacingMatches(in: text, range: brRange, withTemplate: " ")
+            let tagRange = NSRange(location: 0, length: (text as NSString).length)
+            text = tagRegex.stringByReplacingMatches(in: text, range: tagRange, withTemplate: "")
+        }
+        if text.contains("&") {
+            text = decodeHTMLEntities(text)
+        }
+        return text
+    }
+}
+
+/// Manages all 5 mute/shield SQLite databases with exact legacy filenames and table names:
 /// - `bantag.db` (`table: bantag`)
 /// - `banillustid.db` (`table: banillustid`)
 /// - `banuserid.db` (`table: banuserid`)
 /// - `banncommentid.db` (double `n`, `table: banComment` camelCase)
+/// - `ban_novel_keyword.db` (`table: ban_novel_keyword`)
 public final class MuteStore: @unchecked Sendable {
     public struct MuteSnapshot: Sendable {
         public let illustIds: Set<String>
         public let userIds: Set<String>
         public let banTags: [BanTagRecord]
         public let commentIds: Set<String>
+        public let novelMutedKeywordsLower: [String]
 
         public init(
             illustIds: Set<String>,
             userIds: Set<String>,
             banTags: [BanTagRecord],
-            commentIds: Set<String>
+            commentIds: Set<String>,
+            novelMutedKeywordsLower: [String] = []
         ) {
             self.illustIds = illustIds
             self.userIds = userIds
             self.banTags = banTags
             self.commentIds = commentIds
+            self.novelMutedKeywordsLower = novelMutedKeywordsLower
         }
 
         public func isMuted(
@@ -199,6 +226,15 @@ public final class MuteStore: @unchecked Sendable {
         public func isCommentMuted(commentId: Int) -> Bool {
             commentIds.contains(String(commentId))
         }
+
+        public func isNovelMuted(title: String, seriesTitle: String?, caption: String) -> Bool {
+            MuteStore.matchesNovelMutedKeywords(
+                novelMutedKeywordsLower,
+                title: title,
+                seriesTitle: seriesTitle,
+                caption: caption
+            )
+        }
     }
 
     private struct State {
@@ -206,15 +242,18 @@ public final class MuteStore: @unchecked Sendable {
         var illustConn: SQLiteConnection?
         var userConn: SQLiteConnection?
         var commentConn: SQLiteConnection?
+        var novelKeywordConn: SQLiteConnection?
 
         var cachedTags: [BanTagRecord] = []
         var cachedIllusts: [BanIllustRecord] = []
         var cachedUsers: [BanUserRecord] = []
         var cachedComments: [BanCommentRecord] = []
+        var cachedNovelKeywords: [String] = []
 
         var cachedIllustIds: Set<String> = []
         var cachedUserIds: Set<String> = []
         var cachedCommentIds: Set<String> = []
+        var cachedNovelKeywordsLower: [String] = []
         var loaded = false
     }
 
@@ -245,6 +284,24 @@ public final class MuteStore: @unchecked Sendable {
         s.cachedComments = try openCommentDBLocked(&s).query("SELECT id, comment_id, name FROM banComment ORDER BY id ASC;").map {
             BanCommentRecord(id: $0.int("id"), commentId: $0.string("comment_id") ?? "", name: $0.string("name") ?? "")
         }
+        let rawNovelKeywords = try openNovelKeywordDBLocked(&s)
+            .query("SELECT id, keyword FROM ban_novel_keyword ORDER BY id ASC;")
+            .compactMap { $0.string("keyword")?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var seenNovelLower = Set<String>()
+        var novelKeywords: [String] = []
+        var novelKeywordsLower: [String] = []
+        novelKeywords.reserveCapacity(rawNovelKeywords.count)
+        novelKeywordsLower.reserveCapacity(rawNovelKeywords.count)
+        for keyword in rawNovelKeywords {
+            let lower = keyword.lowercased()
+            if seenNovelLower.insert(lower).inserted {
+                novelKeywords.append(keyword)
+                novelKeywordsLower.append(lower)
+            }
+        }
+        s.cachedNovelKeywords = novelKeywords
+        s.cachedNovelKeywordsLower = novelKeywordsLower
         s.cachedIllustIds = Set(s.cachedIllusts.map(\.illustId))
         s.cachedUserIds = Set(s.cachedUsers.map(\.userId))
         s.cachedCommentIds = Set(s.cachedComments.map(\.commentId))
@@ -265,7 +322,8 @@ public final class MuteStore: @unchecked Sendable {
                 illustIds: state.cachedIllustIds,
                 userIds: state.cachedUserIds,
                 banTags: state.cachedTags,
-                commentIds: state.cachedCommentIds
+                commentIds: state.cachedCommentIds,
+                novelMutedKeywordsLower: state.cachedNovelKeywordsLower
             )
         }
     }
@@ -345,6 +403,115 @@ public final class MuteStore: @unchecked Sendable {
             ensureLoadedLocked(&state)
             return state.cachedCommentIds.contains(sId)
         }
+    }
+
+    // MARK: - Local Novel Keyword Mute
+    // 用户决策：本地小说关键词屏蔽统一在 MuteStore 持久化并常驻内存缓存，大小写不敏感匹配小说标题、系列名与去 HTML 后的简介，并纳入备份导出/导入。
+
+    public func listNovelMutedKeywords() -> [String] {
+        lock.withLock {
+            ensureLoadedLocked(&state)
+            return state.cachedNovelKeywords
+        }
+    }
+
+    public func addNovelMutedKeyword(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let lower = trimmed.lowercased()
+        let didInsert = lock.withLock { () -> Bool in
+            ensureLoadedLocked(&state)
+            guard !state.cachedNovelKeywordsLower.contains(lower) else { return false }
+            guard let conn = try? openNovelKeywordDBLocked(&state) else { return false }
+            do {
+                try conn.execute(
+                    "INSERT OR IGNORE INTO ban_novel_keyword (keyword) VALUES (?);",
+                    params: [.text(trimmed)]
+                )
+            } catch {
+                return false
+            }
+            state.cachedNovelKeywords.append(trimmed)
+            state.cachedNovelKeywordsLower.append(lower)
+            return true
+        }
+        if didInsert {
+            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+        }
+    }
+
+    public func removeNovelMutedKeyword(_ keyword: String) {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let lower = trimmed.lowercased()
+        let didRemove = lock.withLock { () -> Bool in
+            ensureLoadedLocked(&state)
+            let matched = state.cachedNovelKeywords.filter { $0.lowercased() == lower }
+            guard !matched.isEmpty else { return false }
+            guard let conn = try? openNovelKeywordDBLocked(&state) else { return false }
+            do {
+                try conn.transaction {
+                    for stored in matched {
+                        try conn.execute(
+                            "DELETE FROM ban_novel_keyword WHERE keyword = ?;",
+                            params: [.text(stored)]
+                        )
+                    }
+                }
+            } catch {
+                return false
+            }
+            state.cachedNovelKeywords.removeAll { $0.lowercased() == lower }
+            state.cachedNovelKeywordsLower.removeAll { $0 == lower }
+            return true
+        }
+        if didRemove {
+            NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
+        }
+    }
+
+    public func isNovelMuted(title: String, seriesTitle: String?, caption: String) -> Bool {
+        let keywordsLower = lock.withLock { () -> [String] in
+            ensureLoadedLocked(&state)
+            return state.cachedNovelKeywordsLower
+        }
+        return Self.matchesNovelMutedKeywords(
+            keywordsLower,
+            title: title,
+            seriesTitle: seriesTitle,
+            caption: caption
+        )
+    }
+
+    fileprivate static func matchesNovelMutedKeywords(
+        _ keywordsLower: [String],
+        title: String,
+        seriesTitle: String?,
+        caption: String
+    ) -> Bool {
+        guard !keywordsLower.isEmpty else { return false }
+        if !title.isEmpty {
+            let lowerTitle = title.lowercased()
+            if keywordsLower.contains(where: { lowerTitle.contains($0) }) {
+                return true
+            }
+        }
+        if let seriesTitle, !seriesTitle.isEmpty {
+            let lowerSeries = seriesTitle.lowercased()
+            if keywordsLower.contains(where: { lowerSeries.contains($0) }) {
+                return true
+            }
+        }
+        if !caption.isEmpty {
+            let plainCaption = NovelCaptionPlainText.stripHTML(caption)
+            if !plainCaption.isEmpty {
+                let lowerCaption = plainCaption.lowercased()
+                if keywordsLower.contains(where: { lowerCaption.contains($0) }) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     // MARK: - Mutations
@@ -478,13 +645,14 @@ public final class MuteStore: @unchecked Sendable {
                 banillustid: state.cachedIllusts,
                 banuserid: state.cachedUsers,
                 bantag: state.cachedTags,
-                bancomment: state.cachedComments
+                bancomment: state.cachedComments,
+                novelMutedKeywords: state.cachedNovelKeywords
             )
         }
         return try JSONEncoder().encode(payload)
     }
 
-    /// Merges exported mute rules by business unique keys (`illust_id`, `user_id`, `name`, `comment_id`)
+    /// Merges exported mute rules by business unique keys (`illust_id`, `user_id`, `name`, `comment_id`, `novelMutedKeywords`)
     /// rather than backup auto-increment `id`s, preserving all existing local entries without clobbering or duplicating.
     public func importJSON(_ data: Data) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -510,6 +678,11 @@ public final class MuteStore: @unchecked Sendable {
             guard let raw = root["bancomment"] as? [Any],
                   let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
             return try? decoder.decode([BanCommentRecord].self, from: bytes)
+        }()
+        let novelKeywords: [String]? = {
+            guard let raw = root["novelMutedKeywords"] as? [Any],
+                  let bytes = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+            return try? decoder.decode([String].self, from: bytes)
         }()
 
         try lock.withLock {
@@ -630,17 +803,42 @@ public final class MuteStore: @unchecked Sendable {
                     }
                 }
             }
+            if let keywords = novelKeywords {
+                let conn = try openNovelKeywordDBLocked(&state)
+                try conn.transaction {
+                    var existingLower = Set<String>()
+                    for row in try conn.query("SELECT keyword FROM ban_novel_keyword;") {
+                        if let kw = row.string("keyword") {
+                            let trimmed = kw.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty {
+                                existingLower.insert(trimmed.lowercased())
+                            }
+                        }
+                    }
+                    for raw in keywords {
+                        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { continue }
+                        let lower = trimmed.lowercased()
+                        guard existingLower.insert(lower).inserted else { continue }
+                        try conn.execute(
+                            "INSERT OR IGNORE INTO ban_novel_keyword (keyword) VALUES (?);",
+                            params: [.text(trimmed)]
+                        )
+                    }
+                }
+            }
             try reloadLocked(&state)
         }
     }
 
     public func close() {
         let conns: [SQLiteConnection] = lock.withLock {
-            let active = [state.tagConn, state.illustConn, state.userConn, state.commentConn].compactMap { $0 }
+            let active = [state.tagConn, state.illustConn, state.userConn, state.commentConn, state.novelKeywordConn].compactMap { $0 }
             state.tagConn = nil
             state.illustConn = nil
             state.userConn = nil
             state.commentConn = nil
+            state.novelKeywordConn = nil
             return active
         }
         for conn in conns {
@@ -732,6 +930,21 @@ public final class MuteStore: @unchecked Sendable {
             }
         })
         s.commentConn = conn
+        return conn
+    }
+
+    private func openNovelKeywordDBLocked(_ s: inout State) throws -> SQLiteConnection {
+        if let novelKeywordConn = s.novelKeywordConn { return novelKeywordConn }
+        let conn = try SQLiteConnection(path: locations.databasePath(named: "ban_novel_keyword.db"))
+        try conn.migrate(to: 1, onCreate: { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS ban_novel_keyword (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                keyword TEXT NOT NULL UNIQUE
+            );
+            """)
+        })
+        s.novelKeywordConn = conn
         return conn
     }
 }

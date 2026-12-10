@@ -3,6 +3,14 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
+private func novelReaderL10n(_ key: String, fallback: String) -> String {
+    PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+}
+
+private func novelReaderL10nFormat(_ key: String, fallback: String, _ args: CVarArg...) -> String {
+    String(format: novelReaderL10n(key, fallback: fallback), arguments: args)
+}
+
 // MARK: - Novel Reader Render Blocks
 
 enum NovelRenderBlock: Identifiable, Equatable {
@@ -168,7 +176,9 @@ final class NovelReaderViewModel: ObservableObject {
     @Published private(set) var novelId: Int
     @Published var novel: PixivNovel?
     @Published var webData: PixivNovelWebResponse?
-    @Published var allBlocks: [NovelRenderBlock] = []
+    @Published var allBlocks: [NovelRenderBlock] = [] {
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     @Published var renderedPages: [NovelRenderedPage] = []
     @Published var chapters: [NovelChapterAnchor] = []
     @Published var viewportSize: CGSize = CGSize(width: 390, height: 844)
@@ -177,13 +187,23 @@ final class NovelReaderViewModel: ObservableObject {
         : EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0)
     private(set) var lastPagedUsableHeight: CGFloat = 620
     private var blocksByID: [Int: NovelRenderBlock] = [:]
+    private var combinedScrollBlocksCache: [NovelRenderBlock]?
+    private var pendingViewportSize: CGSize?
+    private var pendingViewportInsets: EdgeInsets?
+    private var viewportCoalesceTask: Task<Void, Never>?
+    private var pageTurnSideEffectsTask: Task<Void, Never>?
+    private var pendingImmediatePageTurnTranslation = false
     private var translationRepaginateTask: Task<Void, Never>?
-    private var translationContentRevision: Int = 0
+    private var translationContentRevision: Int = 0 {
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     private var lastPaginationSignature: PaginationSignature?
     private var failedProseTranslationIDs: Set<Int> = []
 
     // 用户决策：上下滚动模式下系列连载自动无缝追加下一话并插入醒目分话提示卡片，支持无缝上下滚。
-    @Published var scrollAppendedEpisodes: [NovelScrollAppendedEpisode] = []
+    @Published var scrollAppendedEpisodes: [NovelScrollAppendedEpisode] = [] {
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     @Published var isAppendingNextScrollEpisode = false
     /// Non-nil ONLY when scrolled into an appended episode (`blockID >= 1_000_000`),
     /// so primary episode keeps displaying `translatedTitle` when translation is active.
@@ -227,7 +247,9 @@ final class NovelReaderViewModel: ObservableObject {
     // 用户决策：小说阅读器支持两端对齐排版与段间距调节。
     @Published var paragraphSpacing: Double
     @Published var fontFamily: String
-    @Published var readingMode: String // "scroll" | "paged" | "paged_two_col"
+    @Published var readingMode: String { // "scroll" | "paged" | "paged_two_col"
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     // 用户决策：提供多种成熟阅读器级翻页动画（仿真、覆盖、平移、淡入、无），并精细调校动效质感与速率。
     @Published var pageTurnStyle: NovelPageTurnStyle
     @Published var readerTheme: NovelReaderTheme
@@ -239,7 +261,9 @@ final class NovelReaderViewModel: ObservableObject {
     // 用户决策：沉浸阅读状态栏信息（时间、电量、章节名）支持自由开关。
     @Published var showImmersiveStatusBar: Bool
     // 用户决策：小说阅读器支持双语对照阅读模式（译文+原文逐段对照），统一使用阅读器字体族并适配单/双栏分页。
-    @Published var isBilingualMode: Bool
+    @Published var isBilingualMode: Bool {
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     @Published var currentPageIndex: Int = 0
     @Published var paginationRevision: Int = 0
     /// Lightweight observable total-page box observed only by paged footer leaf views so
@@ -360,9 +384,9 @@ final class NovelReaderViewModel: ObservableObject {
                     return String(collapsed.prefix(48))
                 }
             case let .pixivImage(_, _, illustId, _, _):
-                return "[插画 #\(illustId)]"
+                return novelReaderL10nFormat("novel_snippet_illust_format", fallback: "[插画 #%d]", illustId)
             case .uploadedImage:
-                return "[插图]"
+                return novelReaderL10n("novel_snippet_image", fallback: "[插图]")
             }
         }
         return ""
@@ -386,7 +410,9 @@ final class NovelReaderViewModel: ObservableObject {
     private static let maxCachedEpisodeTranslations = 24
 
     // AI Translation (supports Standard streaming & Advanced Story-Bible "小本子" mode)
-    @Published var showTranslation = false
+    @Published var showTranslation = false {
+        didSet { invalidateCombinedScrollBlocksCache() }
+    }
     @Published var isTranslating = false
     // 用户决策：小说正文段落支持长按快捷菜单（重新翻译此段、复制原文/译文/双语对照）。
     @Published var retranslatingBlockIDs: Set<Int> = []
@@ -511,6 +537,8 @@ final class NovelReaderViewModel: ObservableObject {
         jumpReturnDismissTask?.cancel()
         scrollDebounceTask?.cancel()
         progressSaveDebounceTask?.cancel()
+        viewportCoalesceTask?.cancel()
+        pageTurnSideEffectsTask?.cancel()
         cloudMarkerTask?.cancel()
         nextEpisodePreloadTask?.cancel()
         translationRepaginateTask?.cancel()
@@ -569,9 +597,28 @@ final class NovelReaderViewModel: ObservableObject {
         scrollAppendedEpisodes.last?.webData.seriesNavigation ?? webData?.seriesNavigation
     }
 
+    private func invalidateCombinedScrollBlocksCache() {
+        combinedScrollBlocksCache = nil
+    }
+
     var allCombinedScrollBlocks: [NovelRenderBlock] {
-        guard !scrollAppendedEpisodes.isEmpty else { return allBlocks }
-        return allBlocks + scrollAppendedEpisodes.flatMap(\.blocks)
+        if let cached = combinedScrollBlocksCache {
+            return cached
+        }
+        let built: [NovelRenderBlock]
+        if scrollAppendedEpisodes.isEmpty {
+            built = allBlocks
+        } else {
+            var combined = allBlocks
+            let extraCount = scrollAppendedEpisodes.reduce(0) { $0 + $1.blocks.count }
+            combined.reserveCapacity(allBlocks.count + extraCount)
+            for ep in scrollAppendedEpisodes {
+                combined.append(contentsOf: ep.blocks)
+            }
+            built = combined
+        }
+        combinedScrollBlocksCache = built
+        return built
     }
 
     static func resolveChapterTitle(
@@ -624,18 +671,6 @@ final class NovelReaderViewModel: ObservableObject {
             }
         }
         return latestChapter ?? activeScrollNovelTitle ?? ((showTranslation ? translatedTitle : nil) ?? novel?.title)
-    }
-
-    func spreadPages(at index: Int, isTwoColumn: Bool) -> (left: NovelRenderedPage?, right: NovelRenderedPage?) {
-        guard renderedPages.indices.contains(index) else { return (nil, nil) }
-        let left = renderedPages[index]
-        let right: NovelRenderedPage?
-        if isTwoColumn, renderedPages.indices.contains(index + 1) {
-            right = renderedPages[index + 1]
-        } else {
-            right = nil
-        }
-        return (left, right)
     }
 
     var currentLeftPage: NovelRenderedPage? {
@@ -726,6 +761,25 @@ final class NovelReaderViewModel: ObservableObject {
         let sliceSpacing: CGFloat
         let usableWidth: CGFloat
         let usableHeight: CGFloat
+
+        /// Exact vertical chrome for paged illustration/uploaded image cards:
+        /// outer padding (10pt × 2) + VStack spacing (8pt) + caption/save footer (~20pt) + 4pt safety = 52pt.
+        static let pagedImageCardChromeHeight: CGFloat = 52
+
+        /// Reserved pagination height for an illustration card, clamped cleanly inside `usableHeight`.
+        var imageCardReservedHeight: CGFloat {
+            let cap: CGFloat = isTwoColumn ? 310 : 350
+            let target = min(cap, max(160, floor(usableHeight * 0.60)))
+            return min(usableHeight, target)
+        }
+
+        /// Maximum image height rendered inside a paged illustration card.
+        /// Strictly subtracts `pagedImageCardChromeHeight` so compact/split-screen heights never overflow.
+        var imageMaxRenderHeight: CGFloat {
+            let imgCap: CGFloat = isTwoColumn ? 250 : 290
+            let budget = max(72, floor(imageCardReservedHeight - Self.pagedImageCardChromeHeight))
+            return min(imgCap, budget)
+        }
     }
 
     // 用户决策：翻页模式书页（含仿真与覆盖）全屏边缘到边缘铺满，安全区、页眉与页脚收敛到每一张独立书页内部。
@@ -783,7 +837,47 @@ final class NovelReaderViewModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = isReadingModeActive && keepScreenAwake
     }
 
-    func updateViewport(size newSize: CGSize, safeAreaInsets newInsets: EdgeInsets) {
+    /// Coalesces viewport size and safe-area updates arriving from UIKit (`viewDidLayoutSubviews` /
+    /// `viewSafeAreaInsetsDidChange`) and SwiftUI (`GeometryReader`) into a single CoreText relayout pass.
+    func scheduleViewportUpdate(size newSize: CGSize, safeAreaInsets newInsets: EdgeInsets? = nil) {
+        guard newSize.width.isFinite, newSize.height.isFinite, newSize.width > 100, newSize.height > 100 else { return }
+        pendingViewportSize = newSize
+        if let newInsets {
+            pendingViewportInsets = EdgeInsets(
+                top: newInsets.top.isFinite ? max(0, newInsets.top) : 0,
+                leading: newInsets.leading.isFinite ? max(0, newInsets.leading) : 0,
+                bottom: newInsets.bottom.isFinite ? max(0, newInsets.bottom) : 0,
+                trailing: newInsets.trailing.isFinite ? max(0, newInsets.trailing) : 0
+            )
+        }
+        let targetSize = pendingViewportSize ?? viewportSize
+        let targetInsets = pendingViewportInsets ?? safeAreaInsets
+        let sizeChanged = abs(targetSize.width - viewportSize.width) > 2 || abs(targetSize.height - viewportSize.height) > 2
+        let insetsChanged = abs(targetInsets.top - safeAreaInsets.top) > 2
+            || abs(targetInsets.bottom - safeAreaInsets.bottom) > 2
+            || abs(targetInsets.leading - safeAreaInsets.leading) > 2
+            || abs(targetInsets.trailing - safeAreaInsets.trailing) > 2
+        let needsInitialLayout = renderedPages.isEmpty && !allBlocks.isEmpty
+        guard sizeChanged || insetsChanged || needsInitialLayout else { return }
+
+        viewportCoalesceTask?.cancel()
+        viewportCoalesceTask = Task { @MainActor [weak self] in
+            if needsInitialLayout {
+                await Task.yield()
+            } else {
+                try? await Task.sleep(nanoseconds: 32_000_000)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.viewportCoalesceTask = nil
+            let finalSize = self.pendingViewportSize ?? self.viewportSize
+            let finalInsets = self.pendingViewportInsets ?? self.safeAreaInsets
+            self.pendingViewportSize = nil
+            self.pendingViewportInsets = nil
+            self.applyViewportUpdate(size: finalSize, safeAreaInsets: finalInsets)
+        }
+    }
+
+    private func applyViewportUpdate(size newSize: CGSize, safeAreaInsets newInsets: EdgeInsets) {
         guard newSize.width.isFinite, newSize.height.isFinite, newSize.width > 100, newSize.height > 100 else { return }
         let cleanInsets = EdgeInsets(
             top: newInsets.top.isFinite ? max(0, newInsets.top) : 0,
@@ -796,7 +890,8 @@ final class NovelReaderViewModel: ObservableObject {
             || abs(cleanInsets.bottom - safeAreaInsets.bottom) > 2
             || abs(cleanInsets.leading - safeAreaInsets.leading) > 2
             || abs(cleanInsets.trailing - safeAreaInsets.trailing) > 2
-        guard sizeChanged || insetsChanged || (renderedPages.isEmpty && !allBlocks.isEmpty) else { return }
+        let hadEmptyPages = renderedPages.isEmpty && !allBlocks.isEmpty
+        guard sizeChanged || insetsChanged || hadEmptyPages else { return }
         if sizeChanged {
             viewportSize = newSize
         }
@@ -804,10 +899,17 @@ final class NovelReaderViewModel: ObservableObject {
             safeAreaInsets = cleanInsets
         }
         rebuildRenderedPages(preservingPosition: true)
+        if hadEmptyPages && isPagedMode && isReadingModeActive {
+            syncPagedVisibleBlocks(scheduleTranslation: false)
+        }
+    }
+
+    func updateViewport(size newSize: CGSize, safeAreaInsets newInsets: EdgeInsets) {
+        scheduleViewportUpdate(size: newSize, safeAreaInsets: newInsets)
     }
 
     func updateViewportSize(_ newSize: CGSize) {
-        updateViewport(size: newSize, safeAreaInsets: safeAreaInsets)
+        scheduleViewportUpdate(size: newSize, safeAreaInsets: nil)
     }
 
     /// Synchronizes visible block tracking cleanly in paged mode from the active spread
@@ -896,7 +998,7 @@ final class NovelReaderViewModel: ObservableObject {
         )
     }
 
-    func syncPagedVisibleBlocks() {
+    func syncPagedVisibleBlocks(scheduleTranslation: Bool = true) {
         guard isPagedMode, isReadingModeActive, !isLoading else { return }
         if needsTitleHeaderRepagination, currentPageIndex == 0 {
             needsTitleHeaderRepagination = false
@@ -914,8 +1016,33 @@ final class NovelReaderViewModel: ObservableObject {
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
             lastVisibleBlockID = firstBlockID
         }
-        if showTranslation {
+        if scheduleTranslation && showTranslation {
             scheduleViewportTranslation(immediate: false)
+        }
+    }
+
+    /// Single coalesced channel for all paged-navigation side effects (visible-block/status sync,
+    /// debounced SQLite progress persistence, next-episode prefetch, and viewport translation),
+    /// eliminating duplicate writes and redundant translation cancels across page turns.
+    func enqueuePageTurnSideEffects(immediateTranslation: Bool = true) {
+        guard isPagedMode, isReadingModeActive, !isLoading else { return }
+        syncPagedVisibleBlocks(scheduleTranslation: false)
+        if immediateTranslation {
+            pendingImmediatePageTurnTranslation = true
+        }
+        guard pageTurnSideEffectsTask == nil else { return }
+        pageTurnSideEffectsTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self else { return }
+            let runImmediate = self.pendingImmediatePageTurnTranslation
+            self.pendingImmediatePageTurnTranslation = false
+            self.pageTurnSideEffectsTask = nil
+            guard self.isPagedMode, self.isReadingModeActive, !self.isLoading else { return }
+            self.scheduleDebouncedProgressSave()
+            self.prefetchNextEpisodeIfNeeded()
+            if self.showTranslation {
+                self.scheduleViewportTranslation(immediate: runImmediate)
+            }
         }
     }
 
@@ -1420,7 +1547,7 @@ final class NovelReaderViewModel: ObservableObject {
             blockID: Int,
             translatedText: String,
             originalText: String,
-            pairs: [(translated: String, original: String)]
+            pairs: [(translated: String, original: String, originalSegments: [NovelParsedSegment]?)]
         ) {
             let totalPairs = max(1, pairs.count)
             var pendingPairs: [NovelBilingualPair] = []
@@ -1703,18 +1830,38 @@ final class NovelReaderViewModel: ObservableObject {
                     justified: justified,
                     textColor: readerTheme.primaryUITextColor
                 )
-                let showOrig = pair.translated != pair.original && !oFormatted.isEmpty
-                let oAttr = NovelTypography.buildPlainAttributedProse(
-                    text: showOrig ? oFormatted : "",
-                    fontSize: origFontSize,
-                    lineSpacing: lineSpacing,
-                    extraLineSpacingOverride: origExtraLineSpacing,
-                    paragraphSpacing: paraSpacing,
-                    fontFamily: fontFamily,
-                    bold: false,
-                    justified: justified,
-                    textColor: readerTheme.secondaryUITextColor
-                )
+                let origSegs = pair.originalSegments
+                let hasRichOrig = origSegs.map { Self.hasRichInlineSegments($0) } ?? false
+                let showOrig = !oFormatted.isEmpty && (pair.translated != pair.original || hasRichOrig)
+                let oAttr: NSAttributedString
+                if showOrig, hasRichOrig, let origSegs {
+                    oAttr = NovelTypography.buildAttributedProse(
+                        segments: origSegs,
+                        fontSize: origFontSize,
+                        lineSpacing: lineSpacing,
+                        extraLineSpacingOverride: origExtraLineSpacing,
+                        paragraphSpacing: paraSpacing,
+                        fontFamily: fontFamily,
+                        bold: false,
+                        firstLineIndent: false,
+                        justified: justified,
+                        textColor: readerTheme.secondaryUITextColor,
+                        secondaryColor: readerTheme.secondaryUITextColor.withAlphaComponent(0.82),
+                        translatedOverride: nil
+                    )
+                } else {
+                    oAttr = NovelTypography.buildPlainAttributedProse(
+                        text: showOrig ? oFormatted : "",
+                        fontSize: origFontSize,
+                        lineSpacing: lineSpacing,
+                        extraLineSpacingOverride: origExtraLineSpacing,
+                        paragraphSpacing: paraSpacing,
+                        fontFamily: fontFamily,
+                        bold: false,
+                        justified: justified,
+                        textColor: readerTheme.secondaryUITextColor
+                    )
+                }
 
                 let tH = NovelCoreTextEngine.measureHeight(attributed: tAttr, width: usableWidth)
                 let oH = showOrig ? NovelCoreTextEngine.measureHeight(attributed: oAttr, width: origMeasureWidth) : 0
@@ -1843,7 +1990,11 @@ final class NovelReaderViewModel: ObservableObject {
                 }()
 
                 if bilingualActive, let translated = trimmedTranslation {
-                    let pairs = NovelProseBlockRow.bilingualPairs(translated: translated, original: plainText)
+                    let pairs = NovelProseBlockRow.richBilingualPairs(
+                        translated: translated,
+                        original: plainText,
+                        originalSegments: segments
+                    )
                     if !pairs.isEmpty {
                         paginateBilingualProse(
                             blockID: id,
@@ -1855,7 +2006,9 @@ final class NovelReaderViewModel: ObservableObject {
                     }
                 }
 
-                if let translated = trimmedTranslation {
+                let trimmedPlain = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let translated = trimmedTranslation,
+                   translated != trimmedPlain || !Self.hasRichInlineSegments(segments) {
                     paginatePlainProse(
                         blockID: id,
                         displayRaw: translated,
@@ -1882,7 +2035,7 @@ final class NovelReaderViewModel: ObservableObject {
                 }
 
             case let .pixivImage(id, illustId, pageIndex, previewURL):
-                let cardHeight = min(twoCol ? 310 : 350, max(160, usableHeight * 0.60))
+                let cardHeight = metrics.imageCardReservedHeight
                 let topGap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
                 if pageHasHeaderOrSlices() && (usedHeight + topGap + cardHeight) > usableHeight {
                     commitPage(allowTitleOnlyPage0: true)
@@ -1901,7 +2054,7 @@ final class NovelReaderViewModel: ObservableObject {
                 )
 
             case let .uploadedImage(id, imageId, url):
-                let cardHeight = min(twoCol ? 310 : 350, max(160, usableHeight * 0.60))
+                let cardHeight = metrics.imageCardReservedHeight
                 let topGap: CGFloat = currentSlices.isEmpty ? 0 : sliceSpacing
                 if pageHasHeaderOrSlices() && (usedHeight + topGap + cardHeight) > usableHeight {
                     commitPage(allowTitleOnlyPage0: true)
@@ -2628,13 +2781,11 @@ final class NovelReaderViewModel: ObservableObject {
 
     func selectFont(_ choice: NovelFontChoice) {
         let fontMgr = NovelFontManager.shared
-        if fontMgr.isInstalled(choice) || fontMgr.isReactivating(choice) {
+        if fontMgr.isInstalled(choice) {
+            fontMgr.clearDownloadError()
             fontFamily = choice.rawValue
             PixAPHaptics.selection()
             persistTypography(repaginate: isPagedMode)
-            if !fontMgr.isInstalled(choice) {
-                fontMgr.reactivateIfNeeded(choice)
-            }
             return
         }
         PixAPHaptics.impact(.light)
@@ -2676,7 +2827,7 @@ final class NovelReaderViewModel: ObservableObject {
                 showTranslation = true
             } else {
                 isBilingualMode = false
-                NativeHUD.showInfo("请先在「更多 → 翻译」中启用翻译")
+                NativeHUD.showInfo(novelReaderL10n("novel_enable_translation_hint", fallback: "请先在「更多 → 翻译」中启用翻译"))
             }
         }
         persistTypography(repaginate: isPagedMode)
@@ -2707,7 +2858,7 @@ final class NovelReaderViewModel: ObservableObject {
         isJustifiedText = false
         firstLineIndent = false
         persistTypography(repaginate: true)
-        NativeHUD.showInfo("已恢复默认排版")
+        NativeHUD.showInfo(novelReaderL10n("novel_typography_reset_toast", fallback: "已恢复默认排版"))
     }
 
     func enterReading(jumpToChapter chapter: NovelChapterAnchor? = nil) {
@@ -2777,6 +2928,11 @@ final class NovelReaderViewModel: ObservableObject {
         episodeSwitchTask = nil
         appendScrollEpisodeTask?.cancel()
         appendScrollEpisodeTask = nil
+        viewportCoalesceTask?.cancel()
+        viewportCoalesceTask = nil
+        pageTurnSideEffectsTask?.cancel()
+        pageTurnSideEffectsTask = nil
+        pendingImmediatePageTurnTranslation = false
         cancelNextEpisodePreload()
     }
 
@@ -2828,9 +2984,8 @@ final class NovelReaderViewModel: ObservableObject {
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
             lastVisibleBlockID = firstBlockID
         }
-        reconcileDirtyPrefixPagesIfNeeded()
         noteManualPageTurnForJumpReturn()
-        saveLocalReadingProgress()
+        enqueuePageTurnSideEffects(immediateTranslation: true)
         return true
     }
 
@@ -2846,8 +3001,7 @@ final class NovelReaderViewModel: ObservableObject {
             lastVisibleBlockID = firstBlockID
         }
         noteManualPageTurnForJumpReturn()
-        saveLocalReadingProgress()
-        prefetchNextEpisodeIfNeeded()
+        enqueuePageTurnSideEffects(immediateTranslation: true)
         return true
     }
 
@@ -2857,18 +3011,13 @@ final class NovelReaderViewModel: ObservableObject {
         let clamped = min(max(0, index), renderedPages.count - 1)
         let aligned = isTwoColumnSpreadActive ? (clamped - (clamped % 2)) : clamped
         guard aligned != currentPageIndex else { return }
-        let movedBackward = aligned < currentPageIndex
         isPinnedToEpisodeEnd = false
         currentPageIndex = aligned
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
             lastVisibleBlockID = firstBlockID
         }
-        if movedBackward {
-            reconcileDirtyPrefixPagesIfNeeded()
-        }
         noteManualPageTurnForJumpReturn()
-        saveLocalReadingProgress()
-        prefetchNextEpisodeIfNeeded()
+        enqueuePageTurnSideEffects(immediateTranslation: true)
     }
 
     // MARK: - Seamless Series Continuation (Paged Forward/Backward + Continuous Vertical Scroll)
@@ -2924,7 +3073,7 @@ final class NovelReaderViewModel: ObservableObject {
                 return false
             } catch {
                 guard !Task.isCancelled else { return false }
-                NativeHUD.showError("加载章节失败：\(error.localizedDescription)")
+                NativeHUD.showError(novelReaderL10nFormat("novel_load_episode_failed_format", fallback: "加载章节失败：%@", error.localizedDescription))
                 return false
             }
         }
@@ -2964,9 +3113,9 @@ final class NovelReaderViewModel: ObservableObject {
 
         let shortTitle = loadedPair.novel.title
         if direction > 0 {
-            showSeamlessTip("已进入下一话 · \(shortTitle)", icon: "arrow.right.circle.fill")
+            showSeamlessTip(novelReaderL10nFormat("novel_entered_next_episode_format", fallback: "已进入下一话 · %@", shortTitle), icon: "arrow.right.circle.fill")
         } else {
-            showSeamlessTip("已返回上一话 · \(shortTitle)", icon: "arrow.left.circle.fill")
+            showSeamlessTip(novelReaderL10nFormat("novel_returned_prev_episode_format", fallback: "已返回上一话 · %@", shortTitle), icon: "arrow.left.circle.fill")
         }
         return true
     }
@@ -3171,7 +3320,7 @@ final class NovelReaderViewModel: ObservableObject {
                 if newOrdinal < prevOrdinal,
                    let displayTitle = ((showTranslation ? translatedTitle : nil) ?? novel?.title),
                    !displayTitle.isEmpty {
-                    showSeamlessTip("已返回上一话 · \(displayTitle)", icon: "arrow.left.circle.fill")
+                    showSeamlessTip(novelReaderL10nFormat("novel_returned_prev_episode_format", fallback: "已返回上一话 · %@", displayTitle), icon: "arrow.left.circle.fill")
                 }
             }
             return
@@ -3192,9 +3341,9 @@ final class NovelReaderViewModel: ObservableObject {
                 let isForward = newOrdinal > lastNotifiedScrollEpisodeOrdinal
                 lastNotifiedScrollEpisodeOrdinal = newOrdinal
                 if isForward {
-                    showSeamlessTip("已进入下一话 · \(matched.novel.title)", icon: "arrow.right.circle.fill")
+                    showSeamlessTip(novelReaderL10nFormat("novel_entered_next_episode_format", fallback: "已进入下一话 · %@", matched.novel.title), icon: "arrow.right.circle.fill")
                 } else {
-                    showSeamlessTip("已返回上一话 · \(matched.novel.title)", icon: "arrow.left.circle.fill")
+                    showSeamlessTip(novelReaderL10nFormat("novel_returned_prev_episode_format", fallback: "已返回上一话 · %@", matched.novel.title), icon: "arrow.left.circle.fill")
                 }
             }
         }
@@ -3228,7 +3377,7 @@ final class NovelReaderViewModel: ObservableObject {
         let originBlockID: Int
         let originRelOffset: Double
         if isPagedMode {
-            originLabel = "第 \(currentPageIndex + 1) 页"
+            originLabel = novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", currentPageIndex + 1)
             originBlockID = currentLeftPage?.firstSourceBlockID ?? lastVisibleBlockID
             originRelOffset = currentLeftPage?.slices.first?.relativeOffset ?? 0
         } else {
@@ -3324,7 +3473,7 @@ final class NovelReaderViewModel: ObservableObject {
         if let existing = currentLocalBookmark {
             deleteLocalBookmark(existing)
             PixAPHaptics.impact(.light)
-            NativeHUD.showInfo("已移除此页书签")
+            NativeHUD.showInfo(novelReaderL10n("novel_local_bookmark_removed", fallback: "已移除此页书签"))
         } else {
             addCurrentPageLocalBookmark()
         }
@@ -3404,7 +3553,7 @@ final class NovelReaderViewModel: ObservableObject {
             ephemeralBookmarksByNovel[targetNovelId] = list
             localBookmarks.insert(item, at: 0)
             PixAPHaptics.notification(.success)
-            NativeHUD.showSuccess("已添加本地书签")
+            NativeHUD.showSuccess(novelReaderL10n("novel_local_bookmark_added", fallback: "已添加本地书签"))
             return
         }
 
@@ -3418,7 +3567,7 @@ final class NovelReaderViewModel: ObservableObject {
         ) {
             localBookmarks.insert(saved, at: 0)
             PixAPHaptics.notification(.success)
-            NativeHUD.showSuccess("已添加本地书签")
+            NativeHUD.showSuccess(novelReaderL10n("novel_local_bookmark_added", fallback: "已添加本地书签"))
         }
     }
 
@@ -3470,14 +3619,14 @@ final class NovelReaderViewModel: ObservableObject {
                 ? Int(((Double(idx) / Double(ep.blocks.count - 1)) * 100.0).rounded())
                 : 0
             if let order = ep.episodeOrder, order > 0 {
-                return "第 \(order) 话 · \(pct)%"
+                return novelReaderL10nFormat("novel_episode_order_percent_format", fallback: "第 %d 话 · %d%%", order, pct)
             }
             return "\(pct)%"
         }
         if isPagedMode {
             let resolvedPage = bestRenderedPageIndex(forBlockID: bookmark.blockId, relativeOffset: bookmark.relativeOffset)
                 .map { $0 + 1 } ?? max(1, bookmark.pageHint)
-            return "第 \(resolvedPage) 页"
+            return novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", resolvedPage)
         }
         let pct: Int = {
             guard allBlocks.count > 1 else { return 0 }
@@ -3485,7 +3634,7 @@ final class NovelReaderViewModel: ObservableObject {
             return Int(((Double(idx) / Double(allBlocks.count - 1)) * 100.0).rounded())
         }()
         if bookmark.pageHint > 1 {
-            return "第 \(bookmark.pageHint) 页 · \(pct)%"
+            return novelReaderL10nFormat("novel_page_percent_format", fallback: "第 %d 页 · %d%%", bookmark.pageHint, pct)
         }
         return "\(pct)%"
     }
@@ -3556,7 +3705,7 @@ final class NovelReaderViewModel: ObservableObject {
 
                 let locLabel: String
                 if isPagedMode, let pageIdx = bestRenderedPageIndex(forBlockID: blockID, relativeOffset: relOffset) {
-                    locLabel = "第 \(pageIdx + 1) 页"
+                    locLabel = novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", pageIdx + 1)
                 } else {
                     let pct = Int(((Double(blockIndex) / Double(max(1, totalCount - 1))) * 100.0).rounded())
                     locLabel = "\(pct)%"
@@ -3609,7 +3758,7 @@ final class NovelReaderViewModel: ObservableObject {
                 case let .link(title, _):
                     appendPiece(title, isRuby: false)
                 case let .pageJump(n):
-                    appendPiece("[跳转至第 \(n) 页]", isRuby: false)
+                    appendPiece(novelReaderL10nFormat("novel_page_jump_badge_format", fallback: "[跳转至第 %d 页]", n), isRuby: false)
                 default:
                     break
                 }
@@ -3661,7 +3810,7 @@ final class NovelReaderViewModel: ObservableObject {
             targetScrollBlockID = match.blockID
             saveLocalReadingProgress()
         }
-        showSeamlessTip("已定位「\(match.matchedTerm)」", icon: "magnifyingglass")
+        showSeamlessTip(novelReaderL10nFormat("novel_search_located_format", fallback: "已定位「%@」", match.matchedTerm), icon: "magnifyingglass")
     }
 
     func jumpToRenderedPageIndex(_ index: Int) {
@@ -3672,12 +3821,7 @@ final class NovelReaderViewModel: ObservableObject {
         if let firstBlockID = currentLeftPage?.firstSourceBlockID {
             lastVisibleBlockID = firstBlockID
         }
-        reconcileDirtyPrefixPagesIfNeeded()
-        saveLocalReadingProgress()
-        if showTranslation {
-            scheduleViewportTranslation(immediate: true)
-        }
-        prefetchNextEpisodeIfNeeded()
+        enqueuePageTurnSideEffects(immediateTranslation: true)
     }
 
     func scrubProgress(fraction: Double) {
@@ -3719,9 +3863,12 @@ final class NovelReaderViewModel: ObservableObject {
         current.isBookmarked = nextState
         current.totalBookmarks = max(0, current.totalBookmarks + (nextState ? 1 : -1))
         novel = current
+        let bookmarkSuccessToast = nextState
+            ? novelReaderL10n(resolvedPrivate ? "novel_bookmarked_private" : "novel_bookmarked_public", fallback: resolvedPrivate ? "已悄悄收藏" : "已收藏小说")
+            : novelReaderL10n("bookmark_removed", fallback: "已取消收藏")
         if isEphemeralPreview {
             PixAPHaptics.notification(.success)
-            NativeHUD.showSuccess(nextState ? (resolvedPrivate ? "已悄悄收藏" : "已收藏小说") : "已取消收藏")
+            NativeHUD.showSuccess(bookmarkSuccessToast)
             return
         }
         do {
@@ -3731,7 +3878,7 @@ final class NovelReaderViewModel: ObservableObject {
                 restrict: resolvedPrivate ? "private" : "public"
             )
             PixAPHaptics.notification(.success)
-            NativeHUD.showSuccess(nextState ? (resolvedPrivate ? "已悄悄收藏" : "已收藏小说") : "已取消收藏")
+            NativeHUD.showSuccess(bookmarkSuccessToast)
         } catch {
             current.isBookmarked = !nextState
             current.totalBookmarks = max(0, current.totalBookmarks + (nextState ? -1 : 1))
@@ -3872,20 +4019,12 @@ final class NovelReaderViewModel: ObservableObject {
         }
     }
 
-    func jumpToPageNumber(_ oneBasedPage: Int) {
-        if isPagedMode {
-            jumpToRenderedPageIndex(oneBasedPage - 1)
-        } else {
-            jumpToPixivPageNumber(oneBasedPage)
-        }
-    }
-
     func toggleAITranslation() {
         PixAPHaptics.selection()
         guard TranslationService.shared.isFeatureAvailable else { return }
         if !TranslationService.shared.canTranslate {
             isTranslating = false
-            NativeHUD.showInfo("请先在「更多 → 翻译」中启用翻译")
+            NativeHUD.showInfo(novelReaderL10n("novel_enable_translation_hint", fallback: "请先在「更多 → 翻译」中启用翻译"))
             return
         }
         if showTranslation {
@@ -3895,7 +4034,7 @@ final class NovelReaderViewModel: ObservableObject {
             if isPagedMode {
                 rebuildRenderedPages(preservingPosition: true)
             }
-            NativeHUD.showInfo("已切换为原文")
+            NativeHUD.showInfo(novelReaderL10n("novel_switched_to_original", fallback: "已切换为原文"))
             return
         }
         userManuallyDisabledTranslation = false
@@ -3926,7 +4065,7 @@ final class NovelReaderViewModel: ObservableObject {
             rebuildRenderedPages(preservingPosition: true)
         }
         scheduleViewportTranslation(immediate: true)
-        NativeHUD.showInfo(isTranslating ? "正在翻译当前内容…" : "已切换为译文")
+        NativeHUD.showInfo(novelReaderL10n(isTranslating ? "novel_translating_current" : "novel_switched_to_translation", fallback: isTranslating ? "正在翻译当前内容…" : "已切换为译文"))
     }
 
     /// Schedules viewport-bounded translation. During rapid scrolling (`immediate == false`),
@@ -4242,7 +4381,7 @@ final class NovelReaderViewModel: ObservableObject {
     // 用户决策：小说正文段落支持长按快捷菜单（重新翻译此段、复制原文/译文/双语对照）。
     func retranslateProseBlock(id: Int, plainText: String) {
         guard TranslationService.shared.canTranslate else {
-            NativeHUD.showInfo("请先在「更多 → 翻译」中启用翻译")
+            NativeHUD.showInfo(novelReaderL10n("novel_enable_translation_hint", fallback: "请先在「更多 → 翻译」中启用翻译"))
             return
         }
         let trimmed = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4308,9 +4447,9 @@ final class NovelReaderViewModel: ObservableObject {
                 self.scheduleTranslationRepagination(changedBlockID: id, coalesceWhileStreaming: false)
                 if didReceiveFinalTranslation {
                     PixAPHaptics.notification(.success)
-                    NativeHUD.showSuccess("已重新翻译")
+                    NativeHUD.showSuccess(novelReaderL10n("novel_retranslated_toast", fallback: "已重新翻译"))
                 } else {
-                    NativeHUD.showInfo("该段落暂未返回新译文")
+                    NativeHUD.showInfo(novelReaderL10n("novel_retranslate_empty_toast", fallback: "该段落暂未返回新译文"))
                 }
             }
         )
@@ -4379,6 +4518,9 @@ final class NovelReaderViewModel: ObservableObject {
         proseTranslationGeneration &+= 1
         scrollDebounceTask?.cancel()
         scrollDebounceTask = nil
+        pageTurnSideEffectsTask?.cancel()
+        pageTurnSideEffectsTask = nil
+        pendingImmediatePageTurnTranslation = false
         translationRepaginateTask?.cancel()
         translationRepaginateTask = nil
         activeProseHandle?.cancel()
@@ -4419,13 +4561,13 @@ final class NovelReaderViewModel: ObservableObject {
 
                 if MacFinderSaveManager.shared.hasConfiguredFolder {
                     try MacFinderSaveManager.writeToBookmarkedFolder(data: data, relativeFileName: fileName)
-                    NativeHUD.showSuccess("已保存到访达目录")
+                    NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_finder", fallback: "已保存到访达目录"))
                     return
                 }
                 try await PhotosAlbumSaver.saveImageData(data, fileName: fileName, albumName: "PixAP")
-                NativeHUD.showSuccess("图片已保存到相册")
+                NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_photos", fallback: "图片已保存到相册"))
             } catch {
-                NativeHUD.showError("保存失败：\(error.localizedDescription)")
+                NativeHUD.showError(novelReaderL10nFormat("novel_save_failed_format", fallback: "保存失败：%@", error.localizedDescription))
             }
         }
     }
@@ -4449,7 +4591,7 @@ final class NovelReaderViewModel: ObservableObject {
                     case let .text(s): return s
                     case let .ruby(base, _): return base
                     case let .link(title, _): return title
-                    case let .pageJump(n): return "[跳转至第 \(n) 页]"
+                    case let .pageJump(n): return novelReaderL10nFormat("novel_page_jump_badge_format", fallback: "[跳转至第 %d 页]", n)
                     default: return ""
                     }
                 }.joined()
@@ -4651,9 +4793,7 @@ final class NovelReaderViewController: UIViewController {
             bottom: max(0, ui.bottom),
             trailing: max(0, ui.right)
         )
-        DispatchQueue.main.async { [weak self] in
-            self?.viewModel.updateViewport(size: size, safeAreaInsets: insets)
-        }
+        viewModel.scheduleViewportUpdate(size: size, safeAreaInsets: insets)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -4673,13 +4813,13 @@ final class NovelReaderViewController: UIViewController {
 
     override var keyCommands: [UIKeyCommand]? {
         [
-            UIKeyCommand(title: "关闭阅读器", action: #selector(handleClose), input: UIKeyCommand.inputEscape, modifierFlags: []),
-            UIKeyCommand(title: "上一页 / 上一话", action: #selector(handlePreviousKey), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
-            UIKeyCommand(title: "下一页 / 下一话", action: #selector(handleNextKey), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
-            UIKeyCommand(title: "收藏小说", action: #selector(handleBookmarkKey), input: "l", modifierFlags: .command),
-            UIKeyCommand(title: "同步云端书签", action: #selector(handleSavePositionKey), input: "s", modifierFlags: .command),
-            UIKeyCommand(title: "增大字号", action: #selector(handleIncreaseFontKey), input: "+", modifierFlags: .command),
-            UIKeyCommand(title: "减小字号", action: #selector(handleDecreaseFontKey), input: "-", modifierFlags: .command),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_close_reader", fallback: "关闭阅读器"), action: #selector(handleClose), input: UIKeyCommand.inputEscape, modifierFlags: []),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_prev_page_or_episode", fallback: "上一页 / 上一话"), action: #selector(handlePreviousKey), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_next_page_or_episode", fallback: "下一页 / 下一话"), action: #selector(handleNextKey), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_bookmark_novel", fallback: "收藏小说"), action: #selector(handleBookmarkKey), input: "l", modifierFlags: .command),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_sync_cloud_marker", fallback: "同步云端书签"), action: #selector(handleSavePositionKey), input: "s", modifierFlags: .command),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_increase_font", fallback: "增大字号"), action: #selector(handleIncreaseFontKey), input: "+", modifierFlags: .command),
+            UIKeyCommand(title: novelReaderL10n("novel_shortcut_decrease_font", fallback: "减小字号"), action: #selector(handleDecreaseFontKey), input: "-", modifierFlags: .command),
         ]
     }
 
@@ -4745,7 +4885,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func openAuthor(_ userId: Int) {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         let vc = UserProfileViewController(userId: userId)
@@ -4758,7 +4898,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func openSeries(_ seriesId: Int) {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         let vc = NovelSeriesViewController(seriesId: seriesId)
@@ -4791,7 +4931,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func openArtwork(_ illustId: Int) {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         Task {
@@ -4811,7 +4951,7 @@ final class NovelReaderViewController: UIViewController {
                 }
             } catch {
                 await MainActor.run {
-                    NativeHUD.showError("无法打开插画 #\(illustId)")
+                    NativeHUD.showError(novelReaderL10nFormat("novel_open_artwork_failed_format", fallback: "无法打开插画 #%d", illustId))
                 }
             }
         }
@@ -4819,7 +4959,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func openNovelTag(_ tag: String) {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         let vc = NovelSearchResultViewController(keyword: tag)
@@ -4828,7 +4968,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func presentComments() {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         let ctx = TranslationContext(
@@ -4862,11 +5002,11 @@ final class NovelReaderViewController: UIViewController {
 
     private func shareNovel() {
         guard !viewModel.isEphemeralPreview else {
-            NativeHUD.showInfo("调试示例仅用于本地阅读预览")
+            NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
         let link = "https://www.pixiv.net/novel/show.php?id=\(viewModel.novelId)"
-        let title = viewModel.novel?.title ?? "Pixiv 小说"
+        let title = viewModel.novel?.title ?? novelReaderL10n("novel_default_share_title", fallback: "Pixiv 小说")
         let av = UIActivityViewController(activityItems: ["\(title)\n\(link)"], applicationActivities: nil)
         if let pop = av.popoverPresentationController {
             pop.sourceView = view
@@ -5096,7 +5236,7 @@ private struct NovelReaderRootView: View {
             if viewModel.isLoading {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("正在载入小说…")
+                    Text(novelReaderL10n("novel_loading_text", fallback: "正在载入小说…"))
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
@@ -5106,14 +5246,14 @@ private struct NovelReaderRootView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 30))
                         .foregroundStyle(.secondary)
-                    Text("加载失败")
+                    Text(novelReaderL10n("board_load_failed", fallback: "加载失败"))
                         .font(.headline)
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
-                    Button("重试") {
+                    Button(novelReaderL10n("retry", fallback: "重试")) {
                         Task { await viewModel.load(force: true) }
                     }
                     .buttonStyle(.borderedProminent)
@@ -5246,17 +5386,17 @@ private struct NovelReaderRootView: View {
             .presentationDragIndicator(.visible)
         }
         .alert(
-            "打开外部链接",
+            novelReaderL10n("novel_open_external_link_title", fallback: "打开外部链接"),
             isPresented: Binding(
                 get: { pendingExternalURL != nil },
                 set: { if !$0 { pendingExternalURL = nil } }
             ),
             presenting: pendingExternalURL
         ) { url in
-            Button("打开") {
+            Button(novelReaderL10n("open_action", fallback: "打开")) {
                 UIApplication.shared.open(url)
             }
-            Button("取消", role: .cancel) {}
+            Button(novelReaderL10n("cancel", fallback: "取消"), role: .cancel) {}
         } message: { url in
             Text(url.absoluteString)
         }
@@ -5318,7 +5458,7 @@ private struct NovelReaderRootView: View {
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         if isWide {
-                            Text(isActive ? "译文" : "AI 译")
+                            Text(novelReaderL10n(isActive ? "novel_preview_translated" : "novel_translate_short_button", fallback: isActive ? "译文" : "AI 译"))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize()
@@ -5340,8 +5480,8 @@ private struct NovelReaderRootView: View {
                 .buttonStyle(.plain)
                 .contentShape(Capsule())
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .accessibilityLabel(isActive ? "切换为原文" : "开启翻译")
-                .accessibilityValue(isActive ? "已开启" : "已关闭")
+                .accessibilityLabel(novelReaderL10n(isActive ? "novel_switch_to_original_a11y" : "novel_enable_translation_a11y", fallback: isActive ? "切换为原文" : "开启翻译"))
+                .accessibilityValue(novelReaderL10n(isActive ? "novel_state_enabled" : "novel_state_disabled", fallback: isActive ? "已开启" : "已关闭"))
             }
 
             HStack(spacing: 2) {
@@ -5357,7 +5497,7 @@ private struct NovelReaderRootView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("文内搜索")
+                    .accessibilityLabel(novelReaderL10n("novel_in_text_search_title", fallback: "文内搜索"))
 
                     // 用户决策：支持本地多书签（轻点增删当前页本地书签，长按菜单可管理全部本地书签或同步云端书签）。
                     let hasLocalBookmark = viewModel.currentLocalBookmark != nil
@@ -5379,7 +5519,7 @@ private struct NovelReaderRootView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isUpdatingCloudMarker)
-                    .accessibilityLabel(hasLocalBookmark ? "移除当前页本地书签" : "添加当前页本地书签")
+                    .accessibilityLabel(novelReaderL10n(hasLocalBookmark ? "novel_remove_local_bookmark_action" : "novel_add_local_bookmark_action", fallback: hasLocalBookmark ? "移除当前页本地书签" : "添加当前页本地书签"))
                     .contextMenu {
                         let lang = PixAPRuntime.shared.settings.language
                         let curPage = viewModel.currentOneBasedPage()
@@ -5387,7 +5527,7 @@ private struct NovelReaderRootView: View {
                             viewModel.toggleCurrentPageLocalBookmark()
                         } label: {
                             Label(
-                                viewModel.currentLocalBookmark != nil ? "移除当前页本地书签" : "添加当前页本地书签",
+                                novelReaderL10n(viewModel.currentLocalBookmark != nil ? "novel_remove_local_bookmark_action" : "novel_add_local_bookmark_action", fallback: viewModel.currentLocalBookmark != nil ? "移除当前页本地书签" : "添加当前页本地书签"),
                                 systemImage: viewModel.currentLocalBookmark != nil ? "bookmark.slash" : "bookmark.fill"
                             )
                         }
@@ -5395,7 +5535,7 @@ private struct NovelReaderRootView: View {
                             tocSelectedTab = 2
                             showTOCSheet = true
                         } label: {
-                            Label("管理书签（\(viewModel.localBookmarks.count)）", systemImage: "list.bullet")
+                            Label(novelReaderL10nFormat("novel_manage_bookmarks_count_format", fallback: "管理书签（%d）", viewModel.localBookmarks.count), systemImage: "list.bullet")
                         }
                         Divider()
                         Button {
@@ -5461,13 +5601,14 @@ private struct NovelReaderRootView: View {
                         Button {
                             Task { await viewModel.toggleBookmark(isPrivate: false) }
                         } label: {
-                            Label((viewModel.novel?.isBookmarked ?? false) ? "取消收藏" : "公开收藏", systemImage: "heart")
+                            let isBookmarked = viewModel.novel?.isBookmarked ?? false
+                            Label(novelReaderL10n(isBookmarked ? "unbookmark" : "public_bookmark", fallback: isBookmarked ? "取消收藏" : "公开收藏"), systemImage: "heart")
                         }
                         if !(viewModel.novel?.isBookmarked ?? false) {
                             Button {
                                 Task { await viewModel.toggleBookmark(isPrivate: true) }
                             } label: {
-                                Label("悄悄收藏（私密）", systemImage: "lock")
+                                Label(novelReaderL10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock")
                             }
                         }
                     }
@@ -5569,7 +5710,7 @@ private struct NovelReaderRootView: View {
             HStack(spacing: 4) {
                 dockActionButton(
                     icon: "list.bullet",
-                    label: "目录",
+                    label: novelReaderL10n("novel_toc_title", fallback: "目录"),
                     isActive: false
                 ) {
                     showTOCSheet = true
@@ -5577,7 +5718,7 @@ private struct NovelReaderRootView: View {
 
                 dockActionButton(
                     icon: viewModel.readerTheme == .night ? "sun.max.fill" : "moon.fill",
-                    label: viewModel.readerTheme == .night ? "日间" : "纯黑",
+                    label: novelReaderL10n(viewModel.readerTheme == .night ? "novel_theme_day" : "novel_theme_night", fallback: viewModel.readerTheme == .night ? "日间" : "纯黑"),
                     isActive: viewModel.readerTheme == .night
                 ) {
                     viewModel.toggleDayNightTheme()
@@ -5586,7 +5727,7 @@ private struct NovelReaderRootView: View {
                 if isPadLandscape {
                     dockActionButton(
                         icon: viewModel.isTwoColumnSpreadActive ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
-                        label: viewModel.isTwoColumnSpreadActive ? "双栏" : "单栏",
+                        label: novelReaderL10n(viewModel.isTwoColumnSpreadActive ? "portrait_layout_double" : "portrait_layout_single", fallback: viewModel.isTwoColumnSpreadActive ? "双栏" : "单栏"),
                         isActive: viewModel.isTwoColumnSpreadActive
                     ) {
                         viewModel.toggleTwoColumnSpread()
@@ -5595,7 +5736,7 @@ private struct NovelReaderRootView: View {
 
                 dockActionButton(
                     icon: "textformat.size",
-                    label: "排版",
+                    label: novelReaderL10n("novel_typography_short", fallback: "排版"),
                     isActive: showSettingsSheet
                 ) {
                     showSettingsSheet = true
@@ -5603,7 +5744,7 @@ private struct NovelReaderRootView: View {
 
                 dockActionButton(
                     icon: "bubble.left.and.bubble.right",
-                    label: "评论",
+                    label: novelReaderL10n("comments", fallback: "评论"),
                     isActive: false
                 ) {
                     onOpenComments()
@@ -5655,7 +5796,7 @@ private struct NovelReaderRootView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "book.fill")
                                     .font(.system(size: 15, weight: .semibold))
-                                Text((viewModel.hasLocalProgress || viewModel.isCloudMarked) ? "继续阅读" : "开始阅读")
+                                Text(novelReaderL10n((viewModel.hasLocalProgress || viewModel.isCloudMarked) ? "novel_continue_reading" : "novel_start_reading", fallback: (viewModel.hasLocalProgress || viewModel.isCloudMarked) ? "继续阅读" : "开始阅读"))
                                     .font(.system(size: 16, weight: .semibold))
                             }
                             .foregroundStyle(.white)
@@ -5688,11 +5829,11 @@ private struct NovelReaderRootView: View {
                     if !viewModel.chapters.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Label("章节目录", systemImage: "list.bullet")
+                                Label(novelReaderL10n("novel_chapter_toc_title", fallback: "章节目录"), systemImage: "list.bullet")
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                Text("共 \(viewModel.chapters.count) 章")
+                                Text(novelReaderL10nFormat("novel_chapters_count_format", fallback: "共 %d 章", viewModel.chapters.count))
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(.secondary)
                             }
@@ -5760,17 +5901,12 @@ private struct NovelReaderRootView: View {
                     if size.width.isFinite && size.height.isFinite && size.width > 1 && size.height > 1 {
                         pagedReadingSurface(size: size, isTwoColumn: isTwoColSpread)
                             .onAppear {
-                                let target = size
-                                DispatchQueue.main.async {
-                                    viewModel.updateViewportSize(target)
-                                    viewModel.syncPagedVisibleBlocks()
-                                }
+                                viewModel.scheduleViewportUpdate(size: size)
+                                viewModel.syncPagedVisibleBlocks(scheduleTranslation: false)
                             }
                             .onChange(of: size) { _, nextSize in
                                 resetPageTurnDragState()
-                                DispatchQueue.main.async {
-                                    viewModel.updateViewportSize(nextSize)
-                                }
+                                viewModel.scheduleViewportUpdate(size: nextSize)
                             }
                     } else {
                         viewModel.readerTheme.backgroundColor
@@ -5793,10 +5929,7 @@ private struct NovelReaderRootView: View {
             resetPageTurnDragState()
         }
         .onChange(of: viewModel.currentPageIndex) { _, _ in
-            viewModel.syncPagedVisibleBlocks()
-            viewModel.saveLocalReadingProgress()
-            viewModel.scheduleViewportTranslation(immediate: true)
-            viewModel.prefetchNextEpisodeIfNeeded()
+            viewModel.enqueuePageTurnSideEffects(immediateTranslation: true)
         }
         .onChange(of: viewModel.readingMode) { _, _ in
             resetPageTurnDragState()
@@ -5805,9 +5938,14 @@ private struct NovelReaderRootView: View {
                     viewModel.reloadLocalBookmarks()
                 }
                 viewModel.rebuildRenderedPages(preservingPosition: true)
-                viewModel.syncPagedVisibleBlocks()
-                viewModel.saveLocalReadingProgress()
-                viewModel.scheduleViewportTranslation(immediate: true)
+                if viewModel.isPagedMode {
+                    viewModel.enqueuePageTurnSideEffects(immediateTranslation: true)
+                } else {
+                    viewModel.saveLocalReadingProgress()
+                    if viewModel.showTranslation {
+                        viewModel.scheduleViewportTranslation(immediate: true)
+                    }
+                }
             }
         }
         .onChange(of: viewModel.pageTurnStyle) { _, _ in
@@ -5870,7 +6008,7 @@ private struct NovelReaderRootView: View {
                                 Spacer()
                                 ProgressView()
                                     .controlSize(.small)
-                                Text("正在衔接下一话…")
+                                Text(novelReaderL10n("novel_loading_next_episode", fallback: "正在衔接下一话…"))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(theme.secondaryTextColor)
                                 Spacer()
@@ -6377,9 +6515,9 @@ private struct NovelReaderRootView: View {
     }
 
     private func novelTagsRow(_ novel: PixivNovel) -> some View {
-        NovelTagFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
+        PixAPFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
             if novel.isAI {
-                Text("AI 生成")
+                Text(novelReaderL10n("ai_generated_badge", fallback: "AI 生成"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 9)
@@ -6423,17 +6561,17 @@ private struct NovelReaderRootView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("复制标签") {
+            Button(novelReaderL10n("novel_copy_tag_action", fallback: "复制标签")) {
                 UIPasteboard.general.string = tag.name
-                NativeHUD.showSuccess("已复制到剪贴板")
+                NativeHUD.showSuccess(novelReaderL10n("copied_to_clipboard", fallback: "已复制到剪贴板"))
             }
             if !viewModel.isEphemeralPreview {
-                Button("屏蔽标签", role: .destructive) {
+                Button(novelReaderL10n("mute_tag", fallback: "屏蔽标签"), role: .destructive) {
                     _ = try? PixAPRuntime.shared.muteStore.addBanTag(
                         name: tag.name,
                         translateName: tag.translatedName ?? ""
                     )
-                    NativeHUD.showInfo("已屏蔽标签 #\(tag.name)")
+                    NativeHUD.showInfo(novelReaderL10nFormat("novel_tag_muted_format", fallback: "已屏蔽标签 #%@", tag.name))
                 }
             }
         }
@@ -6468,7 +6606,7 @@ private struct NovelReaderRootView: View {
         case let .pageBreak(_, pageNumber):
             HStack(spacing: 12) {
                 Rectangle().fill(viewModel.readerTheme.secondaryTextColor.opacity(0.22)).frame(height: 0.5)
-                Text("第 \(pageNumber) 页")
+                Text(novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", pageNumber))
                     .font(NovelTypography.swiftUIFont(size: 11.5, family: viewModel.fontFamily, bold: false))
                     .foregroundStyle(viewModel.readerTheme.secondaryTextColor)
                 Rectangle().fill(viewModel.readerTheme.secondaryTextColor.opacity(0.22)).frame(height: 0.5)
@@ -6569,10 +6707,10 @@ private struct NovelReaderRootView: View {
                     if prev.viewable { onOpenNovel(prev.id) }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("上一话", systemImage: "chevron.left")
+                        Label(novelReaderL10n("novel_previous_episode", fallback: "上一话"), systemImage: "chevron.left")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        Text(prev.title ?? "第 \(prev.contentOrder) 话")
+                        Text(prev.title ?? novelReaderL10nFormat("novel_episode_order_format", fallback: "第 %@ 话", prev.contentOrder))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -6591,12 +6729,12 @@ private struct NovelReaderRootView: View {
                 } label: {
                     VStack(alignment: .trailing, spacing: 4) {
                         HStack(spacing: 4) {
-                            Text("下一话")
+                            Text(novelReaderL10n("novel_next_episode", fallback: "下一话"))
                             Image(systemName: "chevron.right")
                         }
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        Text(next.title ?? "第 \(next.contentOrder) 话")
+                        Text(next.title ?? novelReaderL10nFormat("novel_episode_order_format", fallback: "第 %@ 话", next.contentOrder))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -6618,7 +6756,7 @@ private struct NovelReaderRootView: View {
         Button(action: onOpenComments) {
             HStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.bubble.right")
-                Text("查看评论 (\(viewModel.novel?.totalComments ?? 0))")
+                Text(novelReaderL10nFormat("novel_view_comments_count_format", fallback: "查看评论 (%d)", viewModel.novel?.totalComments ?? 0))
             }
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.primary)
@@ -6640,13 +6778,13 @@ private struct NovelReaderRootView: View {
             VStack(alignment: .leading, spacing: 14) {
                 // Header
                 HStack {
-                    Text("主题与排版")
+                    Text(novelReaderL10n("novel_theme_and_typography", fallback: "主题与排版"))
                         .font(.system(size: 16, weight: .bold))
                     Spacer()
                     Button {
                         viewModel.resetTypographyDefaults()
                     } label: {
-                        Text("恢复默认")
+                        Text(novelReaderL10n("novel_reset_defaults", fallback: "恢复默认"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
@@ -6743,7 +6881,11 @@ private struct NovelReaderRootView: View {
         return NavigationStack {
             VStack(spacing: 0) {
                 LiquidGlassSegmentedBar(
-                    titles: ["目录", "页面", "书签"],
+                    titles: [
+                        novelReaderL10n("novel_toc_title", fallback: "目录"),
+                        novelReaderL10n("novel_toc_tab_pages", fallback: "页面"),
+                        novelReaderL10n("novel_toc_tab_bookmarks", fallback: "书签"),
+                    ],
                     selectedIndex: $tocSelectedTab,
                     height: 36
                 )
@@ -6757,7 +6899,7 @@ private struct NovelReaderRootView: View {
                     if tocSelectedTab == 0 {
                         // 1) In-novel `[chapter:]` headings
                         if hasChapters {
-                            Section("本文章节（\(viewModel.chapters.count)）") {
+                            Section(novelReaderL10nFormat("novel_toc_chapters_section_format", fallback: "本文章节（%d）", viewModel.chapters.count)) {
                                 ForEach(Array(viewModel.chapters.enumerated()), id: \.element.id) { idx, chapter in
                                     Button {
                                         showTOCSheet = false
@@ -6788,18 +6930,18 @@ private struct NovelReaderRootView: View {
                         if hasSeries {
                             let seriesHeader = (viewModel.showTranslation ? viewModel.translatedSeriesTitle : nil)
                                 ?? viewModel.resolvedSeriesTitle
-                                ?? "所属系列"
-                            Section("系列全话 · \(seriesHeader)") {
+                                ?? novelReaderL10n("series_badge", fallback: "系列")
+                            Section(novelReaderL10nFormat("novel_toc_series_section_format", fallback: "系列全话 · %@", seriesHeader)) {
                                 if viewModel.isLoadingSeriesTOC && viewModel.seriesEpisodes.isEmpty {
                                     HStack(spacing: 10) {
                                         ProgressView().controlSize(.small)
-                                        Text("正在加载系列目录…")
+                                        Text(novelReaderL10n("novel_toc_loading_series", fallback: "正在加载系列目录…"))
                                             .font(.system(size: 14))
                                             .foregroundStyle(.secondary)
                                     }
                                     .padding(.vertical, 6)
                                 } else if viewModel.seriesEpisodes.isEmpty {
-                                    Text("暂无更多系列话数")
+                                    Text(novelReaderL10n("novel_toc_no_more_episodes", fallback: "暂无更多系列话数"))
                                         .font(.system(size: 14))
                                         .foregroundStyle(.secondary)
                                 } else {
@@ -6821,13 +6963,13 @@ private struct NovelReaderRootView: View {
                                                         .font(.system(size: 15, weight: isCurrent ? .semibold : .regular))
                                                         .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                                                         .lineLimit(2)
-                                                    Text("\(ep.textLength) 字")
+                                                    Text(novelReaderL10nFormat("novel_word_count_format", fallback: "%d 字", ep.textLength))
                                                         .font(.system(size: 11.5))
                                                         .foregroundStyle(.secondary)
                                                 }
                                                 Spacer()
                                                 if isCurrent {
-                                                    Text("当前")
+                                                    Text(novelReaderL10n("novel_toc_current_badge", fallback: "当前"))
                                                         .font(.system(size: 11, weight: .semibold))
                                                         .foregroundStyle(Color.accentColor)
                                                         .padding(.horizontal, 8)
@@ -6856,14 +6998,14 @@ private struct NovelReaderRootView: View {
 
                         // Fallback when a standalone novel has neither `[chapter:]` tags nor a Series
                         if !hasChapters && !hasSeries {
-                            Section("全篇页面大纲（共 \(viewModel.totalPages) 页）") {
+                            Section(novelReaderL10nFormat("novel_toc_outline_pages_format", fallback: "全篇页面大纲（共 %d 页）", viewModel.totalPages)) {
                                 ForEach(viewModel.renderedPages) { page in
                                     tocPageRow(page: page)
                                 }
                             }
                         }
                     } else if tocSelectedTab == 1 {
-                        Section("全篇共 \(viewModel.totalPages) 页") {
+                        Section(novelReaderL10nFormat("novel_toc_total_pages_format", fallback: "全篇共 %d 页", viewModel.totalPages)) {
                             ForEach(viewModel.renderedPages) { page in
                                 tocPageRow(page: page)
                             }
@@ -6874,12 +7016,12 @@ private struct NovelReaderRootView: View {
                             Button {
                                 viewModel.addCurrentPageLocalBookmark()
                             } label: {
-                                Label("添加当前位置为本地书签", systemImage: "bookmark.badge.plus")
+                                Label(novelReaderL10n("novel_toc_add_local_bookmark", fallback: "添加当前位置为本地书签"), systemImage: "bookmark.badge.plus")
                                     .foregroundStyle(Color.accentColor)
                             }
 
                             if viewModel.localBookmarks.isEmpty {
-                                Text("暂无本地书签，可随时点击右上角书签按钮添加")
+                                Text(novelReaderL10n("novel_toc_local_bookmarks_empty", fallback: "暂无本地书签，可随时点击右上角书签按钮添加"))
                                     .font(.system(size: 13))
                                     .foregroundStyle(.secondary)
                                     .padding(.vertical, 2)
@@ -6923,25 +7065,25 @@ private struct NovelReaderRootView: View {
                                         Button(role: .destructive) {
                                             viewModel.deleteLocalBookmark(bm)
                                         } label: {
-                                            Label("删除", systemImage: "trash")
+                                            Label(novelReaderL10n("delete", fallback: "删除"), systemImage: "trash")
                                         }
                                     }
                                 }
                             }
                         } header: {
-                            Text("本地书签（\(viewModel.localBookmarks.count)）")
+                            Text(novelReaderL10nFormat("novel_toc_local_bookmarks_section_format", fallback: "本地书签（%d）", viewModel.localBookmarks.count))
                         }
 
-                        Section("Pixiv 云端书签") {
+                        Section(novelReaderL10n("novel_toc_cloud_marker_section", fallback: "Pixiv 云端书签")) {
                             let curPixivPage = viewModel.currentOneBasedPage()
                             if let marked = viewModel.cloudMarkedPage {
                                 HStack(spacing: 12) {
                                     Image(systemName: "bookmark.fill")
                                         .foregroundStyle(Color.accentColor)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text("已同步至第 \(marked) 页（原文分页）")
+                                        Text(novelReaderL10nFormat("novel_cloud_marker_synced_page_format", fallback: "已同步至第 %d 页（原文分页）", marked))
                                             .font(.system(size: 15, weight: .semibold))
-                                        Text("Pixiv 官方云端书签，跨设备同步")
+                                        Text(novelReaderL10n("novel_cloud_marker_subtitle", fallback: "Pixiv 官方云端书签，跨设备同步"))
                                             .font(.system(size: 12))
                                             .foregroundStyle(.secondary)
                                     }
@@ -6955,27 +7097,27 @@ private struct NovelReaderRootView: View {
                                     resetPageTurnDragState()
                                     viewModel.jumpToPixivPageNumber(marked)
                                 } label: {
-                                    Label("跳转到书签位置", systemImage: "arrow.uturn.backward")
+                                    Label(novelReaderL10n("novel_cloud_marker_jump_action", fallback: "跳转到书签位置"), systemImage: "arrow.uturn.backward")
                                 }
 
                                 if marked != curPixivPage {
                                     Button {
                                         Task { await viewModel.syncCloudMarker(page: curPixivPage) }
                                     } label: {
-                                        Label("更新云端书签到当前第 \(curPixivPage) 页", systemImage: "arrow.triangle.2.circlepath")
+                                        Label(novelReaderL10nFormat("novel_cloud_marker_update_page_format", fallback: "更新云端书签到当前第 %d 页", curPixivPage), systemImage: "arrow.triangle.2.circlepath")
                                     }
                                 }
 
                                 Button(role: .destructive) {
                                     Task { await viewModel.removeCloudMarker() }
                                 } label: {
-                                    Label("移除云端书签", systemImage: "bookmark.slash")
+                                    Label(novelReaderL10n("novel_cloud_marker_remove_action", fallback: "移除云端书签"), systemImage: "bookmark.slash")
                                 }
                             } else {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text("暂无云端书签")
+                                    Text(novelReaderL10n("novel_cloud_marker_none_title", fallback: "暂无云端书签"))
                                         .font(.system(size: 15, weight: .medium))
-                                    Text("点击下方按钮可将当前阅读页同步到 Pixiv 账号云端书签。")
+                                    Text(novelReaderL10n("novel_cloud_marker_none_desc", fallback: "点击下方按钮可将当前阅读页同步到 Pixiv 账号云端书签。"))
                                         .font(.system(size: 12.5))
                                         .foregroundStyle(.secondary)
                                 }
@@ -6984,7 +7126,7 @@ private struct NovelReaderRootView: View {
                                 Button {
                                     Task { await viewModel.syncCloudMarker(page: curPixivPage) }
                                 } label: {
-                                    Label("同步当前第 \(curPixivPage) 页到云端书签", systemImage: "bookmark.fill")
+                                    Label(novelReaderL10nFormat("novel_cloud_marker_sync_page", fallback: "同步云端书签到第 %d 页", curPixivPage), systemImage: "bookmark.fill")
                                 }
                             }
                         }
@@ -6993,11 +7135,11 @@ private struct NovelReaderRootView: View {
                 .listStyle(.insetGrouped)
             }
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .navigationTitle("目录")
+            .navigationTitle(novelReaderL10n("novel_toc_title", fallback: "目录"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { showTOCSheet = false }
+                    Button(novelReaderL10n("close", fallback: "关闭")) { showTOCSheet = false }
                 }
             }
             .task {
@@ -7028,7 +7170,7 @@ private struct NovelReaderRootView: View {
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("第 \(page.id + 1) 页")
+                    Text(novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", page.id + 1))
                         .font(.system(size: 14.5, weight: isActive ? .semibold : .medium).monospacedDigit())
                         .foregroundStyle(isActive ? Color.accentColor : .primary)
                     if !snippet.isEmpty {
@@ -7113,6 +7255,174 @@ private struct NovelProseBlockRow: View, Equatable {
                 return false
             }
         }
+    }
+
+    private static func hasRichSegments(_ segments: [NovelParsedSegment]) -> Bool {
+        segments.contains { seg in
+            switch seg {
+            case .ruby, .link, .pageJump:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Splits inline prose segments by newline boundaries while preserving ruby annotations,
+    /// external links (`[[jumpuri:...]]`), and page jumps (`[jump:N]`) per paragraph.
+    private static func splitSegmentsIntoParagraphs(
+        _ segments: [NovelParsedSegment]
+    ) -> [(plain: String, segments: [NovelParsedSegment])] {
+        var result: [(plain: String, segments: [NovelParsedSegment])] = []
+        var currentSegs: [NovelParsedSegment] = []
+        var currentPlain = ""
+
+        func trimEdgeWhitespace(from segs: [NovelParsedSegment]) -> [NovelParsedSegment] {
+            var out = segs
+            while let first = out.first, case let .text(str) = first {
+                let trimmed = String(str.drop(while: { $0.isWhitespace || $0.isNewline }))
+                if trimmed.isEmpty {
+                    out.removeFirst()
+                } else {
+                    out[0] = .text(trimmed)
+                    break
+                }
+            }
+            while let last = out.last, case let .text(str) = last {
+                var end = str.endIndex
+                while end > str.startIndex {
+                    let prev = str.index(before: end)
+                    if str[prev].isWhitespace || str[prev].isNewline {
+                        end = prev
+                    } else {
+                        break
+                    }
+                }
+                let trimmed = String(str[..<end])
+                if trimmed.isEmpty {
+                    out.removeLast()
+                } else {
+                    out[out.count - 1] = .text(trimmed)
+                    break
+                }
+            }
+            return out
+        }
+
+        func flush() {
+            let trimmedPlain = currentPlain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPlain.isEmpty {
+                let cleanedSegs = trimEdgeWhitespace(from: currentSegs)
+                result.append((plain: trimmedPlain, segments: cleanedSegs))
+            }
+            currentSegs.removeAll(keepingCapacity: true)
+            currentPlain.removeAll(keepingCapacity: true)
+        }
+
+        for seg in segments {
+            switch seg {
+            case let .text(raw):
+                let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+                let parts = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+                for (idx, part) in parts.enumerated() {
+                    if idx > 0 {
+                        flush()
+                    }
+                    let piece = String(part)
+                    if !piece.isEmpty {
+                        currentSegs.append(.text(piece))
+                        currentPlain.append(piece)
+                    }
+                }
+            case let .ruby(base, _):
+                currentSegs.append(seg)
+                currentPlain.append(base)
+            case let .link(title, _):
+                currentSegs.append(seg)
+                currentPlain.append(title)
+            case let .pageJump(n):
+                currentSegs.append(seg)
+                currentPlain.append(novelReaderL10nFormat("novel_page_jump_badge_format", fallback: "[跳转至第 %d 页]", n))
+            default:
+                break
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// Builds paragraph-aligned bilingual pairs while preserving original inline ruby, `[jump:N]`,
+    /// and external links on the original-text side whenever present.
+    static func richBilingualPairs(
+        translated: String,
+        original: String,
+        originalSegments: [NovelParsedSegment]
+    ) -> [(translated: String, original: String, originalSegments: [NovelParsedSegment]?)] {
+        guard hasRichSegments(originalSegments) else {
+            return bilingualPairs(translated: translated, original: original).map {
+                (translated: $0.translated, original: $0.original, originalSegments: nil)
+            }
+        }
+
+        let tParas = translated
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let oRichParas = splitSegmentsIntoParagraphs(originalSegments)
+        guard !tParas.isEmpty, !oRichParas.isEmpty else {
+            return bilingualPairs(translated: translated, original: original).map {
+                (translated: $0.translated, original: $0.original, originalSegments: nil)
+            }
+        }
+        guard tParas.joined(separator: "\n") != oRichParas.map(\.plain).joined(separator: "\n") else {
+            return []
+        }
+
+        let tCount = tParas.count
+        let oCount = oRichParas.count
+        if tCount == oCount {
+            return zip(tParas, oRichParas).map {
+                (translated: $0, original: $1.plain, originalSegments: hasRichSegments($1.segments) ? $1.segments : nil)
+            }
+        }
+
+        var pairs: [(translated: String, original: String, originalSegments: [NovelParsedSegment]?)] = []
+        if tCount < oCount {
+            pairs.reserveCapacity(tCount)
+            for i in 0..<tCount {
+                let start = (i * oCount) / tCount
+                let end = ((i + 1) * oCount) / tCount
+                let slice = oRichParas[start..<end]
+                let origPlain = slice.map(\.plain).joined(separator: "\n")
+                var mergedSegs: [NovelParsedSegment] = []
+                for (offset, item) in slice.enumerated() {
+                    if offset > 0 {
+                        mergedSegs.append(.text("\n"))
+                    }
+                    mergedSegs.append(contentsOf: item.segments)
+                }
+                pairs.append((
+                    translated: tParas[i],
+                    original: origPlain,
+                    originalSegments: hasRichSegments(mergedSegs) ? mergedSegs : nil
+                ))
+            }
+        } else {
+            pairs.reserveCapacity(oCount)
+            for i in 0..<oCount {
+                let start = (i * tCount) / oCount
+                let end = ((i + 1) * tCount) / oCount
+                let transSlice = tParas[start..<end].joined(separator: "\n")
+                let item = oRichParas[i]
+                pairs.append((
+                    translated: transSlice,
+                    original: item.plain,
+                    originalSegments: hasRichSegments(item.segments) ? item.segments : nil
+                ))
+            }
+        }
+        return pairs
     }
 
     static func bilingualPairs(translated: String, original: String) -> [(translated: String, original: String)] {
@@ -7241,7 +7551,9 @@ private struct NovelProseBlockRow: View, Equatable {
         let extraLineSpacing = CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15))
         let paraGap = CGFloat(min(max(paragraphSpacing, 0), 28))
         if let translated = trimmedTranslation {
-            let pairs = isBilingualMode ? Self.bilingualPairs(translated: translated, original: plainText) : []
+            let pairs = isBilingualMode
+                ? Self.richBilingualPairs(translated: translated, original: plainText, originalSegments: segments)
+                : []
             if isBilingualMode && !pairs.isEmpty {
                 let origFontSize = max(12.0, fontSize - 2.0)
                 let origLineSpacing = CGFloat(origFontSize) * CGFloat(max(0.12, lineSpacing - 1.2))
@@ -7259,16 +7571,40 @@ private struct NovelProseBlockRow: View, Equatable {
                                 keyTag: "bt-\(idx)"
                             )
 
-                            if pair.translated != pair.original {
-                                renderPlainProse(
-                                    NovelTypography.formatProse(pair.original, firstLineIndent: false),
-                                    size: origFontSize,
-                                    bold: false,
-                                    color: theme.secondaryTextColor,
-                                    uiColor: theme.secondaryUITextColor,
-                                    extraLineSpacing: origLineSpacing,
-                                    keyTag: "bo-\(idx)"
-                                )
+                            let origSegs = pair.originalSegments
+                            let hasRichOrig = origSegs.map { Self.hasRichSegments($0) } ?? false
+                            if pair.translated != pair.original || hasRichOrig {
+                                Group {
+                                    if hasRichOrig, let origSegs {
+                                        let attr = NovelTypography.buildAttributedProse(
+                                            segments: origSegs,
+                                            fontSize: origFontSize,
+                                            lineSpacing: lineSpacing,
+                                            extraLineSpacingOverride: origLineSpacing,
+                                            paragraphSpacing: paraGap,
+                                            fontFamily: fontFamily,
+                                            bold: false,
+                                            firstLineIndent: false,
+                                            justified: isJustifiedText,
+                                            textColor: theme.secondaryUITextColor,
+                                            secondaryColor: theme.secondaryUITextColor.withAlphaComponent(0.82),
+                                            translatedOverride: nil
+                                        )
+                                        let fingerprint = NovelTypography.stableTextFingerprint(attr.string)
+                                        let key = "\(novelId)|\(blockID)|bo-rich-\(idx)|\(Int(origFontSize * 10))|\(Int(lineSpacing * 100))|\(Int(paraGap * 10))|\(fontFamily)|\(isJustifiedText ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
+                                        NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                                    } else {
+                                        renderPlainProse(
+                                            NovelTypography.formatProse(pair.original, firstLineIndent: false),
+                                            size: origFontSize,
+                                            bold: false,
+                                            color: theme.secondaryTextColor,
+                                            uiColor: theme.secondaryUITextColor,
+                                            extraLineSpacing: origLineSpacing,
+                                            keyTag: "bo-\(idx)"
+                                        )
+                                    }
+                                }
                                 .padding(.leading, 10)
                                 .overlay(alignment: .leading) {
                                     RoundedRectangle(cornerRadius: 1, style: .continuous)
@@ -7328,7 +7664,7 @@ private struct NovelProseBlockRow: View, Equatable {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(Color.accentColor)
-                    Text("正在重新翻译此段…")
+                    Text(novelReaderL10n("novel_retranslating_paragraph", fallback: "正在重新翻译此段…"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(theme.secondaryTextColor)
                 }
@@ -7400,32 +7736,32 @@ private struct NovelProseActionMenuModifier: ViewModifier {
                     }
 
                     if let translated = translatedText {
-                        proseMenuButton(title: "复制译文", systemImage: "doc.on.doc") {
+                        proseMenuButton(title: novelReaderL10n("novel_copy_translation", fallback: "复制译文"), systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = NovelTypography.formatProse(translated, firstLineIndent: false)
                             PixAPHaptics.selection()
-                            NativeHUD.showSuccess("已复制译文")
+                            NativeHUD.showSuccess(novelReaderL10n("novel_copied_translation", fallback: "已复制译文"))
                         }
                         Divider()
                         if let bilingual = bilingualCopyText {
-                            proseMenuButton(title: "复制双语对照", systemImage: "rectangle.split.1x2") {
+                            proseMenuButton(title: novelReaderL10n("novel_copy_bilingual", fallback: "复制双语对照"), systemImage: "rectangle.split.1x2") {
                                 UIPasteboard.general.string = bilingual
                                 PixAPHaptics.selection()
-                                NativeHUD.showSuccess("已复制双语对照")
+                                NativeHUD.showSuccess(novelReaderL10n("novel_copied_bilingual", fallback: "已复制双语对照"))
                             }
                             Divider()
                         }
                     }
 
-                    proseMenuButton(title: "复制原文", systemImage: "doc.plaintext") {
+                    proseMenuButton(title: novelReaderL10n("novel_copy_original", fallback: "复制原文"), systemImage: "doc.plaintext") {
                         UIPasteboard.general.string = NovelTypography.formatProse(originalText, firstLineIndent: false)
                         PixAPHaptics.selection()
-                        NativeHUD.showSuccess("已复制原文")
+                        NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
                     }
 
                     if canRetranslate {
                         Divider()
                         proseMenuButton(
-                            title: isRetranslating ? "正在重新翻译…" : "重新翻译此段",
+                            title: novelReaderL10n(isRetranslating ? "novel_retranslating_short" : "novel_retranslate_block", fallback: isRetranslating ? "正在重新翻译…" : "重新翻译此段"),
                             systemImage: "arrow.clockwise",
                             disabled: isRetranslating
                         ) {
@@ -7521,21 +7857,51 @@ private struct NovelReaderNonCurlStageView: View {
     @State private var pageTurnProgress: CGFloat = 0 // -1 (to next) ... 0 (rest) ... +1 (to prev)
     @State private var isDraggingPage = false
     @State private var inFlightTurnDirection: Int = 0
+    @State private var isSnapBackAnimating = false
     @State private var pageTurnAnimationToken: UInt64 = 0
     @GestureState private var isPageDragGestureActive = false
 
-    private func spreadView(startIndex: Int, isLive: Bool) -> some View {
-        NovelReaderBookSpreadView(
+    private var isActivelyTurning: Bool {
+        pageTurnStyle != .none
+            && (isDraggingPage || inFlightTurnDirection != 0 || isSnapBackAnimating || abs(pageTurnProgress) > 0.0005)
+    }
+
+    @ViewBuilder
+    private func spreadView(startIndex: Int, isLive: Bool, composited: Bool) -> some View {
+        let spread = NovelReaderBookSpreadView(
             spreadStartIndex: startIndex,
             isTwoColumn: isTwoColumn,
             size: size,
             isLive: isLive,
             makeSlotView: makeSlotView
         )
-        .compositingGroup()
+        if composited {
+            spread.compositingGroup()
+        } else {
+            spread
+        }
+    }
+
+    private func triggerSnapBackAnimation() {
+        guard abs(pageTurnProgress) > 0.0005 else {
+            isSnapBackAnimating = false
+            pageTurnProgress = 0
+            return
+        }
+        pageTurnAnimationToken &+= 1
+        let token = pageTurnAnimationToken
+        isSnapBackAnimating = true
+        withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
+            pageTurnProgress = 0
+        } completion: {
+            if pageTurnAnimationToken == token {
+                isSnapBackAnimating = false
+            }
+        }
     }
 
     private func flushInFlightTurnIfNeeded() {
+        isSnapBackAnimating = false
         guard inFlightTurnDirection != 0 else { return }
         let dir = inFlightTurnDirection
         inFlightTurnDirection = 0
@@ -7551,6 +7917,7 @@ private struct NovelReaderNonCurlStageView: View {
     private func resetLocalDragState() {
         inFlightTurnDirection = 0
         isDraggingPage = false
+        isSnapBackAnimating = false
         pageTurnAnimationToken &+= 1
         var tx = Transaction()
         tx.disablesAnimations = true
@@ -7570,9 +7937,7 @@ private struct NovelReaderNonCurlStageView: View {
         let canMove = canMoveInDirection(direction)
         guard canMove else {
             let canSeamless = direction > 0 ? hasNextEpisode : hasPrevEpisode
-            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                pageTurnProgress = 0
-            }
+            triggerSnapBackAnimation()
             if canSeamless {
                 onSwitchEpisode(direction)
             }
@@ -7591,6 +7956,7 @@ private struct NovelReaderNonCurlStageView: View {
 
         pageTurnAnimationToken &+= 1
         let token = pageTurnAnimationToken
+        let wasAlreadyActive = isActivelyTurning
         inFlightTurnDirection = direction
         let target: CGFloat = direction > 0 ? -1.0 : 1.0
         let remaining = max(0, 1.0 - abs(pageTurnProgress))
@@ -7603,28 +7969,43 @@ private struct NovelReaderNonCurlStageView: View {
             )
             : (pageTurnStyle == .fade ? NovelPageTurnTiming.tapFadeCurve : NovelPageTurnTiming.tapSlideCurve)
 
-        withAnimation(animation) {
-            pageTurnProgress = target
-        } completion: {
+        let startAnimation: () -> Void = {
             guard pageTurnAnimationToken == token else { return }
-            inFlightTurnDirection = 0
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                onCommitTurn(direction)
-                pageTurnProgress = 0
+            withAnimation(animation) {
+                pageTurnProgress = target
+            } completion: {
+                guard pageTurnAnimationToken == token else { return }
+                inFlightTurnDirection = 0
+                isSnapBackAnimating = false
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    onCommitTurn(direction)
+                    pageTurnProgress = 0
+                }
+            }
+        }
+
+        if fromDrag || wasAlreadyActive {
+            startAnimation()
+        } else {
+            // Mount neighbor spread & activate compositingGroup on frame 0 before running the turn curve
+            // so idle reading stays at 0 offscreen GPU backing stores without skipping the animation.
+            DispatchQueue.main.async {
+                startAnimation()
             }
         }
     }
 
     private var stageContent: some View {
         let p = pageTurnProgress
+        let active = isActivelyTurning
         return ZStack {
             switch pageTurnStyle {
             case .cover:
-                if canNext {
+                if active && canNext {
                     let f = p < 0 ? min(1, -p) : 0
-                    spreadView(startIndex: nextIndex, isLive: false)
+                    spreadView(startIndex: nextIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .overlay(
                             Color.black.opacity(p < 0 ? (1.0 - Double(f)) * (isDark ? 0.22 : 0.09) : 0)
@@ -7634,7 +8015,7 @@ private struct NovelReaderNonCurlStageView: View {
                         .zIndex(0)
                 }
 
-                spreadView(startIndex: currentPageIndex, isLive: true)
+                spreadView(startIndex: currentPageIndex, isLive: true, composited: active)
                     .background(theme.backgroundColor)
                     .overlay(
                         Color.black.opacity(p > 0 && canPrev ? Double(min(1, p)) * (isDark ? 0.22 : 0.09) : 0)
@@ -7654,9 +8035,9 @@ private struct NovelReaderNonCurlStageView: View {
                     .offset(x: (p < 0 || !canPrev) ? p * pageWidth : 0)
                     .zIndex(1)
 
-                if canPrev {
+                if active && canPrev {
                     let b = p > 0 ? min(1, p) : 0
-                    spreadView(startIndex: prevIndex, isLive: false)
+                    spreadView(startIndex: prevIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .overlay(alignment: .trailing) {
                             if p > 0 {
@@ -7675,8 +8056,8 @@ private struct NovelReaderNonCurlStageView: View {
                 }
 
             case .slide:
-                if canPrev {
-                    spreadView(startIndex: prevIndex, isLive: false)
+                if active && canPrev {
+                    spreadView(startIndex: prevIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .overlay(alignment: .trailing) {
                             if p > 0 {
@@ -7693,7 +8074,7 @@ private struct NovelReaderNonCurlStageView: View {
                         .allowsHitTesting(false)
                 }
 
-                spreadView(startIndex: currentPageIndex, isLive: true)
+                spreadView(startIndex: currentPageIndex, isLive: true, composited: active)
                     .background(theme.backgroundColor)
                     .overlay(alignment: .trailing) {
                         if p < 0 && canNext {
@@ -7709,8 +8090,8 @@ private struct NovelReaderNonCurlStageView: View {
                     .offset(x: p * pageWidth)
                     .zIndex(1)
 
-                if canNext {
-                    spreadView(startIndex: nextIndex, isLive: false)
+                if active && canNext {
+                    spreadView(startIndex: nextIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .offset(x: (1.0 + p) * pageWidth)
                         .allowsHitTesting(false)
@@ -7718,25 +8099,25 @@ private struct NovelReaderNonCurlStageView: View {
 
             case .fade:
                 let validFade = (p < 0 && canNext) || (p > 0 && canPrev)
-                if canPrev {
-                    spreadView(startIndex: prevIndex, isLive: false)
+                if active && canPrev {
+                    spreadView(startIndex: prevIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .modifier(NovelFadePhaseModifier(progress: p > 0 ? min(1, p) : 0, isIncoming: true))
                         .allowsHitTesting(false)
                 }
-                if canNext {
-                    spreadView(startIndex: nextIndex, isLive: false)
+                if active && canNext {
+                    spreadView(startIndex: nextIndex, isLive: false, composited: true)
                         .background(theme.backgroundColor)
                         .modifier(NovelFadePhaseModifier(progress: p < 0 ? min(1, -p) : 0, isIncoming: true))
                         .allowsHitTesting(false)
                 }
-                spreadView(startIndex: currentPageIndex, isLive: true)
+                spreadView(startIndex: currentPageIndex, isLive: true, composited: active)
                     .background(theme.backgroundColor)
                     .modifier(NovelFadePhaseModifier(progress: validFade ? min(1, abs(p)) : 0, isIncoming: false))
                     .offset(x: validFade ? 0 : p * 20)
 
             case .none, .curl:
-                spreadView(startIndex: currentPageIndex, isLive: true)
+                spreadView(startIndex: currentPageIndex, isLive: true, composited: false)
                     .background(theme.backgroundColor)
             }
         }
@@ -7806,9 +8187,7 @@ private struct NovelReaderNonCurlStageView: View {
                         if decision != 0 {
                             performLocalAnimatedTurn(direction: decision, velocityX: vx, fromDrag: true)
                         } else {
-                            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                                pageTurnProgress = 0
-                            }
+                            triggerSnapBackAnimation()
                             if !liveCanNext && hasNextEpisode && (dx < -54 || vx < -320) {
                                 onSwitchEpisode(1)
                             } else if !liveCanPrev && hasPrevEpisode && (dx > 54 || vx > 320) {
@@ -7828,9 +8207,7 @@ private struct NovelReaderNonCurlStageView: View {
                 if !active && isDraggingPage {
                     isDraggingPage = false
                     if inFlightTurnDirection == 0 && abs(pageTurnProgress) > 0.001 {
-                        withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: pageTurnProgress)) {
-                            pageTurnProgress = 0
-                        }
+                        triggerSnapBackAnimation()
                     }
                 }
             }
@@ -8012,7 +8389,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 } else if isTwoColumn && !isLeftHalf {
                     VStack(alignment: .leading, spacing: 14) {
                         Spacer(minLength: 24)
-                        Text("全篇完")
+                        Text(novelReaderL10n("novel_the_end", fallback: "全篇完"))
                             .font(NovelTypography.swiftUIFont(size: 13, family: fontFamily, bold: false))
                             .foregroundStyle(theme.secondaryTextColor)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -8270,18 +8647,23 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 firstLineIndent: firstLineIndent,
                 fontRevision: fontRevision,
                 theme: theme,
-                onTapLink: { _ in },
+                onTapLink: onTapLink,
                 onRetranslate: { onRetranslate(sourceBlockID, originalText) }
             )
 
         case let .pixivImage(_, _, illustId, _, previewURL):
-            let imgMaxH = min(metrics.isTwoColumn ? 250 : 290, max(140, metrics.usableHeight * 0.50))
+            let imgMaxH = metrics.imageMaxRenderHeight
             Button {
                 onOpenArtwork(illustId)
             } label: {
                 VStack(alignment: .center, spacing: 8) {
-                    NovelAsyncImageView(source: previewURL, contentMode: .fit, cornerRadius: 14)
-                        .frame(maxHeight: imgMaxH)
+                    NovelAsyncImageView(
+                        source: previewURL,
+                        contentMode: .fit,
+                        cornerRadius: 14,
+                        placeholderMinHeight: min(140, imgMaxH)
+                    )
+                    .frame(maxHeight: imgMaxH)
                     HStack(spacing: 10) {
                         Label(NovelReaderCopy.illustLabel(illustId), systemImage: "photo")
                         Text("·")
@@ -8292,6 +8674,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                     .padding(.horizontal, 4)
                 }
                 .padding(10)
+                .frame(maxHeight: metrics.imageCardReservedHeight)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(theme.surfaceColor)
@@ -8301,17 +8684,22 @@ private struct NovelReaderCurlPageSnapshotView: View {
             .frame(maxWidth: .infinity, alignment: .center)
 
         case let .uploadedImage(_, _, _, url):
-            let imgMaxH = min(metrics.isTwoColumn ? 250 : 290, max(140, metrics.usableHeight * 0.50))
+            let imgMaxH = metrics.imageMaxRenderHeight
             VStack(alignment: .trailing, spacing: 6) {
-                NovelAsyncImageView(source: url, contentMode: .fit, cornerRadius: 14)
-                    .frame(maxHeight: imgMaxH)
-                    .contextMenu {
-                        Button {
-                            onSaveUploadedImage(url)
-                        } label: {
-                            Label(NovelReaderCopy.saveImage, systemImage: "square.and.arrow.down")
-                        }
+                NovelAsyncImageView(
+                    source: url,
+                    contentMode: .fit,
+                    cornerRadius: 14,
+                    placeholderMinHeight: min(140, imgMaxH)
+                )
+                .frame(maxHeight: imgMaxH)
+                .contextMenu {
+                    Button {
+                        onSaveUploadedImage(url)
+                    } label: {
+                        Label(NovelReaderCopy.saveImage, systemImage: "square.and.arrow.down")
                     }
+                }
                 Button {
                     onSaveUploadedImage(url)
                 } label: {
@@ -8322,6 +8710,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 .buttonStyle(.plain)
             }
             .padding(10)
+            .frame(maxHeight: metrics.imageCardReservedHeight)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(theme.surfaceColor)
@@ -8337,10 +8726,10 @@ private struct NovelReaderCurlPageSnapshotView: View {
                     if prev.viewable { onOpenNovel(prev.id) }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("上一话", systemImage: "chevron.left")
+                        Label(novelReaderL10n("novel_previous_episode", fallback: "上一话"), systemImage: "chevron.left")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        Text(prev.title ?? "第 \(prev.contentOrder) 话")
+                        Text(prev.title ?? novelReaderL10nFormat("novel_episode_order_format", fallback: "第 %@ 话", prev.contentOrder))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -8359,12 +8748,12 @@ private struct NovelReaderCurlPageSnapshotView: View {
                 } label: {
                     VStack(alignment: .trailing, spacing: 4) {
                         HStack(spacing: 4) {
-                            Text("下一话")
+                            Text(novelReaderL10n("novel_next_episode", fallback: "下一话"))
                             Image(systemName: "chevron.right")
                         }
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        Text(next.title ?? "第 \(next.contentOrder) 话")
+                        Text(next.title ?? novelReaderL10nFormat("novel_episode_order_format", fallback: "第 %@ 话", next.contentOrder))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -8386,7 +8775,7 @@ private struct NovelReaderCurlPageSnapshotView: View {
         Button(action: onOpenComments) {
             HStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.bubble.right")
-                Text("查看评论 (\(novel?.totalComments ?? 0))")
+                Text(novelReaderL10nFormat("novel_view_comments_count_format", fallback: "查看评论 (%d)", novel?.totalComments ?? 0))
             }
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.primary)
@@ -8550,7 +8939,7 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                                 width: origWidth,
                                 height: pair.originalHeight,
                                 keyTag: "po-\(pair.id)",
-                                allowLinks: false
+                                allowLinks: true
                             )
                             .padding(.leading, 10)
                             .overlay(alignment: .leading) {
@@ -8602,7 +8991,7 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                         ProgressView()
                             .controlSize(.mini)
                             .tint(Color.accentColor)
-                        Text("重译中…")
+                        Text(novelReaderL10n("novel_retranslating_badge", fallback: "重译中…"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(theme.secondaryTextColor)
                     }
@@ -8624,55 +9013,5 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                     onRetranslate: onRetranslate
                 )
             )
-    }
-}
-
-/// Compact wrapping flow layout for novel detail tags so chips wrap naturally across rows
-/// instead of forcing awkward horizontal scrolling.
-private struct NovelTagFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 7
-    var verticalSpacing: CGFloat = 7
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var maxRowWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-            if currentX > 0 && currentX + size.width > maxWidth {
-                currentY += rowHeight + verticalSpacing
-                currentX = 0
-                rowHeight = 0
-            }
-            currentX += size.width + horizontalSpacing
-            maxRowWidth = max(maxRowWidth, currentX - horizontalSpacing)
-            rowHeight = max(rowHeight, size.height)
-        }
-        let finalWidth = maxWidth.isFinite ? maxWidth : maxRowWidth
-        return CGSize(width: finalWidth, height: currentY + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
-                currentY += rowHeight + verticalSpacing
-                currentX = bounds.minX
-                rowHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
-            )
-            currentX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }

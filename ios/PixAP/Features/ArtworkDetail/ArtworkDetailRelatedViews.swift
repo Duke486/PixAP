@@ -1,3 +1,4 @@
+import PixAPCore
 import UIKit
 
 // MARK: - Related Artworks Shimmer Skeleton Grid (GPU-Accelerated, Zero CPU Overhead)
@@ -17,7 +18,6 @@ final class RelatedSkeletonGridView: UIView {
     private var heightConstraint: NSLayoutConstraint!
     private var lastLayoutWidth: CGFloat = -1
     private var isShimmering = false
-    private var isCollapsed = false
 
     private static let aspectPresets: [CGFloat] = [1.32, 0.88, 1.18, 0.96, 1.42, 0.84, 1.15, 1.28, 0.92]
 
@@ -26,7 +26,7 @@ final class RelatedSkeletonGridView: UIView {
         backgroundColor = .clear
         clipsToBounds = false
         heightConstraint = heightAnchor.constraint(equalToConstant: 360)
-        // Priority 999 avoids unsatisfiable conflicts with UIStackView's `UISV-hiding` (height == 0 @ 1000).
+        // Priority 999 avoids unsatisfiable conflicts when collapsed.
         heightConstraint.priority = UILayoutPriority(999)
         heightConstraint.isActive = true
         rebuildCardsIfNeeded()
@@ -36,7 +36,6 @@ final class RelatedSkeletonGridView: UIView {
     }
 
     func setCollapsed(_ collapsed: Bool) {
-        isCollapsed = collapsed
         isHidden = collapsed
         heightConstraint.isActive = !collapsed
         if !collapsed {
@@ -130,7 +129,7 @@ final class RelatedSkeletonGridView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard !isCollapsed, !isHidden else { return }
+        guard !isHidden else { return }
         let width = bounds.width
         guard width > 20 else { return }
         if abs(width - lastLayoutWidth) < 0.5 {
@@ -230,13 +229,190 @@ final class RelatedEmptyStateView: UIView {
     }
 }
 
-// MARK: - Waterfall Masonry Related Artworks Grid (Zero Nested Scroll Bounce, Staged & Viewport On-Demand Loading)
+// MARK: - Waterfall Masonry Related Artworks Grid (Viewport Card Pool, Bucket Alignment & Direct Bookmark)
 
 final class RelatedMasonryGridView: UIView {
     enum LoadMode {
         case cacheOnly
         case leadBatch(limit: Int)
         case viewport
+    }
+
+    private final class RelatedCardView: UIView {
+        let mediaContainer = UIView()
+        let imageView = UIImageView()
+        let nsfwMaskView = NsfwStarMaskView()
+        private let pageBadge = UIView()
+        private let pageBadgeLabel = UILabel()
+        private let tapButton = UIButton(type: .custom)
+        private let bookmarkButton = UIButton(type: .system)
+
+        private(set) var representedId: Int = 0
+        private var bookmarked: Bool = false
+        var onSelect: (() -> Void)?
+        var onToggleBookmark: (() -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .secondarySystemGroupedBackground
+            layer.cornerCurve = .continuous
+            layer.borderWidth = 0.5
+            layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
+            clipsToBounds = true
+
+            // Wrap both image and NSFW starry mask so `.zoom` dismissal retains the mask on frame 0.
+            mediaContainer.frame = bounds
+            mediaContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            mediaContainer.clipsToBounds = true
+            mediaContainer.layer.cornerCurve = .continuous
+            mediaContainer.isUserInteractionEnabled = false
+            addSubview(mediaContainer)
+
+            imageView.frame = mediaContainer.bounds
+            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.isUserInteractionEnabled = false
+            mediaContainer.addSubview(imageView)
+
+            nsfwMaskView.frame = mediaContainer.bounds
+            nsfwMaskView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            mediaContainer.addSubview(nsfwMaskView)
+
+            // Lightweight translucent capsule avoids per-card live UIBlurEffect compositor passes during scroll.
+            pageBadge.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+            pageBadge.translatesAutoresizingMaskIntoConstraints = false
+            pageBadge.clipsToBounds = true
+            pageBadge.layer.cornerRadius = 9
+            pageBadge.layer.cornerCurve = .continuous
+            pageBadge.isUserInteractionEnabled = false
+            pageBadge.isHidden = true
+
+            pageBadgeLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+            pageBadgeLabel.textColor = .white
+            pageBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+            pageBadge.addSubview(pageBadgeLabel)
+            addSubview(pageBadge)
+
+            tapButton.frame = bounds
+            tapButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            tapButton.backgroundColor = .clear
+            tapButton.addTarget(self, action: #selector(handleCardTap), for: .touchUpInside)
+            addSubview(tapButton)
+
+            // Subtle bottom-right circular bookmark heart button (zero per-card blur passes).
+            bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
+            bookmarkButton.backgroundColor = UIColor.black.withAlphaComponent(0.46)
+            bookmarkButton.layer.cornerRadius = 15
+            bookmarkButton.layer.cornerCurve = .continuous
+            bookmarkButton.layer.borderWidth = 0.5
+            bookmarkButton.layer.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
+            bookmarkButton.clipsToBounds = true
+            bookmarkButton.addTarget(self, action: #selector(handleBookmarkTap), for: .touchUpInside)
+            addSubview(bookmarkButton)
+
+            NSLayoutConstraint.activate([
+                pageBadge.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+                pageBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+                pageBadgeLabel.leadingAnchor.constraint(equalTo: pageBadge.leadingAnchor, constant: 6),
+                pageBadgeLabel.trailingAnchor.constraint(equalTo: pageBadge.trailingAnchor, constant: -6),
+                pageBadgeLabel.topAnchor.constraint(equalTo: pageBadge.topAnchor, constant: 2),
+                pageBadgeLabel.bottomAnchor.constraint(equalTo: pageBadge.bottomAnchor, constant: -2),
+
+                bookmarkButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+                bookmarkButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+                bookmarkButton.widthAnchor.constraint(equalToConstant: 30),
+                bookmarkButton.heightAnchor.constraint(equalToConstant: 30),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func configure(item: ArtworkCardItem, cornerRadius: CGFloat, effectiveOverlayMode: String) {
+            representedId = item.id
+            layer.cornerRadius = cornerRadius
+            mediaContainer.layer.cornerRadius = cornerRadius
+
+            imageView.layer.removeAllAnimations()
+            imageView.isHidden = (effectiveOverlayMode == "replace")
+            nsfwMaskView.apply(mode: effectiveOverlayMode, seed: item.id)
+
+            if item.pageCount > 1 {
+                pageBadgeLabel.text = "\(item.pageCount)"
+                pageBadge.isHidden = false
+            } else {
+                pageBadge.isHidden = true
+            }
+
+            tapButton.accessibilityLabel = item.title.isEmpty ? "相关作品 \(item.id)" : item.title
+            setBookmarked(item.isBookmarked, animated: false)
+        }
+
+        func setBookmarked(_ isBookmarked: Bool, animated: Bool) {
+            bookmarked = isBookmarked
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            let img = UIImage(
+                systemName: isBookmarked ? "heart.fill" : "heart",
+                withConfiguration: symbolConfig
+            )
+            bookmarkButton.setImage(img, for: .normal)
+            bookmarkButton.tintColor = isBookmarked ? .systemPink : UIColor.white.withAlphaComponent(0.92)
+            let lang = PixAPRuntime.shared.settings.language
+            bookmarkButton.accessibilityLabel = isBookmarked
+                ? PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+                : PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
+
+            bookmarkButton.layer.removeAllAnimations()
+            guard animated && !UIAccessibility.isReduceMotionEnabled else {
+                bookmarkButton.transform = .identity
+                return
+            }
+            UIView.animate(
+                springDuration: 0.30,
+                bounce: 0.28,
+                initialSpringVelocity: 0,
+                delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.22, y: 1.22)
+            } completion: { _ in
+                UIView.animate(
+                    springDuration: 0.28,
+                    bounce: 0.20,
+                    initialSpringVelocity: 0,
+                    delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    self.bookmarkButton.transform = .identity
+                }
+            }
+        }
+
+        func prepareForReuse() {
+            representedId = 0
+            bookmarked = false
+            onSelect = nil
+            onToggleBookmark = nil
+            imageView.layer.removeAllAnimations()
+            imageView.image = nil
+            imageView.alpha = 0
+            imageView.isHidden = false
+            nsfwMaskView.reset()
+            pageBadge.isHidden = true
+            bookmarkButton.layer.removeAllAnimations()
+            bookmarkButton.transform = .identity
+        }
+
+        @objc private func handleCardTap() {
+            onSelect?()
+        }
+
+        @objc private func handleBookmarkTap() {
+            onToggleBookmark?()
+        }
     }
 
     var columns: Int = 2 {
@@ -248,20 +424,23 @@ final class RelatedMasonryGridView: UIView {
     }
 
     var onSelectItem: (([ArtworkCardItem], Int) -> Void)?
+    var onToggleBookmark: ((_ item: ArtworkCardItem, _ index: Int) -> Void)?
     var onLeadBatchSettled: (() -> Void)?
 
     private var items: [ArtworkCardItem] = []
-    private var cardViews: [UIView] = []
-    private var cardImageViews: [UIImageView] = []
-    private var thumbViews: [Int: UIView] = [:]
+    private var cardFrames: [CGRect] = []
+    private var columnHeights: [CGFloat] = []
+    private var mountedCards: [Int: RelatedCardView] = [:]
+    private var recycledCards: [RelatedCardView] = []
     private var cardTokens: [Int: UUID] = [:]
     private var settledIndices = Set<Int>()
     private var loadGeneration = 0
     private var nsfwMode: String = "mask"
+    private var expectedContainerWidth: CGFloat = 0
     private var heightConstraint: NSLayoutConstraint!
     private var lastLayoutWidth: CGFloat = -1
     private var lastItemCount: Int = -1
-    private var isCollapsed = false
+    private let maxRecycledPoolCount = 24
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -273,7 +452,6 @@ final class RelatedMasonryGridView: UIView {
     }
 
     func setCollapsed(_ collapsed: Bool) {
-        isCollapsed = collapsed
         isHidden = collapsed
         heightConstraint.isActive = !collapsed
         if !collapsed {
@@ -292,7 +470,10 @@ final class RelatedMasonryGridView: UIView {
     }
 
     func sourceImageView(for id: Int) -> UIView? {
-        thumbViews[id]
+        for card in mountedCards.values where card.representedId == id {
+            return card.mediaContainer
+        }
+        return nil
     }
 
     func areLeadCardsSettled(limit: Int) -> Bool {
@@ -306,65 +487,157 @@ final class RelatedMasonryGridView: UIView {
         return true
     }
 
-    func configure(items: [ArtworkCardItem], columns: Int, nsfwMode: String) {
-        if self.items == items && self.columns == columns && self.nsfwMode == nsfwMode {
+    func updateBookmarked(id: Int, bookmarked: Bool, animated: Bool) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx] = items[idx].withBookmarked(bookmarked)
+        if let card = mountedCards[idx], card.representedId == id {
+            card.setBookmarked(bookmarked, animated: animated)
+        }
+    }
+
+    func configure(
+        items: [ArtworkCardItem],
+        columns: Int,
+        nsfwMode: String,
+        targetWidth: CGFloat? = nil
+    ) {
+        if let targetWidth, targetWidth > 20 {
+            expectedContainerWidth = targetWidth
+        }
+        let nextCols = max(1, columns)
+        if self.items == items && self.columns == nextCols && self.nsfwMode == nsfwMode {
             return
         }
         loadGeneration += 1
         cardTokens.values.forEach { NativeArtworkImageLoader.shared.cancel($0) }
         cardTokens.removeAll()
         settledIndices.removeAll()
-        thumbViews.removeAll()
-        cardImageViews.removeAll()
-        cardViews.forEach { $0.removeFromSuperview() }
-        cardViews.removeAll()
+        recycleAllMountedCards()
 
         self.items = items
-        self.columns = max(1, columns)
+        self.columns = nextCols
         self.nsfwMode = nsfwMode
+        cardFrames.removeAll(keepingCapacity: true)
+        columnHeights.removeAll(keepingCapacity: true)
         lastLayoutWidth = -1
         lastItemCount = -1
 
-        for (idx, item) in items.enumerated() {
-            let (card, iv) = buildCard(for: item, index: idx)
-            addSubview(card)
-            cardViews.append(card)
-            cardImageViews.append(iv)
+        let layoutWidth = bounds.width > 20 ? bounds.width : expectedContainerWidth
+        if layoutWidth > 20 {
+            recalculateFrames(width: layoutWidth)
         }
-        recalculateFrames(width: bounds.width)
+        mountInitialLeadCardsIfNeeded()
     }
 
     func append(items newItems: [ArtworkCardItem]) {
         guard !newItems.isEmpty else { return }
         let startIndex = items.count
         items.append(contentsOf: newItems)
-        for (offset, item) in newItems.enumerated() {
-            let (card, iv) = buildCard(for: item, index: startIndex + offset)
-            addSubview(card)
-            cardViews.append(card)
-            cardImageViews.append(iv)
+        let width = bounds.width > 20 ? bounds.width : expectedContainerWidth
+        if width > 20, abs(width - lastLayoutWidth) < 0.5, columnHeights.count == max(1, columns), cardFrames.count == startIndex {
+            appendFrames(startingAt: startIndex, width: width)
+            lastItemCount = items.count
+        } else {
+            lastItemCount = -1
+            if width > 20 {
+                recalculateFrames(width: width)
+            }
         }
-        lastItemCount = -1
-        recalculateFrames(width: bounds.width)
     }
 
-    /// Viewport-driven & staged on-demand loader for related artwork thumbnails:
+    private func recycleAllMountedCards() {
+        for (_, card) in mountedCards {
+            card.prepareForReuse()
+            card.removeFromSuperview()
+            if recycledCards.count < maxRecycledPoolCount {
+                recycledCards.append(card)
+            }
+        }
+        mountedCards.removeAll()
+    }
+
+    private func recycleCard(at index: Int) {
+        guard let card = mountedCards.removeValue(forKey: index) else { return }
+        card.prepareForReuse()
+        card.removeFromSuperview()
+        if recycledCards.count < maxRecycledPoolCount {
+            recycledCards.append(card)
+        }
+    }
+
+    private func mountInitialLeadCardsIfNeeded() {
+        guard !items.isEmpty, mountedCards.isEmpty else { return }
+        let cap = min(items.count, columns >= 3 ? 12 : 8)
+        for idx in 0..<cap {
+            _ = mountCardIfNeeded(at: idx)
+        }
+    }
+
+    @discardableResult
+    private func mountCardIfNeeded(at index: Int) -> RelatedCardView? {
+        guard items.indices.contains(index) else { return nil }
+        if let existing = mountedCards[index] {
+            if cardFrames.indices.contains(index) && existing.frame != cardFrames[index] {
+                existing.frame = cardFrames[index]
+            }
+            return existing
+        }
+
+        let item = items[index]
+        let card = recycledCards.popLast() ?? RelatedCardView()
+        let cornerRadius: CGFloat = columns >= 3 ? 14 : 12
+        let effectiveMode = item.effectiveOverlayMode(fallbackNsfwMode: nsfwMode)
+        card.configure(item: item, cornerRadius: cornerRadius, effectiveOverlayMode: effectiveMode)
+        if cardFrames.indices.contains(index) {
+            card.frame = cardFrames[index]
+        }
+        card.onSelect = { [weak self] in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.onSelectItem?(self.items, index)
+        }
+        card.onToggleBookmark = { [weak self] in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.onToggleBookmark?(self.items[index], index)
+        }
+        addSubview(card)
+        mountedCards[index] = card
+
+        let needsBlur = effectiveMode == "mask"
+        let maxPx = cardMaxPixelDimension(for: item)
+        if effectiveMode == "replace" {
+            settledIndices.insert(index)
+        } else if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: item.imagePath,
+            url: item.imageUrl,
+            blurred: needsBlur,
+            maxPixelDimension: maxPx
+        ) {
+            card.imageView.setArtworkImage(cached, animated: false)
+            settledIndices.insert(index)
+        } else {
+            card.imageView.image = nil
+            card.imageView.alpha = 0
+        }
+        return card
+    }
+
+    /// Viewport-driven & staged on-demand loader with lightweight card recycling:
     /// - `.cacheOnly` (iPad Stage 1): zero network work; only applies RAM-cached hits.
     /// - `.leadBatch(limit: 6)` (iPad Stage 2): loads only the first 6 cards at high priority.
-    /// - `.viewport` (iPad Stage 3 & iPhone): loads only visible cards (+ prefetch margin),
-    ///   cancels offscreen in-flight downloads, and evicts distant bitmaps so large NSFW
-    ///   related feeds never starve artwork scrolling or blow up memory.
+    /// - `.viewport` (iPad Stage 3 & iPhone): mounts & loads only visible cards (+ prefetch margin),
+    ///   cancels offscreen in-flight downloads, and recycles far-away card views & textures so long
+    ///   related feeds stay bounded in memory and locked at 120fps.
     func updateVisibleCards(in scrollView: UIScrollView, mode: LoadMode) {
-        guard !isCollapsed, !isHidden, !items.isEmpty else { return }
+        guard !isHidden, !items.isEmpty else { return }
         let count = items.count
         let visibleInSelf = convert(scrollView.bounds, from: scrollView)
-        let hasValidGeometry = visibleInSelf.height > 20 && bounds.width > 20
+        let hasValidGeometry = visibleInSelf.height > 20 && bounds.width > 20 && cardFrames.count == count
         let loadMinY = visibleInSelf.minY - 160
         let loadMaxY = visibleInSelf.maxY + 280
         let cancelMinY = visibleInSelf.minY - 320
         let cancelMaxY = visibleInSelf.maxY + 460
-        let evictMinY = visibleInSelf.minY - 1100
-        let evictMaxY = visibleInSelf.maxY + 1300
+        let evictMinY = visibleInSelf.minY - 1050
+        let evictMaxY = visibleInSelf.maxY + 1250
 
         var desiredLoad: [(index: Int, priority: Bool)] = []
         var keepInFlight = Set<Int>()
@@ -381,10 +654,10 @@ final class RelatedMasonryGridView: UIView {
                 keepResident.insert(idx)
             }
         case .viewport:
-            for idx in 0..<count where cardViews.indices.contains(idx) {
-                let frame = cardViews[idx].frame
+            for idx in 0..<count {
+                let frame = cardFrames.indices.contains(idx) ? cardFrames[idx] : .zero
                 if !hasValidGeometry || frame.height <= 1 {
-                    if idx < 6 {
+                    if idx < 8 {
                         desiredLoad.append((idx, true))
                         keepInFlight.insert(idx)
                         keepResident.insert(idx)
@@ -404,19 +677,20 @@ final class RelatedMasonryGridView: UIView {
             }
         }
 
-        // Cancel offscreen downloads and evict far-away decoded textures.
+        // Cancel offscreen downloads and recycle far-away card views & bitmaps.
         for (idx, token) in cardTokens where !keepInFlight.contains(idx) {
             NativeArtworkImageLoader.shared.cancel(token)
             cardTokens.removeValue(forKey: idx)
         }
         if case .viewport = mode, hasValidGeometry {
-            for idx in 0..<count where !keepResident.contains(idx) && cardImageViews.indices.contains(idx) {
-                let iv = cardImageViews[idx]
-                if iv.image != nil {
-                    iv.image = nil
-                    iv.alpha = 0
-                }
+            for idx in Array(mountedCards.keys) where !keepResident.contains(idx) {
+                recycleCard(at: idx)
             }
+        }
+
+        // Mount cards in the active resident window.
+        for idx in keepResident {
+            _ = mountCardIfNeeded(at: idx)
         }
 
         // Prioritize strictly visible cards ahead of prefetch margin cards.
@@ -429,26 +703,38 @@ final class RelatedMasonryGridView: UIView {
         }
     }
 
+    /// Computes a deterministic ImageIO downsample target using the explicit container width
+    /// and matching `ArtworkGridCell`'s exact pixel buckets (`512`, `768`, `1024`, `1440`) so
+    /// related cards reuse main feed decoded bitmaps without duplicate decoding.
     private func cardMaxPixelDimension(for item: ArtworkCardItem) -> CGFloat {
         let cols = max(1, columns)
         let spacing: CGFloat = cols >= 3 ? 10 : 8
-        let containerW = bounds.width > 20 ? bounds.width : (cols >= 3 ? 420 : 360)
+        let containerW: CGFloat
+        if bounds.width > 20 {
+            containerW = bounds.width
+        } else if expectedContainerWidth > 20 {
+            containerW = expectedContainerWidth
+        } else {
+            containerW = cols >= 3 ? 420 : 360
+        }
         let cardW = max(100, floor((containerW - CGFloat(cols - 1) * spacing) / CGFloat(cols)))
         let rawRatio = CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1))
-        let ratio = min(max(rawRatio, 0.55), 2.15)
+        let ratio = min(max(rawRatio, 0.4), 3.0)
         let cardH = cardW * ratio
         let scale = max(traitCollection.displayScale, 2.0)
         let rawMax = ceil(max(cardW, cardH) * scale * 1.15)
         if rawMax <= 512 { return 512 }
         if rawMax <= 768 { return 768 }
-        return 1024
+        if rawMax <= 1024 { return 1024 }
+        return 1440
     }
 
     private func ensureCardLoaded(at index: Int, priority: Bool) {
-        guard items.indices.contains(index), cardImageViews.indices.contains(index) else { return }
+        guard items.indices.contains(index),
+              let card = mountCardIfNeeded(at: index) else { return }
         let item = items[index]
-        let iv = cardImageViews[index]
-        let effectiveMode = item.nsfw ? nsfwMode : "show"
+        let iv = card.imageView
+        let effectiveMode = item.effectiveOverlayMode(fallbackNsfwMode: nsfwMode)
         if effectiveMode == "replace" {
             settledIndices.insert(index)
             return
@@ -473,17 +759,20 @@ final class RelatedMasonryGridView: UIView {
         }
 
         let gen = loadGeneration
+        let expectedId = item.id
         if let token = NativeArtworkImageLoader.shared.loadImage(
             path: item.imagePath,
             url: item.imageUrl,
             blurred: needsBlur,
             priority: priority,
             maxPixelDimension: maxPx,
-            completion: { [weak self, weak iv] image in
+            completion: { [weak self] image in
                 guard let self, self.loadGeneration == gen else { return }
                 self.cardTokens.removeValue(forKey: index)
-                if let iv, let image {
-                    iv.setArtworkImage(image, animated: true)
+                if let image,
+                   let currentCard = self.mountedCards[index],
+                   currentCard.representedId == expectedId {
+                    currentCard.imageView.setArtworkImage(image, animated: true)
                 }
                 self.markSettled(index)
             }
@@ -504,19 +793,24 @@ final class RelatedMasonryGridView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard !isCollapsed, !isHidden else { return }
+        guard !isHidden else { return }
+        if bounds.width > 20 {
+            expectedContainerWidth = bounds.width
+        }
         recalculateFrames(width: bounds.width)
     }
 
     private func recalculateFrames(width: CGFloat) {
         guard width > 20 else { return }
-        if abs(width - lastLayoutWidth) < 0.5 && items.count == lastItemCount {
+        if abs(width - lastLayoutWidth) < 0.5 && items.count == lastItemCount && cardFrames.count == items.count {
             return
         }
         lastLayoutWidth = width
         lastItemCount = items.count
 
         guard !items.isEmpty else {
+            cardFrames.removeAll(keepingCapacity: true)
+            columnHeights.removeAll(keepingCapacity: true)
             if heightConstraint.constant != 0 {
                 heightConstraint.constant = 0
             }
@@ -524,118 +818,375 @@ final class RelatedMasonryGridView: UIView {
         }
 
         let cols = max(1, columns)
+        columnHeights = Array(repeating: CGFloat(0), count: cols)
+        cardFrames.removeAll(keepingCapacity: true)
+        cardFrames.reserveCapacity(items.count)
+        appendFrames(startingAt: 0, width: width)
+
+        let cornerRadius: CGFloat = cols >= 3 ? 14 : 12
+        for (idx, card) in mountedCards where cardFrames.indices.contains(idx) {
+            card.frame = cardFrames[idx]
+            card.layer.cornerRadius = cornerRadius
+            card.mediaContainer.layer.cornerRadius = cornerRadius
+        }
+    }
+
+    private func appendFrames(startingAt startIndex: Int, width: CGFloat) {
+        let cols = max(1, columns)
         let spacing: CGFloat = cols >= 3 ? 10 : 8
         let cardW = floor((width - CGFloat(cols - 1) * spacing) / CGFloat(cols))
-        var colHeights = Array(repeating: CGFloat(0), count: cols)
+        if columnHeights.count != cols {
+            columnHeights = Array(repeating: CGFloat(0), count: cols)
+        }
 
-        for (i, item) in items.enumerated() where cardViews.indices.contains(i) {
-            let col = colHeights.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
+        for idx in startIndex..<items.count {
+            let item = items[idx]
+            let col = columnHeights.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
             let rawRatio = CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1))
             let ratio = min(max(rawRatio, 0.55), 2.15)
             let cardH = round(cardW * ratio)
             let x = CGFloat(col) * (cardW + spacing)
-            let y = colHeights[col]
-            cardViews[i].frame = CGRect(x: x, y: y, width: cardW, height: cardH)
-            colHeights[col] = y + cardH + spacing
+            let y = columnHeights[col]
+            let frame = CGRect(x: x, y: y, width: cardW, height: cardH)
+            cardFrames.append(frame)
+            if let mounted = mountedCards[idx] {
+                mounted.frame = frame
+            }
+            columnHeights[col] = y + cardH + spacing
         }
 
-        let totalH = max(0, (colHeights.max() ?? 0) - spacing)
+        let totalH = max(0, (columnHeights.max() ?? 0) - spacing)
         if abs(heightConstraint.constant - totalH) > 0.5 {
             heightConstraint.constant = totalH
         }
     }
+}
 
-    private func buildCard(for item: ArtworkCardItem, index: Int) -> (UIView, UIImageView) {
-        let radius: CGFloat = columns >= 3 ? 14 : 12
-        let card = UIView()
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = radius
-        card.layer.cornerCurve = .continuous
-        card.layer.borderWidth = 0.5
-        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
-        card.clipsToBounds = true
+// MARK: - Horizontal Lazy-Loaded "More from Artist" Recent Works Strip
 
-        // Wrap both image and NSFW starry mask so `.zoom` dismissal retains the mask on frame 0.
+/// Sleek horizontal strip placed directly beneath the artist card on the detail screen.
+/// Populated lazily ONLY after the primary artwork's first image finishes loading (AGENTS.md #5)
+/// so it never competes with main media bandwidth.
+final class AuthorRecentWorksStripView: UIView,
+    UICollectionViewDataSource,
+    UICollectionViewDelegateFlowLayout {
+
+    private final class ThumbCell: UICollectionViewCell {
+        static let reuseId = "AuthorRecentThumbCell"
+
         let mediaContainer = UIView()
-        mediaContainer.frame = card.bounds
-        mediaContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        mediaContainer.clipsToBounds = true
-        mediaContainer.layer.cornerRadius = radius
-        mediaContainer.layer.cornerCurve = .continuous
-        mediaContainer.isUserInteractionEnabled = false
-        card.addSubview(mediaContainer)
-        thumbViews[item.id] = mediaContainer
+        private let imageView = UIImageView()
+        private let nsfwMaskView = NsfwStarMaskView()
+        private let badgeView = UIView()
+        private let badgeLabel = UILabel()
+        private var imageToken: UUID?
+        private(set) var representedId: Int = 0
+        private var loadGeneration: UInt64 = 0
 
-        let iv = UIImageView()
-        iv.frame = mediaContainer.bounds
-        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        iv.contentMode = .scaleAspectFill
-        iv.clipsToBounds = true
-        iv.isUserInteractionEnabled = false
-        mediaContainer.addSubview(iv)
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            contentView.backgroundColor = .tertiarySystemFill
+            contentView.layer.cornerRadius = 12
+            contentView.layer.cornerCurve = .continuous
+            contentView.layer.borderWidth = 0.5
+            contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
+            contentView.clipsToBounds = true
 
-        let maskView = NsfwStarMaskView()
-        maskView.frame = mediaContainer.bounds
-        maskView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let effectiveMode = item.nsfw ? nsfwMode : "show"
-        maskView.apply(mode: effectiveMode, seed: item.id)
-        mediaContainer.addSubview(maskView)
+            mediaContainer.frame = contentView.bounds
+            mediaContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            mediaContainer.clipsToBounds = true
+            mediaContainer.layer.cornerRadius = 12
+            mediaContainer.layer.cornerCurve = .continuous
+            contentView.addSubview(mediaContainer)
 
-        if item.pageCount > 1 {
-            // Lightweight translucent capsule avoids per-card live UIBlurEffect compositor passes during scroll.
-            let badge = UIView()
-            badge.backgroundColor = UIColor.black.withAlphaComponent(0.56)
-            badge.translatesAutoresizingMaskIntoConstraints = false
-            badge.clipsToBounds = true
-            badge.layer.cornerRadius = 9
-            badge.layer.cornerCurve = .continuous
-            badge.isUserInteractionEnabled = false
-            let lbl = UILabel()
-            lbl.text = "\(item.pageCount)"
-            lbl.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-            lbl.textColor = .white
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-            badge.addSubview(lbl)
-            card.addSubview(badge)
+            imageView.frame = mediaContainer.bounds
+            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            mediaContainer.addSubview(imageView)
+
+            nsfwMaskView.frame = mediaContainer.bounds
+            nsfwMaskView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            mediaContainer.addSubview(nsfwMaskView)
+
+            badgeView.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+            badgeView.layer.cornerRadius = 7
+            badgeView.layer.cornerCurve = .continuous
+            badgeView.clipsToBounds = true
+            badgeView.isUserInteractionEnabled = false
+            badgeView.isHidden = true
+            badgeView.translatesAutoresizingMaskIntoConstraints = false
+
+            badgeLabel.font = .monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
+            badgeLabel.textColor = .white
+            badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+            badgeView.addSubview(badgeLabel)
+            contentView.addSubview(badgeView)
+
             NSLayoutConstraint.activate([
-                badge.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-                badge.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -6),
-                lbl.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 6),
-                lbl.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -6),
-                lbl.topAnchor.constraint(equalTo: badge.topAnchor, constant: 2),
-                lbl.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -2),
+                badgeView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+                badgeView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
+                badgeLabel.leadingAnchor.constraint(equalTo: badgeView.leadingAnchor, constant: 5),
+                badgeLabel.trailingAnchor.constraint(equalTo: badgeView.trailingAnchor, constant: -5),
+                badgeLabel.topAnchor.constraint(equalTo: badgeView.topAnchor, constant: 1.5),
+                badgeLabel.bottomAnchor.constraint(equalTo: badgeView.bottomAnchor, constant: -1.5),
             ])
         }
 
-        let tapBtn = UIButton(type: .custom)
-        tapBtn.frame = card.bounds
-        tapBtn.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        tapBtn.backgroundColor = .clear
-        tapBtn.accessibilityLabel = item.title.isEmpty ? "相关作品 \(item.id)" : item.title
-        tapBtn.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.onSelectItem?(self.items, index)
-        }, for: .touchUpInside)
-        card.addSubview(tapBtn)
-
-        let needsBlur = effectiveMode == "mask"
-        let maxPx = cardMaxPixelDimension(for: item)
-        if effectiveMode == "replace" {
-            iv.isHidden = true
-            settledIndices.insert(index)
-        } else if let cached = NativeArtworkImageLoader.shared.cachedImage(
-            path: item.imagePath,
-            url: item.imageUrl,
-            blurred: needsBlur,
-            maxPixelDimension: maxPx
-        ) {
-            // Synchronous RAM cache hit is free; network loads are deferred to `updateVisibleCards`.
-            iv.setArtworkImage(cached, animated: false)
-            settledIndices.insert(index)
-        } else {
-            iv.image = nil
-            iv.alpha = 0
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
         }
-        return (card, iv)
+
+        deinit {
+            NativeArtworkImageLoader.shared.cancel(imageToken)
+        }
+
+        override var isHighlighted: Bool {
+            didSet {
+                let scale: CGFloat = isHighlighted ? 0.94 : 1.0
+                UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.contentView.transform = CGAffineTransform(scaleX: scale, y: scale)
+                }
+            }
+        }
+
+        override func prepareForReuse() {
+            super.prepareForReuse()
+            loadGeneration &+= 1
+            NativeArtworkImageLoader.shared.cancel(imageToken)
+            imageToken = nil
+            representedId = 0
+            imageView.layer.removeAllAnimations()
+            imageView.image = nil
+            imageView.alpha = 0
+            imageView.isHidden = false
+            nsfwMaskView.reset()
+            badgeView.isHidden = true
+            contentView.transform = .identity
+        }
+
+        func applyBorderColor(_ color: UIColor) {
+            contentView.layer.borderColor = color.cgColor
+        }
+
+        func configure(item: ArtworkCardItem, nsfwMode: String, borderColor: UIColor) {
+            representedId = item.id
+            loadGeneration &+= 1
+            let gen = loadGeneration
+            NativeArtworkImageLoader.shared.cancel(imageToken)
+            imageToken = nil
+
+            contentView.layer.borderColor = borderColor.cgColor
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+            accessibilityLabel = item.title.isEmpty ? "#\(item.id)" : item.title
+
+            if item.isUgoira {
+                badgeLabel.text = "GIF"
+                badgeView.isHidden = false
+            } else if item.pageCount > 1 {
+                badgeLabel.text = "\(item.pageCount)"
+                badgeView.isHidden = false
+            } else {
+                badgeView.isHidden = true
+            }
+
+            let effectiveMode = item.effectiveOverlayMode(fallbackNsfwMode: nsfwMode)
+            let replaces = effectiveMode == "replace"
+            let needsBlur = effectiveMode == "mask"
+            imageView.isHidden = replaces
+            nsfwMaskView.apply(mode: effectiveMode, seed: item.id)
+
+            guard !replaces else {
+                imageView.image = nil
+                return
+            }
+
+            let thumbMaxPx: CGFloat = 256
+            if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                path: item.imagePath,
+                url: item.imageUrl,
+                blurred: needsBlur,
+                maxPixelDimension: thumbMaxPx
+            ) {
+                imageView.setArtworkImage(cached, animated: false)
+                return
+            }
+
+            imageView.image = nil
+            imageView.alpha = 0
+            imageToken = NativeArtworkImageLoader.shared.loadImage(
+                path: item.imagePath,
+                url: item.imageUrl,
+                blurred: needsBlur,
+                priority: false,
+                maxPixelDimension: thumbMaxPx
+            ) { [weak self] img in
+                guard let self, self.loadGeneration == gen, self.representedId == item.id, let img else { return }
+                self.imageView.setArtworkImage(img, animated: true)
+            }
+        }
+    }
+
+    var onSelectItem: (([ArtworkCardItem], Int) -> Void)?
+    var onTapSeeAll: (() -> Void)?
+
+    private let headerRow = UIStackView()
+    private let titleLabel = UILabel()
+    private let seeAllButton = UIButton(type: .system)
+    private let collectionView: UICollectionView
+    private var items: [ArtworkCardItem] = []
+    private var nsfwMode: String = "mask"
+    private var currentBorderColor: UIColor = UIColor.separator.withAlphaComponent(0.22)
+    private var itemSide: CGFloat { UIDevice.current.isPadOrMac ? 84 : 78 }
+
+    override init(frame: CGRect) {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.minimumLineSpacing = 8
+        layout.minimumInteritemSpacing = 8
+        layout.sectionInset = .zero
+        self.collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(frame: frame)
+        buildView()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func buildView() {
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        titleLabel.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 12.5, weight: .semibold))
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .secondaryLabel
+        titleLabel.numberOfLines = 1
+
+        var seeCfg = UIButton.Configuration.plain()
+        seeCfg.image = UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+        )
+        seeCfg.baseForegroundColor = .tertiaryLabel
+        seeCfg.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 2)
+        seeAllButton.configuration = seeCfg
+        seeAllButton.setContentHuggingPriority(.required, for: .horizontal)
+        seeAllButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        seeAllButton.addTarget(self, action: #selector(handleSeeAllTap), for: .touchUpInside)
+
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = 6
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.addArrangedSubview(titleLabel)
+        headerRow.addArrangedSubview(seeAllButton)
+
+        collectionView.backgroundColor = .clear
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.showsVerticalScrollIndicator = false
+        collectionView.alwaysBounceHorizontal = true
+        collectionView.clipsToBounds = true
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(ThumbCell.self, forCellWithReuseIdentifier: ThumbCell.reuseId)
+
+        addSubview(headerRow)
+        addSubview(collectionView)
+
+        NSLayoutConstraint.activate([
+            headerRow.topAnchor.constraint(equalTo: topAnchor),
+            headerRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            headerRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+
+            collectionView.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 8),
+            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            collectionView.heightAnchor.constraint(equalToConstant: itemSide),
+            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+
+        updateLocalization()
+    }
+
+    func updateLocalization() {
+        let lang = PixAPRuntime.shared.settings.language
+        titleLabel.text = PixAPL10n.text("more_from_author", language: lang, fallback: "作者其他作品")
+        seeAllButton.accessibilityLabel = PixAPL10n.text("more_from_author", language: lang, fallback: "作者其他作品")
+    }
+
+    func configure(
+        items: [ArtworkCardItem],
+        nsfwMode: String,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) {
+        updateLocalization()
+        let nextBorder = palette.authorCardBorder.resolvedColor(with: traitCollection)
+        let sameItems = (self.items == items && self.nsfwMode == nsfwMode)
+        self.items = items
+        self.nsfwMode = nsfwMode
+        currentBorderColor = nextBorder
+        if sameItems {
+            applyPalette(palette, traitCollection: traitCollection)
+            return
+        }
+        collectionView.reloadData()
+    }
+
+    func applyPalette(_ palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
+        let border = palette.authorCardBorder.resolvedColor(with: traitCollection)
+        currentBorderColor = border
+        for case let cell as ThumbCell in collectionView.visibleCells {
+            cell.applyBorderColor(border)
+        }
+    }
+
+    func sourceImageView(for id: Int) -> UIView? {
+        for case let cell as ThumbCell in collectionView.visibleCells where cell.representedId == id {
+            return cell.mediaContainer
+        }
+        return nil
+    }
+
+    @objc private func handleSeeAllTap() {
+        PixAPHaptics.selection()
+        onTapSeeAll?()
+    }
+
+    // MARK: - UICollectionViewDataSource & Delegate
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        items.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        guard let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ThumbCell.reuseId,
+            for: indexPath
+        ) as? ThumbCell,
+              items.indices.contains(indexPath.item) else {
+            return UICollectionViewCell()
+        }
+        cell.configure(item: items[indexPath.item], nsfwMode: nsfwMode, borderColor: currentBorderColor)
+        return cell
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        layout collectionViewLayout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        CGSize(width: itemSide, height: itemSide)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard items.indices.contains(indexPath.item) else { return }
+        PixAPHaptics.selection()
+        onSelectItem?(items, indexPath.item)
     }
 }

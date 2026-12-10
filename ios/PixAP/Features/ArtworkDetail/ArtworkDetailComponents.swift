@@ -160,6 +160,69 @@ final class TagWrapView: UIView {
         setNeedsLayout()
     }
 
+    /// Incrementally updates a single tag button in place when an individual AI tag
+    /// translation arrives, avoiding O(N^2) teardown/rebuild and visible wrap-view flicker.
+    func updateAITranslation(
+        forTag tagName: String,
+        translated: String,
+        preferTranslatedOnly: Bool,
+        palette: ArtworkDynamicPalette,
+        traitCollection: UITraitCollection
+    ) {
+        let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if currentAITranslations[tagName] == trimmed && self.preferTranslatedOnly == preferTranslatedOnly {
+            return
+        }
+        currentAITranslations[tagName] = trimmed
+        guard let idx = currentTags.firstIndex(where: { $0.name == tagName }),
+              buttons.indices.contains(idx) else {
+            return
+        }
+
+        if self.preferTranslatedOnly != preferTranslatedOnly {
+            self.preferTranslatedOnly = preferTranslatedOnly
+            for (i, pair) in zip(buttons, currentTags).enumerated() {
+                pair.0.configuration = makeTagConfiguration(for: pair.1, palette: palette, traitCollection: traitCollection)
+                let intrinsic = pair.0.intrinsicContentSize
+                let measured = CGSize(
+                    width: ceil(intrinsic.width > 1 ? intrinsic.width : 48),
+                    height: ceil(intrinsic.height > 1 ? intrinsic.height : 30)
+                )
+                if cachedButtonSizes.indices.contains(i) {
+                    cachedButtonSizes[i] = measured
+                }
+            }
+        } else {
+            let button = buttons[idx]
+            let updatedConfig = makeTagConfiguration(for: currentTags[idx], palette: palette, traitCollection: traitCollection)
+            if window != nil && !UIAccessibility.isReduceMotionEnabled {
+                UIView.transition(
+                    with: button,
+                    duration: 0.18,
+                    options: [.transitionCrossDissolve, .allowUserInteraction]
+                ) {
+                    button.configuration = updatedConfig
+                }
+            } else {
+                button.configuration = updatedConfig
+            }
+            let intrinsic = button.intrinsicContentSize
+            let measured = CGSize(
+                width: ceil(intrinsic.width > 1 ? intrinsic.width : 48),
+                height: ceil(intrinsic.height > 1 ? intrinsic.height : 30)
+            )
+            if cachedButtonSizes.indices.contains(idx) {
+                cachedButtonSizes[idx] = measured
+            }
+        }
+
+        cachedWidth = -1
+        cachedHeight = computeHeight(forWidth: bounds.width > 0 ? bounds.width : 320)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
     func applyPalette(_ palette: ArtworkDynamicPalette, traitCollection: UITraitCollection) {
         for (btn, tag) in zip(buttons, currentTags) {
             btn.configuration = makeTagConfiguration(for: tag, palette: palette, traitCollection: traitCollection)
@@ -664,61 +727,14 @@ enum BookmarkTagEditorController {
     }
 }
 
-private struct BookmarkTagFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 8
-    var verticalSpacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 320
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            let w = min(size.width, maxWidth)
-            if x > 0 && x + w > maxWidth {
-                x = 0
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            x += w + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: maxWidth, height: subviews.isEmpty ? 0 : y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let maxWidth = bounds.width
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            let w = min(size.width, maxWidth)
-            if x > bounds.minX && x + w > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            view.place(
-                at: CGPoint(x: x, y: y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: w, height: size.height)
-            )
-            x += w + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
-
 private struct BookmarkTagEditorSheet: View {
     let illustId: Int
     let initialTags: [String]
     let initiallyBookmarked: Bool
     let onDismiss: () -> Void
     let onComplete: (Bool) -> Void
+
+    private static let maxSelectableTags = 10
 
     @State private var isLoading = true
     @State private var isSaving = false
@@ -727,6 +743,8 @@ private struct BookmarkTagEditorSheet: View {
     @State private var artworkTags: [String] = []
     @State private var customTags: [String] = []
     @State private var userTagsByRestrict: [String: [PixivBookmarkTag]] = [:]
+    @State private var loadingRestricts: Set<String> = []
+    @State private var hasCompletedInitialLoad = false
     @State private var selectedTags: Set<String> = []
     @State private var newTagText: String = ""
 
@@ -855,13 +873,13 @@ private struct BookmarkTagEditorSheet: View {
                                         .foregroundStyle(.secondary)
                                     Spacer()
                                     if !selectedTags.isEmpty {
-                                        Text("\(selectedTags.count)/10")
+                                        Text("\(selectedTags.count)/\(Self.maxSelectableTags)")
                                             .font(.caption.monospacedDigit().weight(.medium))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(selectedTags.count >= Self.maxSelectableTags ? Color.orange : Color.secondary)
                                     }
                                 }
 
-                                BookmarkTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                                     ForEach(mergedArtworkAndCustomTags, id: \.self) { tag in
                                         tagChip(name: tag, count: nil)
                                     }
@@ -879,7 +897,7 @@ private struct BookmarkTagEditorSheet: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.secondary)
 
-                                BookmarkTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                PixAPFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                                     ForEach(existingUserBookmarkTags, id: \.name) { item in
                                         tagChip(name: item.name, count: item.count > 0 ? item.count : nil)
                                     }
@@ -940,8 +958,10 @@ private struct BookmarkTagEditorSheet: View {
             await loadInitialData()
         }
         .onChange(of: restrictIndex) { _, _ in
+            guard hasCompletedInitialLoad else { return }
+            let targetRestrict = currentRestrict
             Task {
-                await loadUserTagsIfNeeded(for: currentRestrict)
+                await loadUserTagsIfNeeded(for: targetRestrict)
             }
         }
     }
@@ -949,6 +969,7 @@ private struct BookmarkTagEditorSheet: View {
     @ViewBuilder
     private func tagChip(name: String, count: Int?) -> some View {
         let isSelected = selectedTags.contains(name)
+        let isAtLimit = !isSelected && selectedTags.count >= Self.maxSelectableTags
         Button {
             toggleTag(name)
         } label: {
@@ -972,15 +993,24 @@ private struct BookmarkTagEditorSheet: View {
                 in: Capsule()
             )
             .foregroundStyle(isSelected ? .white : .primary)
+            .opacity(isAtLimit ? 0.55 : 1.0)
         }
         .buttonStyle(.plain)
     }
 
+    private func showTagLimitReachedToast() {
+        PixAPHaptics.notification(.warning)
+        NativeHUD.showInfo(l10n("bookmark_tag_limit_reached", fallback: "最多选择 10 个收藏标签"))
+    }
+
     private func toggleTag(_ name: String) {
-        PixAPHaptics.selection()
         if selectedTags.contains(name) {
+            PixAPHaptics.selection()
             selectedTags.remove(name)
+        } else if selectedTags.count >= Self.maxSelectableTags {
+            showTagLimitReachedToast()
         } else {
+            PixAPHaptics.selection()
             selectedTags.insert(name)
         }
     }
@@ -988,6 +1018,10 @@ private struct BookmarkTagEditorSheet: View {
     private func addCustomTag() {
         let trimmed = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if !selectedTags.contains(trimmed) && selectedTags.count >= Self.maxSelectableTags {
+            showTagLimitReachedToast()
+            return
+        }
         PixAPHaptics.impact(.light)
         if !customTags.contains(trimmed) && !artworkTags.contains(trimmed) {
             customTags.insert(trimmed, at: 0)
@@ -997,14 +1031,19 @@ private struct BookmarkTagEditorSheet: View {
     }
 
     private func loadInitialData() async {
+        guard !hasCompletedInitialLoad else { return }
         isLoading = true
+        let initialRestrict = currentRestrict
+        loadingRestricts.insert(initialRestrict)
+
         async let detailTask = NativeCoreService.shared.fetchIllustBookmarkDetail(id: illustId)
-        async let publicTagsTask = NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: currentRestrict)
+        async let initialUserTagsTask = NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: initialRestrict)
 
         let detail = await detailTask
-        let fetchedUserTags = await publicTagsTask
+        let fetchedUserTags = await initialUserTagsTask
 
-        userTagsByRestrict[currentRestrict] = fetchedUserTags
+        loadingRestricts.remove(initialRestrict)
+        userTagsByRestrict[initialRestrict] = fetchedUserTags
 
         if let detail {
             isBookmarked = detail.isBookmarked
@@ -1013,27 +1052,30 @@ private struct BookmarkTagEditorSheet: View {
             }
             var seen = Set<String>()
             var combined: [String] = []
+            var nextSelected = Set<String>()
             for t in detail.tags where seen.insert(t.name).inserted {
                 combined.append(t.name)
-                if t.isRegistered {
-                    selectedTags.insert(t.name)
+                if t.isRegistered && nextSelected.count < Self.maxSelectableTags {
+                    nextSelected.insert(t.name)
                 }
             }
             for fallbackTag in initialTags where seen.insert(fallbackTag).inserted {
                 combined.append(fallbackTag)
             }
             artworkTags = combined
-            if userTagsByRestrict[currentRestrict] == nil {
-                userTagsByRestrict[currentRestrict] = await NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: currentRestrict)
-            }
+            selectedTags = nextSelected
+            await loadUserTagsIfNeeded(for: currentRestrict)
         } else {
             artworkTags = initialTags
         }
+        hasCompletedInitialLoad = true
         isLoading = false
     }
 
     private func loadUserTagsIfNeeded(for restrict: String) async {
-        guard userTagsByRestrict[restrict] == nil else { return }
+        guard userTagsByRestrict[restrict] == nil, !loadingRestricts.contains(restrict) else { return }
+        loadingRestricts.insert(restrict)
+        defer { loadingRestricts.remove(restrict) }
         let tags = await NativeCoreService.shared.fetchQuickViewBookmarkTags(restrict: restrict)
         userTagsByRestrict[restrict] = tags
     }
@@ -1185,7 +1227,8 @@ final class MultiPageJumpCoachMarkView: UIView {
         iconView.setContentHuggingPriority(.required, for: .horizontal)
 
         titleLabel.text = title
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 2
 
@@ -1196,7 +1239,8 @@ final class MultiPageJumpCoachMarkView: UIView {
         titleRow.addArrangedSubview(titleLabel)
 
         messageLabel.text = message
-        messageLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        messageLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .regular))
+        messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = .secondaryLabel
         messageLabel.numberOfLines = 0
 

@@ -72,6 +72,7 @@ public enum TransportPolicy: Sendable, Equatable {
     case standard
     case compat(targetIP: String, verifyHostname: String?)
     case ech(innerHost: String, targetIPs: [String])
+    case http3WithCompatFallback(host: String, h3IPs: [String], compatIP: String)
 }
 
 // MARK: - Unified Byte Stream Abstraction (Compat NWProtocolTLS & TLS13ECHConnection)
@@ -534,24 +535,25 @@ enum HTTP11WireCodec {
         }
 
         // 3) Decompress if gzip / deflate
-        let finalBody: Data
-        if let encoding = lowerHeaders["content-encoding"]?.lowercased() {
-            if encoding.contains("gzip") {
-                finalBody = try decompressZlib(rawBody, windowBits: 15 + 32)
-            } else if encoding.contains("deflate") {
-                if let inflated = try? decompressZlib(rawBody, windowBits: 15) {
-                    finalBody = inflated
-                } else {
-                    finalBody = try decompressZlib(rawBody, windowBits: -15)
-                }
-            } else {
-                finalBody = rawBody
-            }
-        } else {
-            finalBody = rawBody
-        }
+        let finalBody = try decompress(rawBody, contentEncoding: lowerHeaders["content-encoding"])
 
         return (PixAPHTTPResponse(statusCode: statusCode, headers: headers, data: finalBody), keepAlive)
+    }
+
+    static func decompress(_ rawBody: Data, contentEncoding: String?) throws -> Data {
+        guard let encoding = contentEncoding?.lowercased() else {
+            return rawBody
+        }
+        if encoding.contains("gzip") {
+            return try decompressZlib(rawBody, windowBits: 15 + 32)
+        } else if encoding.contains("deflate") {
+            if let inflated = try? decompressZlib(rawBody, windowBits: 15) {
+                return inflated
+            } else {
+                return try decompressZlib(rawBody, windowBits: -15)
+            }
+        }
+        return rawBody
     }
 
     private static func readChunkedBody(
@@ -709,7 +711,7 @@ public struct ECHBootstrapResult: Sendable {
     }
 }
 
-// 用户决策：AliDnsECHConfigProvider 动态解析 HTTPS 记录中的 ipv4hint（硬编码 IP 仅作兜底），并增加 Cloudflare DoH（104.16.248.249）作为 ECH 配置拉取备用源。
+// 用户决策：AliDnsECHConfigProvider 优先使用 RFC 8484 标准二进制 DoH（application/dns-message）动态解析 HTTPS 记录与 ipv4hint（硬编码 IP 仅作兜底），并保留 AliDNS JSON 与 Cloudflare DoH（104.16.248.249）多级回退。
 public actor AliDnsECHConfigProvider {
     private struct CachedBootstrap {
         let result: ECHBootstrapResult
@@ -726,6 +728,10 @@ public actor AliDnsECHConfigProvider {
         config.timeoutIntervalForResource = 15
         config.connectionProxyDictionary = [:] // Matches Rust `.no_proxy()`
         self.session = URLSession(configuration: config)
+    }
+
+    public nonisolated func invalidateSession() {
+        session.invalidateAndCancel()
     }
 
     public func fetchConfigs(forceRefresh: Bool = false) async throws -> [ECHConfig] {
@@ -776,6 +782,17 @@ public actor AliDnsECHConfigProvider {
         var errors: [String] = []
 
         do {
+            let result = try await fetchFromAliDnsDoH()
+            cached = CachedBootstrap(
+                result: result,
+                expiresAt: Date().addingTimeInterval(max(30, TimeInterval(result.ttl)))
+            )
+            return result
+        } catch {
+            errors.append("AliDNS-DoH: \(error.localizedDescription)")
+        }
+
+        do {
             let result = try await fetchFromAliDns()
             cached = CachedBootstrap(
                 result: result,
@@ -783,7 +800,7 @@ public actor AliDnsECHConfigProvider {
             )
             return result
         } catch {
-            errors.append("AliDNS: \(error.localizedDescription)")
+            errors.append("AliDNS-JSON: \(error.localizedDescription)")
         }
 
         do {
@@ -798,6 +815,21 @@ public actor AliDnsECHConfigProvider {
         }
 
         throw PixAPTransportError.echBootstrapFailed(errors.joined(separator: "; "))
+    }
+
+    private func fetchFromAliDnsDoH() async throws -> ECHBootstrapResult {
+        let wireQuery = try Self.encodeHTTPSQuery(domain: PixivHosts.echBootstrapHost)
+        let encodedQuery = Self.base64URLEncode(wireQuery)
+        guard let url = URL(string: "\(PixivHosts.echAliDnsDohEndpoint)?dns=\(encodedQuery)") else {
+            throw PixAPTransportError.echBootstrapFailed("Invalid AliDNS RFC 8484 DoH URL")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue("application/dns-message", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw PixAPTransportError.echBootstrapFailed("AliDNS DoH HTTP error")
+        }
+        return try Self.parseDNSWireResponse(data)
     }
 
     private func fetchFromAliDns() async throws -> ECHBootstrapResult {
@@ -935,8 +967,146 @@ public actor AliDnsECHConfigProvider {
         return out
     }
 
+    /// Encodes a standard RFC 1035 / RFC 8484 binary DNS query packet for `QTYPE = HTTPS (65)`, `QCLASS = IN (1)`.
+    public static func encodeHTTPSQuery(domain: String) throws -> Data {
+        let trimmed = domain
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !trimmed.isEmpty else {
+            throw PixAPTransportError.echBootstrapFailed("Empty DNS query domain")
+        }
+
+        let labels = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        var qname = Data()
+        for label in labels {
+            let bytes = Data(label.utf8)
+            guard !bytes.isEmpty, bytes.count <= 63 else {
+                throw PixAPTransportError.echBootstrapFailed("Invalid DNS label in '\(domain)'")
+            }
+            qname.append(UInt8(bytes.count))
+            qname.append(bytes)
+        }
+        qname.append(0x00) // Root terminator
+        guard qname.count <= 255 else {
+            throw PixAPTransportError.echBootstrapFailed("DNS query domain exceeds 255 bytes")
+        }
+
+        var packet = Data()
+        packet.reserveCapacity(12 + qname.count + 4)
+        // RFC 8484 §4.1: ID = 0 improves HTTP cacheability; Flags = 0x0100 (standard query, RD = 1); QDCOUNT = 1
+        packet.append(contentsOf: [
+            0x00, 0x00, // ID
+            0x01, 0x00, // Flags (RD=1)
+            0x00, 0x01, // QDCOUNT = 1
+            0x00, 0x00, // ANCOUNT = 0
+            0x00, 0x00, // NSCOUNT = 0
+            0x00, 0x00, // ARCOUNT = 0
+        ])
+        packet.append(qname)
+        packet.append(contentsOf: [
+            0x00, 0x41, // QTYPE = 65 (HTTPS)
+            0x00, 0x01, // QCLASS = 1 (IN)
+        ])
+        return packet
+    }
+
+    /// Parses an RFC 8484 binary `application/dns-message` response, extracting ECH configs and `ipv4hint`
+    /// from any `HTTPS` (type 65, class IN) answer resource record.
+    public static func parseDNSWireResponse(_ data: Data) throws -> ECHBootstrapResult {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 12 else {
+            throw PixAPTransportError.echBootstrapFailed("DNS wire response shorter than 12-byte header")
+        }
+        let isResponse = (bytes[2] & 0x80) != 0
+        guard isResponse else {
+            throw PixAPTransportError.echBootstrapFailed("DNS wire message is not a response")
+        }
+        let rcode = bytes[3] & 0x0F
+        guard rcode == 0 else {
+            throw PixAPTransportError.echBootstrapFailed("DNS wire RCODE=\(rcode)")
+        }
+
+        let qdCount = Int((UInt16(bytes[4]) << 8) | UInt16(bytes[5]))
+        let anCount = Int((UInt16(bytes[6]) << 8) | UInt16(bytes[7]))
+        var offset = 12
+
+        for _ in 0..<qdCount {
+            try skipDNSWireName(bytes, offset: &offset)
+            guard offset + 4 <= bytes.count else {
+                throw PixAPTransportError.echBootstrapFailed("Truncated DNS wire question")
+            }
+            offset += 4 // QTYPE + QCLASS
+        }
+
+        for _ in 0..<anCount {
+            try skipDNSWireName(bytes, offset: &offset)
+            guard offset + 10 <= bytes.count else {
+                throw PixAPTransportError.echBootstrapFailed("Truncated DNS wire answer header")
+            }
+            let rrType = (UInt16(bytes[offset]) << 8) | UInt16(bytes[offset + 1])
+            let rrClass = (UInt16(bytes[offset + 2]) << 8) | UInt16(bytes[offset + 3])
+            let ttlRaw = (UInt32(bytes[offset + 4]) << 24)
+                | (UInt32(bytes[offset + 5]) << 16)
+                | (UInt32(bytes[offset + 6]) << 8)
+                | UInt32(bytes[offset + 7])
+            let rdLength = Int((UInt16(bytes[offset + 8]) << 8) | UInt16(bytes[offset + 9]))
+            offset += 10
+            guard offset + rdLength <= bytes.count else {
+                throw PixAPTransportError.echBootstrapFailed("Truncated DNS wire RDATA")
+            }
+            let rdata = Data(bytes[offset..<(offset + rdLength)])
+            offset += rdLength
+
+            if rrType == 65 && rrClass == 1,
+               let parsed = parseHTTPSRecordRDATA(rdata),
+               !parsed.configs.isEmpty {
+                let ttl = Int(clamping: ttlRaw)
+                return ECHBootstrapResult(configs: parsed.configs, ipv4Hints: parsed.ipv4Hints, ttl: ttl)
+            }
+        }
+
+        throw PixAPTransportError.echBootstrapFailed("No ECH config found in DNS wire response")
+    }
+
+    private static func skipDNSWireName(_ bytes: [UInt8], offset: inout Int) throws {
+        var labelsSeen = 0
+        while offset < bytes.count {
+            labelsSeen += 1
+            guard labelsSeen <= 128 else {
+                throw PixAPTransportError.echBootstrapFailed("DNS wire name exceeds maximum label count")
+            }
+            let len = Int(bytes[offset])
+            if len == 0 {
+                offset += 1
+                return
+            }
+            if (len & 0xC0) == 0xC0 {
+                guard offset + 2 <= bytes.count else {
+                    throw PixAPTransportError.echBootstrapFailed("Truncated DNS wire compression pointer")
+                }
+                offset += 2
+                return
+            }
+            guard (len & 0xC0) == 0 else {
+                throw PixAPTransportError.echBootstrapFailed("Invalid DNS wire label flags")
+            }
+            offset += 1 + len
+            guard offset <= bytes.count else {
+                throw PixAPTransportError.echBootstrapFailed("Truncated DNS wire label")
+            }
+        }
+        throw PixAPTransportError.echBootstrapFailed("Unterminated DNS wire name")
+    }
+
+    static func base64URLEncode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
     /// Parses RFC 3597 generic RDATA (`\# <length> <hex bytes>`) for SVCB/HTTPS records (RFC 9460),
-    /// extracting SvcParamKey 5 (`ech`) and SvcParamKey 4 (`ipv4hint`).
+    /// delegating binary RDATA decoding to `parseHTTPSRecordRDATA(_:)`.
     static func parseRFC3597HTTPSRecord(_ record: String) -> (configs: [ECHConfig], ipv4Hints: [String])? {
         let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("\\#") else { return nil }
@@ -948,32 +1118,41 @@ public actor AliDnsECHConfigProvider {
         guard hexString.count == declaredLength * 2, let rdata = decodeHex(hexString) else {
             return nil
         }
+        return parseHTTPSRecordRDATA(rdata)
+    }
 
-        // SvcPriority (2 bytes) + TargetName (DNS wire labels terminated by 0x00)
-        guard rdata.count >= 3 else { return nil }
+    /// Parses raw RFC 9460 SVCB/HTTPS record RDATA wire bytes, extracting
+    /// SvcParamKey 5 (`ech`) and SvcParamKey 4 (`ipv4hint`).
+    public static func parseHTTPSRecordRDATA(_ rdata: Data) -> (configs: [ECHConfig], ipv4Hints: [String])? {
+        let bytes = [UInt8](rdata)
+        // SvcPriority (2 bytes) + TargetName (uncompressed DNS wire labels terminated by 0x00)
+        guard bytes.count >= 3 else { return nil }
         var idx = 2
-        while idx < rdata.count {
-            let labelLen = Int(rdata[idx])
+        var terminated = false
+        while idx < bytes.count {
+            let labelLen = Int(bytes[idx])
             idx += 1
             if labelLen == 0 {
+                terminated = true
                 break
             }
-            if (labelLen & 0xC0) != 0 || idx + labelLen > rdata.count {
+            if (labelLen & 0xC0) != 0 || idx + labelLen > bytes.count {
                 return nil
             }
             idx += labelLen
         }
+        guard terminated else { return nil }
 
         var configs: [ECHConfig] = []
         var ipv4Hints: [String] = []
         var seenIPs = Set<String>()
 
-        while idx + 4 <= rdata.count {
-            let key = (UInt16(rdata[idx]) << 8) | UInt16(rdata[idx + 1])
-            let valLen = Int((UInt16(rdata[idx + 2]) << 8) | UInt16(rdata[idx + 3]))
+        while idx + 4 <= bytes.count {
+            let key = (UInt16(bytes[idx]) << 8) | UInt16(bytes[idx + 1])
+            let valLen = Int((UInt16(bytes[idx + 2]) << 8) | UInt16(bytes[idx + 3]))
             idx += 4
-            guard idx + valLen <= rdata.count else { break }
-            let val = rdata.subdata(in: idx..<(idx + valLen))
+            guard idx + valLen <= bytes.count else { break }
+            let val = Data(bytes[idx..<(idx + valLen)])
             idx += valLen
 
             if key == 4, valLen >= 4, valLen % 4 == 0 {
@@ -1162,8 +1341,9 @@ private final class StreamingSessionDispatcher: NSObject, URLSessionDataDelegate
     }
 }
 
-// MARK: - Unified Network Engine (`standard` + `compat` + `ech` with Keep-Alive Pool)
+// MARK: - Unified Network Engine (`standard` + `compat` + dual-engine `ech`/`http3` with Keep-Alive Pool)
 
+// 用户决策：免代理模式对外保持极简两档（直接连接 / 免代理连接），对内自动协同 TLS 1.3 ECH 与 UDP 443 HTTP/3 (QUIC) 双引擎并覆盖图床直连，不向用户暴露复杂节点或协议开关。
 public actor PixivNetworkEngine {
     private struct PoolKey: Hashable {
         let mode: String
@@ -1176,9 +1356,38 @@ public actor PixivNetworkEngine {
         let idleSince: Date
     }
 
+    private final class AttemptIOState: @unchecked Sendable {
+        private struct Flags {
+            var bytesSent = false
+            var receivedAnyByte = false
+        }
+
+        private let lock = OSAllocatedUnfairLock<Flags>(initialState: Flags())
+
+        var bytesSent: Bool { lock.withLock { $0.bytesSent } }
+        var receivedAnyByte: Bool { lock.withLock { $0.receivedAnyByte } }
+
+        func markBytesSent() {
+            lock.withLock { $0.bytesSent = true }
+        }
+
+        func markReceivedAnyByte() {
+            lock.withLock { $0.receivedAnyByte = true }
+        }
+
+        func reset() {
+            lock.withLock {
+                $0.bytesSent = false
+                $0.receivedAnyByte = false
+            }
+        }
+    }
+
     public let settings: AppSettingsStore
     public let hoster: HosterStore
     public let echProvider: AliDnsECHConfigProvider
+    public let healthTracker: DualEngineHealthTracker
+    private let http3Client: HTTP3QUICClient
     private let standardSession: URLSession
     private let streamingDispatcher: StreamingSessionDispatcher
     private let streamingSession: URLSession
@@ -1188,6 +1397,8 @@ public actor PixivNetworkEngine {
         self.settings = settings
         self.hoster = hoster
         self.echProvider = AliDnsECHConfigProvider()
+        self.healthTracker = DualEngineHealthTracker()
+        self.http3Client = HTTP3QUICClient()
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 60
@@ -1203,11 +1414,29 @@ public actor PixivNetworkEngine {
         self.streamingSession = URLSession(configuration: config, delegate: dispatcher, delegateQueue: delegateQueue)
     }
 
+    deinit {
+        http3Client.closeAll()
+        standardSession.invalidateAndCancel()
+        streamingSession.invalidateAndCancel()
+        echProvider.invalidateSession()
+    }
+
     public func invalidateConnections() {
         for (_, entries) in pool {
             for e in entries { e.stream.close() }
         }
         pool.removeAll()
+        http3Client.closeAll()
+        healthTracker.reset()
+    }
+
+    /// Closes all pooled TCP/QUIC connections and invalidates underlying `URLSession` instances
+    /// (breaking `streamingSession`'s strong delegate reference to `StreamingSessionDispatcher`).
+    public func closeSessions() {
+        invalidateConnections()
+        standardSession.invalidateAndCancel()
+        streamingSession.invalidateAndCancel()
+        echProvider.invalidateSession()
     }
 
     /// Resolves transport policy for Pixiv API / OAuth / Accounts hosts based on `mode`.
@@ -1243,9 +1472,13 @@ public actor PixivNetworkEngine {
             timeout: timeout
         )
         let host = resolvedURL.host?.lowercased() ?? ""
-        if mode.usesCompatibleConnection && (host == PixivHosts.image || host == PixivHosts.imageStatic) {
-            let ip = await hoster.resolvedIP(for: host) ?? PixivHosts.defaultCompatibleIPs[host] ?? "210.140.139.133"
-            return (req, .compat(targetIP: ip, verifyHostname: nil))
+        if mode == .ech && (host == PixivHosts.image || host == PixivHosts.imageStatic) {
+            let compatIP = await hoster.resolvedIP(for: host) ?? PixivHosts.defaultCompatibleIPs[host] ?? "210.140.139.133"
+            return (req, .http3WithCompatFallback(
+                host: host,
+                h3IPs: PixivHosts.http3CloudflareIPs,
+                compatIP: compatIP
+            ))
         }
         return (req, .standard)
     }
@@ -1259,61 +1492,319 @@ public actor PixivNetworkEngine {
         case .standard:
             return try await sendStandard(request, onProgress: onProgress)
         case .compat(let ip, let verifyHost):
-            return try await sendPooledDirect(
+            return try await sendCompat(
                 request,
-                poolKey: PoolKey(mode: "compat", host: request.url.host ?? ip, target: ip),
-                connect: {
-                    let port = UInt16(request.url.port ?? 443)
-                    return try await CompatTLSStream.connect(
-                        targetIP: ip,
-                        port: port,
-                        verifyHostname: verifyHost,
-                        timeoutSeconds: min(request.timeout, 15),
-                        ioTimeoutSeconds: max(request.timeout, 30)
-                    )
-                },
+                targetIP: ip,
+                verifyHostname: verifyHost,
                 onProgress: onProgress
             )
         case .ech(let innerHost, let targetIPs):
-            let bootstrap = try await echProvider.fetchBootstrap()
-            let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
-                ipv4Hints: bootstrap.ipv4Hints,
-                fallback: targetIPs
-            )
-            let keyTarget = resolvedIPs.first ?? "104.18.10.118"
-            let provider = self.echProvider
-            return try await sendPooledDirect(
+            return try await sendDualEngine(
                 request,
-                poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget),
-                connect: {
-                    let port = UInt16(request.url.port ?? 443)
-                    var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
-                    for ip in resolvedIPs {
-                        if Task.isCancelled { throw CancellationError() }
-                        do {
-                            return try await TLS13ECHConnection.connect(
-                                targetIP: ip,
-                                port: port,
-                                innerHost: innerHost,
-                                echConfigs: bootstrap.configs,
-                                alpn: ["http/1.1"],
-                                timeoutSeconds: min(request.timeout, 15),
-                                ioTimeoutSeconds: max(request.timeout, 30),
-                                onRetryConfigs: { retryConfigs in
-                                    await provider.updateConfigs(retryConfigs)
-                                }
-                            )
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            lastError = error
-                        }
+                innerHost: innerHost,
+                echFallbackIPs: targetIPs,
+                onProgress: onProgress
+            )
+        case .http3WithCompatFallback(let host, let h3IPs, let compatIP):
+            if !healthTracker.isHTTP3InCooldown(for: host) {
+                let h3IO = AttemptIOState()
+                do {
+                    return try await sendViaHTTP3(
+                        request,
+                        innerHost: host,
+                        candidateIPs: h3IPs,
+                        ioState: h3IO,
+                        onProgress: onProgress
+                    )
+                } catch {
+                    if error is CancellationError || Task.isCancelled {
+                        throw error
                     }
-                    throw lastError
-                },
+                    healthTracker.recordFailure(host: host, engine: .http3)
+                    guard Self.canFailoverAfterError(
+                        method: request.method,
+                        error: error,
+                        ioState: h3IO
+                    ) else {
+                        throw error
+                    }
+                }
+            }
+            return try await sendCompat(
+                request,
+                targetIP: compatIP,
+                verifyHostname: nil,
                 onProgress: onProgress
             )
         }
+    }
+
+    private func sendCompat(
+        _ request: PixAPHTTPRequest,
+        targetIP: String,
+        verifyHostname: String?,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> PixAPHTTPResponse {
+        try await sendPooledDirect(
+            request,
+            poolKey: PoolKey(mode: "compat", host: request.url.host ?? targetIP, target: targetIP),
+            connect: {
+                let port = UInt16(request.url.port ?? 443)
+                return try await CompatTLSStream.connect(
+                    targetIP: targetIP,
+                    port: port,
+                    verifyHostname: verifyHostname,
+                    timeoutSeconds: min(request.timeout, 15),
+                    ioTimeoutSeconds: max(request.timeout, 30)
+                )
+            },
+            onProgress: onProgress
+        )
+    }
+
+    private func sendDualEngine(
+        _ request: PixAPHTTPRequest,
+        innerHost: String,
+        echFallbackIPs: [String],
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> PixAPHTTPResponse {
+        let primary = healthTracker.preferredEngine(for: innerHost, defaultEngine: .ech)
+        let h3Candidates = PixivHosts.http3CloudflareIPs + echFallbackIPs
+
+        switch primary {
+        case .ech:
+            let echIO = AttemptIOState()
+            do {
+                return try await sendViaECH(
+                    request,
+                    innerHost: innerHost,
+                    targetIPs: echFallbackIPs,
+                    ioState: echIO,
+                    onProgress: onProgress
+                )
+            } catch let echError {
+                if echError is CancellationError || Task.isCancelled {
+                    throw echError
+                }
+                healthTracker.recordFailure(host: innerHost, engine: .ech)
+                guard Self.canFailoverAfterError(
+                    method: request.method,
+                    error: echError,
+                    ioState: echIO
+                ) else {
+                    throw echError
+                }
+                let h3IO = AttemptIOState()
+                do {
+                    return try await sendViaHTTP3(
+                        request,
+                        innerHost: innerHost,
+                        candidateIPs: h3Candidates,
+                        ioState: h3IO,
+                        onProgress: onProgress
+                    )
+                } catch let h3Error {
+                    if h3Error is CancellationError || Task.isCancelled {
+                        throw h3Error
+                    }
+                    healthTracker.recordFailure(host: innerHost, engine: .http3)
+                    throw PixAPTransportError.connectionFailed(
+                        "ECH (\(echError.localizedDescription)) & HTTP/3 (\(h3Error.localizedDescription))"
+                    )
+                }
+            }
+
+        case .http3:
+            let h3IO = AttemptIOState()
+            do {
+                return try await sendViaHTTP3(
+                    request,
+                    innerHost: innerHost,
+                    candidateIPs: h3Candidates,
+                    ioState: h3IO,
+                    onProgress: onProgress
+                )
+            } catch let h3Error {
+                if h3Error is CancellationError || Task.isCancelled {
+                    throw h3Error
+                }
+                healthTracker.recordFailure(host: innerHost, engine: .http3)
+                guard Self.canFailoverAfterError(
+                    method: request.method,
+                    error: h3Error,
+                    ioState: h3IO
+                ) else {
+                    throw h3Error
+                }
+                let echIO = AttemptIOState()
+                do {
+                    return try await sendViaECH(
+                        request,
+                        innerHost: innerHost,
+                        targetIPs: echFallbackIPs,
+                        ioState: echIO,
+                        onProgress: onProgress
+                    )
+                } catch let echError {
+                    if echError is CancellationError || Task.isCancelled {
+                        throw echError
+                    }
+                    healthTracker.recordFailure(host: innerHost, engine: .ech)
+                    throw PixAPTransportError.connectionFailed(
+                        "HTTP/3 (\(h3Error.localizedDescription)) & ECH (\(echError.localizedDescription))"
+                    )
+                }
+            }
+        }
+    }
+
+    private func sendViaECH(
+        _ request: PixAPHTTPRequest,
+        innerHost: String,
+        targetIPs: [String],
+        ioState: AttemptIOState,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> PixAPHTTPResponse {
+        let bootstrap = try await echProvider.fetchBootstrap()
+        let resolvedIPs = AliDnsECHConfigProvider.resolveTargetIPs(
+            ipv4Hints: bootstrap.ipv4Hints,
+            fallback: targetIPs
+        )
+        let prioritizedIPs = healthTracker.prioritizeIPs(resolvedIPs, engine: .ech)
+        let keyTarget = prioritizedIPs.first ?? "104.18.10.118"
+        let provider = self.echProvider
+        let tracker = self.healthTracker
+        let connectedIP = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        let resp = try await sendPooledDirect(
+            request,
+            poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget),
+            ioState: ioState,
+            connect: {
+                let port = UInt16(request.url.port ?? 443)
+                let deadline = Date().addingTimeInterval(min(request.timeout, 15))
+                var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
+                for (idx, ip) in prioritizedIPs.enumerated() {
+                    if Task.isCancelled { throw CancellationError() }
+                    let remaining = deadline.timeIntervalSinceNow
+                    if idx > 0 && remaining <= 1.0 {
+                        break
+                    }
+                    let attemptTimeout = max(3, min(remaining, min(request.timeout, 15)))
+                    do {
+                        let conn = try await TLS13ECHConnection.connect(
+                            targetIP: ip,
+                            port: port,
+                            innerHost: innerHost,
+                            echConfigs: bootstrap.configs,
+                            alpn: ["http/1.1"],
+                            timeoutSeconds: attemptTimeout,
+                            ioTimeoutSeconds: max(request.timeout, 30),
+                            onRetryConfigs: { retryConfigs in
+                                await provider.updateConfigs(retryConfigs)
+                            }
+                        )
+                        connectedIP.withLock { $0 = ip }
+                        return conn
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        tracker.recordIPFailure(ip, engine: .ech)
+                        lastError = error
+                    }
+                }
+                throw lastError
+            },
+            onProgress: onProgress
+        )
+        healthTracker.recordSuccess(host: innerHost, engine: .ech, ip: connectedIP.withLock { $0 })
+        return resp
+    }
+
+    private func sendViaHTTP3(
+        _ request: PixAPHTTPRequest,
+        innerHost: String,
+        candidateIPs: [String],
+        ioState: AttemptIOState,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> PixAPHTTPResponse {
+        let prioritizedIPs = healthTracker.prioritizeIPs(candidateIPs, engine: .http3)
+        guard !prioritizedIPs.isEmpty else {
+            throw HTTP3Error.connectionFailed("No HTTP/3 edge IPs available")
+        }
+
+        let port = UInt16(request.url.port ?? 443)
+        let isIdempotent = Self.isIdempotentMethod(request.method)
+        let connectBudget = min(request.timeout, 12)
+        let deadline = Date().addingTimeInterval(connectBudget)
+        let ioTimeout = max(request.timeout, 30)
+        var lastError: Error = HTTP3Error.connectionFailed("No HTTP/3 edge IPs reachable")
+
+        for (idx, ip) in prioritizedIPs.enumerated() {
+            if Task.isCancelled { throw CancellationError() }
+            let remaining = deadline.timeIntervalSinceNow
+            if idx > 0 && remaining <= 1.0 {
+                break
+            }
+            let connectTimeout = max(2, min(remaining, connectBudget))
+            let attemptIO = AttemptIOState()
+            do {
+                let response = try await http3Client.send(
+                    request,
+                    innerHost: innerHost,
+                    targetIP: ip,
+                    port: port,
+                    connectTimeoutSeconds: connectTimeout,
+                    ioTimeoutSeconds: ioTimeout,
+                    onProgress: onProgress,
+                    onWriteStarted: {
+                        attemptIO.markBytesSent()
+                        ioState.markBytesSent()
+                    },
+                    onFirstByte: {
+                        attemptIO.markReceivedAnyByte()
+                        ioState.markReceivedAnyByte()
+                    }
+                )
+                healthTracker.recordSuccess(host: innerHost, engine: .http3, ip: ip)
+                return response
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                healthTracker.recordIPFailure(ip, engine: .http3)
+                lastError = error
+                // Never replay a non-idempotent POST across edge IPs after request bytes were sent
+                if !isIdempotent && attemptIO.bytesSent {
+                    throw error
+                }
+            }
+        }
+        throw lastError
+    }
+
+    private static func isIdempotentMethod(_ method: String) -> Bool {
+        let upper = method.uppercased()
+        return upper == "GET" || upper == "HEAD"
+    }
+
+    private static func canFailoverAfterError(
+        method: String,
+        error: Error,
+        ioState: AttemptIOState
+    ) -> Bool {
+        if error is CancellationError || Task.isCancelled {
+            return false
+        }
+        if case PixAPTransportError.httpStatus = error {
+            return false
+        }
+        if isIdempotentMethod(method) {
+            return true
+        }
+        // Non-idempotent requests (POST/PUT/PATCH/DELETE) may only fail over when no request bytes
+        // were transmitted (e.g. bootstrap/connect/TLS/QUIC handshake failure), never after sending
+        // bytes or receiving partial response data.
+        return !ioState.bytesSent && !ioState.receivedAnyByte
     }
 
     private func sendStandard(
@@ -1346,6 +1837,7 @@ public actor PixivNetworkEngine {
     private func sendPooledDirect(
         _ request: PixAPHTTPRequest,
         poolKey: PoolKey,
+        ioState: AttemptIOState? = nil,
         connect: @Sendable () async throws -> AsyncByteStream,
         onProgress: (@Sendable (Int64, Int64?) -> Void)?
     ) async throws -> PixAPHTTPResponse {
@@ -1356,18 +1848,21 @@ public actor PixivNetworkEngine {
         // when the stale socket failed before sending, or when the server closed an idle socket
         // with a 0-byte EOF before sending any response bytes (never blindly replay non-idempotent POST).
         if let reused = checkoutStream(for: poolKey) {
-            let methodUpper = request.method.uppercased()
-            let isIdempotent = (methodUpper == "GET" || methodUpper == "HEAD")
+            let isIdempotent = Self.isIdempotentMethod(request.method)
             var writeSucceeded = false
             let receivedAnyByte = OSAllocatedUnfairLock<Bool>(initialState: false)
             do {
+                ioState?.markBytesSent()
                 try await reused.write(serialized)
                 writeSucceeded = true
                 let (resp, keepAlive) = try await HTTP11WireCodec.readResponse(
                     from: reused,
                     method: request.method,
                     onProgress: onProgress,
-                    onFirstByte: { receivedAnyByte.withLock { $0 = true } }
+                    onFirstByte: {
+                        receivedAnyByte.withLock { $0 = true }
+                        ioState?.markReceivedAnyByte()
+                    }
                 )
                 if keepAlive {
                     checkinStream(reused, for: poolKey)
@@ -1387,17 +1882,22 @@ public actor PixivNetworkEngine {
                 if !canRetryOnFreshConnection {
                     throw error
                 }
+                ioState?.reset()
                 // Fall through to open a fresh connection
             }
         }
 
         let stream = try await connect()
         do {
+            ioState?.markBytesSent()
             try await stream.write(serialized)
             let (resp, keepAlive) = try await HTTP11WireCodec.readResponse(
                 from: stream,
                 method: request.method,
-                onProgress: onProgress
+                onProgress: onProgress,
+                onFirstByte: {
+                    ioState?.markReceivedAnyByte()
+                }
             )
             if keepAlive {
                 checkinStream(stream, for: poolKey)

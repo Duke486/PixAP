@@ -183,6 +183,7 @@ final class SpotlightArticleViewController: UIViewController,
 
     private var articleDescription: String = ""
     private var articleTags: [String] = []
+    private var rawWorks: [WorkEntry] = []
     private var works: [WorkEntry] = []
     private var collectionArticles: [CollectionEntry] = []
     private var collectionDisplayItems: [CollectionDisplayItem] = []
@@ -190,24 +191,32 @@ final class SpotlightArticleViewController: UIViewController,
     private var interviewBlocks: [InterviewBlock] = []
     private var interviewAspectRatios: [Int: CGFloat] = [:]
     private var measuredRatios: [Int: CGFloat] = [:]
-    private var nsfwMode: String = "mask"
+    private var nsfwMode: String = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
     private var isLoading = true
     private var loadFailed = false
+    private var fetchGeneration = 0
+    private var pendingCoreRefresh = false
+    private var pendingLayoutReload = false
+    private var pendingMuteRefresh = false
     private var isPad: Bool { UIDevice.current.isPadOrMac }
 
     // AI Translation state for Spotlight issue header & interview body
     private var translatedHeadline: String?
+    private var headlineTranslationCompleted = false
     private var translatedSubtitle: String?
+    private var subtitleTranslationCompleted = false
     private var translatedDescription: String?
     private var isDescriptionTranslationComplete = false
     private var translatedTagsMap: [String: String] = [:]
+    private var completedTagTranslations: Set<String> = []
     private var interviewTextTranslations: [Int: String] = [:]
     private var completedInterviewTextTranslations: Set<Int> = []
     private var interviewCaptionTranslations: [Int: String] = [:]
+    private var completedInterviewCaptionTranslations: Set<Int> = []
     private var interviewTranslationRequested: Set<Int> = []
     private var didDisappearSinceLastAppearance = false
     private var showingOriginalTranslation = false
-    private var translationHandles: [TranslationHandle] = []
+    private var translationHandles: [String: TranslationHandle] = [:]
 
     init(spotlight: SpotlightItem) {
         self.spotlight = spotlight
@@ -229,6 +238,31 @@ final class SpotlightArticleViewController: UIViewController,
         } else {
             enableModalEdgeSwipeBack()
         }
+        let nc = NotificationCenter.default
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange(_:)),
+            name: .pixapSettingsDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleCoreStateDidChange(_:)),
+            name: .pixapMuteDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationStateDidChange,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleTranslationStateChanged),
+            name: .pixapTranslationCacheDidClear,
+            object: nil
+        )
         triggerHeadlineTranslations()
         fetchArticle()
     }
@@ -240,6 +274,31 @@ final class SpotlightArticleViewController: UIViewController,
         } else {
             enableModalEdgeSwipeBack()
         }
+        let liveNsfw = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        if liveNsfw != nsfwMode {
+            nsfwMode = liveNsfw
+            pendingLayoutReload = true
+        }
+        updateTopBarAccessibilityLabels()
+        if pendingCoreRefresh {
+            pendingCoreRefresh = false
+            pendingLayoutReload = false
+            pendingMuteRefresh = false
+            didDisappearSinceLastAppearance = false
+            resetTranslationsForRefresh()
+            fetchArticle()
+            return
+        }
+        if pendingMuteRefresh {
+            pendingMuteRefresh = false
+            applyMuteFilterToWorks(reload: true)
+        }
+        if pendingLayoutReload {
+            pendingLayoutReload = false
+            applySectionMetrics()
+            readerLayout.invalidateLayout()
+            collectionView.reloadData()
+        }
         if didDisappearSinceLastAppearance {
             didDisappearSinceLastAppearance = false
             resumePendingTranslations()
@@ -247,13 +306,123 @@ final class SpotlightArticleViewController: UIViewController,
     }
 
     deinit {
-        translationHandles.forEach { $0.cancel() }
+        translationHandles.values.forEach { $0.cancel() }
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleCoreStateDidChange(_ notification: Notification) {
+        guard isViewLoaded else { return }
+        nsfwMode = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+        updateTopBarAccessibilityLabels()
+        if notification.name == .pixapMuteDidChange {
+            if isPixAPActivelyVisible {
+                pendingMuteRefresh = false
+                applyMuteFilterToWorks(reload: true)
+            } else {
+                pendingMuteRefresh = true
+            }
+            return
+        }
+        if notification.name == .pixapSettingsDidChange {
+            let category = AppSettingsStore.changeCategory(from: notification)
+            if category.contains(.language) {
+                resetTranslationsForRefresh()
+                if isPixAPActivelyVisible {
+                    pendingCoreRefresh = false
+                    pendingLayoutReload = false
+                    fetchArticle()
+                } else {
+                    pendingCoreRefresh = true
+                }
+                return
+            }
+            if category.contains(.network) {
+                if isPixAPActivelyVisible {
+                    pendingCoreRefresh = false
+                    fetchArticle()
+                } else {
+                    pendingCoreRefresh = true
+                }
+                return
+            }
+            if category.requiresLayoutRefresh || category.contains(.contentFilter) {
+                if isPixAPActivelyVisible {
+                    pendingLayoutReload = false
+                    applySectionMetrics()
+                    readerLayout.invalidateLayout()
+                    collectionView.reloadData()
+                } else {
+                    pendingLayoutReload = true
+                }
+            }
+        }
+    }
+
+    @objc private func handleTranslationStateChanged() {
+        guard isViewLoaded else { return }
+        resetTranslationsForRefresh()
+        if isPixAPActivelyVisible {
+            pendingLayoutReload = false
+            readerLayout.invalidateLayout()
+            collectionView.reloadData()
+            resumePendingTranslations()
+        } else {
+            pendingLayoutReload = true
+        }
+    }
+
+    private func resetTranslationsForRefresh() {
+        translationHandles.values.forEach { $0.cancel() }
+        translationHandles.removeAll()
+        translatedHeadline = nil
+        headlineTranslationCompleted = false
+        translatedSubtitle = nil
+        subtitleTranslationCompleted = false
+        translatedDescription = nil
+        isDescriptionTranslationComplete = false
+        translatedTagsMap.removeAll()
+        completedTagTranslations.removeAll()
+        interviewTextTranslations.removeAll()
+        completedInterviewTextTranslations.removeAll()
+        interviewCaptionTranslations.removeAll()
+        completedInterviewCaptionTranslations.removeAll()
+        interviewTranslationRequested.removeAll()
+    }
+
+    private func updateTopBarAccessibilityLabels() {
+        let lang = PixAPRuntime.shared.settings.language
+        backButton.accessibilityLabel = PixAPL10n.text("back", language: lang, fallback: "返回")
+        browserButton.accessibilityLabel = PixAPL10n.text("webview_open_external", language: lang, fallback: "在外部打开")
+    }
+
+    private func applyMuteFilterToWorks(reload: Bool) {
+        let snapshotWorks = rawWorks
+        let gen = fetchGeneration
+        Task { @MainActor [weak self] in
+            let muteSnap = await PixAPRuntime.shared.makeMuteFilterSnapshot()
+            guard let self, self.fetchGeneration == gen else { return }
+            let filtered = snapshotWorks.filter { work in
+                !muteSnap.muteSnapshot.isMuted(
+                    illustId: work.id,
+                    userId: work.authorId,
+                    tags: [],
+                    isAI: false,
+                    banAIEnabled: false
+                )
+            }
+            let changed = filtered.map(\.id) != self.works.map(\.id)
+            self.works = filtered
+            if reload && changed {
+                self.readerLayout.invalidateLayout()
+                self.collectionView.reloadData()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         didDisappearSinceLastAppearance = true
-        translationHandles.forEach { $0.cancel() }
+        translationHandles.values.forEach { $0.cancel() }
         translationHandles.removeAll()
         pruneIncompleteInterviewTranslationRequests()
     }
@@ -402,13 +571,21 @@ final class SpotlightArticleViewController: UIViewController,
         topBar.backgroundColor = .clear
         view.addSubview(topBar)
 
-        configureCircleGlassButton(backButton, symbol: "chevron.backward", label: "返回")
+        let lang = PixAPRuntime.shared.settings.language
+        backButton.configurePixAPCircleGlass(
+            symbol: "chevron.backward",
+            label: PixAPL10n.text("back", language: lang, fallback: "返回")
+        )
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
         let longPressBack = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressBack(_:)))
         longPressBack.minimumPressDuration = 0.45
         backButton.addGestureRecognizer(longPressBack)
 
-        configureCircleGlassButton(browserButton, symbol: "safari", label: "在浏览器中打开")
+        // 用户决策：特辑页右上角外部打开按钮统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon，替代 safari 图标。
+        browserButton.configurePixAPCircleGlass(
+            image: PixAPExternalLinkIcon.uiImage(size: 18, lineWidth: 1.8),
+            label: PixAPL10n.text("webview_open_external", language: lang, fallback: "在外部打开")
+        )
         browserButton.addTarget(self, action: #selector(handleOpenBrowser), for: .touchUpInside)
 
         topBar.addSubview(backButton)
@@ -433,22 +610,9 @@ final class SpotlightArticleViewController: UIViewController,
         ])
     }
 
-    private func configureCircleGlassButton(_ button: UIButton, symbol: String, label: String) {
-        var cfg = UIButton.Configuration.glass()
-        cfg.cornerStyle = .capsule
-        cfg.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        )
-        cfg.baseForegroundColor = .label
-        cfg.contentInsets = .zero
-        button.configuration = cfg
-        button.applyLiquidGlassButtonStyle()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = label
-    }
-
     private func fetchArticle() {
+        fetchGeneration &+= 1
+        let gen = fetchGeneration
         isLoading = true
         loadFailed = false
         readerLayout.invalidateLayout()
@@ -457,7 +621,8 @@ final class SpotlightArticleViewController: UIViewController,
         let articleUrl = spotlight.articleUrl
         Task { @MainActor [weak self] in
             let decoded = await NativeCoreService.shared.fetchSpotlightArticle(url: articleUrl)
-            guard let self else { return }
+            let muteSnap = await PixAPRuntime.shared.makeMuteFilterSnapshot()
+            guard let self, self.fetchGeneration == gen else { return }
             self.isLoading = false
             // Hydrate stub metadata (e.g. when opened directly by Pixivision ID from Search).
             let hydratedTitle = (decoded.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -493,8 +658,12 @@ final class SpotlightArticleViewController: UIViewController,
                     articleUrl: self.spotlight.articleUrl
                 )
                 if titleChanged {
+                    self.translationHandles.removeValue(forKey: "headline")?.cancel()
+                    self.translationHandles.removeValue(forKey: "subtitle")?.cancel()
                     self.translatedHeadline = nil
+                    self.headlineTranslationCompleted = false
                     self.translatedSubtitle = nil
+                    self.subtitleTranslationCompleted = false
                     if !self.didDisappearSinceLastAppearance {
                         self.triggerHeadlineTranslations()
                     }
@@ -504,19 +673,35 @@ final class SpotlightArticleViewController: UIViewController,
             self.articleDescription = decoded.description.trimmingCharacters(in: .whitespacesAndNewlines)
             self.articleTags = decoded.tags.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             self.loadFailed = decoded.loadFailed
-            self.nsfwMode = decoded.nsfwMode.isEmpty ? "mask" : decoded.nsfwMode
-            self.works = decoded.works.map(WorkEntry.init(from:))
+            self.nsfwMode = decoded.nsfwMode.isEmpty ? PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue : decoded.nsfwMode
+            let mappedWorks = decoded.works.map(WorkEntry.init(from:))
+            self.rawWorks = mappedWorks
+            self.works = mappedWorks.filter { work in
+                !muteSnap.muteSnapshot.isMuted(
+                    illustId: work.id,
+                    userId: work.authorId,
+                    tags: [],
+                    isAI: false,
+                    banAIEnabled: false
+                )
+            }
             self.collectionArticles = decoded.collectionArticles.map(CollectionEntry.init(from:))
             let blocks = decoded.interviewBlocks
             self.isInterview = decoded.isInterview && !blocks.isEmpty
             self.interviewBlocks = self.isInterview ? blocks : []
             self.interviewAspectRatios.removeAll()
+            for (key, handle) in self.translationHandles where key != "headline" && key != "subtitle" {
+                handle.cancel()
+                self.translationHandles.removeValue(forKey: key)
+            }
             self.translatedDescription = nil
             self.isDescriptionTranslationComplete = false
             self.translatedTagsMap.removeAll()
+            self.completedTagTranslations.removeAll()
             self.interviewTextTranslations.removeAll()
             self.completedInterviewTextTranslations.removeAll()
             self.interviewCaptionTranslations.removeAll()
+            self.completedInterviewCaptionTranslations.removeAll()
             self.interviewTranslationRequested.removeAll()
             self.rebuildCollectionDisplayItems()
             self.applySectionMetrics()
@@ -640,10 +825,9 @@ final class SpotlightArticleViewController: UIViewController,
             guard interviewBlocks.indices.contains(index) else { return true }
             let block = interviewBlocks[index]
             let primary = interviewPrimarySource(for: block).text
-            let needsPrimary = !primary.isEmpty
-                && (interviewTextTranslations[index] == nil || !completedInterviewTextTranslations.contains(index))
+            let needsPrimary = !primary.isEmpty && !completedInterviewTextTranslations.contains(index)
             let caption = interviewCaptionSource(for: block)
-            let needsCaption = !caption.isEmpty && interviewCaptionTranslations[index] == nil
+            let needsCaption = !caption.isEmpty && !completedInterviewCaptionTranslations.contains(index)
             return needsPrimary || needsCaption
         }
         interviewTranslationRequested.subtract(incomplete)
@@ -668,45 +852,103 @@ final class SpotlightArticleViewController: UIViewController,
     private func triggerHeadlineTranslations() {
         guard TranslationService.shared.canTranslate else { return }
         let parsed = spotlight.parsedTitles
-        if !parsed.headline.isEmpty, translatedHeadline == nil {
+        if !parsed.headline.isEmpty, !headlineTranslationCompleted, translationHandles["headline"] == nil {
+            var completedSync = false
             let h = TranslationService.shared.translate(text: parsed.headline, priority: .critical) { [weak self] result in
-                guard let self, case .translated(let out, let fromCache) = result, out != parsed.headline else { return }
-                self.translatedHeadline = out
-                self.refreshHeaderTranslation(animated: !fromCache)
+                completedSync = true
+                guard let self else { return }
+                self.translationHandles.removeValue(forKey: "headline")
+                guard self.spotlight.parsedTitles.headline == parsed.headline else { return }
+                switch result {
+                case .translated(let out, let fromCache):
+                    self.headlineTranslationCompleted = true
+                    guard out != parsed.headline else { return }
+                    self.translatedHeadline = out
+                    self.refreshHeaderTranslation(animated: !fromCache)
+                case .skipped:
+                    self.headlineTranslationCompleted = true
+                case .fallbackOriginal:
+                    break
+                }
             }
-            translationHandles.append(h)
+            if !completedSync {
+                translationHandles["headline"] = h
+            }
         }
-        if let sub = parsed.subtitle, !sub.isEmpty, translatedSubtitle == nil {
+        if let sub = parsed.subtitle, !sub.isEmpty, !subtitleTranslationCompleted, translationHandles["subtitle"] == nil {
+            var completedSync = false
             let h = TranslationService.shared.translate(text: sub, priority: .critical) { [weak self] result in
-                guard let self, case .translated(let out, let fromCache) = result, out != sub else { return }
-                self.translatedSubtitle = out
-                self.refreshHeaderTranslation(animated: !fromCache)
+                completedSync = true
+                guard let self else { return }
+                self.translationHandles.removeValue(forKey: "subtitle")
+                guard self.spotlight.parsedTitles.subtitle == sub else { return }
+                switch result {
+                case .translated(let out, let fromCache):
+                    self.subtitleTranslationCompleted = true
+                    guard out != sub else { return }
+                    self.translatedSubtitle = out
+                    self.refreshHeaderTranslation(animated: !fromCache)
+                case .skipped:
+                    self.subtitleTranslationCompleted = true
+                case .fallbackOriginal:
+                    break
+                }
             }
-            translationHandles.append(h)
+            if !completedSync {
+                translationHandles["subtitle"] = h
+            }
         }
     }
 
     private func triggerArticleBodyTranslations() {
         guard TranslationService.shared.canTranslate else { return }
+        let gen = fetchGeneration
         let ctx = TranslationContext(artworkTitle: spotlight.title, knownTags: articleTags, isR18: false)
-        if !articleDescription.isEmpty, translatedDescription == nil || !isDescriptionTranslationComplete {
+        if !articleDescription.isEmpty, !isDescriptionTranslationComplete, translationHandles["description"] == nil {
+            var completedSync = false
             let h = TranslationService.shared.translateLongText(text: articleDescription, context: ctx) { [weak self] out, fromCache, isFinal in
+                if isFinal {
+                    completedSync = true
+                }
                 guard let self else { return }
+                if isFinal {
+                    self.translationHandles.removeValue(forKey: "description")
+                }
+                guard self.fetchGeneration == gen else { return }
                 self.translatedDescription = out
                 if isFinal {
                     self.isDescriptionTranslationComplete = true
                 }
                 self.refreshHeaderTranslation(animated: !fromCache)
             }
-            translationHandles.append(h)
-        }
-        for tag in articleTags where translatedTagsMap[tag] == nil {
-            let h = TranslationService.shared.translate(text: tag, priority: .high, context: ctx) { [weak self] result in
-                guard let self, case .translated(let out, _) = result, !out.isEmpty else { return }
-                self.translatedTagsMap[tag] = out
-                self.refreshHeaderTranslation(animated: false)
+            if !completedSync {
+                translationHandles["description"] = h
             }
-            translationHandles.append(h)
+        }
+        for tag in articleTags where !completedTagTranslations.contains(tag) {
+            let handleKey = "tag:\(tag)"
+            guard translationHandles[handleKey] == nil else { continue }
+            var completedSync = false
+            let h = TranslationService.shared.translate(text: tag, priority: .high, context: ctx) { [weak self] result in
+                completedSync = true
+                guard let self else { return }
+                self.translationHandles.removeValue(forKey: handleKey)
+                guard self.fetchGeneration == gen else { return }
+                switch result {
+                case .translated(let out, _):
+                    self.completedTagTranslations.insert(tag)
+                    guard !out.isEmpty else { return }
+                    self.translatedTagsMap[tag] = out
+                    self.refreshHeaderTranslation(animated: false)
+                case .skipped:
+                    self.completedTagTranslations.insert(tag)
+                case .fallbackOriginal:
+                    break
+                }
+            }
+            if !completedSync {
+                translationHandles[handleKey] = h
+            }
         }
     }
 
@@ -718,17 +960,26 @@ final class SpotlightArticleViewController: UIViewController,
             return
         }
         interviewTranslationRequested.insert(index)
+        let gen = fetchGeneration
         let block = interviewBlocks[index]
         let ctx = TranslationContext(artworkTitle: spotlight.title, knownTags: articleTags, isR18: false)
 
         let (primarySource, isLongProse) = interviewPrimarySource(for: block)
-        let needsPrimary = !primarySource.isEmpty
-            && (interviewTextTranslations[index] == nil || !completedInterviewTextTranslations.contains(index))
+        let needsPrimary = !primarySource.isEmpty && !completedInterviewTextTranslations.contains(index)
 
         if needsPrimary {
+            let primaryKey = "interview_primary:\(index)"
             if isLongProse {
+                var completedSync = false
                 let h = TranslationService.shared.translateLongText(text: primarySource, context: ctx) { [weak self] out, fromCache, isFinal in
-                    guard let self, self.isInterview, self.interviewBlocks.indices.contains(index) else { return }
+                    if isFinal {
+                        completedSync = true
+                    }
+                    guard let self else { return }
+                    if isFinal {
+                        self.translationHandles.removeValue(forKey: primaryKey)
+                    }
+                    guard self.fetchGeneration == gen, self.isInterview, self.interviewBlocks.indices.contains(index) else { return }
                     if isFinal {
                         self.completedInterviewTextTranslations.insert(index)
                     }
@@ -740,40 +991,66 @@ final class SpotlightArticleViewController: UIViewController,
                     }
                     self.refreshInterviewBlockCell(at: index, animated: !fromCache)
                 }
-                translationHandles.append(h)
-            } else {
-                let h = TranslationService.shared.translate(text: primarySource, priority: .high, context: ctx, debounceMs: 80) { [weak self] result in
-                    guard let self, self.isInterview, self.interviewBlocks.indices.contains(index),
-                          case .translated(let out, let fromCache) = result, out != primarySource else {
-                        return
-                    }
-                    self.completedInterviewTextTranslations.insert(index)
-                    let hadAny = self.hasAnyHeaderTranslation
-                    self.interviewTextTranslations[index] = out
-                    if !hadAny {
-                        self.refreshHeaderTranslation(animated: false)
-                    }
-                    self.refreshInterviewBlockCell(at: index, animated: !fromCache)
+                if !completedSync {
+                    translationHandles[primaryKey] = h
                 }
-                translationHandles.append(h)
+            } else {
+                var completedSync = false
+                let h = TranslationService.shared.translate(text: primarySource, priority: .high, context: ctx, debounceMs: 80) { [weak self] result in
+                    completedSync = true
+                    guard let self else { return }
+                    self.translationHandles.removeValue(forKey: primaryKey)
+                    guard self.fetchGeneration == gen, self.isInterview, self.interviewBlocks.indices.contains(index) else { return }
+                    switch result {
+                    case .translated(let out, let fromCache):
+                        self.completedInterviewTextTranslations.insert(index)
+                        guard out != primarySource else { return }
+                        let hadAny = self.hasAnyHeaderTranslation
+                        self.interviewTextTranslations[index] = out
+                        if !hadAny {
+                            self.refreshHeaderTranslation(animated: false)
+                        }
+                        self.refreshInterviewBlockCell(at: index, animated: !fromCache)
+                    case .skipped:
+                        self.completedInterviewTextTranslations.insert(index)
+                    case .fallbackOriginal:
+                        break
+                    }
+                }
+                if !completedSync {
+                    translationHandles[primaryKey] = h
+                }
             }
         }
 
         let cap = interviewCaptionSource(for: block)
-        if !cap.isEmpty, interviewCaptionTranslations[index] == nil {
+        if !cap.isEmpty, !completedInterviewCaptionTranslations.contains(index) {
+            let captionKey = "interview_caption:\(index)"
+            var completedSync = false
             let h = TranslationService.shared.translate(text: cap, priority: .normal, context: ctx, debounceMs: 100) { [weak self] result in
-                guard let self, self.isInterview, self.interviewBlocks.indices.contains(index),
-                      case .translated(let out, let fromCache) = result, out != cap else {
-                    return
+                completedSync = true
+                guard let self else { return }
+                self.translationHandles.removeValue(forKey: captionKey)
+                guard self.fetchGeneration == gen, self.isInterview, self.interviewBlocks.indices.contains(index) else { return }
+                switch result {
+                case .translated(let out, let fromCache):
+                    self.completedInterviewCaptionTranslations.insert(index)
+                    guard out != cap else { return }
+                    let hadAny = self.hasAnyHeaderTranslation
+                    self.interviewCaptionTranslations[index] = out
+                    if !hadAny {
+                        self.refreshHeaderTranslation(animated: false)
+                    }
+                    self.refreshInterviewBlockCell(at: index, animated: !fromCache)
+                case .skipped:
+                    self.completedInterviewCaptionTranslations.insert(index)
+                case .fallbackOriginal:
+                    break
                 }
-                let hadAny = self.hasAnyHeaderTranslation
-                self.interviewCaptionTranslations[index] = out
-                if !hadAny {
-                    self.refreshHeaderTranslation(animated: false)
-                }
-                self.refreshInterviewBlockCell(at: index, animated: !fromCache)
             }
-            translationHandles.append(h)
+            if !completedSync {
+                translationHandles[captionKey] = h
+            }
         }
     }
 
@@ -879,21 +1156,47 @@ final class SpotlightArticleViewController: UIViewController,
     }
 
     private func openInterviewLink(_ link: InterviewLink) {
-        if let match = link.url.range(of: #"/users/(\d+)"#, options: .regularExpression) {
-            let matched = String(link.url[match])
-            let digits = matched.replacingOccurrences(of: "/users/", with: "")
-            if let uid = Int(digits), uid > 0 {
+        let trimmed = link.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let target = PixivLinkParser.parse(trimmed) {
+            PixAPHaptics.selection()
+            switch target {
+            case .user(let uid) where uid > 0:
                 openAuthor(uid, name: link.label, avatarPath: nil, avatarUrl: nil)
+            case .tag(let tagName):
+                handleTagTap(tagName)
+            default:
+                DeepLinkRouter.route(target)
+            }
+            return
+        }
+        if let candidate = PixivLinkParser.extractCandidateURLString(from: trimmed),
+           let url = URL(string: candidate),
+           let host = url.host?.lowercased(),
+           host == "pixiv.me" || host == "www.pixiv.me" {
+            PixAPHaptics.selection()
+            if DeepLinkRouter.handle(urlString: candidate) {
                 return
             }
         }
-        openExternalURL(link.url)
+        openExternalURL(trimmed)
     }
 
     private func handleTagTap(_ tag: String) {
         let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let root = view.window?.rootViewController {
+        let isModallyPresented = presentingViewController != nil
+            || navigationController?.presentingViewController != nil
+        if !isModallyPresented {
+            if let nav = navigationController {
+                let resultVC = SearchResultViewController(word: trimmed)
+                nav.pushViewController(resultVC, animated: true)
+            } else {
+                NativeCoreService.shared.openTag(trimmed)
+            }
+            return
+        }
+        if let root = view.window?.rootViewController, root.presentedViewController != nil {
             root.dismiss(animated: true) {
                 NativeCoreService.shared.openTag(trimmed)
             }
@@ -920,6 +1223,25 @@ final class SpotlightArticleViewController: UIViewController,
         present(nav, animated: true)
     }
 
+    private func sourceInterviewImageView(forBlockIndex targetBlockIndex: Int) -> UIView? {
+        guard isInterview, interviewBlocks.indices.contains(targetBlockIndex) else { return nil }
+        let targetIndexPath = IndexPath(item: targetBlockIndex, section: 1)
+        let visibleViewport = collectionView.bounds.inset(
+            by: UIEdgeInsets(top: view.safeAreaInsets.top + 52, left: 0, bottom: view.safeAreaInsets.bottom + 12, right: 0)
+        )
+        if let cell = collectionView.cellForItem(at: targetIndexPath) as? InterviewImageCell {
+            let cellFrame = cell.frame
+            let overlap = cellFrame.intersection(visibleViewport)
+            let isMostlyVisible = !overlap.isNull && overlap.height >= min(cellFrame.height * 0.55, visibleViewport.height * 0.5)
+            if isMostlyVisible {
+                return cell.transitionImageView
+            }
+        }
+        collectionView.scrollToItem(at: targetIndexPath, at: .centeredVertically, animated: false)
+        collectionView.layoutIfNeeded()
+        return (collectionView.cellForItem(at: targetIndexPath) as? InterviewImageCell)?.transitionImageView
+    }
+
     private func openEditorialImageLightbox(startingAtBlockIndex blockIndex: Int) {
         let imageBlocks: [(blockIndex: Int, block: InterviewBlock)] = interviewBlocks.enumerated().compactMap { idx, blk in
             guard blk.type == "image",
@@ -940,7 +1262,6 @@ final class SpotlightArticleViewController: UIViewController,
                 height: max(1, Int(round(1000.0 * ratio)))
             )
         }
-        let tappedIndexPath = IndexPath(item: blockIndex, section: 1)
         let zoomVC = ArtworkZoomViewController(
             pages: pages,
             initialIndex: initialIdx,
@@ -990,10 +1311,23 @@ final class SpotlightArticleViewController: UIViewController,
             )
         )
         zoomVC.modalPresentationStyle = .fullScreen
+        zoomVC.onCurrentPageChanged = { [weak self] pageIdx in
+            guard let self,
+                  self.isInterview,
+                  imageBlocks.indices.contains(pageIdx) else { return }
+            let targetBlockIndex = imageBlocks[pageIdx].blockIndex
+            guard self.interviewBlocks.indices.contains(targetBlockIndex) else { return }
+            let ip = IndexPath(item: targetBlockIndex, section: 1)
+            self.collectionView.scrollToItem(at: ip, at: .centeredVertically, animated: false)
+        }
         let options = zoomVC.makeZoomOptions()
-        zoomVC.preferredTransition = .zoom(options: options) { [weak self] _ in
+        zoomVC.preferredTransition = .zoom(options: options) { [weak self, weak zoomVC] _ in
             guard let self else { return nil }
-            return (self.collectionView.cellForItem(at: tappedIndexPath) as? InterviewImageCell)?.transitionImageView
+            let currentIdx = zoomVC?.currentPageIndex ?? initialIdx
+            let targetBlockIndex = imageBlocks.indices.contains(currentIdx)
+                ? imageBlocks[currentIdx].blockIndex
+                : blockIndex
+            return self.sourceInterviewImageView(forBlockIndex: targetBlockIndex)
         }
         present(zoomVC, animated: true)
     }
@@ -1264,8 +1598,9 @@ final class SpotlightArticleViewController: UIViewController,
                     withReuseIdentifier: InterviewMovieCell.reuseIdentifier,
                     for: indexPath
                 ) as! InterviewMovieCell
+                let lang = PixAPRuntime.shared.settings.language
                 cell.configure(
-                    title: block.title ?? "YouTube 访谈视频",
+                    title: block.title ?? PixAPL10n.text("spotlight_interview_video_fallback", language: lang, fallback: "YouTube 访谈视频"),
                     thumbnailPath: block.imagePath,
                     thumbnailUrl: block.imageUrl,
                     caption: effectiveInterviewCaption(at: idx)

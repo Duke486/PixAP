@@ -204,6 +204,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         brandPill.layer.cornerRadius = 9
         brandPill.layer.masksToBounds = true
         brandPill.setContentHuggingPriority(.required, for: .horizontal)
+        brandPill.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         categoryLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         categoryLabel.textColor = .systemBlue
@@ -484,6 +485,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         let geo = Self.computeGeometry(
             totalWidth: max(320, contentView.bounds.width),
             spotlight: spotlight,
+            categoryStyle: currentCategoryStyle,
             displayHeadline: currentHeadline.isEmpty ? spotlight.parsedTitles.headline : currentHeadline,
             displaySubtitle: currentSubtitle,
             descriptionText: currentDescription,
@@ -507,12 +509,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             coverContainer.layer.cornerRadius = 0
         }
         coverImageView.frame = coverContainer.bounds
-        bottomFadeView.frame = CGRect(
-            x: 0,
-            y: max(0, coverContainer.bounds.height - 96),
-            width: coverContainer.bounds.width,
-            height: min(96, coverContainer.bounds.height)
-        )
+        bottomFadeView.frame = CGRect(x: 0, y: max(0, coverContainer.bounds.height - 96), width: coverContainer.bounds.width, height: min(96, coverContainer.bounds.height))
 
         infoCard.frame = geo.cardFrame
         cardAccentStrip.frame = CGRect(x: 22, y: 0, width: max(0, geo.cardFrame.width - 44), height: 3.5)
@@ -584,6 +581,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
     private static func computeGeometry(
         totalWidth: CGFloat,
         spotlight: SpotlightItem,
+        categoryStyle: SpotlightCategoryStyle? = nil,
         displayHeadline: String,
         displaySubtitle: String?,
         descriptionText: String,
@@ -602,18 +600,19 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         let coverW: CGFloat = isPad ? min(totalWidth - 48, cardW + 132) : totalWidth
         let coverH: CGFloat = isPad ? 300 : 232
         let overlap: CGFloat = isPad ? 92 : 34
-        let coverFrame = CGRect(
-            x: floor((totalWidth - coverW) / 2),
-            y: 0,
-            width: coverW,
-            height: coverH
-        )
+        let coverFrame = CGRect(x: floor((totalWidth - coverW) / 2), y: 0, width: coverW, height: coverH)
 
         let pad: CGFloat = isPad ? 22 : 16
         let innerW = cardW - pad * 2
         var y = pad
 
-        let badgeFrame = CGRect(x: pad, y: y, width: innerW, height: 20)
+        let resolvedStyle = categoryStyle ?? SpotlightCategoryStyle.resolve(
+            for: spotlight,
+            isCollection: !isInterview && collectionCount > 0,
+            hasInterviewQA: false
+        )
+        let badgeHeight: CGFloat = resolvedStyle.brandPillText.isEmpty ? 18 : 20
+        let badgeFrame = CGRect(x: pad, y: y, width: innerW, height: badgeHeight)
         y = badgeFrame.maxY + 10
 
         let headlineText = displayHeadline.isEmpty ? spotlight.parsedTitles.headline : displayHeadline
@@ -642,6 +641,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         y += 12
         let intro = resolvedIntroText(
             spotlight: spotlight,
+            categoryStyle: resolvedStyle,
             descriptionText: descriptionText,
             collectionCount: collectionCount,
             isInterview: isInterview,
@@ -667,11 +667,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         var tagsFrame: CGRect = .zero
         if !tags.isEmpty {
             y += 12
-            let tagsH = SpotlightTagWrapView.measuredHeight(
-                tags: tags,
-                displayMap: tagDisplayMap,
-                maxWidth: innerW
-            )
+            let tagsH = SpotlightTagWrapView.measuredHeight(tags: tags, displayMap: tagDisplayMap, maxWidth: innerW)
             tagsFrame = CGRect(x: pad, y: y, width: innerW, height: tagsH)
             y = tagsFrame.maxY
         }
@@ -696,12 +692,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         }
 
         let cardH = y + pad
-        let cardFrame = CGRect(
-            x: floor((totalWidth - cardW) / 2),
-            y: coverFrame.maxY - overlap,
-            width: cardW,
-            height: cardH
-        )
+        let cardFrame = CGRect(x: floor((totalWidth - cardW) / 2), y: coverFrame.maxY - overlap, width: cardW, height: cardH)
         return HeaderGeometry(
             coverFrame: coverFrame,
             cardFrame: cardFrame,
@@ -721,6 +712,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
     static func exactHeight(
         totalWidth: CGFloat,
         spotlight: SpotlightItem,
+        categoryStyle: SpotlightCategoryStyle? = nil,
         displayHeadline: String,
         displaySubtitle: String?,
         descriptionText: String,
@@ -736,6 +728,7 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         computeGeometry(
             totalWidth: totalWidth,
             spotlight: spotlight,
+            categoryStyle: categoryStyle,
             displayHeadline: displayHeadline,
             displaySubtitle: displaySubtitle,
             descriptionText: descriptionText,

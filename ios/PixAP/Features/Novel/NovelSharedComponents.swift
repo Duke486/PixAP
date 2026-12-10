@@ -3,6 +3,14 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
+private func novelSharedL10n(_ key: String, fallback: String) -> String {
+    PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+}
+
+private func novelSharedL10nFormat(_ key: String, fallback: String, _ args: CVarArg...) -> String {
+    String(format: novelSharedL10n(key, fallback: fallback), arguments: args)
+}
+
 // MARK: - Single-Layer Liquid Glass Segmented Bar for SwiftUI
 // 铁律（AGENTS.md）：全项目所有悬浮分页器与切换器统一使用单层真液态玻璃
 // `LiquidGlassSegmentedControl`，严禁退回裸 `Picker(.segmented)` 或双层套壳。
@@ -116,8 +124,12 @@ struct NovelAsyncImageView: View {
     let source: String?
     var contentMode: ContentMode = .fill
     var cornerRadius: CGFloat = 0
+    var placeholderMinHeight: CGFloat = 140
     @State private var image: UIImage?
+    @State private var loadedSource: String?
     @State private var token: UUID?
+    @State private var loadToken: UInt64 = 0
+    @State private var demoDecodeTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -135,7 +147,7 @@ struct NovelAsyncImageView: View {
                             .font(.system(size: 18, weight: .light))
                             .foregroundStyle(.tertiary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 140)
+                    .frame(maxWidth: .infinity, minHeight: max(48, placeholderMinHeight))
                 }
             } else {
                 ZStack {
@@ -155,6 +167,9 @@ struct NovelAsyncImageView: View {
         .onAppear { load() }
         .onChange(of: source) { _, _ in load() }
         .onDisappear {
+            loadToken &+= 1
+            demoDecodeTask?.cancel()
+            demoDecodeTask = nil
             if let token {
                 NativeArtworkImageLoader.shared.cancel(token)
                 self.token = nil
@@ -163,28 +178,50 @@ struct NovelAsyncImageView: View {
     }
 
     private func load() {
+        if loadedSource == source && image != nil && source != nil {
+            return
+        }
+        loadToken &+= 1
+        let expectedToken = loadToken
+        demoDecodeTask?.cancel()
+        demoDecodeTask = nil
         if let token {
             NativeArtworkImageLoader.shared.cancel(token)
             self.token = nil
         }
+        if loadedSource != source {
+            image = nil
+            loadedSource = nil
+        }
         guard let source, !source.isEmpty else {
             image = nil
+            loadedSource = nil
             return
         }
         let isDemoLocal = DemoAssetBundle.extractIndex(from: source) != nil
             || source.hasPrefix("assets/")
-        if isDemoLocal, let filePath = DemoAssetBundle.filePath(for: source),
-           let localImage = UIImage(contentsOfFile: filePath) {
-            image = localImage
+        if isDemoLocal, let filePath = DemoAssetBundle.filePath(for: source) {
+            let capturedSource = source
+            demoDecodeTask = Task {
+                let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+                    UIImage(contentsOfFile: filePath)
+                }.value
+                guard !Task.isCancelled, self.loadToken == expectedToken else { return }
+                self.image = decoded
+                self.loadedSource = capturedSource
+            }
             return
         }
         let localPath = isDemoLocal ? source : nil
         let remoteURL = isDemoLocal ? nil : source
+        let capturedSource = source
         token = NativeArtworkImageLoader.shared.loadImage(
             path: localPath,
             url: remoteURL
         ) { loaded in
-            image = loaded
+            guard self.loadToken == expectedToken else { return }
+            self.image = loaded
+            self.loadedSource = capturedSource
         }
     }
 }
@@ -625,6 +662,22 @@ final class NovelCoreTextDrawView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private static func containsLinkAttribute(in text: NSAttributedString) -> Bool {
+        guard text.length > 0 else { return false }
+        var found = false
+        text.enumerateAttribute(
+            .link,
+            in: NSRange(location: 0, length: text.length),
+            options: []
+        ) { val, _, stop in
+            if val != nil {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
     func configure(
         contentKey: String,
         attributedText: NSAttributedString,
@@ -637,33 +690,30 @@ final class NovelCoreTextDrawView: UIView {
             self.cachedStyle = nil
             self.cachedFramesetter = nil
             self.cachedResolvedAttributed = nil
-
-            var foundLink = false
-            if onTapLink != nil && attributedText.length > 0 {
-                attributedText.enumerateAttribute(
-                    .link,
-                    in: NSRange(location: 0, length: attributedText.length),
-                    options: []
-                ) { val, _, stop in
-                    if val != nil {
-                        foundLink = true
-                        stop.pointee = true
-                    }
-                }
-            }
-            self.hasLinks = foundLink
-            self.isUserInteractionEnabled = foundLink
-            if foundLink && linkTapRecognizer == nil {
-                let tap = UITapGestureRecognizer(target: self, action: #selector(handleLinkTap(_:)))
-                addGestureRecognizer(tap)
-                linkTapRecognizer = tap
-            }
+            // Always scan links regardless of whether `onTapLink` is currently nil so delayed
+            // link-handler binding activates cleanly without needing a contentKey change.
+            self.hasLinks = Self.containsLinkAttribute(in: attributedText)
             setNeedsDisplay()
-        } else {
-            let shouldEnable = hasLinks && onTapLink != nil
-            if isUserInteractionEnabled != shouldEnable {
-                isUserInteractionEnabled = shouldEnable
+        } else if !hasLinks, onTapLink != nil, attributedText.length > 0 {
+            // Handle links appended/updated on the same contentKey after initial layout.
+            if Self.containsLinkAttribute(in: attributedText) {
+                self.attributedText = attributedText
+                self.cachedStyle = nil
+                self.cachedFramesetter = nil
+                self.cachedResolvedAttributed = nil
+                self.hasLinks = true
+                setNeedsDisplay()
             }
+        }
+
+        let shouldEnable = hasLinks && onTapLink != nil
+        if isUserInteractionEnabled != shouldEnable {
+            isUserInteractionEnabled = shouldEnable
+        }
+        if shouldEnable && linkTapRecognizer == nil {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleLinkTap(_:)))
+            addGestureRecognizer(tap)
+            linkTapRecognizer = tap
         }
     }
 
@@ -713,6 +763,18 @@ final class NovelCoreTextDrawView: UIView {
         return linkURL(at: point) != nil
     }
 
+    private func linkAttribute(at utf16Index: Int) -> URL? {
+        guard utf16Index >= 0, utf16Index < attributedText.length else { return nil }
+        if let url = attributedText.attribute(.link, at: utf16Index, effectiveRange: nil) as? URL {
+            return url
+        }
+        if let urlStr = attributedText.attribute(.link, at: utf16Index, effectiveRange: nil) as? String,
+           let url = URL(string: urlStr) {
+            return url
+        }
+        return nil
+    }
+
     private func linkURL(at point: CGPoint) -> URL? {
         guard let frame = makeDrawFrame(in: bounds.size),
               let lines = CTFrameGetLines(frame) as? [CTLine],
@@ -735,13 +797,30 @@ final class NovelCoreTextDrawView: UIView {
             if ctY >= (baselineY - descent - 4) && ctY <= (baselineY + ascent + 4) {
                 let relX = point.x - origin.x
                 guard relX >= -4 && relX <= lineW + 4 else { continue }
-                let strIdx = CTLineGetStringIndexForPosition(line, CGPoint(x: max(0, relX), y: 0))
-                if strIdx != kCFNotFound, strIdx >= 0, strIdx < attributedText.length {
-                    if let url = attributedText.attribute(.link, at: strIdx, effectiveRange: nil) as? URL {
+                let lineRange = CTLineGetStringRange(line)
+                guard lineRange.length > 0 else { continue }
+                let lineStart = lineRange.location
+                let lineEnd = lineRange.location + lineRange.length
+                let clampedX = min(max(0, relX), lineW)
+                let strIdx = CTLineGetStringIndexForPosition(line, CGPoint(x: clampedX, y: 0))
+                guard strIdx != kCFNotFound else { continue }
+
+                if strIdx >= lineStart && strIdx < lineEnd {
+                    let charStartX = CTLineGetOffsetForStringIndex(line, strIdx, nil)
+                    if relX >= charStartX - 4, let url = linkAttribute(at: strIdx) {
                         return url
                     }
-                    if let urlStr = attributedText.attribute(.link, at: strIdx, effectiveRange: nil) as? String,
-                       let url = URL(string: urlStr) {
+                }
+
+                // CoreText returns the trailing caret index (`lineEnd` or next non-link index) when tapping
+                // the right half of a character; fall back to `strIdx - 1` within that character's bounds.
+                let prevIdx = strIdx - 1
+                if prevIdx >= lineStart && prevIdx < lineEnd {
+                    let prevStartX = CTLineGetOffsetForStringIndex(line, prevIdx, nil)
+                    let prevEndX = CTLineGetOffsetForStringIndex(line, strIdx, nil)
+                    let minX = min(prevStartX, prevEndX) - 4
+                    let maxX = max(prevStartX, prevEndX) + 4
+                    if relX >= minX && relX <= maxX, let url = linkAttribute(at: prevIdx) {
                         return url
                     }
                 }
@@ -969,8 +1048,11 @@ final class NovelFontManager: ObservableObject {
 
     @Published private(set) var installedChoices: Set<NovelFontChoice> = [.system]
     @Published private(set) var downloadingProgress: [NovelFontChoice: Double] = [:]
+    @Published private(set) var stalledChoices: Set<NovelFontChoice> = []
     @Published private(set) var reactivatingChoices: Set<NovelFontChoice> = []
     @Published private(set) var persistedDownloadedChoices: Set<NovelFontChoice> = []
+    @Published private(set) var lastDownloadErrorChoice: NovelFontChoice?
+    @Published private(set) var lastDownloadErrorMessage: String?
     @Published private(set) var fontRevision: Int = 0
 
     private nonisolated static let coverageCacheLock = NSLock()
@@ -978,22 +1060,60 @@ final class NovelFontManager: ObservableObject {
     /// Simplified Chinese + CJK probe scalars absent from Japanese-only fonts like Hiragino Mincho.
     private nonisolated static let simplifiedChineseProbeScalars: [UTF32Char] = "这说们为个国学书时来".unicodeScalars.map(\.value)
     private var pendingCompletions: [NovelFontChoice: [@MainActor (Bool) -> Void]] = [:]
+    private var activeMatchStates: [NovelFontChoice: CoreTextMatchCallbackState] = [:]
+    private var watchdogTasks: [NovelFontChoice: Task<Void, Never>] = [:]
 
     /// Thread-safe mutable callback state for CoreText's background progress handler closure.
+    // 用户决策：阅读器字体下载支持实时百分比进度、停滞检测、超时取消与明确错误提示，避免 CoreText 挂起时无限转圈。
     private final class CoreTextMatchCallbackState: @unchecked Sendable {
         private let lock = NSLock()
         private var didComplete = false
         private var didActuallyDownload = false
+        private var isCancelled = false
+        private var isStalled = false
+        private var hasReceivedByteProgress = false
+        private var lastActivityAt: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
 
         func markDownloaded() {
             lock.withLock {
                 didActuallyDownload = true
+                hasReceivedByteProgress = true
+                isStalled = false
+                lastActivityAt = CFAbsoluteTimeGetCurrent()
+            }
+        }
+
+        func recordActivity(stalled: Bool = false) {
+            lock.withLock {
+                isStalled = stalled
+                if !stalled {
+                    lastActivityAt = CFAbsoluteTimeGetCurrent()
+                }
+            }
+        }
+
+        func shouldContinue() -> Bool {
+            lock.withLock { !didComplete && !isCancelled }
+        }
+
+        func snapshotStatus() -> (completed: Bool, stalled: Bool, hasProgress: Bool, idleSeconds: CFAbsoluteTime) {
+            lock.withLock {
+                (didComplete || isCancelled, isStalled, hasReceivedByteProgress, CFAbsoluteTimeGetCurrent() - lastActivityAt)
+            }
+        }
+
+        func cancelOnce() -> Bool {
+            lock.withLock {
+                guard !didComplete && !isCancelled else { return false }
+                isCancelled = true
+                didComplete = true
+                return true
             }
         }
 
         func markCompletedOnce() -> (shouldProceed: Bool, didDownload: Bool) {
             lock.withLock {
-                guard !didComplete else { return (false, didActuallyDownload) }
+                guard !didComplete && !isCancelled else { return (false, didActuallyDownload) }
                 didComplete = true
                 return (true, didActuallyDownload)
             }
@@ -1023,6 +1143,122 @@ final class NovelFontManager: ObservableObject {
         let callbacks = pendingCompletions.removeValue(forKey: choice) ?? []
         for cb in callbacks {
             cb(success)
+        }
+    }
+
+    private func cleanupTransferTracking(for choice: NovelFontChoice) {
+        watchdogTasks.removeValue(forKey: choice)?.cancel()
+        activeMatchStates.removeValue(forKey: choice)
+        reactivatingChoices.remove(choice)
+        downloadingProgress.removeValue(forKey: choice)
+        stalledChoices.remove(choice)
+    }
+
+    func clearDownloadError(for choice: NovelFontChoice? = nil) {
+        if choice == nil || lastDownloadErrorChoice == choice {
+            lastDownloadErrorChoice = nil
+            lastDownloadErrorMessage = nil
+        }
+    }
+
+    func isStalled(_ choice: NovelFontChoice) -> Bool {
+        stalledChoices.contains(choice)
+    }
+
+    func cancelDownload(_ choice: NovelFontChoice) {
+        guard let state = activeMatchStates[choice] else {
+            cleanupTransferTracking(for: choice)
+            drainPendingCompletions(for: choice, success: false)
+            return
+        }
+        _ = state.cancelOnce()
+        cleanupTransferTracking(for: choice)
+        clearDownloadError(for: choice)
+        drainPendingCompletions(for: choice, success: false)
+    }
+
+    private nonisolated static func resolvedProgressFraction(
+        from dict: NSDictionary,
+        previous: Double
+    ) -> Double {
+        var fraction: Double = 0
+        if let pct = dict[kCTFontDescriptorMatchingPercentage as String] as? Double, pct.isFinite, pct > 0 {
+            fraction = pct / 100.0
+        }
+        if let downloaded = dict[kCTFontDescriptorMatchingTotalDownloadedSize as String] as? Double,
+           let total = dict[kCTFontDescriptorMatchingTotalAssetSize as String] as? Double,
+           downloaded.isFinite, total.isFinite, total > 0, downloaded >= 0 {
+            fraction = max(fraction, downloaded / total)
+        }
+        if fraction <= 0 {
+            return max(previous, 0.08)
+        }
+        return min(0.96, max(previous, fraction))
+    }
+
+    private nonisolated static func userFacingErrorMessage(
+        for error: NSError?,
+        choice: NovelFontChoice
+    ) -> String {
+        if let error {
+            if error.domain == NSURLErrorDomain {
+                switch error.code {
+                case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
+                    return novelSharedL10nFormat(
+                        "novel_font_download_offline_format",
+                        fallback: "当前无网络连接，无法下载「%@」字体",
+                        choice.title
+                    )
+                case NSURLErrorTimedOut:
+                    return novelSharedL10nFormat(
+                        "novel_font_download_timeout_format",
+                        fallback: "「%@」字体下载超时，请检查网络连接后重试",
+                        choice.title
+                    )
+                default:
+                    break
+                }
+            }
+        }
+        return novelSharedL10nFormat(
+            "novel_font_download_failed_format",
+            fallback: "「%@」字体下载失败，请检查网络连接",
+            choice.title
+        )
+    }
+
+    private func startWatchdog(
+        for choice: NovelFontChoice,
+        state: CoreTextMatchCallbackState,
+        isSilentReactivation: Bool
+    ) {
+        watchdogTasks[choice]?.cancel()
+        watchdogTasks[choice] = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.activeMatchStates[choice] === state else { return }
+                let status = state.snapshotStatus()
+                if status.completed { return }
+                let timeoutThreshold: CFAbsoluteTime = (status.stalled || !status.hasProgress) ? 20.0 : 35.0
+                if status.idleSeconds >= timeoutThreshold {
+                    guard state.cancelOnce() else { return }
+                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
+                    self.cleanupTransferTracking(for: choice)
+                    if !isSilentReactivation || hadWaiters {
+                        let msg = novelSharedL10nFormat(
+                            "novel_font_download_timeout_format",
+                            fallback: "「%@」字体下载超时，请检查网络连接后重试",
+                            choice.title
+                        )
+                        self.lastDownloadErrorChoice = choice
+                        self.lastDownloadErrorMessage = msg
+                        NativeHUD.showError(msg)
+                    }
+                    self.drainPendingCompletions(for: choice, success: false)
+                    return
+                }
+            }
         }
     }
 
@@ -1108,10 +1344,6 @@ final class NovelFontManager: ObservableObject {
         reactivatingChoices.contains(choice)
     }
 
-    func isDownloading(_ choice: NovelFontChoice) -> Bool {
-        downloadingProgress[choice] != nil
-    }
-
     /// Re-registers CoreText on-demand fonts cached on disk by iOS MobileAsset into the current app process
     /// so cold launches never lose previously downloaded fonts or flash cloud download icons.
     func reactivatePersistedFontsIfNeeded() {
@@ -1134,82 +1366,21 @@ final class NovelFontManager: ObservableObject {
               downloadingProgress[choice] == nil else {
             return
         }
-        let names = choice.downloadableDescriptorNames
-        guard !names.isEmpty else { return }
-
+        guard !choice.downloadableDescriptorNames.isEmpty else { return }
         reactivatingChoices.insert(choice)
-        let descriptors = names.map { name in
-            CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
-        } as CFArray
-
-        let callbackState = CoreTextMatchCallbackState()
-        CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
-            let dict = progressParameter as NSDictionary
-            let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
-            switch state {
-            case .downloading:
-                callbackState.markDownloaded()
-                Task { @MainActor in
-                    self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
-                }
-            case .didFinishDownloading:
-                callbackState.markDownloaded()
-                Task { @MainActor in
-                    if self.downloadingProgress[choice] != nil {
-                        self.downloadingProgress[choice] = 0.98
-                    }
-                }
-            case .didFailWithError:
-                let (shouldProceed, _) = callbackState.markCompletedOnce()
-                guard shouldProceed else { return true }
-                Task { @MainActor in
-                    self.reactivatingChoices.remove(choice)
-                    self.downloadingProgress.removeValue(forKey: choice)
-                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
-                    if hadWaiters {
-                        NativeHUD.showError("「\(choice.title)」字体下载失败，请检查网络连接")
-                    }
-                    self.drainPendingCompletions(for: choice, success: false)
-                }
-            case .didFinish:
-                let (shouldProceed, downloaded) = callbackState.markCompletedOnce()
-                guard shouldProceed else { return true }
-                Task { @MainActor in
-                    self.reactivatingChoices.remove(choice)
-                    self.downloadingProgress.removeValue(forKey: choice)
-                    Self.clearCoverageCache(for: choice)
-                    self.refreshInstalledChoices()
-                    let ok = self.isInstalled(choice)
-                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
-                    if ok {
-                        self.markPersistedDownloaded(choice)
-                        self.fontRevision &+= 1
-                        if hadWaiters {
-                            PixAPHaptics.notification(.success)
-                            NativeHUD.showSuccess(downloaded ? "已下载并切换为\(choice.title)" : "已切换为\(choice.title)")
-                        }
-                    } else if hadWaiters {
-                        NativeHUD.showError("当前系统暂不可用「\(choice.title)」字体")
-                    }
-                    self.drainPendingCompletions(for: choice, success: ok)
-                }
-            default:
-                break
-            }
-            return true
-        }
+        startCoreTextMatch(for: choice, isSilentReactivation: true)
     }
 
     /// Downloads an Apple-hosted Simplified Chinese font on demand via CoreText if not yet present.
     /// Merges concurrent requests (including taps while `reactivateIfNeeded` is running) so callbacks never drop.
     func ensureInstalled(_ choice: NovelFontChoice, completion: @escaping @MainActor (Bool) -> Void) {
+        clearDownloadError()
         if isInstalled(choice) {
             markPersistedDownloaded(choice)
             completion(true)
             return
         }
-        let names = choice.downloadableDescriptorNames
-        guard !names.isEmpty else {
+        guard !choice.downloadableDescriptorNames.isEmpty else {
             completion(false)
             return
         }
@@ -1231,62 +1402,144 @@ final class NovelFontManager: ObservableObject {
 
         pendingCompletions[choice, default: []].append(completion)
         downloadingProgress[choice] = 0.05
+        startCoreTextMatch(for: choice, isSilentReactivation: false)
+    }
 
+    private func startCoreTextMatch(for choice: NovelFontChoice, isSilentReactivation: Bool) {
+        let names = choice.downloadableDescriptorNames
         let descriptors = names.map { name in
             CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
         } as CFArray
 
         let callbackState = CoreTextMatchCallbackState()
-        CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
+        activeMatchStates[choice] = callbackState
+        startWatchdog(for: choice, state: callbackState, isSilentReactivation: isSilentReactivation)
+
+        let started = CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors, nil) { state, progressParameter in
+            guard callbackState.shouldContinue() else { return false }
             let dict = progressParameter as NSDictionary
-            let percent = (dict[kCTFontDescriptorMatchingPercentage as String] as? Double) ?? 0
             switch state {
             case .didBegin:
+                callbackState.recordActivity()
+                if !isSilentReactivation {
+                    Task { @MainActor in
+                        guard self.activeMatchStates[choice] === callbackState else { return }
+                        let current = self.downloadingProgress[choice] ?? 0.05
+                        self.downloadingProgress[choice] = max(current, 0.06)
+                    }
+                }
+            case .willBeginQuerying:
+                callbackState.recordActivity()
+                if !isSilentReactivation {
+                    Task { @MainActor in
+                        guard self.activeMatchStates[choice] === callbackState else { return }
+                        let current = self.downloadingProgress[choice] ?? 0.06
+                        self.downloadingProgress[choice] = max(current, 0.08)
+                    }
+                }
+            case .willBeginDownloading:
+                callbackState.markDownloaded()
                 Task { @MainActor in
-                    self.downloadingProgress[choice] = max(0.08, percent / 100.0)
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    self.stalledChoices.remove(choice)
+                    let current = self.downloadingProgress[choice] ?? 0.08
+                    self.downloadingProgress[choice] = max(current, 0.10)
                 }
             case .downloading:
                 callbackState.markDownloaded()
                 Task { @MainActor in
-                    self.downloadingProgress[choice] = min(0.95, max(0.12, percent / 100.0))
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    self.stalledChoices.remove(choice)
+                    let current = self.downloadingProgress[choice] ?? 0.10
+                    self.downloadingProgress[choice] = Self.resolvedProgressFraction(from: dict, previous: current)
+                }
+            case .stalled:
+                callbackState.recordActivity(stalled: true)
+                Task { @MainActor in
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    self.stalledChoices.insert(choice)
                 }
             case .didFinishDownloading:
                 callbackState.markDownloaded()
                 Task { @MainActor in
-                    self.downloadingProgress[choice] = 0.98
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    self.stalledChoices.remove(choice)
+                    if !isSilentReactivation || self.downloadingProgress[choice] != nil {
+                        self.downloadingProgress[choice] = 0.98
+                    }
                 }
             case .didFailWithError:
                 let (shouldProceed, _) = callbackState.markCompletedOnce()
-                guard shouldProceed else { return true }
+                guard shouldProceed else { return false }
+                let nsError = dict[kCTFontDescriptorMatchingError as String] as? NSError
+                let message = Self.userFacingErrorMessage(for: nsError, choice: choice)
                 Task { @MainActor in
-                    self.reactivatingChoices.remove(choice)
-                    self.downloadingProgress.removeValue(forKey: choice)
-                    NativeHUD.showError("「\(choice.title)」字体下载失败，请检查网络连接")
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
+                    self.cleanupTransferTracking(for: choice)
+                    if !isSilentReactivation || hadWaiters {
+                        self.lastDownloadErrorChoice = choice
+                        self.lastDownloadErrorMessage = message
+                        NativeHUD.showError(message)
+                    }
                     self.drainPendingCompletions(for: choice, success: false)
                 }
+                return false
             case .didFinish:
                 let (shouldProceed, downloaded) = callbackState.markCompletedOnce()
                 guard shouldProceed else { return true }
                 Task { @MainActor in
-                    self.reactivatingChoices.remove(choice)
-                    self.downloadingProgress.removeValue(forKey: choice)
+                    guard self.activeMatchStates[choice] === callbackState else { return }
+                    let hadWaiters = !(self.pendingCompletions[choice]?.isEmpty ?? true)
+                    self.cleanupTransferTracking(for: choice)
                     Self.clearCoverageCache(for: choice)
                     self.refreshInstalledChoices()
                     let ok = self.isInstalled(choice)
                     if ok {
+                        self.clearDownloadError(for: choice)
                         self.markPersistedDownloaded(choice)
                         self.fontRevision &+= 1
-                        PixAPHaptics.notification(.success)
-                        NativeHUD.showSuccess(downloaded ? "已下载并切换为\(choice.title)" : "已切换为\(choice.title)")
-                    } else {
-                        NativeHUD.showError("当前系统暂不可用「\(choice.title)」字体")
+                        if !isSilentReactivation || hadWaiters {
+                            PixAPHaptics.notification(.success)
+                            NativeHUD.showSuccess(
+                                downloaded
+                                    ? novelSharedL10nFormat("novel_font_downloaded_switched_format", fallback: "已下载并切换为%@", choice.title)
+                                    : novelSharedL10nFormat("novel_font_switched_format", fallback: "已切换为%@", choice.title)
+                            )
+                        }
+                    } else if !isSilentReactivation || hadWaiters {
+                        let unavailableMsg = novelSharedL10nFormat(
+                            "novel_font_unavailable_format",
+                            fallback: "当前系统暂不可用「%@」字体",
+                            choice.title
+                        )
+                        self.lastDownloadErrorChoice = choice
+                        self.lastDownloadErrorMessage = unavailableMsg
+                        NativeHUD.showError(unavailableMsg)
                     }
                     self.drainPendingCompletions(for: choice, success: ok)
                 }
             default:
                 break
             }
-            return true
+            return callbackState.shouldContinue()
+        }
+
+        if !started {
+            _ = callbackState.cancelOnce()
+            let hadWaiters = !(pendingCompletions[choice]?.isEmpty ?? true)
+            cleanupTransferTracking(for: choice)
+            if !isSilentReactivation || hadWaiters {
+                let msg = novelSharedL10nFormat(
+                    "novel_font_download_failed_format",
+                    fallback: "「%@」字体下载失败，请检查网络连接",
+                    choice.title
+                )
+                lastDownloadErrorChoice = choice
+                lastDownloadErrorMessage = msg
+                NativeHUD.showError(msg)
+            }
+            drainPendingCompletions(for: choice, success: false)
         }
     }
 }
@@ -1470,6 +1723,7 @@ enum NovelTypography {
         segments: [NovelParsedSegment],
         fontSize: Double,
         lineSpacing: Double,
+        extraLineSpacingOverride: CGFloat? = nil,
         paragraphSpacing: CGFloat = 0,
         fontFamily: String,
         bold: Bool = false,
@@ -1483,7 +1737,7 @@ enum NovelTypography {
         let rubyFont = font(size: max(10, fontSize * 0.72), family: fontFamily, weight: .regular)
         let para = NSMutableParagraphStyle()
         // Align exact line spacing metric with SwiftUI's `.lineSpacing(...)` so plain and rich blocks match 1:1.
-        para.lineSpacing = CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15))
+        para.lineSpacing = extraLineSpacingOverride ?? (CGFloat(fontSize) * CGFloat(max(0.15, lineSpacing - 1.15)))
         para.paragraphSpacing = paragraphSpacing
         para.lineBreakMode = .byWordWrapping
         para.alignment = justified ? .justified : .natural
@@ -1527,7 +1781,8 @@ enum NovelTypography {
                 if let url = URL(string: "pixap-novel://jump/\(pageNumber)") {
                     attrs[.link] = url
                 }
-                result.append(NSAttributedString(string: " [跳转至第 \(pageNumber) 页] ", attributes: attrs))
+                let badge = novelSharedL10nFormat("novel_page_jump_badge_format", fallback: "[跳转至第 %d 页]", pageNumber)
+                result.append(NSAttributedString(string: " \(badge) ", attributes: attrs))
             default:
                 break
             }
@@ -1577,10 +1832,134 @@ enum NovelTypography {
     }
 }
 
+// MARK: - Novel NSFW Mask Bridge & Shared Content/Mute Filter
+
+/// SwiftUI wrapper around `NsfwStarMaskView` so novel cover thumbnails honor the exact same
+/// starry privacy mask and replacement card treatment as illustration and manga feeds.
+struct NovelNsfwStarMaskOverlay: UIViewRepresentable {
+    let mode: String
+    let seed: Int
+
+    func makeUIView(context: Context) -> NsfwStarMaskView {
+        let view = NsfwStarMaskView()
+        view.apply(mode: mode, seed: seed)
+        return view
+    }
+
+    func updateUIView(_ uiView: NsfwStarMaskView, context: Context) {
+        uiView.apply(mode: mode, seed: seed)
+    }
+}
+
+/// Shared NSFW and keyword/user/tag mute policy evaluator for all novel feeds and cover cards.
+enum NovelContentFilter {
+    private static let spoilerTagKeywords: [String] = [
+        "ネタバレ", "spoiler", "剧透", "劇透", "スポイラー", "스포일러", "バレ注意", "ネタバレ注意",
+    ]
+
+    private static func normalizedRestrictionTag(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(trimmed.unicodeScalars.count)
+        for scalar in trimmed.unicodeScalars {
+            let v = scalar.value
+            if v >= 0xFF01 && v <= 0xFF5E, let ascii = UnicodeScalar(v - 0xFEE0) {
+                scalars.append(ascii)
+            } else {
+                scalars.append(scalar)
+            }
+        }
+        var s = String(scalars).lowercased()
+        while s.hasPrefix("#") {
+            s.removeFirst()
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func isR18G(_ novel: PixivNovel) -> Bool {
+        novel.xRestrict >= 2 || novel.tags.contains { tag in
+            let norm = normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18g") || norm.hasPrefix("r18g")
+        }
+    }
+
+    static func isR18Only(_ novel: PixivNovel) -> Bool {
+        !isR18G(novel) && (novel.xRestrict == 1 || novel.isXRestricted || novel.tags.contains { tag in
+            let norm = normalizedRestrictionTag(tag.name)
+            return norm.hasPrefix("r-18") || norm.hasPrefix("r18")
+        })
+    }
+
+    static func isSpoiler(_ novel: PixivNovel) -> Bool {
+        novel.tags.contains { tag in
+            let name = tag.name.lowercased()
+            let tr = tag.translatedName?.lowercased() ?? ""
+            return spoilerTagKeywords.contains { kw in
+                name.contains(kw) || tr.contains(kw)
+            }
+        }
+    }
+
+    static func decision(for novel: PixivNovel, allowAI: Bool = false) -> ContentFilterDecision {
+        let r18G = isR18G(novel)
+        let r18 = r18G || isR18Only(novel)
+        return PixAPRuntime.shared.settings.evaluateContentFilter(
+            isR18: r18,
+            isR18G: r18G,
+            isSpoiler: isSpoiler(novel),
+            isAI: novel.isAI,
+            allowAI: allowAI
+        )
+    }
+
+    static func coverMaskMode(for novel: PixivNovel, allowAI: Bool = false) -> String {
+        switch decision(for: novel, allowAI: allowAI) {
+        case .show:
+            return "show"
+        case .mask:
+            return "mask"
+        case .replace, .hide:
+            return "replace"
+        }
+    }
+
+    static func isMuted(_ novel: PixivNovel) -> Bool {
+        let muteStore = PixAPRuntime.shared.muteStore
+        if muteStore.isNovelMuted(
+            title: novel.title,
+            seriesTitle: novel.series.title,
+            caption: novel.caption
+        ) {
+            return true
+        }
+        let snap = muteStore.snapshot()
+        if snap.isUserMuted(userId: novel.user.id) {
+            return true
+        }
+        for tag in novel.tags {
+            if snap.isTagMuted(name: tag.name, translatedName: tag.translatedName) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func shouldDisplay(_ novel: PixivNovel, allowAI: Bool = false) -> Bool {
+        guard !isMuted(novel) else { return false }
+        return decision(for: novel, allowAI: allowAI) != .hide
+    }
+
+    static func filterNovels(_ novels: [PixivNovel], allowAI: Bool = false) -> [PixivNovel] {
+        novels.filter { shouldDisplay($0, allowAI: allowAI) }
+    }
+}
+
 // MARK: - Novel List Card Row
 
 struct NovelCardRowView: View {
     let novel: PixivNovel
+    var allowAI: Bool = false
     let onTap: () -> Void
     let onTapAuthor: () -> Void
     let onTapSeries: (Int) -> Void
@@ -1591,6 +1970,7 @@ struct NovelCardRowView: View {
     @State private var showingOriginal = false
     @State private var titleHandle: TranslationHandle?
     @State private var seriesHandle: TranslationHandle?
+    @State private var translationRequestToken: UInt64 = 0
 
     private var hasTranslatedTitle: Bool {
         guard TranslationService.shared.isFeatureAvailable,
@@ -1619,14 +1999,24 @@ struct NovelCardRowView: View {
     var body: some View {
         Button(action: onTap) {
             HStack(alignment: .top, spacing: 14) {
+                let coverMaskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
                 ZStack(alignment: .topLeading) {
-                    NovelAsyncImageView(source: novel.imageUrls.medium, contentMode: .fill)
-                        .frame(width: 82, height: 112)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    ZStack {
+                        NovelAsyncImageView(
+                            source: coverMaskMode == "replace" ? nil : novel.imageUrls.medium,
+                            contentMode: .fill
                         )
+                        if coverMaskMode != "show" {
+                            NovelNsfwStarMaskOverlay(mode: coverMaskMode, seed: novel.id)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(width: 82, height: 112)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
 
                     if novel.isR18 || novel.isAI {
                         HStack(spacing: 3) {
@@ -1678,7 +2068,11 @@ struct NovelCardRowView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(showingOriginal ? "显示译文" : "显示原文")
+                                .accessibilityLabel(
+                                    showingOriginal
+                                        ? novelSharedL10n("novel_show_translation", fallback: "显示译文")
+                                        : novelSharedL10n("novel_show_original", fallback: "显示原文")
+                                )
                             }
                         }
 
@@ -1699,13 +2093,18 @@ struct NovelCardRowView: View {
                             Button {
                                 onToggleBookmark(false)
                             } label: {
-                                Label(novel.isBookmarked ? "取消收藏" : "公开收藏", systemImage: novel.isBookmarked ? "heart.slash" : "heart")
+                                Label(
+                                    novel.isBookmarked
+                                        ? novelSharedL10n("unbookmark", fallback: "取消收藏")
+                                        : novelSharedL10n("public_bookmark", fallback: "公开收藏"),
+                                    systemImage: novel.isBookmarked ? "heart.slash" : "heart"
+                                )
                             }
                             if !novel.isBookmarked {
                                 Button {
                                     onToggleBookmark(true)
                                 } label: {
-                                    Label("悄悄收藏（私密）", systemImage: "lock")
+                                    Label(novelSharedL10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock")
                                 }
                             }
                         }
@@ -1741,10 +2140,10 @@ struct NovelCardRowView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Label("\(novel.textLength) 字", systemImage: "text.alignleft")
+                        Label(novelSharedL10nFormat("novel_word_count_format", fallback: "%d 字", novel.textLength), systemImage: "text.alignleft")
                         Label("\(novel.totalBookmarks)", systemImage: "heart")
                         if novel.pageCount > 1 {
-                            Label("\(novel.pageCount) 页", systemImage: "doc.plaintext")
+                            Label(novelSharedL10nFormat("novel_page_count_format", fallback: "%d 页", novel.pageCount), systemImage: "doc.plaintext")
                         }
                     }
                     .font(.system(size: 11.5))
@@ -1788,6 +2187,7 @@ struct NovelCardRowView: View {
             triggerTranslations()
         }
         .onDisappear {
+            translationRequestToken &+= 1
             titleHandle?.cancel()
             titleHandle = nil
             seriesHandle?.cancel()
@@ -1796,13 +2196,14 @@ struct NovelCardRowView: View {
     }
 
     private func triggerTranslations() {
+        translationRequestToken &+= 1
+        let requestToken = translationRequestToken
         titleHandle?.cancel()
         titleHandle = nil
         seriesHandle?.cancel()
         seriesHandle = nil
         guard TranslationService.shared.canTranslate else { return }
 
-        let expectedID = novel.id
         let ctx = TranslationContext(artworkTitle: nil, knownTags: [], isR18: novel.isR18)
 
         let origTitle = novel.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1813,7 +2214,7 @@ struct NovelCardRowView: View {
                 context: ctx,
                 debounceMs: 30
             ) { result in
-                guard novel.id == expectedID else { return }
+                guard self.translationRequestToken == requestToken else { return }
                 if case .translated(let out, _) = result, out != origTitle {
                     translatedTitle = out
                 }
@@ -1829,7 +2230,7 @@ struct NovelCardRowView: View {
                 context: ctx,
                 debounceMs: 30
             ) { result in
-                guard novel.id == expectedID else { return }
+                guard self.translationRequestToken == requestToken else { return }
                 if case .translated(let out, _) = result, out != rawSeries {
                     translatedSeriesTitle = out
                 }
@@ -1861,11 +2262,6 @@ final class NovelPreloadCache {
     func contains(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
         pruneExpired(now: now)
         return entries[novelId] != nil
-    }
-
-    func peekNovel(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> PixivNovel? {
-        pruneExpired(now: now)
-        return entries[novelId]?.novel
     }
 
     func store(

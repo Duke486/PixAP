@@ -444,6 +444,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             coord.needsDeferredSync = true
             coord.scheduleAsyncFlush()
         } else if globalContentChanged {
+            coord.clearStaleTransitionFlagIfNeeded(on: pageVC)
             // 用户决策：后台预译仅影响屏幕外后续书页时，严禁销毁重建当前可见页控制器造成闪烁；仅刷新 dataSource 邻居缓存。
             if !coord.isTransitionInFlight,
                pageVC.transitionCoordinator == nil,
@@ -553,7 +554,7 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             return parent.isTwoColumn ? (currentStart - (currentStart % 2)) : currentStart
         }
 
-        private func clearStaleTransitionFlagIfNeeded(on pageVC: UIPageViewController) {
+        func clearStaleTransitionFlagIfNeeded(on pageVC: UIPageViewController) {
             if isTransitionInFlight,
                pageVC.transitionCoordinator == nil,
                (CFAbsoluteTimeGetCurrent() - transitionStartedAt) > 0.9 {
@@ -909,6 +910,9 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         // MARK: - Boundary Episode Drag Switching (.curl)
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if let pageVC {
+                clearStaleTransitionFlagIfNeeded(on: pageVC)
+            }
             guard gestureRecognizer === boundaryPanRecognizer,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   let view = pan.view,
@@ -945,6 +949,9 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
         }
 
         @objc func handleBoundaryPan(_ pan: UIPanGestureRecognizer) {
+            if let pageVC {
+                clearStaleTransitionFlagIfNeeded(on: pageVC)
+            }
             guard pan.state == .ended,
                   !isTransitionInFlight,
                   let view = pan.view else {

@@ -196,6 +196,9 @@ struct StatsTrendChartCard: View {
                 }
             }
         }
+        .onChange(of: snapshot) { _, _ in
+            selectedIndex = nil
+        }
     }
 
     private var trendSummarySubtitle: String {
@@ -405,6 +408,9 @@ struct StatsHourlyRhythmCard: View {
                 }
             }
         }
+        .onChange(of: snapshot) { _, _ in
+            selectedHour = nil
+        }
     }
 
     private var selectedHourSubtitle: String? {
@@ -511,14 +517,19 @@ struct StatsContentBreakdownCard: View {
                             Text(seg.title)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Spacer(minLength: 4)
                             Text("\(seg.count)")
                                 .font(.footnote.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
                             Text("\(pct)%")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 32, alignment: .trailing)
+                                .lineLimit(1)
+                                .frame(minWidth: 36, alignment: .trailing)
+                                .layoutPriority(1)
                         }
                     }
                 }
@@ -535,6 +546,8 @@ struct StatsContentBreakdownCard: View {
                             Text("\(l10n("stats_hand_drawn", "手绘")) \(Int((ai.handDrawnShare * 100).rounded()))% · AI \(Int((ai.aiShare * 100).rounded()))%")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
                         }
 
                         GeometryReader { geo in
@@ -616,11 +629,13 @@ struct StatsTopTagsCard: View {
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(isTopThree ? Color.accentColor : .secondary)
                         .frame(width: 18, alignment: .leading)
+                        .layoutPriority(1)
 
                     Text(tag.displayTitle)
                         .font(.subheadline.weight(isTopThree ? .semibold : .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .layoutPriority(0.5)
 
                     if let secondary = tag.secondarySubtitle {
                         Text(secondary)
@@ -634,6 +649,9 @@ struct StatsTopTagsCard: View {
                     Text("\(tag.count)")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                 }
 
                 GeometryReader { geo in
@@ -732,6 +750,8 @@ struct StatsMonthlyTagEvolutionCard: View {
                     Text("\(shift.topTagCount)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
 
                 Text("#\(shift.displayTopTag)")
@@ -843,6 +863,9 @@ struct StatsTopAuthorsCard: View {
                                     )
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .layoutPriority(1)
 
                                     Image(systemName: "chevron.right")
                                         .font(.caption2.weight(.semibold))
@@ -926,7 +949,7 @@ struct StatsOOBEPreviewGraphic: View {
                     )
                     previewMetricTile(
                         title: l10n("stats_metric_duration", "使用时长"),
-                        value: language == .enUS ? "38h 24m" : "38时24分",
+                        value: StatsFormatters.durationShort(seconds: 38 * 3600 + 24 * 60, language: language),
                         symbol: "hourglass",
                         tint: StatsPalette.ugoira,
                         cardBg: cardBg
@@ -993,6 +1016,7 @@ struct StatsOOBEPreviewGraphic: View {
                             Text(l10n("stats_rhythm_title", "活跃时段"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.primary)
+                                .lineLimit(1)
                         }
                         HStack(alignment: .bottom, spacing: 2.2) {
                             ForEach(0..<24, id: \.self) { h in
@@ -1025,10 +1049,13 @@ struct StatsOOBEPreviewGraphic: View {
                             Text(l10n("stats_top_tags_title", "最爱标签"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.primary)
+                                .lineLimit(1)
                         }
-                        previewTagBar(title: l10n("stats_oobe_sample_tag_1", "晴空"), fraction: 1.0, tint: accent)
-                        previewTagBar(title: l10n("stats_oobe_sample_tag_2", "星空"), fraction: 0.78, tint: StatsPalette.ugoira)
-                        previewTagBar(title: l10n("stats_oobe_sample_tag_3", "风景"), fraction: 0.62, tint: StatsPalette.novel)
+                        Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 7) {
+                            previewTagBarRow(title: l10n("stats_oobe_sample_tag_1", "晴空"), fraction: 1.0, tint: accent)
+                            previewTagBarRow(title: l10n("stats_oobe_sample_tag_2", "星空"), fraction: 0.78, tint: StatsPalette.ugoira)
+                            previewTagBarRow(title: l10n("stats_oobe_sample_tag_3", "风景"), fraction: 0.62, tint: StatsPalette.novel)
+                        }
                     }
                     .padding(11)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1109,13 +1136,15 @@ struct StatsOOBEPreviewGraphic: View {
         )
     }
 
-    private func previewTagBar(title: String, fraction: CGFloat, tint: Color) -> some View {
-        HStack(spacing: 6) {
+    private func previewTagBarRow(title: String, fraction: CGFloat, tint: Color) -> some View {
+        GridRow(alignment: .center) {
             Text(title)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .frame(width: 34, alignment: .leading)
+                .minimumScaleFactor(0.8)
+                .frame(minWidth: 34, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.07))
@@ -1124,7 +1153,7 @@ struct StatsOOBEPreviewGraphic: View {
                         .frame(width: max(8, geo.size.width * fraction))
                 }
             }
-            .frame(height: 5)
+            .frame(minWidth: 28, maxWidth: .infinity, minHeight: 5, maxHeight: 5)
         }
     }
 }

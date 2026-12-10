@@ -28,6 +28,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Run Apple UI and architecture audit gate
+        run: |
+          set -euo pipefail
+          python3 scripts/audit_apple_ui.py --final
+
       - name: Select Xcode toolchain
         run: |
           set -euo pipefail
@@ -77,20 +82,11 @@ jobs:
           mkdir -p "$STAGE_DIR/Payload" "$OUT_DIR"
 
           cp -R "$APP_PATH" "$STAGE_DIR/Payload/PixAP.app"
-          rm -rf "$STAGE_DIR/Payload/PixAP.app/_CodeSignature" \
-                 "$STAGE_DIR/Payload/PixAP.app/embedded.mobileprovision"
-          find "$STAGE_DIR/Payload/PixAP.app/PlugIns" -maxdepth 2 \
-            \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' \) -exec rm -rf {} + 2>/dev/null || true
-
-          (
-            cd "$STAGE_DIR"
-            zip -qry "$OUT_DIR/PixAP-iOS.ipa" Payload
-          )
-
-          (
-            cd "$OUT_DIR"
-            shasum -a 256 PixAP-iOS.ipa > PixAP-iOS.sha256
-          )
+          # Strip code signatures and provisioning profiles across PixAP.app,
+          # PlugIns/*.appex, and embedded Frameworks/*.framework.
+          find "$STAGE_DIR/Payload/PixAP.app" \
+            \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' \) \
+            -prune -exec rm -rf {} +
 
           TARGET_TAG=""
           if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
@@ -104,11 +100,21 @@ jobs:
           SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
           BUILD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
           MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$PLIST")
-          SHA256=$(awk '{print $1}' "$OUT_DIR/PixAP-iOS.sha256")
-          SIZE_BYTES=$(stat -f%z "$OUT_DIR/PixAP-iOS.ipa")
 
           if [[ "$BUNDLE_ID" != "com.duke486.pixez.ipad" ]]; then
             echo "Unexpected CFBundleIdentifier: $BUNDLE_ID" >&2
+            exit 1
+          fi
+
+          EXT_PLIST="$STAGE_DIR/Payload/PixAP.app/PlugIns/TinkerExtension.appex/Info.plist"
+          if [[ ! -f "$EXT_PLIST" ]]; then
+            echo "Embedded TinkerExtension.appex Info.plist not found at $EXT_PLIST" >&2
+            exit 1
+          fi
+          EXT_SHORT_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$EXT_PLIST")
+          EXT_BUILD_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT_PLIST")
+          if [[ "$EXT_SHORT_VERSION" != "$SHORT_VERSION" || "$EXT_BUILD_VERSION" != "$BUILD_VERSION" ]]; then
+            echo "TinkerExtension.appex version ($EXT_SHORT_VERSION / $EXT_BUILD_VERSION) does not match PixAP.app ($SHORT_VERSION / $BUILD_VERSION)" >&2
             exit 1
           fi
 
@@ -119,6 +125,19 @@ jobs:
               exit 1
             fi
           fi
+
+          (
+            cd "$STAGE_DIR"
+            zip -qry "$OUT_DIR/PixAP-iOS.ipa" Payload
+          )
+
+          (
+            cd "$OUT_DIR"
+            shasum -a 256 PixAP-iOS.ipa > PixAP-iOS.sha256
+          )
+
+          SHA256=$(awk '{print $1}' "$OUT_DIR/PixAP-iOS.sha256")
+          SIZE_BYTES=$(stat -f%z "$OUT_DIR/PixAP-iOS.ipa")
 
           {
             echo "ipa_path=$OUT_DIR/PixAP-iOS.ipa"
@@ -168,7 +187,11 @@ jobs:
           SHA_PATH: ${{ steps.package.outputs.sha_path }}
         run: |
           set -euo pipefail
-          if gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if IS_DRAFT=$(gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [[ "$IS_DRAFT" != "true" ]]; then
+              echo "Refusing to overwrite assets on already published Release '$TARGET_TAG' (isDraft=$IS_DRAFT). Overwriting a published IPA would not re-trigger Publish SideStore source and would desynchronize sidestore.json." >&2
+              exit 1
+            fi
             gh release upload "$TARGET_TAG" "$IPA_PATH" "$SHA_PATH" \
               --repo "$GITHUB_REPOSITORY" --clobber
           else

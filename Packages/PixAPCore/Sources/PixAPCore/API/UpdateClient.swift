@@ -104,7 +104,6 @@ public struct UpdateCheckOutcome: Equatable, Sendable {
 public enum UpdateClient {
     /// Optional Cloudflare Worker endpoint serving GitHub-compatible latest release JSON
     /// and tallying identifier-free `?f=d|dw|dwm` period increments.
-    /// Kept `nil` until deployed so update checks never waste latency on a placeholder host.
     // 用户决策：开启「允许将我计入APP用户量」时优先请求自有匿名静态更新源并附带零 ID 周期标记（d/w/m），
     // 不上传任何设备标识或用户数据；关闭开关或端点未配置/不可达时直接走原有 GitHub 三级降级通道。
     public static let anonymousUpdateEndpoint: URL? = URL(string: "https://update.duke486.com/latest.json")
@@ -113,28 +112,77 @@ public enum UpdateClient {
     public static let latestReleaseWebURL = "https://github.com/Duke486/PixAP/releases/latest"
     public static let latestReleaseWebEndpoint = URL(string: "https://github.com/Duke486/PixAP/releases/latest")!
 
-    private final class ConditionalAPICache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var etag: String?
-        private var payload: Data?
-
-        func snapshot() -> (etag: String, payload: Data)? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard let etag, let payload else { return nil }
-            return (etag, payload)
+    private final class ConditionalAPICacheStore: @unchecked Sendable {
+        struct Entry: Codable {
+            let etag: String
+            let payload: Data
         }
 
-        func store(etag: String, payload: Data) {
+        private let lock = NSLock()
+        private let fileURL: URL?
+        private var loadedFromDisk = false
+        private var entries: [String: Entry] = [:]
+
+        init(fileURL: URL? = ConditionalAPICacheStore.defaultFileURL()) {
+            self.fileURL = fileURL
+        }
+
+        private static func defaultFileURL() -> URL? {
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+                .first?
+                .appendingPathComponent("pixap_update_etag.json", isDirectory: false)
+        }
+
+        func snapshot(for channel: String) -> (etag: String, payload: Data)? {
             lock.lock()
             defer { lock.unlock() }
-            self.etag = etag
-            self.payload = payload
+            loadFromDiskIfNeededLocked()
+            guard let entry = entries[channel] else { return nil }
+            return (entry.etag, entry.payload)
+        }
+
+        func store(channel: String, etag: String, payload: Data) {
+            guard !etag.isEmpty, !payload.isEmpty, payload.count <= 512 * 1024 else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            loadFromDiskIfNeededLocked()
+            entries[channel] = Entry(etag: etag, payload: payload)
+            persistToDiskLocked()
+        }
+
+        func clear(channel: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            loadFromDiskIfNeededLocked()
+            guard entries.removeValue(forKey: channel) != nil else { return }
+            persistToDiskLocked()
+        }
+
+        private func loadFromDiskIfNeededLocked() {
+            guard !loadedFromDisk else { return }
+            loadedFromDisk = true
+            guard let fileURL,
+                  let data = try? Data(contentsOf: fileURL),
+                  let decoded = try? JSONDecoder().decode([String: Entry].self, from: data) else {
+                return
+            }
+            entries = decoded
+        }
+
+        private func persistToDiskLocked() {
+            guard let fileURL,
+                  let data = try? JSONEncoder().encode(entries) else {
+                return
+            }
+            let dir = fileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: fileURL, options: [.atomic])
         }
     }
 
-    private static let anonymousCache = ConditionalAPICache()
-    private static let apiCache = ConditionalAPICache()
+    private static let anonymousCacheChannel = "anonymous"
+    private static let githubAPICacheChannel = "github_api"
+    private static let conditionalCacheStore = ConditionalAPICacheStore()
 
     public static func pendingAnonymousPeriods(
         lastDay: String?,
@@ -219,13 +267,7 @@ public enum UpdateClient {
         return try parseReleasePayload(data, currentVersion: currentVersion)
     }
 
-    // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存减少配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
-    public static func check(currentVersion: String) async throws -> ReleaseUpdateInfo {
-        let outcome = try await checkWithOutcome(currentVersion: currentVersion)
-        return outcome.info
-    }
-
-    // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存减少配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
+    // 用户决策：检查更新优先请求 GitHub Releases API（附带 ETag 条件缓存并持久化至 Caches 减少冷启配额消耗）；遭遇 403/429 限流或请求失败时自动降级到 github.com releases.atom 与 releases/latest 网页接口，避免共享出口 IP 频繁提示检查失败。
     public static func checkWithOutcome(
         currentVersion: String,
         allowAnonymousCounting: Bool = false,
@@ -283,7 +325,7 @@ public enum UpdateClient {
         useSharedCache: Bool,
         session: URLSession
     ) async throws -> ReleaseUpdateInfo {
-        let cached = useSharedCache ? anonymousCache.snapshot() : nil
+        let cached = useSharedCache ? conditionalCacheStore.snapshot(for: anonymousCacheChannel) : nil
         let req = buildAnonymousUpdateRequest(
             endpoint: endpoint,
             pendingPeriod: pendingPeriod,
@@ -295,14 +337,19 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP response")
         }
         if http.statusCode == 304, let cached {
-            return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+            do {
+                return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+            } catch {
+                conditionalCacheStore.clear(channel: anonymousCacheChannel)
+                throw error
+            }
         }
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP status: \(http.statusCode)")
         }
         let info = try parseReleasePayload(data, currentVersion: currentVersion)
         if useSharedCache, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
-            anonymousCache.store(etag: etag, payload: data)
+            conditionalCacheStore.store(channel: anonymousCacheChannel, etag: etag, payload: data)
         }
         return info
     }
@@ -315,7 +362,7 @@ public enum UpdateClient {
         req.httpShouldHandleCookies = false
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
-        let cached = apiCache.snapshot()
+        let cached = conditionalCacheStore.snapshot(for: githubAPICacheChannel)
         if let cached {
             req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match")
         }
@@ -325,14 +372,19 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP response")
         }
         if http.statusCode == 304, let cached {
-            return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+            do {
+                return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+            } catch {
+                conditionalCacheStore.clear(channel: githubAPICacheChannel)
+                throw error
+            }
         }
         guard (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP status: \(http.statusCode)")
         }
         let info = try parseReleasePayload(data, currentVersion: currentVersion)
         if let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
-            apiCache.store(etag: etag, payload: data)
+            conditionalCacheStore.store(channel: githubAPICacheChannel, etag: etag, payload: data)
         }
         return info
     }

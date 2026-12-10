@@ -17,6 +17,7 @@ struct StatsRootView: View {
     @State private var pendingClearAllConfirm = false
     @State private var didTriggerDemoPresentation = false
     @State private var showOOBEPrivacyTip = false
+    @State private var showTemporaryPrivacyBlur = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -54,6 +55,11 @@ struct StatsRootView: View {
             } else {
                 unlockedDashboardView
                     .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            }
+
+            if showTemporaryPrivacyBlur && viewModel.lockState == .unlocked {
+                StatsTemporaryPrivacyBlurOverlay()
+                    .accessibilityHidden(true)
             }
         }
         .animation(.spring(duration: 0.32, bounce: 0.06), value: viewModel.lockState)
@@ -130,15 +136,26 @@ struct StatsRootView: View {
         }
         .onDisappear {
             if !showReplayStory && !showPosterStudio && !showHiddenTagsSheet && !pendingOpenPosterAfterReplay {
+                showTemporaryPrivacyBlur = false
                 viewModel.handleDisappear()
             }
         }
         .onChange(of: viewModel.lockState) { _, newState in
             if newState != .unlocked {
+                showTemporaryPrivacyBlur = false
                 dismissPresentedModals()
             }
         }
+        // 用户决策：与历史记录多任务切换防窥策略一致，仅在已解锁态失活期间叠加临时模糊遮罩（绝不干扰 Face ID 鉴权弹窗），退后台仍立即重锁。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            guard viewModel.lockState == .unlocked else { return }
+            showTemporaryPrivacyBlur = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            showTemporaryPrivacyBlur = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            showTemporaryPrivacyBlur = false
             dismissPresentedModals()
         }
         .onChange(of: viewModel.snapshot) { _, newSnap in
@@ -169,6 +186,12 @@ struct StatsRootView: View {
                         showReplayStory = false
                     }
                 )
+                .overlay {
+                    if showTemporaryPrivacyBlur && viewModel.lockState == .unlocked {
+                        StatsTemporaryPrivacyBlurOverlay()
+                            .accessibilityHidden(true)
+                    }
+                }
             }
         }
         .sheet(isPresented: $showPosterStudio) {
@@ -182,6 +205,12 @@ struct StatsRootView: View {
                     }
                 }
             }
+            .overlay {
+                if showTemporaryPrivacyBlur && viewModel.lockState == .unlocked {
+                    StatsTemporaryPrivacyBlurOverlay()
+                        .accessibilityHidden(true)
+                }
+            }
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -190,6 +219,12 @@ struct StatsRootView: View {
             Group {
                 if viewModel.lockState == .unlocked {
                     StatsHiddenTagsSheet(viewModel: viewModel, language: language)
+                }
+            }
+            .overlay {
+                if showTemporaryPrivacyBlur && viewModel.lockState == .unlocked {
+                    StatsTemporaryPrivacyBlurOverlay()
+                        .accessibilityHidden(true)
                 }
             }
             .preferredColorScheme(model.preferredColorScheme)
@@ -669,28 +704,27 @@ struct StatsRootView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 3) {
-                        Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 3) {
+                            Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: true, vertical: false)
+                            oobePrivacyHighlightButton
+                        }
 
-                        Button {
-                            PixAPHaptics.impact(.light)
-                            showOOBEPrivacyTip = true
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(l10n("oobe_stats_privacy_highlight", "安全无虞"))
-                                    .font(.subheadline.weight(.semibold))
-                                Image(systemName: "questionmark.circle")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(Color.accentColor)
+                        VStack(spacing: 4) {
+                            Text(l10n("oobe_stats_privacy_prefix", "数据仅保存在本机，隐私"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                            oobePrivacyHighlightButton
                         }
-                        .buttonStyle(.plain)
-                        .popover(isPresented: $showOOBEPrivacyTip, arrowEdge: .top) {
-                            OOBEStatsPrivacyTipView(language: language)
-                                .presentationCompactAdaptation(.popover)
-                        }
+                    }
+                    .popover(isPresented: $showOOBEPrivacyTip, arrowEdge: .top) {
+                        OOBEStatsPrivacyTipView(language: language)
+                            .presentationCompactAdaptation(.popover)
                     }
                 }
                 .padding(.top, 8)
@@ -719,6 +753,22 @@ struct StatsRootView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("stats-empty-off-welcome")
+    }
+
+    private var oobePrivacyHighlightButton: some View {
+        Button {
+            PixAPHaptics.impact(.light)
+            showOOBEPrivacyTip = true
+        } label: {
+            HStack(spacing: 3) {
+                Text(l10n("oobe_stats_privacy_highlight", "安全无虞"))
+                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "questionmark.circle")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(.plain)
     }
 
     private var enabledWaitingEmptyView: some View {
@@ -801,6 +851,19 @@ struct StatsRootView: View {
             }
         }
         #endif
+    }
+}
+
+// MARK: - Temporary App-Switcher Privacy Blur Overlay
+
+private struct StatsTemporaryPrivacyBlurOverlay: View {
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.thickMaterial)
+            Color.pixapGroupedBackground.opacity(0.72)
+        }
+        .ignoresSafeArea()
     }
 }
 

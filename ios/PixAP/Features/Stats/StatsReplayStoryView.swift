@@ -1,6 +1,6 @@
-import Charts
 import PixAPCore
 import SwiftUI
+import UIKit
 
 // MARK: - Immersive Full-Screen Replay Story (Apple Music Replay Style)
 
@@ -14,6 +14,7 @@ struct StatsReplayStoryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentPage: Int = 0
     @State private var slideAppeared: Bool = false
+    @State private var revealTask: Task<Void, Never>?
 
     private let totalPages = 7
 
@@ -76,9 +77,27 @@ struct StatsReplayStoryView: View {
                     .onTapGesture { location in
                         if location.x < geo.size.width * 0.32 {
                             stepPage(-1)
-                        } else {
+                        } else if currentPage < totalPages - 1 {
                             stepPage(1)
                         }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue("\(currentPage + 1) / \(totalPages)")
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment:
+                            stepPage(1)
+                        case .decrement:
+                            stepPage(-1)
+                        @unknown default:
+                            break
+                        }
+                    }
+                    .accessibilityAction(named: Text(l10n("next_page", "下一页"))) {
+                        stepPage(1)
+                    }
+                    .accessibilityAction(named: Text(l10n("previous_page", "上一页"))) {
+                        stepPage(-1)
                     }
                 }
 
@@ -103,6 +122,10 @@ struct StatsReplayStoryView: View {
         )
         .onAppear {
             triggerSlideReveal()
+        }
+        .onDisappear {
+            revealTask?.cancel()
+            revealTask = nil
         }
         .accessibilityIdentifier("stats-replay-story-view")
     }
@@ -155,6 +178,7 @@ struct StatsReplayStoryView: View {
                         .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(l10n("close", "关闭"))
                 .accessibilityIdentifier("stats-replay-close")
             }
         }
@@ -371,31 +395,40 @@ struct StatsReplayStoryView: View {
                 .font(.title3.weight(.medium))
                 .foregroundStyle(.white.opacity(0.75))
 
-            if let first = snapshot.topTags.first {
-                Text("#\(first.displayTitle)")
-                    .font(.system(size: 42, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-            }
+            if snapshot.topTags.isEmpty {
+                Text(l10n("stats_empty_tags", "暂无标签记录"))
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.72))
+            } else {
+                if let first = snapshot.topTags.first {
+                    Text("#\(first.displayTitle)")
+                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                }
 
-            VStack(spacing: 10) {
-                ForEach(Array(snapshot.topTags.prefix(5).enumerated()), id: \.element.id) { idx, tag in
-                    HStack(spacing: 12) {
-                        Text("0\(idx + 1)")
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text(tag.displayTitle)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(tag.count)")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.78))
+                VStack(spacing: 10) {
+                    ForEach(Array(snapshot.topTags.prefix(5).enumerated()), id: \.element.id) { idx, tag in
+                        HStack(spacing: 12) {
+                            Text("0\(idx + 1)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.55))
+                                .layoutPriority(1)
+                            Text(tag.displayTitle)
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(tag.count)")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Color.white.opacity(idx == 0 ? 0.18 : 0.09), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color.white.opacity(idx == 0 ? 0.18 : 0.09), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 }
             }
             Spacer()
@@ -441,6 +474,8 @@ struct StatsReplayStoryView: View {
                             Text("\(shift.topTagCount)")
                                 .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.white.opacity(0.68))
+                                .lineLimit(1)
+                                .layoutPriority(1)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -467,36 +502,43 @@ struct StatsReplayStoryView: View {
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            VStack(spacing: 10) {
-                ForEach(Array(snapshot.topAuthors.prefix(3).enumerated()), id: \.element.id) { idx, author in
-                    HStack(spacing: 14) {
-                        StatsLocalAuthorAvatarView(
-                            authorId: author.authorId,
-                            authorName: author.authorName,
-                            avatarUrl: author.avatarUrl,
-                            size: 46
-                        )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(author.authorName)
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text(
-                                String(
-                                    format: l10n("stats_author_works_count", "%d 件作品"),
-                                    author.uniqueWorkCount
-                                )
+            if snapshot.topAuthors.isEmpty {
+                Text(l10n("stats_empty_authors", "暂无画师统计"))
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.72))
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(Array(snapshot.topAuthors.prefix(3).enumerated()), id: \.element.id) { idx, author in
+                        HStack(spacing: 14) {
+                            StatsLocalAuthorAvatarView(
+                                authorId: author.authorId,
+                                authorName: author.authorName,
+                                avatarUrl: author.avatarUrl,
+                                size: 46
                             )
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.72))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(author.authorName)
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(
+                                    String(
+                                        format: l10n("stats_author_works_count", "%d 件作品"),
+                                        author.uniqueWorkCount
+                                    )
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.72))
+                            }
+                            Spacer()
+                            Text("#\(idx + 1)")
+                                .font(.title3.weight(.bold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.75))
+                                .layoutPriority(1)
                         }
-                        Spacer()
-                        Text("#\(idx + 1)")
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.75))
+                        .padding(14)
+                        .background(Color.white.opacity(idx == 0 ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                    .padding(14)
-                    .background(Color.white.opacity(idx == 0 ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
             }
 
@@ -582,27 +624,34 @@ struct StatsReplayStoryView: View {
 
     private func stepPage(_ delta: Int) {
         let next = currentPage + delta
-        guard next >= 0 else { return }
-        if next >= totalPages {
-            onOpenPoster()
-            return
-        }
+        // 用户决策：Replay 末页禁止背景轻点或左滑误跳至海报工坊，仅允许点击明确 CTA 按钮进入。
+        guard next >= 0, next < totalPages else { return }
+        revealTask?.cancel()
+        revealTask = nil
         PixAPHaptics.selection()
         slideAppeared = false
         withAnimation(reduceMotion ? .none : .spring(duration: 0.34, bounce: 0.06)) {
             currentPage = next
         }
+        if UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .pageScrolled, argument: "\(next + 1) / \(totalPages)")
+        }
         triggerSlideReveal()
     }
 
     private func triggerSlideReveal() {
+        revealTask?.cancel()
+        revealTask = nil
         if reduceMotion {
             slideAppeared = true
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                withAnimation(.easeOut(duration: 0.32)) {
-                    slideAppeared = true
-                }
+            return
+        }
+        let targetPage = currentPage
+        revealTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled, currentPage == targetPage else { return }
+            withAnimation(.easeOut(duration: 0.32)) {
+                slideAppeared = true
             }
         }
     }

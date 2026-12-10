@@ -1,0 +1,550 @@
+import PixAPCore
+import SwiftUI
+
+// MARK: - Anonymous Usage Count Privacy Tip
+
+// 用户决策：点击「允许将我计入APP用户量」旁蓝色问号图标后，以极简克制的类「安全无虞」气泡弹窗展示四项匿名保障承诺。
+struct AnonymousCountPrivacyTipView: View {
+    let language: AppLanguage
+
+    private func l10n(_ key: String, _ fallback: String) -> String {
+        PixAPL10n.text(key, language: language, fallback: fallback)
+    }
+
+    var body: some View {
+        PrivacyPromisePopoverView(
+            title: l10n("anonymous_count_tip_title", "此选项是安全匿名的"),
+            items: [
+                PrivacyPromisePopoverItem(
+                    icon: "arrow.up.circle.fill",
+                    tint: .blue,
+                    title: l10n("anonymous_count_tip_update_title", "您检查更新会使用户 +1")
+                ),
+                PrivacyPromisePopoverItem(
+                    icon: "hand.raised.fill",
+                    tint: .green,
+                    title: l10n("anonymous_count_tip_nodata_title", "您没有任何数据被发送")
+                ),
+                PrivacyPromisePopoverItem(
+                    icon: "checkmark.seal.fill",
+                    tint: .purple,
+                    title: l10n("anonymous_count_tip_oss_title", "源代码公开完全可审计"),
+                    detail: l10n("anonymous_count_tip_oss_detail", "计数方式与网络请求随时可供核查。")
+                ),
+                PrivacyPromisePopoverItem(
+                    icon: "switch.2",
+                    tint: .orange,
+                    title: l10n("anonymous_count_tip_toggle_title", "您随时可以完全关闭")
+                ),
+            ],
+            fixedWidth: 288,
+            spacing: 12,
+            padding: 16
+        )
+    }
+}
+
+// MARK: - Favorite Tags Settings
+
+struct FavoriteTagsSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @State private var showAddTagPrompt = false
+    @State private var newTagInput = ""
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let tags = model.settings.bookTagList
+
+        List {
+            Section {
+                Button {
+                    newTagInput = ""
+                    showAddTagPrompt = true
+                } label: {
+                    Label(model.l10n("add_favorite_tag", fallback: "添加收藏标签"), systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-tags-add")
+
+                if tags.isEmpty {
+                    SettingsRowLabel(title: model.l10n("no_more_data"), symbol: "bookmark")
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-tags-empty")
+                } else {
+                    ForEach(tags, id: \.self) { tag in
+                        Button {
+                            model.openSearchTag(tag)
+                        } label: {
+                            HStack {
+                                SettingsRowLabel(title: "#\(tag)", symbol: "number")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                model.removeFavoriteTag(tag)
+                            } label: {
+                                Label(model.l10n("delete"), systemImage: "trash")
+                            }
+                        }
+                        .settingsRowBackground()
+                        .accessibilityIdentifier("settings-tags-tag_\(tag)")
+                    }
+                }
+            }
+        }
+        .alert(model.l10n("add_favorite_tag", fallback: "添加收藏标签"), isPresented: $showAddTagPrompt) {
+            TextField(model.l10n("favorite_tag_placeholder", fallback: "输入标签名称"), text: $newTagInput)
+            Button(model.l10n("ok")) {
+                model.addFavoriteTag(newTagInput)
+            }
+            Button(model.l10n("cancel"), role: .cancel) {}
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("favorited_tag"),
+            pageKey: "tags",
+            preferredColorScheme: model.preferredColorScheme
+        )
+    }
+}
+
+// MARK: - About & Credits Settings
+
+private enum AboutDebugPendingAction {
+    case oobe
+    case aliceNovel
+}
+
+struct AboutSettingsView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @ObservedObject private var updateManager = UpdateManager.shared
+
+    @State private var brandIconTapCount = 0
+    @State private var lastBrandIconTapAt: Date = .distantPast
+    @State private var showDebugMenu = false
+    @State private var debugMenuDismissGuardDuration: TimeInterval = 1.0
+    @State private var pendingDebugAction: AboutDebugPendingAction?
+
+    private var versionLabel: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "v\(short) (\(build))"
+    }
+
+    private func handleBrandIconTap() {
+        // 用户决策：十连击打开调试菜单后 1 秒内禁止点击空白处误关菜单，同时在弹窗已展开时忽略多余连击。
+        guard !showDebugMenu else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastBrandIconTapAt) > 2.5 {
+            brandIconTapCount = 0
+        }
+        lastBrandIconTapAt = now
+        brandIconTapCount += 1
+        if brandIconTapCount >= 10 {
+            brandIconTapCount = 0
+            debugMenuDismissGuardDuration = 1.0
+            PixAPHaptics.notification(.success)
+            showDebugMenu = true
+        } else {
+            PixAPHaptics.impact(.light)
+        }
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let status = updateManager.activeAboutStatus
+
+        List {
+            Section {
+                VStack(spacing: 12) {
+                    // 用户决策：关于页展示自适应亮暗色的 V4 精修版品牌图标，连续点击 10 次触发调试菜单。
+                    Image("PixAPBrandIcon")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: 78, height: 78)
+                        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+                        .contentShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .onTapGesture {
+                            handleBrandIconTap()
+                        }
+                        .accessibilityIdentifier("settings-about-brand-icon")
+
+                    VStack(spacing: 8) {
+                        Text("PixAP")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.primary)
+
+                        // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
+                        versionStatusControl(status: status)
+
+                        Text(model.l10n("about_tagline", fallback: "专为Apple设计的Pixiv体验 · iPhone / iPad / Mac"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-brand")
+            }
+
+            Section(header: Text(model.l10n("about_project_section", fallback: "项目与支持"))) {
+                // 用户决策：更多、偏好设置、关于等界面中，凡是会打开浏览器的行与按钮一律使用右上角开口外链矢量图标 PixAPExternalLinkIcon，而非 >。
+                aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right", isExternalLink: true) {
+                    model.openRepo()
+                }
+
+                // 用户决策：关于页「开放源代码许可」提供独立原生两段式列表页（项目许可 + 系统开源组件），支持离线阅读与复制完整许可正文。
+                NavigationLink {
+                    OpenSourceLicensesView(model: model)
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("about_open_source_licenses"),
+                        detail: "GNU GPL v3",
+                        symbol: "doc.text"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-license")
+
+                // 用户决策：关于页移除无实际信息的「签名证书」静态占位项。
+                aboutActionRow(id: "share", title: model.l10n("about_share_app", fallback: "分享 PixAP"), symbol: "square.and.arrow.up") {
+                    model.shareApp()
+                }
+            }
+
+            Section(header: Text(model.l10n("about_acknowledgments_section", fallback: "致谢与灵感来源"))) {
+                aboutActionRow(
+                    id: "upstream",
+                    title: "PixEz Flutter",
+                    detail: model.l10n("about_credit_pixez_flutter", fallback: "Perol_Notsfsssf · 上游项目基线"),
+                    symbol: "shippingbox",
+                    isExternalLink: true
+                ) {
+                    model.openUpstream()
+                }
+
+                aboutActionRow(
+                    id: "pixiv-swiftui",
+                    title: "Pixiv-SwiftUI",
+                    detail: model.l10n("about_credit_pixiv_swiftui", fallback: "Eslzzyl · 功能与原生体验参考"),
+                    symbol: "sparkles.rectangle.stack",
+                    isExternalLink: true
+                ) {
+                    model.openURL("https://github.com/Eslzzyl/Pixiv-SwiftUI")
+                }
+
+                aboutActionRow(
+                    id: "hanairo",
+                    title: "Hanairo",
+                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 界面与交互参考"),
+                    symbol: "drop.halffull",
+                    isExternalLink: true
+                ) {
+                    model.openURL("https://github.com/youshen2/Hanairo")
+                }
+
+                aboutActionRow(
+                    id: "linuxdo",
+                    title: model.l10n("about_credit_linuxdo", fallback: "LINUX DO 社区"),
+                    detail: "linux.do",
+                    symbol: "person.3",
+                    isExternalLink: true
+                ) {
+                    model.openURL("https://linux.do/")
+                }
+
+                NavigationLink {
+                    UpstreamCreditsView(model: model)
+                } label: {
+                    SettingsRowLabel(
+                        title: model.l10n("about_upstream_contributors", fallback: "上游贡献者名单"),
+                        detail: model.l10n("about_upstream_contributors_detail", fallback: "PixEz Flutter 23 位贡献者"),
+                        symbol: "person.2.circle"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("settings-about-upstream-credits")
+            }
+        }
+        .task {
+            updateManager.checkImmediatelyForAbout()
+            #if targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && DEBUG)
+            if PixAPRuntime.shared.isDemoMode,
+               (ProcessInfo.processInfo.environment["PIXAP_DEMO_ABOUT_DEBUG"] == "1"
+                || ProcessInfo.processInfo.environment["PIXAP_DEMO_PAGE"] == "about_debug") {
+                debugMenuDismissGuardDuration = 0
+                showDebugMenu = true
+            }
+            #endif
+        }
+        .sheet(
+            isPresented: $showDebugMenu,
+            onDismiss: {
+                guard let action = pendingDebugAction else { return }
+                pendingDebugAction = nil
+                switch action {
+                case .oobe:
+                    model.presentOOBEPreviewWithoutMutatingData()
+                case .aliceNovel:
+                    model.presentAliceNovelSample()
+                }
+            }
+        ) {
+            AboutDebugMenuSheetView(
+                model: model,
+                updateManager: updateManager,
+                dismissGuardDuration: debugMenuDismissGuardDuration,
+                onClose: { showDebugMenu = false },
+                onLaunchOOBEPreview: {
+                    pendingDebugAction = .oobe
+                    showDebugMenu = false
+                },
+                onLaunchAliceNovelSample: {
+                    pendingDebugAction = .aliceNovel
+                    showDebugMenu = false
+                }
+            )
+            .preferredColorScheme(model.preferredColorScheme)
+            .presentationDetents([.fraction(0.72), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("about"),
+            pageKey: "about",
+            preferredColorScheme: model.preferredColorScheme
+        )
+    }
+
+    @ViewBuilder
+    private func versionStatusControl(status: AboutUpdateStatus) -> some View {
+        let isUpdateAvailable: Bool = {
+            if case .updateAvailable = status { return true }
+            return false
+        }()
+
+        Button {
+            switch status {
+            case .updateAvailable(let info):
+                updateManager.openDetails(for: info)
+            case .upToDate, .failed, .idle:
+                model.triggerHaptic()
+                updateManager.checkImmediatelyForAbout()
+            case .checking:
+                break
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(versionLabel)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(isUpdateAvailable ? Color.accentColor : .secondary)
+
+                Text("·")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.quaternary)
+
+                switch status {
+                case .idle, .checking:
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(model.l10n("checking_for_updates", fallback: "检查中…"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+
+                case .upToDate:
+                    Text(model.l10n("version_up_to_date", fallback: "已是最新"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                case .updateAvailable:
+                    HStack(spacing: 3) {
+                        Text(model.l10n("version_update_available", fallback: "有新版本"))
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(Color.accentColor)
+
+                case .failed:
+                    Text(model.l10n("update_check_failed", fallback: "检查失败"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(
+                isUpdateAvailable ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings-about-updates")
+    }
+
+    private func aboutActionRow(
+        id: String,
+        title: String,
+        detail: String? = nil,
+        symbol: String,
+        isExternalLink: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                SettingsRowLabel(title: title, detail: detail, symbol: symbol)
+                Spacer()
+                if isExternalLink {
+                    PixAPExternalLinkIcon(size: 13.5, lineWidth: 1.55)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsRowBackground()
+        .accessibilityIdentifier("settings-about-\(id)")
+    }
+}
+
+struct UpstreamCreditsView: View {
+    @ObservedObject var model: MoreSettingsModel
+
+    private struct CreditEntry: Identifiable {
+        let id: String
+        let name: String
+        let detail: String
+        let avatarSource: String
+    }
+
+    private static let contributors: [(name: String, id: String, detail: String)] = [
+        ("Tragic Life", "16817202", "🌍 繁體中文"),
+        ("Xian", "34748039", "🌍 English"),
+        ("karin722", "54385201", "🌍 日本語"),
+        ("Romani-Archman", "68731023", "📖"),
+        ("Henry-ZHR", "51886614", "💻"),
+        ("Takase", "20792268", "🌍"),
+        ("ChsBuffer", "33744752", "💻"),
+        ("媛天徵", "64569368", "🌍"),
+        ("Scighost", "61003590", "💻"),
+        ("sheason2019", "73812146", "💻"),
+        ("frg2089", "42184238", "💻 Windows"),
+        ("arrow2nd", "44780846", "🌍 日本語"),
+        ("San Kang", "40086827", "🌍 한국어"),
+        ("Vlad Afonin", "20505643", "🌍 Русский"),
+        ("SugarBlank", "64178604", "🌍 Español"),
+        ("KYOYA", "63583961", "🌍 Türkçe"),
+        ("ReikiAigawara", "66962815", "🌍 Bahasa Indonesia"),
+        ("searingmoonlight", "114207889", "🌍 Filipino"),
+        ("PanChi", "140990709", "🌍 Deutsch"),
+        ("aliafshany", "40741745", "🌍 فارسی"),
+    ]
+
+    private var creditEntries: [CreditEntry] {
+        let isDemo = model.isDemoMode
+        let meAvatar = DemoAssetBundle.filePath(for: "assets/images/me.jpg") ?? "assets/images/me.jpg"
+        let rightNowAvatar = DemoAssetBundle.filePath(for: "assets/images/right_now.jpg") ?? "assets/images/right_now.jpg"
+        let skimigeAvatar = isDemo
+            ? (DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: 32)) ?? DemoAssetBundle.canonicalAssetPath(index: 32))
+            : "https://avatars.githubusercontent.com/u/9017470?s=96"
+
+        var entries: [CreditEntry] = [
+            CreditEntry(id: "Perol_Notsfsssf", name: "Perol_Notsfsssf", detail: model.l10n("perol_message"), avatarSource: meAvatar),
+            CreditEntry(id: "Right now", name: "Right now", detail: model.l10n("right_now_message"), avatarSource: rightNowAvatar),
+            CreditEntry(id: "Skimige", name: "Skimige", detail: model.l10n("skimige_message"), avatarSource: skimigeAvatar),
+        ]
+        for contributor in Self.contributors {
+            let avatar: String
+            if isDemo {
+                let idx = 32 + ((Int(contributor.id) ?? 0) % 4)
+                avatar = DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: idx)) ?? DemoAssetBundle.canonicalAssetPath(index: idx)
+            } else {
+                avatar = "https://avatars.githubusercontent.com/u/\(contributor.id)?s=96"
+            }
+            entries.append(CreditEntry(id: contributor.name, name: contributor.name, detail: contributor.detail, avatarSource: avatar))
+        }
+        return entries
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+
+        List {
+            Section(header: Text(model.l10n("about_original_credits"))) {
+                ForEach(creditEntries) { credit in
+                    HStack(spacing: 12) {
+                        CreditAvatarView(source: credit.avatarSource)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(credit.name)
+                            if !credit.detail.isEmpty {
+                                Text(credit.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-about-\(credit.id)")
+                }
+            }
+        }
+        .settingsSubpageStyle(
+            title: model.l10n("about_upstream_contributors", fallback: "上游贡献者名单"),
+            pageKey: "upstream_credits",
+            preferredColorScheme: model.preferredColorScheme
+        )
+    }
+}
+
+private struct CreditAvatarView: View {
+    let source: String
+
+    var body: some View {
+        Group {
+            if let localPath = DemoAssetBundle.filePath(for: source),
+               let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if !source.hasPrefix("http"),
+                      let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: source, url: nil) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                AsyncImage(url: URL(string: source)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                    }
+                }
+            }
+        }
+        .frame(width: 40, height: 40)
+        .clipShape(Circle())
+    }
+}

@@ -749,9 +749,8 @@ private final class AppLockOverlayView: UIView {
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(backdrop)
 
-        card.layer.cornerRadius = 30
-        card.layer.cornerCurve = .continuous
-        card.clipsToBounds = true
+        // 用户决策：应用锁玻璃卡片使用现代 cornerConfiguration，内部主解锁按钮采用非玻璃 `.filled()` 消除双层玻璃嵌套。
+        card.cornerConfiguration = .corners(radius: 30)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
 
@@ -772,16 +771,22 @@ private final class AppLockOverlayView: UIView {
 
         let title = UILabel()
         title.text = PixAPL10n.text("app_lock_locked_title", language: lang, fallback: "PixAP 已锁定")
-        title.font = .systemFont(ofSize: 20, weight: .bold)
+        title.font = UIFontMetrics(forTextStyle: .title3)
+            .scaledFont(for: .systemFont(ofSize: 20, weight: .bold))
+        title.adjustsFontForContentSizeCategory = true
         title.textColor = .label
+        title.textAlignment = .center
+        title.numberOfLines = 0
 
         statusLabel.text = PixAPL10n.text("app_lock_subtitle", language: lang, fallback: "使用面容 ID、触控 ID 或密码解锁")
-        statusLabel.font = .systemFont(ofSize: 13.5)
+        statusLabel.font = UIFontMetrics(forTextStyle: .footnote)
+            .scaledFont(for: .systemFont(ofSize: 13.5))
+        statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = .secondaryLabel
         statusLabel.textAlignment = .center
-        statusLabel.numberOfLines = 2
+        statusLabel.numberOfLines = 0
 
-        var cfg = UIButton.Configuration.prominentGlass()
+        var cfg = UIButton.Configuration.filled()
         cfg.cornerStyle = .capsule
         cfg.title = PixAPL10n.text("app_lock_unlock", language: lang, fallback: "立即解锁")
         cfg.image = UIImage(

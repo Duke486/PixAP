@@ -9,8 +9,10 @@ public enum PixivHosts {
     public static let imageStatic = "s.pximg.net"
 
     public static let echBootstrapHost = "cloudflare-ech.com"
+    public static let echAliDnsDohEndpoint = "https://223.5.5.5/dns-query"
     public static let echAliDnsEndpoint = "https://223.5.5.5/resolve?name=cloudflare-ech.com&type=HTTPS"
     public static let echCloudflareIPs = ["104.18.10.118", "104.18.11.118"]
+    public static let http3CloudflareIPs = ["104.18.42.239", "172.64.145.1", "104.18.10.118", "104.18.11.118"]
 
     public static let cloudflareDohHost = "1dot1dot1dot1.cloudflare-dns.com"
     public static let cloudflareDohIPs = ["104.16.248.249", "104.16.249.249"]

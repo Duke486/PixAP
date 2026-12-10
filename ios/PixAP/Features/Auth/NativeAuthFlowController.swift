@@ -426,10 +426,16 @@ struct NativeOOBEView: View {
                 Button {
                     model.finishStatsStep(enable: true)
                 } label: {
-                    Text(model.l10n("oobe_stats_enable_button", fallback: "开启"))
-                        .font(.headline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                    HStack(spacing: 6) {
+                        if model.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(model.l10n("oobe_stats_enable_button", fallback: "开启"))
+                            .font(.headline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -459,14 +465,20 @@ struct NativeOOBEView: View {
                     model.advance()
                 } label: {
                     HStack(spacing: 6) {
+                        if model.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
                         Text(
                             model.isLastStep
                                 ? model.l10n("done", fallback: "完成")
                                 : model.l10n("oobe_next_step", fallback: "下一步")
                         )
                         .font(.headline.weight(.semibold))
-                        Image(systemName: model.isLastStep ? "checkmark" : "arrow.right")
-                            .font(.subheadline.weight(.bold))
+                        if !model.isBusy {
+                            Image(systemName: model.isLastStep ? "checkmark" : "arrow.right")
+                                .font(.subheadline.weight(.bold))
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -649,29 +661,27 @@ struct NativeOOBEView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 3) {
-                        Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 3) {
+                            Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: true, vertical: false)
+                            statsPrivacyHighlightButton
+                        }
 
-                        Button {
-                            PixAPHaptics.impact(.light)
-                            showStatsPrivacyTip = true
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(model.l10n("oobe_stats_privacy_highlight", fallback: "安全无虞"))
-                                    .font(.subheadline.weight(.semibold))
-                                Image(systemName: "questionmark.circle")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(Color.accentColor)
+                        VStack(spacing: 4) {
+                            Text(model.l10n("oobe_stats_privacy_prefix", fallback: "数据仅保存在本机，隐私"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                            statsPrivacyHighlightButton
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("oobe-stats-privacy-tip-button")
-                        .popover(isPresented: $showStatsPrivacyTip, arrowEdge: .top) {
-                            OOBEStatsPrivacyTipView(language: model.currentLanguage)
-                                .presentationCompactAdaptation(.popover)
-                        }
+                    }
+                    .popover(isPresented: $showStatsPrivacyTip, arrowEdge: .top) {
+                        OOBEStatsPrivacyTipView(language: model.currentLanguage)
+                            .presentationCompactAdaptation(.popover)
                     }
                 }
                 .padding(.top, 10)
@@ -686,6 +696,23 @@ struct NativeOOBEView: View {
         }
         .accessibilityIdentifier("oobe-step-browsing-stats")
     }
+
+    private var statsPrivacyHighlightButton: some View {
+        Button {
+            PixAPHaptics.impact(.light)
+            showStatsPrivacyTip = true
+        } label: {
+            HStack(spacing: 3) {
+                Text(model.l10n("oobe_stats_privacy_highlight", fallback: "安全无虞"))
+                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "questionmark.circle")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("oobe-stats-privacy-tip-button")
+    }
 }
 
 struct OOBEStatsPrivacyTipView: View {
@@ -696,6 +723,17 @@ struct OOBEStatsPrivacyTipView: View {
     }
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            tipContent
+            ScrollView(showsIndicators: true) {
+                tipContent
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(minWidth: 260, idealWidth: 308, maxWidth: 340, alignment: .leading)
+    }
+
+    private var tipContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(l10n("oobe_stats_tip_title", "隐私安全说明"))
                 .font(.headline.weight(.bold))
@@ -723,7 +761,7 @@ struct OOBEStatsPrivacyTipView: View {
         }
         .multilineTextAlignment(.leading)
         .padding(18)
-        .frame(width: 308, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func tipRow(symbol: String, tint: Color, title: String, detail: String) -> some View {
@@ -954,110 +992,122 @@ struct NativeLoginView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Spacer()
+            GeometryReader { geo in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 20)
 
-                VStack(spacing: 14) {
-                    PixAPBrandIconBadge(size: 88)
+                        VStack(spacing: 14) {
+                            PixAPBrandIconBadge(size: 88)
 
-                    Text("PixAP")
-                        .font(.largeTitle.weight(.bold))
-                    Text(model.l10n("login_subtitle", fallback: "为 Apple 生态打造的原生 Pixiv 客户端"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.bottom, 32)
+                            Text("PixAP")
+                                .font(.largeTitle.weight(.bold))
+                            Text(model.l10n("login_subtitle", fallback: "为 Apple 生态打造的原生 Pixiv 客户端"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 32)
 
-                VStack(spacing: 12) {
-                    Button {
-                        model.startOAuth(create: false, preferSystemSession: false)
-                    } label: {
-                        HStack {
-                            if model.isBusy {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: "person.crop.circle.fill")
-                                Text(model.l10n("quick_view_login_button", fallback: "登录 Pixiv"))
-                                    .fontWeight(.semibold)
+                        VStack(spacing: 12) {
+                            Button {
+                                model.startOAuth(create: false, preferSystemSession: false)
+                            } label: {
+                                HStack {
+                                    if model.isBusy {
+                                        ProgressView().tint(.white)
+                                    } else {
+                                        Image(systemName: "person.crop.circle.fill")
+                                        Text(model.l10n("quick_view_login_button", fallback: "登录 Pixiv"))
+                                            .fontWeight(.semibold)
+                                            .multilineTextAlignment(.center)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.large)
+                            .disabled(model.isBusy)
+
+                            Button {
+                                model.startOAuth(create: false, preferSystemSession: true)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(model.l10n("login_with_system_browser", fallback: "通过系统浏览器安全登录"))
+                                        .fontWeight(.medium)
+                                        .multilineTextAlignment(.center)
+                                    PixAPExternalLinkIcon(size: 14, lineWidth: 1.65)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.large)
+                            .disabled(model.isBusy)
+
+                            Button {
+                                model.tokenError = nil
+                                model.showTokenSheet = true
+                            } label: {
+                                Label(
+                                    model.l10n("login_with_refresh_token", fallback: "使用 Refresh Token 登录"),
+                                    systemImage: "key.fill"
+                                )
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.large)
+                            .disabled(model.isBusy)
+
+                            if let error = model.errorMessage, !error.isEmpty {
+                                Text(error)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.top, 4)
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .disabled(model.isBusy)
+                        .frame(maxWidth: 340)
+                        .padding(.horizontal, 24)
 
-                    Button {
-                        model.startOAuth(create: false, preferSystemSession: true)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(model.l10n("login_with_system_browser", fallback: "通过系统浏览器安全登录"))
-                                .fontWeight(.medium)
-                            PixAPExternalLinkIcon(size: 14, lineWidth: 1.65)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .disabled(model.isBusy)
+                        Spacer(minLength: 24)
 
-                    Button {
-                        model.tokenError = nil
-                        model.showTokenSheet = true
-                    } label: {
-                        Label(
-                            model.l10n("login_with_refresh_token", fallback: "使用 Refresh Token 登录"),
-                            systemImage: "key.fill"
-                        )
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    .disabled(model.isBusy)
-
-                    if let error = model.errorMessage, !error.isEmpty {
-                        Text(error)
+                        HStack(spacing: 14) {
+                            Button(model.l10n("login_register_account", fallback: "注册账号")) {
+                                model.startOAuth(create: true, preferSystemSession: false)
+                            }
                             .font(.footnote)
-                            .foregroundStyle(.red)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 4)
-                    }
-                }
-                .frame(maxWidth: 340)
-                .padding(.horizontal, 24)
-
-                Spacer()
-
-                HStack(spacing: 14) {
-                    Button(model.l10n("login_register_account", fallback: "注册账号")) {
-                        model.startOAuth(create: true, preferSystemSession: false)
-                    }
-                    .font(.footnote)
-                    Text("|")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                    // 用户决策：登录页底部「服务条款」按钮打开外部浏览器，统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon。
-                    Button {
-                        model.openTerms()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(model.l10n("login_terms_of_service", fallback: "服务条款"))
-                            PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.5)
+                            Text("|")
+                                .font(.footnote)
+                                .foregroundStyle(.tertiary)
+                            // 用户决策：登录页底部「服务条款」按钮打开外部浏览器，统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon。
+                            Button {
+                                model.openTerms()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(model.l10n("login_terms_of_service", fallback: "服务条款"))
+                                    PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.5)
+                                }
+                            }
+                            .font(.footnote)
                         }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
                     }
-                    .font(.footnote)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
-                .padding(.bottom, 20)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.pixapGroupedBackground)
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.l10n("close", fallback: "关闭")) { model.dismiss() }

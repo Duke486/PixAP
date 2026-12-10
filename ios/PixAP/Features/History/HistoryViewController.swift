@@ -48,6 +48,15 @@ final class HistoryViewController: UIViewController,
     private let lockHintLabel = UILabel()
     private let unlockButton = UIButton(type: .system)
 
+    var onCanClearChanged: ((Bool) -> Void)?
+    var canClearHistory: Bool {
+        isUnlocked && !flatCards.isEmpty
+    }
+
+    private func notifyCanClearChanged() {
+        onCanClearChanged?(canClearHistory)
+    }
+
     init() {
         super.init(nibName: nil, bundle: nil)
     }
@@ -128,6 +137,7 @@ final class HistoryViewController: UIViewController,
             rebuildGroups(from: lastHistoryItems)
             updateEmptyState()
             collectionView.reloadData()
+            notifyCanClearChanged()
         }
     }
 
@@ -437,6 +447,7 @@ final class HistoryViewController: UIViewController,
             pendingBookmarkIds.removeAll()
             collectionView.reloadData()
         }
+        notifyCanClearChanged()
     }
 
     @objc private func authenticateBiometrics() {
@@ -494,6 +505,7 @@ final class HistoryViewController: UIViewController,
         lockStack.isHidden = true
         searchCapsule.isHidden = false
         collectionView.isHidden = false
+        notifyCanClearChanged()
         fetchHistory(word: searchQuery)
     }
 
@@ -512,8 +524,19 @@ final class HistoryViewController: UIViewController,
         })
         sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
         if let pop = sheet.popoverPresentationController {
-            pop.sourceView = view
-            pop.sourceRect = CGRect(x: view.bounds.width - 44, y: 12, width: 32, height: 32)
+            let navBarInWindow = navigationController?.navigationBar.window != nil
+            if navBarInWindow,
+               let trailingBarItem = parent?.navigationItem.rightBarButtonItems?.first
+                   ?? navigationItem.rightBarButtonItems?.first {
+                pop.barButtonItem = trailingBarItem
+            } else {
+                pop.sourceView = view
+                let navBarMaxY = navigationController?.navigationBar.frame.maxY ?? view.safeAreaInsets.top
+                let anchorY = max(16, min(navBarMaxY, max(view.safeAreaInsets.top, 44)))
+                let anchorX = max(16, view.bounds.width - view.safeAreaInsets.right - 32)
+                pop.sourceRect = CGRect(x: anchorX, y: anchorY, width: 1, height: 1)
+                pop.permittedArrowDirections = [.up]
+            }
         }
         present(sheet, animated: true)
     }
@@ -531,6 +554,7 @@ final class HistoryViewController: UIViewController,
             self.rebuildGroups(from: snapshot.items)
             self.updateEmptyState()
             self.collectionView.reloadData()
+            self.notifyCanClearChanged()
         }
     }
 
@@ -638,11 +662,12 @@ final class HistoryViewController: UIViewController,
         for ip in updatedIndexPaths {
             if let cell = collectionView.cellForItem(at: ip) as? ArtworkGridCell {
                 let card = groups[ip.section].cards[ip.item]
+                // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示全部历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
                 cell.configure(
                     with: card,
                     pureImageMode: false,
                     showAIBadge: config.showAIBadge,
-                    nsfwMode: config.effectiveNsfwMode,
+                    nsfwMode: "show",
                     translationPriority: .high,
                     translationDebounceMs: 25
                 ) { [weak self] in
@@ -895,9 +920,10 @@ struct NativeHistoryContainerView: View {
     let title: String
     @State private var controllerRef = WeakBox<HistoryViewController>()
     @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
+    @State private var canClearHistory: Bool = false
 
     var body: some View {
-        HistoryControllerRepresentable(box: controllerRef)
+        HistoryControllerRepresentable(box: controllerRef, canClearHistory: $canClearHistory)
             .ignoresSafeArea()
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
             .navigationTitle(title)
@@ -910,6 +936,7 @@ struct NativeHistoryContainerView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
+                    .disabled(!canClearHistory)
                     .accessibilityLabel(
                         PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录")
                     )
@@ -917,6 +944,7 @@ struct NativeHistoryContainerView: View {
             }
             .onAppear {
                 language = PixAPRuntime.shared.settings.language
+                canClearHistory = controllerRef.value?.canClearHistory ?? false
             }
             .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
                 language = PixAPRuntime.shared.settings.language
@@ -931,14 +959,29 @@ private final class WeakBox<T: AnyObject> {
 
 private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
     let box: WeakBox<HistoryViewController>
+    @Binding var canClearHistory: Bool
 
     func makeUIViewController(context: Context) -> HistoryViewController {
         let vc = HistoryViewController()
         box.value = vc
+        vc.onCanClearChanged = { canClear in
+            DispatchQueue.main.async {
+                if canClearHistory != canClear {
+                    canClearHistory = canClear
+                }
+            }
+        }
         return vc
     }
 
     func updateUIViewController(_ uiViewController: HistoryViewController, context: Context) {
         box.value = uiViewController
+        uiViewController.onCanClearChanged = { canClear in
+            DispatchQueue.main.async {
+                if canClearHistory != canClear {
+                    canClearHistory = canClear
+                }
+            }
+        }
     }
 }

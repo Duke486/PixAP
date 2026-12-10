@@ -297,15 +297,31 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         )
     }
 
+    // 用户决策：AI 翻译端点解析自动清除多余尾斜杠，对裸域名补齐 /v1/chat/completions，同时保留自定义版本路径与完整 /chat/completions 地址。
     var resolvedEndpointURL: URL? {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.isEmpty ? Self.defaultBaseURL : trimmed
-        let stripped = raw.hasSuffix("/") ? String(raw.dropLast()) : raw
-        if stripped.hasSuffix("/chat/completions") {
-            return URL(string: stripped)
+        var stripped = raw
+        while stripped.hasSuffix("/") {
+            stripped.removeLast()
         }
-        if stripped.hasSuffix("/v1") {
-            return URL(string: stripped + "/chat/completions")
+        guard !stripped.isEmpty,
+              let parsed = URL(string: stripped),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parsed.host,
+              !host.isEmpty else {
+            return nil
+        }
+        var normalizedPath = parsed.path
+        while normalizedPath.hasSuffix("/") {
+            normalizedPath.removeLast()
+        }
+        if normalizedPath.lowercased().hasSuffix("/chat/completions") {
+            return parsed
+        }
+        if normalizedPath.isEmpty {
+            return URL(string: stripped + "/v1/chat/completions")
         }
         return URL(string: stripped + "/chat/completions")
     }

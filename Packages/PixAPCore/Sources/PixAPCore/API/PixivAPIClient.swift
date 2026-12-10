@@ -569,6 +569,30 @@ public actor PixivAPIClient {
         return resp
     }
 
+    public func getRelatedUsers(seedUserId: Int, nextURL: String? = nil) async throws -> PixivUserPreviewsResponse {
+        if settings.isDemoMode {
+            let resp: PixivUserPreviewsResponse
+            if let nextURL, !nextURL.isEmpty {
+                resp = PixivUserPreviewsResponse(userPreviews: [], nextUrl: nil)
+            } else {
+                resp = await demo.relatedUsers(seedUserId: seedUserId)
+            }
+            for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
+            return resp
+        }
+        let resp: PixivUserPreviewsResponse
+        if let nextURL, !nextURL.isEmpty {
+            resp = try await getNext(nextURL)
+        } else {
+            resp = try await getJSON(
+                path: "/v1/user/related",
+                query: ["filter": "for_ios", "seed_user_id": String(seedUserId)]
+            )
+        }
+        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
+        return resp
+    }
+
     public func postFollowUser(userId: Int, restrict: String = "public") async throws {
         if settings.isDemoMode {
             await demo.setFollow(userId: userId, follow: true)
@@ -880,22 +904,6 @@ public actor PixivAPIClient {
             return await demo.officialMuteList()
         }
         return try await getJSON(path: "/v1/mute/list", query: [:])
-    }
-
-    public func editOfficialMuteList(
-        addUserIds: [Int] = [],
-        deleteUserIds: [Int] = [],
-        addTags: [String] = [],
-        deleteTags: [String] = []
-    ) async throws {
-        if settings.isDemoMode { return }
-        var form: [String: String] = [:]
-        if !addUserIds.isEmpty { form["add_user_ids[]"] = addUserIds.map(String.init).joined(separator: ",") }
-        if !deleteUserIds.isEmpty { form["delete_user_ids[]"] = deleteUserIds.map(String.init).joined(separator: ",") }
-        if !addTags.isEmpty { form["add_tags[]"] = addTags.joined(separator: ",") }
-        if !deleteTags.isEmpty { form["delete_tags[]"] = deleteTags.joined(separator: ",") }
-        guard !form.isEmpty else { return }
-        _ = try await postForm(path: "/v1/mute/edit", form: form)
     }
 
     public func getNext<T: Decodable>(_ nextURLString: String, requiresAuth: Bool = true) async throws -> T {

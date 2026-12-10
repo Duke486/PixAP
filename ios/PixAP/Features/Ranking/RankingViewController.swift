@@ -279,6 +279,7 @@ final class RankingViewController: UIViewController,
         return NativeCoreService.shared.currentDisplayConfig(containerSize: size)
     }
 
+    // 用户决策：排行磁盘快照恢复仅用于冷启防白屏，严禁覆盖当前语言实时生成的菜单标题与配置。
     private func restoreSnapshotIfAvailable() {
         guard let payload = NativeFeedDiskCache.load(FeedPayload.self, slot: "ranking"),
               !payload.artworks.isEmpty else {

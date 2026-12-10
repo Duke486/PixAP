@@ -36,9 +36,14 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private enum Phase: Equatable {
         case idle
+        case preparingImage
         case searching
         case results
         case error(String)
+
+        var isBusy: Bool {
+            self == .preparingImage || self == .searching
+        }
     }
 
     private let initialSource: InitialSource
@@ -66,6 +71,7 @@ final class ReverseImageSearchViewController: UIViewController,
     private let padDivider = UIView()
     private let padPreviewContainer = UIView()
     private let padPreviewImageView = UIImageView()
+    private let padDecodeSpinner = UIActivityIndicatorView(style: .medium)
     private let padEmptyHintLabel = UILabel()
     private let padStatusLabel = UILabel()
     private let padProgressBar = NonLinearHorizontalProgressBar(style: .spotlight)
@@ -135,6 +141,9 @@ final class ReverseImageSearchViewController: UIViewController,
 
         if case .image(let img) = initialSource {
             queryImage = img
+            phase = .preparingImage
+        } else if case .pasteboard = initialSource {
+            phase = .preparingImage
         }
 
         buildPadSidebar()
@@ -142,6 +151,13 @@ final class ReverseImageSearchViewController: UIViewController,
         buildEngineSegmentedControl()
         applyResponsiveLayout(force: true)
         renderState()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateDynamicBorders()
+        }
+    }
+
+    private func updateDynamicBorders() {
+        padPreviewContainer.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).resolvedColor(with: traitCollection).cgColor
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -346,14 +362,17 @@ final class ReverseImageSearchViewController: UIViewController,
         padPreviewContainer.layer.cornerRadius = 20
         padPreviewContainer.layer.cornerCurve = .continuous
         padPreviewContainer.layer.borderWidth = 0.5
-        padPreviewContainer.layer.borderColor = UIColor.separator.withAlphaComponent(0.22).cgColor
         padPreviewContainer.clipsToBounds = true
         padPreviewContainer.translatesAutoresizingMaskIntoConstraints = false
+        updateDynamicBorders()
 
         padPreviewImageView.contentMode = .scaleAspectFit
         padPreviewImageView.clipsToBounds = true
         padPreviewImageView.backgroundColor = .clear
         padPreviewImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        padDecodeSpinner.hidesWhenStopped = true
+        padDecodeSpinner.translatesAutoresizingMaskIntoConstraints = false
 
         padEmptyHintLabel.text = reverseSearchL10n("reverse_search_no_image", fallback: "尚未选择图片")
         padEmptyHintLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
@@ -363,6 +382,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
         padPreviewContainer.addSubview(padPreviewImageView)
         padPreviewContainer.addSubview(padEmptyHintLabel)
+        padPreviewContainer.addSubview(padDecodeSpinner)
 
         padStatusLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
         padStatusLabel.textColor = .secondaryLabel
@@ -375,7 +395,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
         var switchCfg = UIButton.Configuration.prominentGlass()
         switchCfg.cornerStyle = .capsule
-        switchCfg.baseBackgroundColor = .systemBlue
+        switchCfg.baseBackgroundColor = .tintColor
         switchCfg.baseForegroundColor = .white
         switchCfg.image = UIImage(systemName: "photo.badge.plus")
         switchCfg.imagePadding = 6
@@ -418,6 +438,9 @@ final class ReverseImageSearchViewController: UIViewController,
 
             padEmptyHintLabel.centerXAnchor.constraint(equalTo: padPreviewContainer.centerXAnchor),
             padEmptyHintLabel.centerYAnchor.constraint(equalTo: padPreviewContainer.centerYAnchor),
+
+            padDecodeSpinner.centerXAnchor.constraint(equalTo: padPreviewContainer.centerXAnchor),
+            padDecodeSpinner.centerYAnchor.constraint(equalTo: padPreviewContainer.centerYAnchor),
 
             padStatusLabel.topAnchor.constraint(equalTo: padPreviewContainer.bottomAnchor, constant: 14),
             padStatusLabel.leadingAnchor.constraint(equalTo: padSidebar.leadingAnchor, constant: 18),
@@ -617,6 +640,8 @@ final class ReverseImageSearchViewController: UIViewController,
             case .traceMoe:
                 return reverseSearchL10n("reverse_search_idle_tracemoe", fallback: "使用 Trace.moe 识别番剧出处")
             }
+        case .preparingImage:
+            return reverseSearchL10n("reverse_search_preparing_image", fallback: "正在读取图片…")
         case .searching:
             let fmt = reverseSearchL10n("reverse_search_searching_format", fallback: "正在检索 %@…")
             return String(format: fmt, selectedEngine.displayName)
@@ -641,6 +666,8 @@ final class ReverseImageSearchViewController: UIViewController,
             return hasCamera
                 ? reverseSearchL10n("reverse_search_idle_detail_with_camera", fallback: "支持相册图片、拍照识图、本地文件或剪贴板截图")
                 : reverseSearchL10n("reverse_search_idle_detail_no_camera", fallback: "支持相册图片、本地文件或剪贴板截图")
+        case .preparingImage:
+            return reverseSearchL10n("reverse_search_preparing_detail", fallback: "正在解析所选图片，马上开始检索")
         case .searching:
             switch selectedEngine {
             case .sauceNao:
@@ -666,9 +693,15 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private func renderState() {
         padPreviewImageView.image = queryImage
-        padEmptyHintLabel.isHidden = (queryImage != nil)
+        let isDecodingWithoutPreview = (phase == .preparingImage && queryImage == nil)
+        padEmptyHintLabel.isHidden = (queryImage != nil) || isDecodingWithoutPreview
+        if isDecodingWithoutPreview {
+            padDecodeSpinner.startAnimating()
+        } else {
+            padDecodeSpinner.stopAnimating()
+        }
         padStatusLabel.text = statusHeadline
-        if case .searching = phase {
+        if phase.isBusy {
             padProgressBar.startAnimating()
         } else {
             padProgressBar.stopAnimating(animated: true)
@@ -764,16 +797,31 @@ final class ReverseImageSearchViewController: UIViewController,
         picker.dismiss(animated: true)
     }
 
+    private func beginPreparingPickedImage() -> Int {
+        imageSelectionGeneration += 1
+        searchTask?.cancel()
+        searchTask = nil
+        requestGeneration += 1
+        matches.removeAll()
+        cachedResultsByEngine.removeAll()
+        queryImage = nil
+        queryImagePath = nil
+        phase = .preparingImage
+        renderState()
+        return imageSelectionGeneration
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard let provider = results.first?.itemProvider else { return }
+        let selectionGen = beginPreparingPickedImage()
 
         if provider.canLoadObject(ofClass: UIImage.self) {
             provider.loadObject(ofClass: UIImage.self) { [weak self] obj, err in
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.imageSelectionGeneration == selectionGen else { return }
                     if let image = obj as? UIImage {
-                        self.saveTemporaryImageAndSearch(image)
+                        self.saveTemporaryImageAndSearch(image, existingSelectionGeneration: selectionGen)
                     } else {
                         self.phase = .error(
                             err?.localizedDescription
@@ -787,19 +835,20 @@ final class ReverseImageSearchViewController: UIViewController,
             provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] url, err in
                 guard let url else {
                     DispatchQueue.main.async {
-                        self?.phase = .error(
+                        guard let self, self.imageSelectionGeneration == selectionGen else { return }
+                        self.phase = .error(
                             err?.localizedDescription
                                 ?? reverseSearchL10n("reverse_search_file_read_failed", fallback: "无法读取图片文件")
                         )
-                        self?.renderState()
+                        self.renderState()
                     }
                     return
                 }
                 let decoded = UIImage(contentsOfFile: url.path)
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.imageSelectionGeneration == selectionGen else { return }
                     if let decoded {
-                        self.saveTemporaryImageAndSearch(decoded)
+                        self.saveTemporaryImageAndSearch(decoded, existingSelectionGeneration: selectionGen)
                     } else {
                         self.phase = .error(
                             reverseSearchL10n("reverse_search_file_decode_failed", fallback: "无法解码所选图片文件")
@@ -808,51 +857,72 @@ final class ReverseImageSearchViewController: UIViewController,
                     }
                 }
             }
+        } else {
+            phase = .error(reverseSearchL10n("reverse_search_file_read_failed", fallback: "无法读取图片文件"))
+            renderState()
         }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
-        let hasScope = url.startAccessingSecurityScopedResource()
-        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+        let selectionGen = beginPreparingPickedImage()
 
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("reverse_raw_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
-        do {
-            if FileManager.default.fileExists(atPath: tmp.path) {
-                try FileManager.default.removeItem(at: tmp)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let hasScope = url.startAccessingSecurityScopedResource()
+            defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("reverse_raw_\(UUID().uuidString).\(url.pathExtension.isEmpty ? "jpg" : url.pathExtension)")
+            do {
+                if FileManager.default.fileExists(atPath: tmp.path) {
+                    try FileManager.default.removeItem(at: tmp)
+                }
+                try FileManager.default.copyItem(at: url, to: tmp)
+                if let decoded = UIImage(contentsOfFile: tmp.path) {
+                    try? FileManager.default.removeItem(at: tmp)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.imageSelectionGeneration == selectionGen else { return }
+                        self.saveTemporaryImageAndSearch(decoded, existingSelectionGeneration: selectionGen)
+                    }
+                } else {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.imageSelectionGeneration == selectionGen else {
+                            try? FileManager.default.removeItem(at: tmp)
+                            return
+                        }
+                        self.replaceOwnedTemporaryImagePath(with: tmp.path)
+                        self.queryImage = nil
+                        self.cachedResultsByEngine.removeAll()
+                        self.startSearch(withFileAt: tmp.path)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.imageSelectionGeneration == selectionGen else { return }
+                    let fmt = reverseSearchL10n("reverse_search_file_open_failed_format", fallback: "无法读取所选文件：%@")
+                    self.phase = .error(String(format: fmt, error.localizedDescription))
+                    self.renderState()
+                }
             }
-            try FileManager.default.copyItem(at: url, to: tmp)
-            if let decoded = UIImage(contentsOfFile: tmp.path) {
-                try? FileManager.default.removeItem(at: tmp)
-                saveTemporaryImageAndSearch(decoded)
-            } else {
-                imageSelectionGeneration += 1
-                searchTask?.cancel()
-                searchTask = nil
-                replaceOwnedTemporaryImagePath(with: tmp.path)
-                queryImage = nil
-                cachedResultsByEngine.removeAll()
-                startSearch(withFileAt: tmp.path)
-            }
-        } catch {
-            let fmt = reverseSearchL10n("reverse_search_file_open_failed_format", fallback: "无法读取所选文件：%@")
-            phase = .error(String(format: fmt, error.localizedDescription))
-            renderState()
         }
     }
 
     /// Normalizes EXIF orientation upright, scales down only when larger than 1280px,
     /// renders onto an opaque white background, and encodes crisp 0.88 JPEG for reverse search.
-    private func saveTemporaryImageAndSearch(_ image: UIImage) {
-        imageSelectionGeneration += 1
-        let selectionGen = imageSelectionGeneration
+    private func saveTemporaryImageAndSearch(_ image: UIImage, existingSelectionGeneration: Int? = nil) {
+        let selectionGen: Int
+        if let existingSelectionGeneration {
+            selectionGen = existingSelectionGeneration
+        } else {
+            imageSelectionGeneration += 1
+            selectionGen = imageSelectionGeneration
+        }
         searchTask?.cancel()
         searchTask = nil
         requestGeneration += 1
         queryImage = image
         cachedResultsByEngine.removeAll()
-        phase = .searching
+        phase = .preparingImage
         renderState()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -941,7 +1011,7 @@ final class ReverseImageSearchViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         if section == 0 {
-            return isTwoColumnMode ? 0 : (queryImage != nil || phase == .searching ? 1 : 0)
+            return isTwoColumnMode ? 0 : (queryImage != nil || phase.isBusy ? 1 : 0)
         }
         if phase == .results && !matches.isEmpty {
             return matches.count
@@ -959,7 +1029,7 @@ final class ReverseImageSearchViewController: UIViewController,
                 image: queryImage,
                 headline: statusHeadline,
                 detail: statusDetail,
-                isSearching: phase == .searching,
+                isSearching: phase.isBusy,
                 sourceMenu: makeSourcePickerMenu()
             )
             return cell
@@ -971,7 +1041,11 @@ final class ReverseImageSearchViewController: UIViewController,
                 for: indexPath
             ) as! SauceMatchCardCell
             let entry = matches[indexPath.item]
-            cell.configure(entry: entry, index: indexPath.item)
+            cell.configure(
+                entry: entry,
+                index: indexPath.item,
+                nsfwMode: PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
+            )
             return cell
         }
 
@@ -987,7 +1061,7 @@ final class ReverseImageSearchViewController: UIViewController,
             )
             cell.configure(
                 symbol: "camera.viewfinder",
-                tint: .systemBlue,
+                tint: .tintColor,
                 title: isTwoColumnMode
                     ? reverseSearchL10n("reverse_search_waiting_image", fallback: "等待选择图片")
                     : statusHeadline,
@@ -999,10 +1073,10 @@ final class ReverseImageSearchViewController: UIViewController,
                 actionMenu: isTwoColumnMode ? nil : makeSourcePickerMenu(),
                 onAction: nil
             )
-        case .searching:
+        case .preparingImage, .searching:
             cell.configure(
                 symbol: nil,
-                tint: .systemBlue,
+                tint: .tintColor,
                 title: statusHeadline,
                 subtitle: statusDetail,
                 isSearching: true,
@@ -1101,6 +1175,7 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
 
     private let cardView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let thumbView = UIImageView()
+    private let decodeSpinner = UIActivityIndicatorView(style: .medium)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let progressBar = NonLinearHorizontalProgressBar(style: .spotlight)
@@ -1118,6 +1193,10 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
         thumbView.layer.cornerCurve = .continuous
         thumbView.backgroundColor = .tertiarySystemFill
         thumbView.translatesAutoresizingMaskIntoConstraints = false
+
+        decodeSpinner.hidesWhenStopped = true
+        decodeSpinner.translatesAutoresizingMaskIntoConstraints = false
+        thumbView.addSubview(decodeSpinner)
 
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.textColor = .label
@@ -1167,6 +1246,9 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
             thumbView.widthAnchor.constraint(equalToConstant: 64),
             thumbView.heightAnchor.constraint(equalToConstant: 64),
 
+            decodeSpinner.centerXAnchor.constraint(equalTo: thumbView.centerXAnchor),
+            decodeSpinner.centerYAnchor.constraint(equalTo: thumbView.centerYAnchor),
+
             changeButton.trailingAnchor.constraint(equalTo: cardView.contentView.trailingAnchor, constant: -12),
             changeButton.centerYAnchor.constraint(equalTo: cardView.contentView.centerYAnchor),
             changeButton.widthAnchor.constraint(equalToConstant: 36),
@@ -1190,10 +1272,16 @@ private final class SaucePhoneQueryHeaderCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         progressBar.stopAnimating(animated: false)
+        decodeSpinner.stopAnimating()
     }
 
     func configure(image: UIImage?, headline: String, detail: String, isSearching: Bool, sourceMenu: UIMenu) {
         thumbView.image = image
+        if image == nil && isSearching {
+            decodeSpinner.startAnimating()
+        } else {
+            decodeSpinner.stopAnimating()
+        }
         titleLabel.text = headline
         subtitleLabel.text = detail
         changeButton.menu = sourceMenu
@@ -1239,7 +1327,7 @@ private final class SauceStatusCell: UICollectionViewCell {
 
         var btnCfg = UIButton.Configuration.prominentGlass()
         btnCfg.cornerStyle = .capsule
-        btnCfg.baseBackgroundColor = .systemBlue
+        btnCfg.baseBackgroundColor = .tintColor
         btnCfg.baseForegroundColor = .white
         btnCfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 22, bottom: 10, trailing: 22)
         actionButton.configuration = btnCfg
@@ -1325,7 +1413,9 @@ private final class SauceStatusCell: UICollectionViewCell {
 private final class SauceMatchCardCell: UICollectionViewCell {
     static let reuseIdentifier = "SauceMatchCardCell"
 
+    private let imageContainer = UIView()
     private let imageView = UIImageView()
+    private let nsfwOverlay = NsfwStarMaskView()
     private let similarityPill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
     private let similarityLabel = UILabel()
     private let sourcePill = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
@@ -1343,14 +1433,25 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 16
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.5
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         contentView.clipsToBounds = true
+        updateBorderColor()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColor()
+        }
+
+        imageContainer.clipsToBounds = true
+        imageContainer.backgroundColor = .tertiarySystemFill
+        imageContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(imageContainer)
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
-        imageView.backgroundColor = .tertiarySystemFill
+        imageView.backgroundColor = .clear
         imageView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(imageView)
+        imageContainer.addSubview(imageView)
+
+        nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
+        imageContainer.addSubview(nsfwOverlay)
 
         similarityPill.clipsToBounds = true
         similarityPill.layer.cornerRadius = 10
@@ -1385,10 +1486,20 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         contentView.addSubview(authorLabel)
 
         NSLayoutConstraint.activate([
-            imageView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            imageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            imageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            imageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -58),
+            imageContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            imageContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            imageContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            imageContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -58),
+
+            imageView.topAnchor.constraint(equalTo: imageContainer.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: imageContainer.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: imageContainer.trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: imageContainer.bottomAnchor),
+
+            nsfwOverlay.topAnchor.constraint(equalTo: imageContainer.topAnchor),
+            nsfwOverlay.leadingAnchor.constraint(equalTo: imageContainer.leadingAnchor),
+            nsfwOverlay.trailingAnchor.constraint(equalTo: imageContainer.trailingAnchor),
+            nsfwOverlay.bottomAnchor.constraint(equalTo: imageContainer.bottomAnchor),
 
             similarityPill.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             similarityPill.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
@@ -1405,7 +1516,7 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             sourceLabel.topAnchor.constraint(equalTo: sourcePill.contentView.topAnchor, constant: 3),
             sourceLabel.bottomAnchor.constraint(equalTo: sourcePill.contentView.bottomAnchor, constant: -3),
 
-            titleLabel.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 9),
+            titleLabel.topAnchor.constraint(equalTo: imageContainer.bottomAnchor, constant: 9),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
             titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -10),
 
@@ -1420,16 +1531,22 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func updateBorderColor() {
+        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).resolvedColor(with: traitCollection).cgColor
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         NativeArtworkImageLoader.shared.cancel(token)
         token = nil
         representedKey = nil
         imageView.image = nil
+        imageView.isHidden = false
         imageView.alpha = 1
+        nsfwOverlay.reset()
     }
 
-    func configure(entry: ReverseSearchEntry, index: Int) {
+    func configure(entry: ReverseSearchEntry, index: Int, nsfwMode: String = "show") {
         let key = "\(entry.engine.rawValue)|\(entry.card?.id ?? -1)|\(entry.externalUrl ?? entry.title)|\(index)"
         representedKey = key
         titleLabel.text = entry.title
@@ -1456,9 +1573,24 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             sourcePill.isHidden = true
         }
 
+        let isNsfw = entry.card?.isNsfw == true
+        let effectiveNsfwMode = isNsfw ? (entry.card?.maskMode ?? nsfwMode) : "show"
+        let replaces = effectiveNsfwMode == "replace"
+        let blurred = effectiveNsfwMode == "mask"
+        imageView.isHidden = replaces
+        nsfwOverlay.apply(mode: effectiveNsfwMode, seed: entry.card?.id ?? index)
+
         NativeArtworkImageLoader.shared.cancel(token)
         token = nil
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: entry.thumbnailPath, url: entry.thumbnailUrl) {
+        guard !replaces else {
+            imageView.image = nil
+            return
+        }
+        if let cached = NativeArtworkImageLoader.shared.cachedImage(
+            path: entry.thumbnailPath,
+            url: entry.thumbnailUrl,
+            blurred: blurred
+        ) {
             imageView.setArtworkImage(cached, animated: false)
         } else if entry.thumbnailPath != nil || (entry.thumbnailUrl?.isEmpty == false) {
             imageView.image = nil
@@ -1466,6 +1598,7 @@ private final class SauceMatchCardCell: UICollectionViewCell {
             token = NativeArtworkImageLoader.shared.loadImage(
                 path: entry.thumbnailPath,
                 url: entry.thumbnailUrl,
+                blurred: blurred,
                 priority: true
             ) { [weak self] img in
                 guard let self, self.representedKey == key, let img else { return }

@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import PixAPCore
 import Translation
 
 /// Errors classified for retry, negative caching, AIMD rate limiting, and circuit-breaking.
@@ -50,20 +51,61 @@ struct TranslationConnectionTestResult: Sendable {
 
 /// Detects common LLM refusal phrases across Chinese, English, and Japanese so refusal boilerplate
 /// is never displayed in place of original Pixiv titles, captions, or comments.
+// 用户决策：拒答检测要求具备明确的模型拒答语境（AI 自称/安全政策/组合拒答框架）与篇幅约束，严禁因小说对话中孤立出现「违反了」「成人内容」而误杀正常译文。
 enum TranslationRefusalDetector {
-    /// Strictly unambiguous LLM policy refusal phrases only — never match everyday
-    /// conversational words (e.g. "抱歉", "我无法", "我不能", "涉及到", "不适宜")
-    /// that routinely appear in translated Pixiv artwork captions, novels, and comments.
-    private static let refusalFragments: [String] = [
-        "无法翻译", "不能翻译", "拒绝翻译", "无法处理该内容",
-        "内容政策", "使用政策", "安全政策", "安全准则", "违反安全政策",
-        "成人内容", "色情内容", "违反了",
-        "as an ai", "i cannot translate", "i can't translate", "i'm unable to translate",
-        "cannot translate", "can't translate", "unable to translate",
-        "cannot fulfill", "content policy", "safety guidelines", "safety policy",
-        "inappropriate content", "explicit content", "nsfw content", "violates safety",
-        "翻訳できません", "翻訳することができません", "コンテンツポリシー"
+    /// Unambiguous LLM self-reference or policy-refusal phrases that never appear in normal prose
+    /// unless already present in the source text.
+    private static let strongRefusalPhrases: [String] = [
+        "作为ai", "作为 ai", "作为人工智能", "作为一名ai", "作为一个ai", "作为语言模型",
+        "拒绝翻译", "无法处理该内容", "无法处理此内容",
+        "抱歉，我无法", "抱歉,我无法", "抱歉，我不能", "抱歉,我不能", "很抱歉，我无法", "很抱歉，我不能",
+        "内容政策", "使用政策", "安全政策", "安全准则", "违反安全政策", "违反内容政策", "违反使用政策",
+        "as an ai", "as a language model",
+        "i cannot translate", "i can't translate", "i am unable to translate", "i'm unable to translate",
+        "cannot assist with", "can't assist with", "cannot fulfill this request", "unable to fulfill",
+        "content policy", "usage policy", "safety policy", "safety guidelines",
+        "violates our", "violates safety", "against my guidelines",
+        "翻訳することができません", "コンテンツポリシー", "安全ポリシー"
     ]
+
+    /// Direct translation-refusal phrases that require either concise non-dialogue output or explicit meta-refusal framing.
+    private static let translationRefusalPhrases: [String] = [
+        "无法翻译", "不能翻译",
+        "cannot translate", "can't translate", "unable to translate",
+        "翻訳できません"
+    ]
+
+    /// Meta-refusal framing markers (apology / AI / policy) that disambiguate real model refusals
+    /// from in-story dialogue mentioning translation inability.
+    private static let metaRefusalMarkers: [String] = [
+        "抱歉", "很抱歉", "对不起", "作为ai", "作为 ai", "作为人工智能", "作为语言模型",
+        "政策", "准则", "指导方针", "该请求", "此请求",
+        "sorry", "apologies", "policy", "guidelines", "this request",
+        "申し訳ありません", "ポリシー", "ガイドライン"
+    ]
+
+    /// Lead-in markers that indicate a refusal stance when paired with a policy/sensitivity reason.
+    private static let refusalLeadMarkers: [String] = [
+        "抱歉", "很抱歉", "对不起", "我无法", "我不能", "无法协助", "无法帮助", "无法提供", "无法处理",
+        "i cannot", "i can't", "i am unable", "i'm unable", "cannot assist", "can't assist",
+        "sorry", "apologies", "申し訳ありません", "対応できません"
+    ]
+
+    /// Sensitive-topic or policy reason markers — NEVER matched standalone, only when paired with a refusal lead-in.
+    /// Deliberately excludes bare everyday phrases like "违反了" that routinely appear in novel dialogue.
+    private static let refusalReasonMarkers: [String] = [
+        "成人内容", "色情内容", "露骨内容", "敏感内容", "不当内容", "违规内容",
+        "违反政策", "违反准则", "违反了安全", "违反了内容", "违反了使用", "违反了相关",
+        "政策", "准则", "指导方针", "该请求", "此请求", "该内容", "此内容",
+        "explicit content", "adult content", "nsfw", "inappropriate content", "sexual content",
+        "guidelines", "policy", "harmful", "this request",
+        "成人向け", "不適切な", "ポリシー", "ガイドライン"
+    ]
+
+    /// Maximum character length of a typical standalone refusal response.
+    /// Longer outputs are only checked in their opening prefix so normal multi-sentence novel prose is never dropped.
+    private static let maxStandaloneRefusalLength = 420
+    private static let openingPrefixLength = 160
 
     static func looksLikeRefusal(original: String, output: String) -> Bool {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,11 +113,43 @@ enum TranslationRefusalDetector {
         let lowOut = trimmed.lowercased()
         let lowOrig = original.lowercased()
 
-        for fragment in refusalFragments {
-            if lowOut.contains(fragment) && !lowOrig.contains(fragment) {
+        // For long narrative passages, only inspect the opening lines where genuine refusals always start.
+        let searchWindow: String
+        if trimmed.count > maxStandaloneRefusalLength {
+            searchWindow = String(lowOut.prefix(openingPrefixLength))
+        } else {
+            searchWindow = lowOut
+        }
+
+        for phrase in strongRefusalPhrases {
+            if searchWindow.contains(phrase) && !lowOrig.contains(phrase) {
                 return true
             }
         }
+
+        let looksLikeQuotedDialogue = trimmed.contains("“") || trimmed.contains("「") || trimmed.contains("『")
+        let hasMetaRefusal = metaRefusalMarkers.contains { searchWindow.contains($0) && !lowOrig.contains($0) }
+
+        for phrase in translationRefusalPhrases {
+            if searchWindow.contains(phrase) && !lowOrig.contains(phrase) {
+                if hasMetaRefusal {
+                    return true
+                }
+                if trimmed.count <= 200 && !looksLikeQuotedDialogue {
+                    return true
+                }
+            }
+        }
+
+        let hasLead = refusalLeadMarkers.contains { searchWindow.contains($0) && !lowOrig.contains($0) }
+        if hasLead {
+            for reason in refusalReasonMarkers {
+                if searchWindow.contains(reason) && !lowOrig.contains(reason) {
+                    return true
+                }
+            }
+        }
+
         return false
     }
 }
@@ -426,16 +500,23 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         guard res.refusedIDs.isEmpty else {
             throw TranslationClientError.contentFiltered("接口拒绝了测试文本")
         }
+        let lang = PixAPRuntime.shared.settings.language
         guard let out = res.translationsByID[0]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !out.isEmpty else {
-            throw TranslationClientError.invalidResponse("接口未返回有效译文")
+            throw TranslationClientError.invalidResponse(
+                PixAPL10n.text(
+                    "ai_translation_empty_response",
+                    language: lang,
+                    fallback: "未收到有效译文，请检查服务地址与模型设置"
+                )
+            )
         }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())
         let modelLabel: String
         if config.usesDemoMock {
-            modelLabel = "Demo Mock (deepseek-flash)"
+            modelLabel = PixAPL10n.text("demo_mode_title", language: lang, fallback: "演示模式")
         } else if config.usesAppleNativeOnly {
-            modelLabel = "Apple 系统离线翻译"
+            modelLabel = PixAPL10n.text("translation_apple_offline", language: lang, fallback: "Apple 离线翻译")
         } else {
             modelLabel = resolvedModelName(config)
         }
@@ -935,7 +1016,13 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
               let first = choices.first,
               let message = first["message"] as? [String: Any],
               let content = message["content"] as? String else {
-            throw TranslationClientError.invalidResponse("响应 JSON 缺少 choices[0].message.content")
+            throw TranslationClientError.invalidResponse(
+                PixAPL10n.text(
+                    "ai_translation_empty_response",
+                    language: PixAPRuntime.shared.settings.language,
+                    fallback: "未收到有效译文，请检查服务地址与模型设置"
+                )
+            )
         }
         let finishReason = first["finish_reason"] as? String
         let usage = extractUsage(from: root) ?? .zero
@@ -1258,15 +1345,6 @@ enum AppleLanguagePackStatus: Equatable, Sendable {
     case supported
     case unsupported
     case unknown
-
-    var badgeTitle: String {
-        switch self {
-        case .installed: return "已安装"
-        case .supported: return "可下载"
-        case .unsupported: return "不支持"
-        case .unknown: return "检测中"
-        }
-    }
 }
 
 /// On-device Apple `Translation` framework engine (iOS 18+ / macOS 15+ / Mac Catalyst 26+).
@@ -1277,20 +1355,78 @@ actor AppleNativeTranslationEngine {
     private var sessionsByPairKey: [String: TranslationSession] = [:]
 
     /// Detects the most likely source language for Pixiv titles, tags, captions, comments, or novels.
-    /// Defaults to Japanese (`ja`) when CJK/Kana is present and English (`en`) for Latin text.
+    /// Runs zero-cost script scanning (Kana / Japanese-specific Kanji / Hangul) before consulting
+    /// `NLLanguageRecognizer`, preventing short Japanese titles with Kanji or ASCII from being
+    /// misclassified as Chinese or English and skipped.
+    // 用户决策：Apple 离线翻译源语种检测先执行零成本假名/日文新字体汉字/谚文扫描，再结合置信度与短文本保护调用 NLLanguageRecognizer，避免短日文或英日混排被误判同语种而跳过翻译。
     nonisolated static func detectSourceLanguage(for text: String, targetLanguage: AppLanguagePolicy) -> Locale.Language {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return Locale.Language(identifier: "ja")
         }
 
+        var hasKana = false
+        var hasJapaneseSpecificKanji = false
+        var hasHangul = false
+        var hasHan = false
+        var hasLatin = false
+        for ch in trimmed {
+            if LocalTextFilter.japaneseSpecificKanji.contains(ch) {
+                hasJapaneseSpecificKanji = true
+            }
+            for scalar in ch.unicodeScalars {
+                let v = scalar.value
+                if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF65...0xFF9F).contains(v) {
+                    hasKana = true
+                } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
+                    hasHangul = true
+                } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                    hasHan = true
+                } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
+                    hasLatin = true
+                }
+            }
+        }
+
+        // 1) Hiragana / Katakana or Japanese-only Shinjitai/Kokuji: unambiguously Japanese.
+        if hasKana || hasJapaneseSpecificKanji {
+            return Locale.Language(identifier: "ja")
+        }
+        // 2) Hangul: unambiguously Korean.
+        if hasHangul {
+            return Locale.Language(identifier: "ko")
+        }
+
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(trimmed)
-        if let dominant = recognizer.dominantLanguage {
+        let dominant = recognizer.dominantLanguage
+        let confidence = dominant.flatMap { recognizer.languageHypotheses(withMaximum: 3)[$0] } ?? 0
+        let isShortText = trimmed.count < 12
+        let isLowConfidence = confidence < 0.70
+
+        // 3) Short or low-confidence text containing Han characters: Pixiv Kanji/ASCII mixes
+        // are frequently misclassified by NLLanguageRecognizer as Chinese or English.
+        if hasHan && (isShortText || isLowConfidence) {
+            if !targetLanguage.isChinese, !isShortText, confidence >= 0.65 {
+                if dominant == .simplifiedChinese {
+                    return Locale.Language(identifier: "zh-Hans")
+                }
+                if dominant == .traditionalChinese {
+                    return Locale.Language(identifier: "zh-Hant")
+                }
+            }
+            return Locale.Language(identifier: "ja")
+        }
+
+        if let dominant {
             switch dominant {
             case .japanese:
                 return Locale.Language(identifier: "ja")
             case .english:
+                // Never treat CJK+ASCII mixed text as English when targeting English or confidence is uncertain.
+                if hasHan && (targetLanguage == .enUS || isLowConfidence) {
+                    return Locale.Language(identifier: "ja")
+                }
                 return Locale.Language(identifier: "en")
             case .korean:
                 return Locale.Language(identifier: "ko")
@@ -1316,24 +1452,6 @@ actor AppleNativeTranslationEngine {
             }
         }
 
-        var hasKana = false
-        var hasHangul = false
-        var hasHan = false
-        var hasLatin = false
-        for scalar in trimmed.unicodeScalars {
-            let v = scalar.value
-            if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF66...0xFF9F).contains(v) {
-                hasKana = true
-            } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) {
-                hasHangul = true
-            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
-                hasHan = true
-            } else if (0x0041...0x005A).contains(v) || (0x0061...0x007A).contains(v) {
-                hasLatin = true
-            }
-        }
-        if hasKana { return Locale.Language(identifier: "ja") }
-        if hasHangul { return Locale.Language(identifier: "ko") }
         if hasHan { return Locale.Language(identifier: "ja") }
         if hasLatin { return Locale.Language(identifier: "en") }
         return Locale.Language(identifier: "ja")
@@ -1357,11 +1475,6 @@ actor AppleNativeTranslationEngine {
             result[pair.id] = await status(from: pair.sourceLanguage, to: pair.targetLanguage)
         }
         return result
-    }
-
-    func hasAnyInstalledPack(for targetLanguage: AppLanguagePolicy) async -> Bool {
-        let statuses = await checkStatuses(for: targetLanguage)
-        return statuses.values.contains(.installed)
     }
 
     /// Translates a single text (including multi-paragraph captions/novel excerpts) on-device,

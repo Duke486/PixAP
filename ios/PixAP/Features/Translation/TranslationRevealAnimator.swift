@@ -9,19 +9,51 @@ import UIKit
 @MainActor
 enum TranslationRevealAnimator {
     private static let sweepOverlayTag = 0x5452_5357 // "TRSW"
+    private static let maxConcurrentMaskSweeps = 4
+    private static var activeMaskSweepCount = 0
+
+    /// Self-accounting overlay container that guarantees `activeMaskSweepCount` is always decremented
+    /// on completion, explicit cancellation, or unexpected superview teardown (e.g. cell eviction).
+    private final class SweepOverlayView: UIView {
+        var onDeactivate: (() -> Void)?
+        private var didDeactivate = false
+
+        func deactivateIfNeeded() {
+            guard !didDeactivate else { return }
+            didDeactivate = true
+            onDeactivate?()
+            onDeactivate = nil
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if superview == nil {
+                deactivateIfNeeded()
+            }
+        }
+    }
 
     /// Cancels any active shimmer sweep overlay attached to `view` (call in `prepareForReuse`).
     static func cancelAnimations(on view: UIView) {
         view.layer.removeAllAnimations()
         guard let superview = view.superview else { return }
-        for sub in superview.subviews where sub.tag == sweepOverlayTag && sub.accessibilityIdentifier == overlayKey(for: view) {
+        let key = overlayKey(for: view)
+        var removedOverlay = false
+        for sub in superview.subviews where sub.tag == sweepOverlayTag && sub.accessibilityIdentifier == key {
+            (sub as? SweepOverlayView)?.deactivateIfNeeded()
             sub.layer.removeAllAnimations()
             sub.removeFromSuperview()
+            removedOverlay = true
+        }
+        if removedOverlay {
+            view.alpha = 1.0
         }
     }
 
     /// Replaces `label`'s text with an AI magic left-to-right gradient sweep when `animated == true`.
     /// When `animated == false` (e.g. local cache hit), sets text silently with zero overhead.
+    /// Automatically degrades to a lightweight cross-dissolve when `>= 4` concurrent mask sweeps are
+    /// already running so rapid scrolling never spawns dozens of offscreen mask render passes.
     static func applyMagicSweep(
         to label: UILabel,
         newText: String,
@@ -41,14 +73,16 @@ enum TranslationRevealAnimator {
             return
         }
 
-        if UIAccessibility.isReduceMotionEnabled {
+        if UIAccessibility.isReduceMotionEnabled || activeMaskSweepCount >= maxConcurrentMaskSweeps {
             UIView.transition(with: label, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 label.text = newText
             }
             return
         }
 
-        // 1) Snapshot current original label before swapping text.
+        // 1) Snapshot current original label at its exact pre-change geometry before swapping text.
+        let oldFrame = label.frame
+        let oldSize = label.bounds.size
         guard let oldSnapshot = label.snapshotView(afterScreenUpdates: false) else {
             UIView.transition(with: label, duration: 0.22, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 label.text = newText
@@ -56,20 +90,46 @@ enum TranslationRevealAnimator {
             return
         }
 
-        let overlayContainer = UIView(frame: label.frame)
+        // 2) Update underlying label first and synchronously settle layout without animation so multi-line
+        // labels whose line count changed have an accurate target frame before sizing the sweep overlay.
+        label.text = newText
+        label.invalidateIntrinsicContentSize()
+        UIView.performWithoutAnimation {
+            superview.setNeedsLayout()
+            superview.layoutIfNeeded()
+        }
+
+        let newFrame = label.frame
+        let overlayFrame: CGRect
+        if newFrame.width > 4 && newFrame.height > 4 {
+            overlayFrame = oldFrame.union(newFrame)
+        } else {
+            let fitted = label.sizeThatFits(CGSize(width: oldFrame.width, height: .greatestFiniteMagnitude))
+            let targetHeight = max(oldFrame.height, ceil(fitted.height))
+            overlayFrame = CGRect(x: oldFrame.minX, y: oldFrame.minY, width: oldFrame.width, height: targetHeight)
+        }
+
+        let overlayContainer = SweepOverlayView(frame: overlayFrame)
         overlayContainer.tag = sweepOverlayTag
         overlayContainer.accessibilityIdentifier = overlayKey(for: label)
         overlayContainer.isUserInteractionEnabled = false
         overlayContainer.backgroundColor = .clear
         overlayContainer.clipsToBounds = true
 
-        oldSnapshot.frame = overlayContainer.bounds
-        oldSnapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // Keep old snapshot at its exact original size aligned to its pre-swap origin (never stretch vertically
+        // when line counts differ between original and translated multi-line text).
+        oldSnapshot.autoresizingMask = []
+        oldSnapshot.frame = CGRect(
+            x: oldFrame.minX - overlayFrame.minX,
+            y: oldFrame.minY - overlayFrame.minY,
+            width: oldSize.width,
+            height: oldSize.height
+        )
         overlayContainer.addSubview(oldSnapshot)
 
-        // Soft wide-feather mask sweeping smoothly from left (0) to right (1).
+        // Soft wide-feather mask sweeping smoothly from left (0) to right (1) over the old snapshot bounds.
         let eraseMask = CAGradientLayer()
-        eraseMask.frame = overlayContainer.bounds
+        eraseMask.frame = oldSnapshot.bounds
         eraseMask.startPoint = CGPoint(x: 0, y: 0.5)
         eraseMask.endPoint = CGPoint(x: 1, y: 0.5)
         eraseMask.colors = [
@@ -81,7 +141,7 @@ enum TranslationRevealAnimator {
         eraseMask.locations = [-0.55, -0.35, -0.10, 0.05]
         oldSnapshot.layer.mask = eraseMask
 
-        // Subtle pearlescent sheen drifting gently along the reveal front (never harsh).
+        // Subtle pearlescent sheen drifting gently along the reveal front across the full union frame.
         let accent = label.tintColor ?? UIColor.systemBlue
         let isDark = label.traitCollection.userInterfaceStyle == .dark
         let softTint = accent.withAlphaComponent(isDark ? 0.16 : 0.10)
@@ -101,8 +161,12 @@ enum TranslationRevealAnimator {
         shimmerBand.locations = [-0.55, -0.36, -0.22, -0.08, 0.08]
         overlayContainer.layer.addSublayer(shimmerBand)
 
-        // 2) Update underlying label to translated text with a soft subtle bloom behind the sweep.
-        label.text = newText
+        activeMaskSweepCount += 1
+        overlayContainer.onDeactivate = {
+            activeMaskSweepCount = max(0, activeMaskSweepCount - 1)
+        }
+
+        // 3) Present underlying translated text with a soft subtle bloom behind the sweep.
         label.alpha = 0.72
         superview.insertSubview(overlayContainer, aboveSubview: label)
 
@@ -115,6 +179,7 @@ enum TranslationRevealAnimator {
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak overlayContainer] in
+            overlayContainer?.deactivateIfNeeded()
             overlayContainer?.removeFromSuperview()
         }
 

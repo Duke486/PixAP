@@ -77,34 +77,13 @@ public actor DemoCatalog {
     ]
     private static let bios = [
         "青空と海辺の風景、透明感のある少女イラストを描いています。お仕事のご連絡はプロフィール記載のメールまで。無断転載・AI学習禁止。",
-        "オリジナル中心に喫茶店や日常のひとコマを描いてます☕️ フォロー・ブクマ励みになります！作品集はBOOTHにて頒布中。",
-        "ファンタジー背景と光影表現が好きです。水彩ブラシで温かみのある世界を描いています。Skeb受付中！",
-        "ボカロと創作イラストを描いています🎵 ライブ衣装や季節イラスト多めです。リクエストいつもありがとうございます！",
-        "夕暮れ・星空・雨上がりの街並みなど、少しノスタルジックな風景を描きます。画集『夏色ノスタルジア』発売中。",
-        "和風・浴衣・季節の花をテーマに描いています🌸 たまに短編小説や挿絵も投稿してます。",
-        "Original character illustrations, street fashion, and pastel studies. Thank you for every bookmark and comment!",
-        "夜空と魔法少女、静かな町の情景を描いています✨ 連作シリーズ『星降る窓辺』更新中。",
-    ]
-    private static let extraTitles = [
-        "風の吹く丘で", "放課後の図書室", "茜色の帰り道", "雨音とクリームソーダ",
-        "銀世界のメモリー", "夜明けのプラネタリウム", "花びらの舞う中庭", "青い夏を閉じ込めて",
-        "Starlight Promenade", "静かな港町の朝", "木漏れ日のベンチ", "紫陽花の咲く路地裏",
-        "真夜中のアトリエ", "潮風と白いワンピース", "秋風の通学路", "ガラス玉の夏休み",
-        "Morning Coffee Sketch", "星屑のランタン", "雨上がりの踏切", "春霞の向こう側",
-        "午後のレコードショップ", "紅い鳥居と夕凪", "月の見えるベランダ", "Pastel Daydream",
-        "雲海を越える列車", "初夏の風鈴", "雪解けの駅ホーム", "ひまわり畑の記憶",
-        "Twilight Rooftop", "硝子窓の雨粒", "古い時計塔の下で", "夏の終わりの線香花火",
-        "碧い海の記憶", "白い自転車と坂道", "宵闇のランデブー", "Mint Breeze Study",
-        "桜並木と制服", "星降る夜の約束", "喫茶店の窓際席", "茜空と観覧車",
-        "霧の朝の森", "夏の入道雲", "紙飛行機と青空", "Quiet Harbor Light",
-        "雨宿りのバス停", "夜風に揺れるカーテン", "秋の古書店めぐり", "初雪の並木道",
-        "薄明の海岸線", "窓辺の黒猫", "琥珀色のティーカップ", "Summer Breeze 2026",
-    ]
-    private static let longTitles = [
-        "静かな海辺の喫茶店で過ごした夏の午後と、窓の外に広がる入道雲のスケッチ記録",
-        "雨上がりの石畳と紫陽花の小道で見つけた木漏れ日・制作メモ＆メイキング付き",
-        "A Quiet Afternoon Walk Along the Harbor Station — Watercolor & Light Study",
-        "星降る夜の天文台とランタンの灯り：冬コミ新刊イラスト集の表紙イラスト",
+        "オリジナル中心に喫茶店や猫耳、日常のひとコマとショート漫画を描いてます☕️ 作品集はBOOTHにて頒布中。",
+        "王道アニメ塗りの女の子や放課後ショート漫画、メカ線画を描いています✏️ Skeb受付中！",
+        "ボカロとポップな音楽イラストを描いています🎵 ライブ衣装や高彩度グラフィック多めです！",
+        "ドット絵・80sレトロセル画・夜の街並みなど、少しノスタルジックな情景を描きます。画集『雨夜のスケッチ』発売中。",
+        "和風・浴衣・巫女・現代浮世絵をテーマに描いています🌸 たまに季節の短編小説も投稿してます。",
+        "Original character illustrations, Y2K streetwear, and minimal pastel flat studies. Thank you for every bookmark!",
+        "夜空とキャンプ、無重力や天文台など静かな星の情景を描いています✨ 連作『星降る丘』更新中。",
     ]
     private static let tagTranslations: [String: String] = [
         "オリジナル": "original",
@@ -130,12 +109,16 @@ public actor DemoCatalog {
         "セーラー服": "sailor uniform",
         "メイド": "maid",
         "猫耳": "cat ears",
+        "猫": "cat",
+        "狐": "fox",
         "魔女": "witch",
         "エルフ": "elf",
         "巫女": "shrine maiden",
         "ファンタジー": "fantasy",
         "テックウェア": "techwear",
+        "ファッション": "fashion",
         "ポップ": "pop",
+        "音楽": "music",
         "宇宙服": "spacesuit",
         "入道雲": "cumulonimbus",
         "蛍": "fireflies",
@@ -146,15 +129,30 @@ public actor DemoCatalog {
         "背景": "background",
         "透明感": "transparency",
         "ノスタルジー": "nostalgia",
+        "ツインテール": "twin tails",
+        "ドット絵": "pixel art",
+        "レトロ": "retro",
+        "版画": "woodblock print",
+        "アイソメトリック": "isometric",
+        "メカ": "mecha",
+        "SF": "sci-fi",
+        "キャンプ": "camping",
+        "夜": "night",
+        "漫画": "manga",
+        "4コマ": "4-koma",
+        "恋愛": "romance",
+        "青春": "youth",
+        "短編": "short story",
+        "切ない": "bittersweet",
     ]
     private static let foreignTags = [
-        "オリジナル", "風景", "女の子", "桜", "夏休み", "夕焼け",
-        "海辺", "星空", "喫茶店", "水彩", "透明感", "背景",
+        "初音ミク", "オリジナル", "青空", "ドット絵", "ポップ", "和風",
+        "セーラー服", "喫茶店", "星空", "風景", "テックウェア", "猫耳",
     ]
     private static let themes = [
-        "日常", "青空", "紫陽花", "浴衣", "紅葉", "和風", "魔女", "ファンタジー",
-        "入道雲", "セーラー服", "猫耳", "メイド", "雪ミク", "初音ミク", "VOCALOID", "ノスタルジー",
-        "スケッチ", "創作", "落書き", "蛍", "夏", "冬", "ポップ", "テックウェア",
+        "透明感", "ツインテール", "日常", "浴衣", "紅葉", "巫女", "版画", "レトロ",
+        "アイソメトリック", "メカ", "キャンプ", "雪ミク", "VOCALOID", "落書き", "漫画", "4コマ",
+        "宇宙服", "エルフ", "メイド", "入道雲", "蛍", "夏", "冬", "夕焼け",
     ]
     private static let drawingTools: [[String]] = [
         ["CLIP STUDIO PAINT"],
@@ -162,16 +160,8 @@ public actor DemoCatalog {
         ["Procreate"],
         ["CLIP STUDIO PAINT", "Photoshop"],
         ["SAI2"],
-        ["Photoshop"],
+        ["Aseprite"],
         ["ibisPaint X"],
-    ]
-    private static let captions = [
-        "光の表現と空気感にこだわって描きました✨<br />ブクマ・いいね・コメントいつも励みになっています！",
-        "週末に訪れた静かな喫茶店をイメージして描いたオリジナル作品です☕️ 差分は後ほど追加予定です。",
-        "Painted with soft watercolor brushes to capture that quiet golden-hour atmosphere. Thank you for viewing!",
-        "季節の節目に合わせて描いた一枚です。背景の雲と逆光のグラデーションを丁寧に塗り込みました🎨",
-        "以前から描きたかった構図にようやく挑戦できました！よければ高解像度で細部まで見てもらえると嬉しいです。",
-        "画集『星降る窓辺』収録予定の描き下ろしイラストです。感想などいただけたら飛び跳ねて喜びます！",
     ]
     private static let createTimestamps = [
         "2026-12-06T21:10:00+09:00",
@@ -188,8 +178,105 @@ public actor DemoCatalog {
         "2026-11-24T19:10:00+09:00",
     ]
 
+    private struct DemoMangaDefinition {
+        let id: Int
+        let title: String
+        let authorId: Int
+        let pageFiles: [String]
+        let tags: [String]
+        let caption: String
+        let seriesId: Int?
+        let seriesTitle: String?
+    }
+
+    private static let mangaCatalog: [DemoMangaDefinition] = [
+        DemoMangaDefinition(
+            id: 1001,
+            title: "放課後のラムネ",
+            authorId: 3,
+            pageFiles: ["manga-01-p1.jpg", "manga-01-p2.jpg", "manga-01-p3.jpg"],
+            tags: ["漫画", "日常", "セーラー服", "夏", "オリジナル"],
+            caption: "放課後の自販機と川原でラムネを飲むだけの3ページ短編漫画です🫧 続きもゆるく描いていく予定です。",
+            seriesId: 1,
+            seriesTitle: "放課後スケッチ部"
+        ),
+        DemoMangaDefinition(
+            id: 1002,
+            title: "猫耳喫茶の研修日記",
+            authorId: 2,
+            pageFiles: ["manga-02-p1.jpg", "manga-02-p2.jpg", "manga-02-p3.jpg"],
+            tags: ["漫画", "猫耳", "喫茶店", "日常", "オリジナル"],
+            caption: "新人猫耳店員と看板三毛猫のほのぼの喫茶店ショート漫画☕️ 三段アイス運びに奮闘する回！",
+            seriesId: 2,
+            seriesTitle: "猫耳喫茶の研修日記"
+        ),
+        DemoMangaDefinition(
+            id: 1003,
+            title: "急な雨とミニ傘",
+            authorId: 3,
+            pageFiles: ["manga-03.jpg"],
+            tags: ["漫画", "4コマ", "日常", "セーラー服", "女の子"],
+            caption: "下校時ににわか雨が降ったのにミニ折りたたみ傘しか持ってなかったフルカラー4コマ☔️🌈",
+            seriesId: 1,
+            seriesTitle: "放課後スケッチ部"
+        ),
+        DemoMangaDefinition(
+            id: 1004,
+            title: "締切前夜のペンタブ猫",
+            authorId: 2,
+            pageFiles: ["manga-04.jpg"],
+            tags: ["漫画", "猫", "創作", "日常", "オリジナル"],
+            caption: "原稿の締切前夜に限って液タブのど真ん中で寝始めるうちの猫あるある漫画🐈",
+            seriesId: 3,
+            seriesTitle: "作画デスクの日常"
+        ),
+        DemoMangaDefinition(
+            id: 1005,
+            title: "放課後のラムネ · 夕暮れ番外編",
+            authorId: 1,
+            pageFiles: ["manga-01-p2.jpg", "manga-01-p3.jpg"],
+            tags: ["漫画", "日常", "夏", "夕焼け"],
+            caption: "本編からモノクロ2ページを抜粋した番外編カットです。川風の涼しさが伝われば嬉しいです！",
+            seriesId: 1,
+            seriesTitle: "放課後スケッチ部"
+        ),
+        DemoMangaDefinition(
+            id: 1006,
+            title: "猫耳喫茶の閉店後ケーキ",
+            authorId: 2,
+            pageFiles: ["manga-02-p1.jpg", "manga-02-p3.jpg"],
+            tags: ["漫画", "猫耳", "喫茶店", "猫"],
+            caption: "閉店後に看板猫とショートケーキを分け合うほっこり回🍰",
+            seriesId: 2,
+            seriesTitle: "猫耳喫茶の研修日記"
+        ),
+        DemoMangaDefinition(
+            id: 1007,
+            title: "放課後のふたり・ミニ落書き集",
+            authorId: 3,
+            pageFiles: ["art-14.jpg", "manga-03.jpg", "manga-01-p2.jpg"],
+            tags: ["漫画", "セーラー服", "日常", "落書き"],
+            caption: "カラー扉絵と4コマ＋モノクロおまけの3ページまとめログです。",
+            seriesId: 4,
+            seriesTitle: "放課後まとめログ"
+        ),
+        DemoMangaDefinition(
+            id: 1008,
+            title: "ティータイム落書き＆猫エッセイ",
+            authorId: 2,
+            pageFiles: ["art-25.jpg", "manga-02-p2.jpg", "manga-04.jpg"],
+            tags: ["漫画", "日常", "猫", "落書き"],
+            caption: "お題箱のカラーイラストと喫茶店・愛猫エッセイ漫画のまとめです☕️",
+            seriesId: 3,
+            seriesTitle: "作画デスクの日常"
+        ),
+    ]
+
     private var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
-    private var bookmarkRestrictByIllust: [Int: String] = [:]
+    private var bookmarkRestrictByIllust: [Int: String] = [
+        14: "private",
+        23: "private",
+    ]
     private var bookmarkTagsByIllust: [Int: [String]] = [
         1: ["初音ミク", "青空"],
         3: ["風景", "夕焼け"],
@@ -207,9 +294,19 @@ public actor DemoCatalog {
     private var commentsByNovel: [Int: [PixivComment]] = [:]
     private var nextCommentId = 90_000
 
-    // 用户决策：每次开启演示模式或冷启动时，将 20 张二次元演示插画与 6 张二次元画师头像各洗牌一次，全应用各榜单与瀑布流按该随机序列循环取图，且作品宽高与实际图片比例精确对齐。
+    // 用户决策：每次开启演示模式或冷启动时，将 30 张多元风格演示插画洗牌一次以保持发现页新鲜感，但每张作品的标题、标签、简介、画师身份、头像与主页横幅均与其真实画面精确绑定，杜绝图文错配。
     private var shuffledArtworks: [DemoGalleryItem]
     private var shuffledAvatars: [DemoGalleryItem]
+
+    private static func makeShuffledArtworks() -> [DemoGalleryItem] {
+        var list = DemoGalleryCatalog.artworks.shuffled()
+        // Keep art-10.jpg (authored by artist 2, 小鳥遊みお) at slot 10 (`id == 10`) so artist 2's
+        // harmless NSFW preview test card always matches its exact detail view & existing tests.
+        if let idx = list.firstIndex(where: { $0.file == "art-10.jpg" }), list.count > 9, idx != 9 {
+            list.swapAt(idx, 9)
+        }
+        return list
+    }
 
     public init(
         shuffledArtworks: [DemoGalleryItem]? = nil,
@@ -217,23 +314,14 @@ public actor DemoCatalog {
     ) {
         self.shuffledArtworks = (shuffledArtworks?.isEmpty == false)
             ? shuffledArtworks!
-            : DemoGalleryCatalog.artworks.shuffled()
+            : Self.makeShuffledArtworks()
         self.shuffledAvatars = (shuffledAvatars?.isEmpty == false)
             ? shuffledAvatars!
-            : DemoGalleryCatalog.avatars.shuffled()
-    }
-
-    public func reshuffle() {
-        shuffledArtworks = DemoGalleryCatalog.artworks.shuffled()
-        shuffledAvatars = DemoGalleryCatalog.avatars.shuffled()
+            : DemoGalleryCatalog.avatars
     }
 
     public func currentArtworkSequence() -> [DemoGalleryItem] {
         shuffledArtworks
-    }
-
-    public func currentAvatarSequence() -> [DemoGalleryItem] {
-        shuffledAvatars
     }
 
     // MARK: - Session-Shuffled Gallery Helpers
@@ -246,14 +334,15 @@ public actor DemoCatalog {
     }
 
     private func avatar(for userId: Int) -> DemoGalleryItem {
-        let count = shuffledAvatars.count
-        guard count > 0 else { return DemoGalleryCatalog.avatars[0] }
-        let idx = (((userId - 1) % count) + count) % count
-        return shuffledAvatars[idx]
+        DemoGalleryCatalog.avatar(forArtistId: userId)
     }
 
     private func photoURL(_ id: Int) -> String {
         artwork(for: id - 1).primaryURLString
+    }
+
+    private func assetURL(_ file: String, fallbackSlot: Int = 1) -> String {
+        DemoGalleryCatalog.item(named: file)?.primaryURLString ?? photoURL(fallbackSlot)
     }
 
     private func avatarURL(_ userId: Int) -> String {
@@ -281,47 +370,110 @@ public actor DemoCatalog {
         )
     }
 
-    public func buildIllust(id: Int, forceNsfw: Bool = false) -> PixivIllust {
-        let clampedId = max(1, id)
-        let authorId = ((clampedId - 1) % Self.names.count) + 1
-        let user = buildUser(id: authorId)
-        let art = artwork(for: clampedId - 1)
-        let (w, h) = (art.width, art.height)
-        let imgPath = art.primaryURLString
-        let multiPage = (clampedId % 5 == 0)
-        let pageCount = multiPage ? (clampedId % 10 == 0 ? 4 : 3) : 1
-        let isOfficialAI = !multiPage && (clampedId % 7 == 0)
-        let isTagOnlyAI = !multiPage && !isOfficialAI && (clampedId % 19 == 0)
-        let isToolOnlyAI = !multiPage && !isOfficialAI && !isTagOnlyAI && (clampedId == 23 || clampedId == 47)
-        let isUgoira = !multiPage && (clampedId % 11 == 0)
-
-        let title: String
-        let cycle = (clampedId - 1) / max(1, shuffledArtworks.count)
-        if clampedId % 12 == 10 {
-            title = Self.longTitles[(clampedId / 12) % Self.longTitles.count]
-        } else if cycle == 0 && !art.title.isEmpty {
-            title = art.title
-        } else {
-            title = Self.extraTitles[(clampedId - 1) % Self.extraTitles.count]
-        }
-
-        let metaPages: [PixivMetaPage] = multiPage ? (0..<pageCount).map { pageIdx in
-            let p = photoURL(clampedId + pageIdx)
+    private func buildMangaWork(from def: DemoMangaDefinition) -> PixivIllust {
+        let pages: [DemoGalleryItem] = def.pageFiles.compactMap { DemoGalleryCatalog.item(named: $0) }
+        let cover = pages.first ?? DemoGalleryCatalog.manga[0]
+        let user = buildUser(id: def.authorId)
+        let imgPath = cover.primaryURLString
+        let multiPage = pages.count > 1
+        let metaPages: [PixivMetaPage] = multiPage ? pages.map { item in
+            let p = item.primaryURLString
             return PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p, medium: p, large: p, original: p))
         } : []
+        let tags = def.tags.map { PixivTag(name: $0, translatedName: Self.tagTranslations[$0]) }
+        let seed = Self.stableSeed("manga-\(def.id)")
+        let totalBookmarks = 680 + (seed % 9_800)
+        let totalView = totalBookmarks * 5 + (seed % 720)
+        return PixivIllust(
+            id: def.id,
+            title: def.title,
+            type: "manga",
+            imageUrls: PixivImageUrls(squareMedium: imgPath, medium: imgPath, large: imgPath, original: imgPath),
+            caption: def.caption,
+            restrict: 0,
+            user: user,
+            tags: tags,
+            tools: ["CLIP STUDIO PAINT EX"],
+            createDate: Self.createTimestamps[(def.id) % Self.createTimestamps.count],
+            pageCount: max(1, pages.count),
+            width: cover.width,
+            height: cover.height,
+            sanityLevel: 2,
+            xRestrict: 0,
+            series: def.seriesId.map { PixivIllustSeriesSummary(id: $0, title: def.seriesTitle ?? def.title) },
+            metaSinglePage: multiPage ? nil : PixivMetaSinglePage(originalImageUrl: imgPath),
+            metaPages: metaPages,
+            totalView: totalView,
+            totalBookmarks: totalBookmarks,
+            isBookmarked: bookmarks.contains(def.id),
+            visible: true,
+            isMuted: false,
+            totalComments: (commentsByIllust[def.id]?.count ?? 4),
+            illustAIType: 1
+        )
+    }
 
-        let foreign1 = Self.foreignTags[(clampedId - 1) % Self.foreignTags.count]
-        let foreign2 = Self.foreignTags[(clampedId + 3) % Self.foreignTags.count]
+    public func buildIllust(id: Int, forceNsfw: Bool = false) -> PixivIllust {
+        if let mangaDef = Self.mangaCatalog.first(where: { $0.id == id }) {
+            return buildMangaWork(from: mangaDef)
+        }
+        if id >= 2001, id < 2001 + DemoGalleryCatalog.novels.count {
+            return buildIllust(for: DemoGalleryCatalog.novels[id - 2001], id: id, forceNsfw: forceNsfw)
+        }
+        if id >= 2101, id < 2101 + DemoGalleryCatalog.banners.count {
+            return buildIllust(for: DemoGalleryCatalog.banners[id - 2101], id: id, forceNsfw: forceNsfw)
+        }
+        let clampedId = max(1, id)
+        let art = artwork(for: clampedId - 1)
+        return buildIllust(for: art, id: clampedId, forceNsfw: forceNsfw)
+    }
+
+    /// Builds a `PixivIllust` whose author, title, tags, caption, and dimensions strictly match `art`.
+    public func buildIllust(for art: DemoGalleryItem, id: Int, forceNsfw: Bool = false) -> PixivIllust {
+        let clampedId = max(1, id)
+        let authorId = art.authorId
+        let user = buildUser(id: authorId)
+        let (w, h) = (art.width, art.height)
+        let imgPath = art.primaryURLString
+        let isArtwork = art.kind == .artwork
+        let multiPage = isArtwork && (clampedId % 5 == 0)
+        let pageCount = multiPage ? (clampedId % 10 == 0 ? 4 : 3) : 1
+        let isOfficialAI = isArtwork && !multiPage && (clampedId % 7 == 0)
+        let isTagOnlyAI = isArtwork && !multiPage && !isOfficialAI && (clampedId % 19 == 0)
+        let isToolOnlyAI = isArtwork && !multiPage && !isOfficialAI && !isTagOnlyAI && (clampedId == 23 || clampedId == 47)
+        let isUgoira = isArtwork && !multiPage && (clampedId % 11 == 0)
+
+        let title: String
+        let cycle = isArtwork ? (clampedId - 1) / max(1, shuffledArtworks.count) : 0
+        if isArtwork && clampedId % 12 == 10 {
+            let leadTag = art.tags.first ?? "オリジナル"
+            title = "\(art.title) — \(leadTag)イラスト制作メモ＆ラフ差分まとめ"
+        } else if cycle == 0 {
+            title = art.title
+        } else if cycle == 1 {
+            title = "\(art.title) · 差分"
+        } else {
+            title = "\(art.title) (Sketch)"
+        }
+
+        // For multi-page works, prefer fellow artworks by the same artist so pages stay thematically cohesive.
+        let metaPages: [PixivMetaPage]
+        if multiPage {
+            let sameAuthor = DemoGalleryCatalog.artworks.filter { $0.authorId == authorId && $0.file != art.file }
+            let others = shuffledArtworks.filter { $0.file != art.file && $0.authorId != authorId }
+            let pageItems = [art] + Array((sameAuthor + others).prefix(pageCount - 1))
+            metaPages = pageItems.map { item in
+                let p = item.primaryURLString
+                return PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p, medium: p, large: p, original: p))
+            }
+        } else {
+            metaPages = []
+        }
+
         var tags: [PixivTag] = []
         var seenTags = Set<String>()
         for artTag in art.tags where seenTags.insert(artTag).inserted {
             tags.append(PixivTag(name: artTag, translatedName: Self.tagTranslations[artTag]))
-        }
-        if seenTags.insert(foreign1).inserted {
-            tags.append(PixivTag(name: foreign1, translatedName: Self.tagTranslations[foreign1]))
-        }
-        if tags.count < 5, seenTags.insert(foreign2).inserted {
-            tags.append(PixivTag(name: foreign2, translatedName: Self.tagTranslations[foreign2]))
         }
         if isOfficialAI && clampedId % 14 == 0 {
             tags.append(PixivTag(name: "AIイラスト", translatedName: "AI illustration"))
@@ -335,7 +487,7 @@ public actor DemoCatalog {
             tags.append(PixivTag(name: "R-18", translatedName: "R-18"))
         }
 
-        let organicSeed = Self.stableSeed("stats-\(clampedId)")
+        let organicSeed = Self.stableSeed("stats-\(clampedId)-\(art.file)")
         let totalBookmarks = 320 + (organicSeed % 18_400)
         let totalView = totalBookmarks * (4 + (organicSeed % 5)) + (organicSeed % 940)
         if totalBookmarks >= 5_000, let primaryTag = art.tags.first {
@@ -350,9 +502,22 @@ public actor DemoCatalog {
             }
         }
 
-        let tools = isToolOnlyAI ? ["Stable Diffusion"] : Self.drawingTools[(clampedId - 1) % Self.drawingTools.count]
-        let caption = Self.captions[(clampedId - 1) % Self.captions.count]
+        let tools: [String]
+        if isToolOnlyAI {
+            tools = ["Stable Diffusion"]
+        } else if art.tags.contains("ドット絵") {
+            tools = ["Aseprite"]
+        } else {
+            tools = Self.drawingTools[(authorId - 1) % Self.drawingTools.count]
+        }
+        let caption = art.caption.isEmpty
+            ? "ご覧いただきありがとうございます！ブクマ・いいね励みになります✨"
+            : art.caption
         let createDate = Self.createTimestamps[(clampedId - 1) % Self.createTimestamps.count]
+        let seriesTitles = [
+            "青空スケッチ集", "喫茶店の午後", "放課後スケッチ部", "POP SOUND COLLECTION",
+            "雨夜ノスタルジア", "季節の和風帖", "Mint Street Lookbook", "星降る丘",
+        ]
         return PixivIllust(
             id: clampedId,
             title: title,
@@ -369,7 +534,9 @@ public actor DemoCatalog {
             height: h,
             sanityLevel: forceNsfw ? 6 : 2,
             xRestrict: forceNsfw ? 1 : 0,
-            series: clampedId % 9 == 0 ? PixivIllustSeriesSummary(id: (clampedId % 7) + 1, title: "星降る窓辺") : nil,
+            series: clampedId % 9 == 0
+                ? PixivIllustSeriesSummary(id: authorId, title: seriesTitles[(authorId - 1) % seriesTitles.count])
+                : nil,
             metaSinglePage: multiPage ? nil : PixivMetaSinglePage(originalImageUrl: imgPath),
             metaPages: metaPages,
             totalView: totalView,
@@ -380,6 +547,27 @@ public actor DemoCatalog {
             totalComments: (commentsByIllust[clampedId]?.count ?? 5),
             illustAIType: isOfficialAI ? 2 : 1
         )
+    }
+
+    /// Resolves a specific catalog artwork by filename while preserving its session slot ID if present.
+    public func illustByFile(_ file: String) -> PixivIllust {
+        if let idx = shuffledArtworks.firstIndex(where: { $0.file == file }) {
+            return buildIllust(id: idx + 1)
+        }
+        if let mangaDef = Self.mangaCatalog.first(where: { $0.pageFiles.contains(file) }) {
+            return buildMangaWork(from: mangaDef)
+        }
+        if let novelIdx = DemoGalleryCatalog.novels.firstIndex(where: { $0.file == file }) {
+            return buildIllust(for: DemoGalleryCatalog.novels[novelIdx], id: 2001 + novelIdx)
+        }
+        if let bannerIdx = DemoGalleryCatalog.banners.firstIndex(where: { $0.file == file }) {
+            return buildIllust(for: DemoGalleryCatalog.banners[bannerIdx], id: 2101 + bannerIdx)
+        }
+        if let item = DemoGalleryCatalog.item(named: file) {
+            let syntheticId = 2200 + abs(Self.stableSeed(file) % 500)
+            return buildIllust(for: item, id: syntheticId)
+        }
+        return buildIllust(id: 1)
     }
 
     // MARK: - Feeds, Rankings, Search, QuickView, Profile, Comments, Spotlights
@@ -393,31 +581,43 @@ public actor DemoCatalog {
     }
 
     public func mangaRecommend(offset: Int = 0, limit: Int = 24) -> PixivIllustsResponse {
-        let ids = (1...72).filter { $0 % 2 == 0 }
-        let slice = Array(ids.dropFirst(offset).prefix(limit)).map { id -> PixivIllust in
+        let curatedManga = Self.mangaCatalog.map { buildMangaWork(from: $0) }
+        let extraStoryWorks = (1...30).filter { $0 % 3 == 0 }.map { id -> PixivIllust in
             var item = buildIllust(id: id)
             item.type = "manga"
             return item
         }
+        let all = curatedManga + extraStoryWorks
+        let slice = Array(all.dropFirst(offset).prefix(limit))
         let nextOffset = offset + slice.count
         return PixivIllustsResponse(
             illusts: slice,
-            nextUrl: nextOffset < ids.count ? "demo://manga?offset=\(nextOffset)" : nil
+            nextUrl: nextOffset < all.count ? "demo://manga?offset=\(nextOffset)" : nil
         )
     }
 
     public func newIllusts(contentType: String = "illust", offset: Int = 0, limit: Int = 24) -> PixivIllustsResponse {
-        let allIds = Array((1...72).reversed())
-        let ids = contentType == "manga" ? allIds.filter { $0 % 2 == 0 } : allIds
-        let slice = Array(ids.dropFirst(offset).prefix(limit)).map { id -> PixivIllust in
-            var item = buildIllust(id: id)
-            if contentType == "manga" { item.type = "manga" }
-            return item
+        if contentType == "manga" {
+            let curated = Self.mangaCatalog.reversed().map { buildMangaWork(from: $0) }
+            let extra = Array((1...30).reversed()).filter { $0 % 3 == 0 }.map { id -> PixivIllust in
+                var item = buildIllust(id: id)
+                item.type = "manga"
+                return item
+            }
+            let all = curated + extra
+            let slice = Array(all.dropFirst(offset).prefix(limit))
+            let nextOffset = offset + slice.count
+            return PixivIllustsResponse(
+                illusts: slice,
+                nextUrl: nextOffset < all.count ? "demo://new?type=manga&offset=\(nextOffset)" : nil
+            )
         }
+        let allIds = Array((1...72).reversed())
+        let slice = Array(allIds.dropFirst(offset).prefix(limit)).map { buildIllust(id: $0) }
         let nextOffset = offset + slice.count
         return PixivIllustsResponse(
             illusts: slice,
-            nextUrl: nextOffset < ids.count ? "demo://new?type=\(contentType)&offset=\(nextOffset)" : nil
+            nextUrl: nextOffset < allIds.count ? "demo://new?type=\(contentType)&offset=\(nextOffset)" : nil
         )
     }
 
@@ -483,7 +683,7 @@ public actor DemoCatalog {
     public func userDetail(userId: Int) -> PixivUserDetailResponse {
         let idx = (((userId - 1) % Self.names.count) + Self.names.count) % Self.names.count
         let user = buildUser(id: userId)
-        let banner = photoURL(userId + 10)
+        let banner = DemoGalleryCatalog.banner(forArtistId: userId).primaryURLString
         let followCounts = [142, 89, 234, 67, 318, 115, 54, 196]
         let illustCounts = [86, 124, 64, 152, 93, 71, 48, 108]
         let bookmarkCounts = [640, 420, 910, 530, 1280, 390, 275, 760]
@@ -504,15 +704,37 @@ public actor DemoCatalog {
         return PixivUserDetailResponse(user: user, profile: profile)
     }
 
+    private func artworkIds(forArtistId artistId: Int) -> [Int] {
+        let target = (((artistId - 1) % Self.names.count) + Self.names.count) % Self.names.count + 1
+        let own = (1...shuffledArtworks.count).filter { artwork(for: $0 - 1).authorId == target }
+        return own.isEmpty ? [target] : own
+    }
+
     public func userIllusts(userId: Int, type: String, offset: Int = 0, limit: Int = 12) -> PixivIllustsResponse {
-        let baseIds = (1...72).filter { (($0 - 1) % Self.names.count) + 1 == ((userId - 1) % Self.names.count) + 1 }
-        // Provide 18 works per demo artist so multi-page pagination is visibly testable in DemoMode.
-        let expanded = baseIds + baseIds.map { $0 + 72 }
-        let slice = Array(expanded.dropFirst(offset).prefix(limit)).map { id -> PixivIllust in
-            var ill = buildIllust(id: id)
-            if type == "manga" { ill.type = "manga" }
-            return ill
+        let target = (((userId - 1) % Self.names.count) + Self.names.count) % Self.names.count + 1
+        if type == "manga" {
+            let ownManga = Self.mangaCatalog.filter { $0.authorId == target }.map { buildMangaWork(from: $0) }
+            let fallbackManga = Self.mangaCatalog.filter { $0.authorId != target }.map { buildMangaWork(from: $0) }
+            let combined = ownManga + fallbackManga
+            let slice = Array(combined.dropFirst(offset).prefix(limit))
+            let nextOffset = offset + slice.count
+            return PixivIllustsResponse(
+                illusts: slice,
+                nextUrl: nextOffset < combined.count ? "demo://user_illusts?user_id=\(userId)&type=manga&offset=\(nextOffset)" : nil
+            )
         }
+        let ownIds = artworkIds(forArtistId: target)
+        // Expand cleanly across cycles while keeping every work authored by this artist for pagination testing.
+        var expanded: [Int] = []
+        let cycleStep = max(1, shuffledArtworks.count)
+        var cycle = 0
+        while expanded.count < 18 {
+            for baseId in ownIds where expanded.count < 18 {
+                expanded.append(baseId + cycle * cycleStep)
+            }
+            cycle += 1
+        }
+        let slice = Array(expanded.dropFirst(offset).prefix(limit)).map { buildIllust(id: $0) }
         let nextOffset = offset + slice.count
         return PixivIllustsResponse(
             illusts: slice,
@@ -521,7 +743,16 @@ public actor DemoCatalog {
     }
 
     public func userBookmarks(restrict: String, tag: String?, offset: Int = 0, limit: Int = 12) -> PixivIllustsResponse {
-        let sorted = bookmarks.sorted()
+        let normalizedRestrict = restrict.lowercased()
+        let sorted = bookmarks.sorted().filter { id in
+            if normalizedRestrict == "private" {
+                return (bookmarkRestrictByIllust[id] ?? "public") == "private"
+            }
+            if normalizedRestrict == "public" {
+                return (bookmarkRestrictByIllust[id] ?? "public") == "public"
+            }
+            return true
+        }
         var items = sorted.map { buildIllust(id: $0) }
         if let tag, !tag.isEmpty {
             items = items.filter { ill in
@@ -531,10 +762,22 @@ public actor DemoCatalog {
         }
         let slice = Array(items.dropFirst(offset).prefix(limit))
         let nextOffset = offset + slice.count
-        return PixivIllustsResponse(
-            illusts: slice,
-            nextUrl: nextOffset < items.count ? "demo://bookmarks?restrict=\(restrict)&offset=\(nextOffset)" : nil
-        )
+        var nextURL: String?
+        if nextOffset < items.count {
+            var comps = URLComponents()
+            comps.scheme = "demo"
+            comps.host = "bookmarks"
+            var queryItems = [
+                URLQueryItem(name: "restrict", value: restrict),
+                URLQueryItem(name: "offset", value: String(nextOffset)),
+            ]
+            if let tag, !tag.isEmpty {
+                queryItems.append(URLQueryItem(name: "tag", value: tag))
+            }
+            comps.queryItems = queryItems
+            nextURL = comps.string
+        }
+        return PixivIllustsResponse(illusts: slice, nextUrl: nextURL)
     }
 
     public func bookmarkTags() -> [PixivBookmarkTag] {
@@ -573,12 +816,12 @@ public actor DemoCatalog {
     }
 
     public func followIllusts(restrict: String, offset: Int = 0) -> PixivIllustsResponse {
-        let ids = (1...72).filter { following.contains((($0 - 1) % Self.names.count) + 1) }
-        let slice = Array(ids.dropFirst(offset).prefix(24)).map { buildIllust(id: $0) }
+        let all = (1...72).map { buildIllust(id: $0) }.filter { following.contains($0.user.id) }
+        let slice = Array(all.dropFirst(offset).prefix(24))
         let nextOffset = offset + slice.count
         return PixivIllustsResponse(
             illusts: slice,
-            nextUrl: nextOffset < ids.count ? "demo://follow?restrict=\(restrict)&offset=\(nextOffset)" : nil
+            nextUrl: nextOffset < all.count ? "demo://follow?restrict=\(restrict)&offset=\(nextOffset)" : nil
         )
     }
 
@@ -591,9 +834,20 @@ public actor DemoCatalog {
             if !q.isEmpty && !user.name.lowercased().contains(q) && !user.account.lowercased().contains(q) {
                 continue
             }
-            let workIds = (1...72).filter { (($0 - 1) % Self.names.count) + 1 == artistId }.prefix(3)
-            let works = workIds.map { wid in
-                // Harmless local NSFW test card on artist 2 work 10 (exact parity with `demo_catalog.dart`)
+            // Pull up to 3 authentic artworks authored by this artist; pad cleanly if an artist has fewer than 3 base works.
+            var ownIds = artworkIds(forArtistId: artistId)
+            if artistId == 2, let idx10 = ownIds.firstIndex(of: 10) {
+                ownIds.remove(at: idx10)
+                ownIds.insert(10, at: min(1, ownIds.count))
+            }
+            if ownIds.count < 3 {
+                let extra = DemoGalleryCatalog.artworks.indices
+                    .map { $0 + 1 }
+                    .filter { !ownIds.contains($0) }
+                ownIds.append(contentsOf: extra.prefix(3 - ownIds.count))
+            }
+            let works = Array(ownIds.prefix(3)).map { wid in
+                // Keep harmless local NSFW test card on artist 2 work 10 (exact parity with existing tests).
                 buildIllust(id: wid, forceNsfw: (artistId == 2 && wid == 10))
             }
             previews.append(PixivUserPreview(user: user, illusts: works, isMuted: false))
@@ -605,13 +859,35 @@ public actor DemoCatalog {
         return PixivUserPreviewsResponse(userPreviews: previews, nextUrl: nil)
     }
 
+    public func relatedUsers(seedUserId: Int) -> PixivUserPreviewsResponse {
+        let all = userPreviews(onlyFollowing: false).userPreviews
+        let filtered = all.filter { $0.user.id != seedUserId }
+        let pool = filtered.isEmpty ? all : filtered
+        guard !pool.isEmpty else {
+            return PixivUserPreviewsResponse(userPreviews: [], nextUrl: nil)
+        }
+        let shift = Self.stableSeed("related-user-\(seedUserId)") % pool.count
+        let rotated = Array(pool[shift...]) + Array(pool[..<shift])
+        return PixivUserPreviewsResponse(userPreviews: rotated, nextUrl: nil)
+    }
+
     public func trendTags() -> [PixivTrendTag] {
+        func matchedIllust(for tag: String, fallbackSlot: Int) -> PixivIllust {
+            if tag == "漫画" || tag == "4コマ",
+               let mangaDef = Self.mangaCatalog.first(where: { $0.tags.contains(tag) }) {
+                return buildMangaWork(from: mangaDef)
+            }
+            if let idx = shuffledArtworks.firstIndex(where: { $0.tags.contains(tag) }) {
+                return buildIllust(id: idx + 1)
+            }
+            return buildIllust(id: fallbackSlot)
+        }
         var result: [PixivTrendTag] = []
         for (i, tag) in Self.foreignTags.enumerated() {
-            result.append(PixivTrendTag(tag: tag, translatedName: Self.tagTranslations[tag], illust: buildIllust(id: i + 1)))
+            result.append(PixivTrendTag(tag: tag, translatedName: Self.tagTranslations[tag], illust: matchedIllust(for: tag, fallbackSlot: i + 1)))
         }
         for (i, theme) in Self.themes.enumerated() {
-            result.append(PixivTrendTag(tag: theme, translatedName: Self.tagTranslations[theme], illust: buildIllust(id: i + 13)))
+            result.append(PixivTrendTag(tag: theme, translatedName: Self.tagTranslations[theme], illust: matchedIllust(for: theme, fallbackSlot: i + 13)))
         }
         return result
     }
@@ -664,7 +940,7 @@ public actor DemoCatalog {
                     ? "Blue Skies & Summer Light - Original Illustration Feature -"
                     : (isJA ? "青空と夏の光 - オリジナルイラスト特集 -" : "青空与夏日微光 - 原创插画特辑 -"),
                 pureTitle: isEN ? "Original Illustration Feature" : (isJA ? "オリジナルイラスト特集" : "原创插画特辑"),
-                thumbnail: photoURL(1),
+                thumbnail: assetURL("banner-02.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/1",
                 publishDate: "2026-12-01",
                 category: "spotlight",
@@ -673,10 +949,12 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 12176,
                 title: isEN
-                    ? "[Artist's Spotlight] Haru Nagisaki: Painting Sea Breeze & Clear Skies"
-                    : "【Artist's Spotlight】凪咲ハル専訪：青空と海風を描く透明感の秘密",
-                pureTitle: isEN ? "Haru Nagisaki Interview" : "凪咲ハル専訪",
-                thumbnail: photoURL(9),
+                    ? "[Artist's Spotlight] Haru Nagisaki: Clear Skies & Sea Breeze"
+                    : (isJA
+                        ? "【Artist's Spotlight】凪咲ハルインタビュー：青空と海風を描く透明感の秘密"
+                        : "【Artist's Spotlight】凪咲ハル专访：描绘青空与海风的透明感秘诀"),
+                pureTitle: isEN ? "Haru Nagisaki Interview" : (isJA ? "凪咲ハルインタビュー" : "凪咲ハル专访"),
+                thumbnail: assetURL("art-08.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12176",
                 publishDate: "2026-11-30",
                 category: "inspiration",
@@ -688,7 +966,7 @@ public actor DemoCatalog {
                     ? "Keeping Your Creative Rhythm: Advice Column for Illustrators"
                     : (isJA ? "自分のペースで描き続けるための創作コラム" : "「担心冷门题材没人看？」保持热爱与节奏的创作随笔"),
                 pureTitle: isEN ? "Creator Advice Column" : (isJA ? "創作コラム" : "创作者咨询专栏"),
-                thumbnail: photoURL(14),
+                thumbnail: assetURL("banner-03.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12231",
                 publishDate: "2026-11-29",
                 category: "inspiration",
@@ -697,10 +975,10 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 12259,
                 title: isEN
-                    ? "[pixiv Encyclopedia Ranking] Nov 2026 - Trending Art Keywords"
-                    : (isJA ? "【pixiv百科事典 閲覧ランキング】2026年11月" : "【pixiv百科全书 浏览排行榜】2026年11月 - 风景光影热词上榜！"),
+                    ? "[pixiv Encyclopedia Ranking] Nov 2026 - Pop & Pixel Trends"
+                    : (isJA ? "【pixiv百科事典 閲覧ランキング】2026年11月 - ドット絵・ポップ熱詞" : "【pixiv百科全书 浏览排行榜】2026年11月 - 像素风与波普插画热词上榜！"),
                 pureTitle: isEN ? "Nov Encyclopedia Ranking" : (isJA ? "11月閲覧ランキング" : "11月百科浏览排行榜"),
-                thumbnail: photoURL(16),
+                thumbnail: assetURL("banner-04.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12259",
                 publishDate: "2026-11-29",
                 category: "inspiration",
@@ -712,7 +990,7 @@ public actor DemoCatalog {
                     ? "Translated Short Manga Selection [11] - Warm Slice of Life -"
                     : (isJA ? "癒やしの日常ショートマンガ特集 [11]" : "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -"),
                 pureTitle: isEN ? "Short Manga Selection" : (isJA ? "日常マンガ特集" : "汉化漫画作品特辑"),
-                thumbnail: photoURL(3),
+                thumbnail: assetURL("manga-01-p1.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/11634",
                 publishDate: "2026-11-28",
                 category: "spotlight",
@@ -721,10 +999,10 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 9567,
                 title: isEN
-                    ? "5-Step Transparent Watercolor Painting Tutorial Feature"
-                    : (isJA ? "5ステップで描く透明水彩メイキング特集" : "竟然这么简单！？ - 只需五步的水彩绘画教程特辑 -"),
-                pureTitle: isEN ? "5-Step Watercolor Guide" : (isJA ? "透明水彩講座" : "五步水彩教程"),
-                thumbnail: photoURL(7),
+                    ? "5-Step Clean Cel-Shading & Colored Lineart Tutorial Feature"
+                    : (isJA ? "5ステップで描く色トレス＆アニメ塗り講座特集" : "竟然这么简单！？ - 只需五步的彩线平涂上色教程特辑 -"),
+                pureTitle: isEN ? "5-Step Cel-Shading Guide" : (isJA ? "アニメ塗り講座" : "五步彩线平涂教程"),
+                thumbnail: assetURL("banner-05.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9567",
                 publishDate: "2026-11-27",
                 category: "tutorial",
@@ -733,10 +1011,10 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 9502,
                 title: isEN
-                    ? "Coloring Mini-Class: Luminous Pastel Shading Process"
-                    : (isJA ? "透明感パステル塗りの制作プロセス特集" : "上色小讲座！ - 透明水彩创作过程特辑 -"),
-                pureTitle: isEN ? "Pastel Shading Process" : (isJA ? "塗りメイキング" : "透明水彩创作过程"),
-                thumbnail: photoURL(11),
+                    ? "Coloring Mini-Class: Crisp Pastel Digital Shading Process"
+                    : (isJA ? "爽やかパステル塗りの制作プロセス特集" : "上色小讲座！ - 清透数位板绘创作过程特辑 -"),
+                pureTitle: isEN ? "Pastel Shading Process" : (isJA ? "塗りメイキング" : "板绘上色创作过程"),
+                thumbnail: assetURL("art-11.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9502",
                 publishDate: "2026-11-26",
                 category: "tutorial",
@@ -745,22 +1023,22 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 9599,
                 title: isEN
-                    ? "Floral Cover Backgrounds & Textures for Novel Creators"
-                    : (isJA ? "小説表紙に使える花の背景素材特集" : "为故事增添花样 - 花元素小说封面素材特辑 -"),
-                pureTitle: isEN ? "Floral Cover Materials" : (isJA ? "表紙素材特集" : "花元素封面素材"),
-                thumbnail: photoURL(13),
+                    ? "Seasonal Wafuu & Shrine Motifs - Japanese Style Feature -"
+                    : (isJA ? "四季を彩る和風イラスト特集 - 浴衣・紅葉・白狐 -" : "四季古韵 - 和风浴衣与鸟居插画特辑 -"),
+                pureTitle: isEN ? "Seasonal Wafuu Feature" : (isJA ? "四季の和風特集" : "四季和风插画特辑"),
+                thumbnail: assetURL("banner-01.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/9599",
                 publishDate: "2026-11-25",
                 category: "tutorial",
-                subcategoryLabel: isEN ? "Materials" : (isJA ? "素材" : "素材")
+                subcategoryLabel: isEN ? "Materials" : (isJA ? "和風" : "和风")
             ),
             PixivSpotlightArticle(
                 id: 539,
                 title: isEN
                     ? "[Novel Covers] Starlight & Seaside Story Illustrators"
-                    : (isJA ? "【小説表紙】星海と海辺を描く装画作家特集" : "【小说封面】清晨星海封面作家特辑"),
+                    : (isJA ? "【小説表紙】星夜と海辺を描く装画作家特集" : "【小说封面】星夜与海风装帧封面特辑"),
                 pureTitle: isEN ? "Novel Cover Illustrators" : (isJA ? "小説表紙作家特集" : "小说封面作家特辑"),
-                thumbnail: photoURL(15),
+                thumbnail: assetURL("novel-02.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/539",
                 publishDate: "2026-11-24",
                 category: "spotlight",
@@ -769,25 +1047,36 @@ public actor DemoCatalog {
             PixivSpotlightArticle(
                 id: 12288,
                 title: isEN
-                    ? "2026 Soothing Scenery Illustration Features Roundup"
-                    : (isJA ? "2026年 癒やしの風景イラスト特集まとめ" : "2026 年度治愈系风景插画特辑合集"),
-                pureTitle: isEN ? "2026 Scenery Roundup" : (isJA ? "風景特集まとめ" : "治愈系风景特辑合集"),
-                thumbnail: photoURL(5),
+                    ? "2026 Soothing Scenery & Multi-Style Illustration Roundup"
+                    : (isJA ? "2026年 多彩な画風＆癒やしイラスト特集まとめ" : "2026 年度多元画风与治愈系特辑合集"),
+                pureTitle: isEN ? "2026 Feature Roundup" : (isJA ? "2026特集まとめ" : "2026 年度特辑合集"),
+                thumbnail: assetURL("banner-06.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/12288",
                 publishDate: "2026-11-23",
                 category: "spotlight",
                 subcategoryLabel: isEN ? "Roundup" : (isJA ? "まとめ" : "特辑合集")
             ),
         ]
-        for idx in 2...10 {
-            let titleBase = Self.extraTitles[(idx - 1) % Self.extraTitles.count]
+        let extraSpotlights: [(id: Int, file: String, zh: String, ja: String, en: String)] = [
+            (2, "art-19.jpg", "雨夜与复古点阵 - 像素艺术特辑 -", "雨夜とレトロなドット絵特集", "Rainy Night Pixel Art Feature"),
+            (3, "art-26.jpg", "80年代复古海岸 - City-Pop 赛璐璐特辑 -", "80年代シティポップ・セル画風特集", "80s City-Pop Cel Anime Feature"),
+            (4, "art-18.jpg", "撞色与节拍 - 波普音乐角色特辑 -", "ポップ＆ビビッド音楽イラスト特集", "Vivid Pop Music Character Feature"),
+            (5, "art-28.jpg", "掌中微缩小世界 - 等距建筑插画特辑 -", "小さな街のアイソメトリック特集", "Tiny Isometric World Feature"),
+            (6, "art-29.jpg", "洁净线稿的浪漫 - 作业用机甲设定特辑 -", "クリアラインで描く作業用メカ特集", "Ligne-Claire Utility Mecha Feature"),
+            (7, "art-30.jpg", "围炉夜话与星空 - 冬日露营插画特辑 -", "星空と焚き火の冬キャンプ特集", "Starry Winter Campfire Feature"),
+            (8, "art-27.jpg", "Y2K 与机能穿搭 - 原创街头服饰特辑 -", "Y2K＆テックウェアファッション特集", "Y2K & Techwear Fashion Feature"),
+            (9, "art-15.jpg", "雪夜狐影 - 现代新浮世绘特辑 -", "現代ネオ浮世絵・版画風特集", "Modern Neo-Ukiyo-e Print Feature"),
+            (10, "art-05.jpg", "初音未来与四季光景 - VOCALOID 精选 -", "初音ミクと四季の風景イラスト特集", "Hatsune Miku Through the Seasons"),
+        ]
+        for entry in extraSpotlights {
+            let localizedTitle = isEN ? entry.en : (isJA ? entry.ja : entry.zh)
             list.append(PixivSpotlightArticle(
-                id: idx,
-                title: isEN ? "\(titleBase) - Illustration Feature -" : "\(titleBase) - 插画特辑 -",
-                pureTitle: titleBase,
-                thumbnail: photoURL(idx),
-                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/\(idx)",
-                publishDate: "2026-11-\(String(format: "%02d", max(1, 22 - idx)))",
+                id: entry.id,
+                title: localizedTitle,
+                pureTitle: localizedTitle,
+                thumbnail: assetURL(entry.file),
+                articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/\(entry.id)",
+                publishDate: "2026-11-\(String(format: "%02d", max(1, 22 - entry.id)))",
                 category: "spotlight",
                 subcategoryLabel: isEN ? "Illust" : (isJA ? "イラスト" : "插画")
             ))
@@ -796,36 +1085,48 @@ public actor DemoCatalog {
     }
 
     public func watchlistManga() -> PixivWatchlistMangaResponse {
-        let seriesTitles = [
-            "星降る窓辺", "海辺の喫茶店メモワール", "雨上がりの紫陽花日和",
-            "古書店とラベンダーの記憶", "夕暮れ無人駅ダイアリー", "見習い魔女の星図鑑", "夏色ノスタルジア",
+        let catalog: [(sid: Int, title: String, cover: String, authorId: Int, latestId: Int, count: Int)] = [
+            (1, "放課後スケッチ部", "manga-01-p1.jpg", 3, 1001, 12),
+            (2, "猫耳喫茶の研修日記", "manga-02-p1.jpg", 2, 1002, 9),
+            (3, "作画デスクの日常", "manga-04.jpg", 2, 1004, 15),
+            (4, "放課後まとめログ", "manga-03.jpg", 3, 1003, 7),
+            (5, "夕暮れ無人駅ダイアリー", "art-03.jpg", 1, 1005, 8),
+            (6, "四季の和風帖", "art-13.jpg", 6, 1006, 6),
+            (7, "星降る丘のスケッチ", "art-30.jpg", 8, 1007, 10),
         ]
         let series = watchedSeries.sorted().map { sid -> PixivWatchlistMangaSeries in
-            let authorId = ((sid - 1) % Self.names.count) + 1
+            let meta = catalog.first(where: { $0.sid == sid }) ?? catalog[0]
             return PixivWatchlistMangaSeries(
                 id: sid,
-                title: seriesTitles[(sid - 1) % seriesTitles.count],
-                url: photoURL(sid + 4),
+                title: meta.title,
+                url: assetURL(meta.cover),
                 maskText: nil,
-                publishedContentCount: 8,
+                publishedContentCount: meta.count,
                 lastPublishedContentTimestamp: "2026-12-04",
-                latestContentId: sid * 3,
-                user: buildUser(id: authorId)
+                latestContentId: meta.latestId,
+                user: buildUser(id: meta.authorId)
             )
         }
         return PixivWatchlistMangaResponse(series: series, nextUrl: nil)
     }
 
     public func illustSeries(seriesId: Int) -> PixivIllustSeriesResponse {
-        let authorId = ((max(1, seriesId) - 1) % Self.names.count) + 1
+        let titles = [
+            "青空スケッチ集", "猫耳喫茶の研修日記", "放課後スケッチ部", "POP SOUND COLLECTION",
+            "雨夜ノスタルジア", "季節の和風帖", "Mint Street Lookbook", "星降る丘",
+        ]
+        let idx = ((max(1, seriesId) - 1) % titles.count)
+        let authorId = idx + 1
         let detail = PixivIllustSeriesDetail(
             id: seriesId,
-            title: "星降る窓辺 Vol.\(seriesId)",
-            caption: "季節ごとの光影と少女たちを描くオリジナル連作イラスト集。",
+            title: titles[idx],
+            caption: Self.bios[idx],
             watchlistAdded: watchedSeries.contains(seriesId),
             user: buildUser(id: authorId)
         )
-        let works = (0..<8).map { buildIllust(id: ((seriesId - 1) * 4 + $0) % 72 + 1) }
+        let ownIds = artworkIds(forArtistId: authorId)
+        let mangaWorks = Self.mangaCatalog.filter { $0.authorId == authorId }.map { buildMangaWork(from: $0) }
+        let works = mangaWorks + ownIds.map { buildIllust(id: $0) }
         return PixivIllustSeriesResponse(illustSeriesDetail: detail, illusts: works, nextUrl: nil)
     }
 
@@ -833,43 +1134,50 @@ public actor DemoCatalog {
         if let existing = commentsByIllust[illustId] {
             return existing
         }
+        let extraAvatar9 = assetURL("avatar-09.jpg")
+        let extraAvatar10 = assetURL("avatar-10.jpg")
         let seeded: [PixivComment] = [
             PixivComment(
                 id: illustId * 100 + 1,
-                comment: "光の使い方が本当に素敵です！夏の風を感じました✨",
+                comment: "色使いと線がめちゃくちゃ綺麗です！思わずブクマしました✨",
                 date: "2026-12-06",
                 user: buildUser(id: 2),
                 hasReplies: true
             ),
             PixivComment(
                 id: illustId * 100 + 2,
-                comment: "The pastel color palette and brushwork on the clouds are breathtaking!",
+                comment: "Such crisp linework and fresh color harmony — love your style!",
                 date: "2026-12-05",
                 user: PixivUser(
-                    id: 3,
+                    id: 9,
                     name: "あめいろ珈琲＠お仕事募集中",
                     account: "ameiro_coffee",
-                    profileImageUrls: PixivProfileImageUrls(medium: avatarURL(3))
+                    profileImageUrls: PixivProfileImageUrls(medium: extraAvatar9)
                 ),
                 hasReplies: false
             ),
             PixivComment(
                 id: illustId * 100 + 3,
-                comment: "構図がとても綺麗ですね。ずっと見ていたくなります。",
+                comment: "構図がとても可愛くてずっと見ていたくなります。",
                 date: "2026-12-04",
-                user: buildUser(id: 4),
+                user: PixivUser(
+                    id: 10,
+                    name: "しばけんスケッチ",
+                    account: "shiba_sketch",
+                    profileImageUrls: PixivProfileImageUrls(medium: extraAvatar10)
+                ),
                 hasReplies: false
             ),
             PixivComment(
                 id: illustId * 100 + 4,
-                comment: "色合いが優しくてすごく癒されます！次回作も楽しみにしてます！",
+                comment: "雰囲気すごく好きです！次回作も楽しみにしてます！",
                 date: "2026-12-03",
                 user: buildUser(id: 5),
                 hasReplies: false
             ),
             PixivComment(
                 id: illustId * 100 + 5,
-                comment: "逆光の表現が神すぎる…ブクマしました！",
+                comment: "表情の描き方が最高すぎる…フォローさせていただきました！",
                 date: "2026-12-02",
                 user: buildUser(id: 6),
                 hasReplies: false
@@ -898,14 +1206,14 @@ public actor DemoCatalog {
             PixivComment(
                 id: commentId * 10 + 1,
                 comment: "ありがとうございます！海辺の光は何度も塗り直しました。",
-                date: "2026-04-18",
+                date: "2026-12-06",
                 user: buildUser(id: 1),
                 hasReplies: false
             ),
             PixivComment(
                 id: commentId * 10 + 2,
                 comment: "同感です！雲の質感が最高ですね。",
-                date: "2026-04-18",
+                date: "2026-12-06",
                 user: buildUser(id: 5),
                 hasReplies: false
             ),
@@ -963,7 +1271,7 @@ public actor DemoCatalog {
         let item = PixivComment(
             id: nextCommentId,
             comment: text,
-            date: "2026-04-18",
+            date: "2026-12-06",
             user: buildUser(id: 1),
             hasReplies: false,
             stamp: stamp
@@ -1015,25 +1323,144 @@ public actor DemoCatalog {
 
     // MARK: - Harmless Offline Demo Novels
 
-    private static let novelTitles = [
-        "潮風の喫茶店と、夏の終わりの約束",
-        "星降る丘の小さな天文台",
-        "雨上がりの古書店で拾った栞",
-        "白銀の灯台守と七通の手紙",
-        "春の並木道とフィルムカメラ",
-        "夕暮れの海辺列車に揺られて",
-        "紫陽花の路地と傘を忘れた午後",
-        "見習い魔女と星屑のレシピ",
-        "夜空とランタンの夏祭り",
-        "無人駅のベンチで待つ君へ",
-        "朝露の庭園と古い懐中時計",
-        "秋風の丘で交わした合言葉",
-        "雪ミクと真冬のプラネタリウム",
-        "窓辺のメロンソーダと秘密基地",
-        "蛍火の鉄塔と十七歳の夏",
-        "硝子瓶に詰めた入道雲",
-        "放課後のアトリエと青い絵の具",
-        "薄明の防波堤で聴いた波音",
+    private struct DemoNovelSpec {
+        let title: String
+        let coverFile: String
+        let authorId: Int
+        let seriesId: Int
+        let tags: [String]
+        let caption: String
+        let chapterImage1: String
+        let chapterImage2: String
+    }
+
+    private static let novelSpecs: [DemoNovelSpec] = [
+        DemoNovelSpec(
+            title: "白い自転車と、夏の終わりの約束",
+            coverFile: "novel-01.jpg", authorId: 1, seriesId: 201,
+            tags: ["オリジナル", "青春", "海辺", "夏"],
+            caption: "向日葵の咲く海辺の坂道で、白い自転車を押しながら交わした夏の終わりの約束。爽やかな青春短編です。",
+            chapterImage1: "banner-03.jpg", chapterImage2: "banner-02.jpg"
+        ),
+        DemoNovelSpec(
+            title: "星降る丘の小さな天文台",
+            coverFile: "novel-02.jpg", authorId: 8, seriesId: 202,
+            tags: ["オリジナル", "星空", "ファンタジー", "短編"],
+            caption: "満天の銀河を見上げる丘の上の小さな天文台で、ランタンの灯りとともに紡がれる静かな星夜の物語。",
+            chapterImage1: "banner-06.jpg", chapterImage2: "art-30.jpg"
+        ),
+        DemoNovelSpec(
+            title: "雨上がりの古書店で拾った栞",
+            coverFile: "novel-03.jpg", authorId: 2, seriesId: 203,
+            tags: ["オリジナル", "日常", "短編", "切ない"],
+            caption: "春雨のやんだ午後、街角の古い本屋で見つけた押し花の栞。誰かが忘れた記憶をたどる優しい日常譚。",
+            chapterImage1: "banner-03.jpg", chapterImage2: "art-10.jpg"
+        ),
+        DemoNovelSpec(
+            title: "白銀の灯台守と七通の手紙",
+            coverFile: "novel-04.jpg", authorId: 1, seriesId: 202,
+            tags: ["オリジナル", "海辺", "切ない", "短編"],
+            caption: "岬の白い灯台から海風へ放たれた七通の白い封筒。遠く離れた街へ届く小さな奇跡を描いた連作短編。",
+            chapterImage1: "banner-02.jpg", chapterImage2: "art-03.jpg"
+        ),
+        DemoNovelSpec(
+            title: "春の並木道とフィルムカメラ",
+            coverFile: "novel-05.jpg", authorId: 3, seriesId: 201,
+            tags: ["オリジナル", "青春", "桜", "恋愛"],
+            caption: "舞い散る桜並木の下、35mmフィルムの最後の一枚に残したかった笑顔。甘酸っぱい春の学園ストーリー。",
+            chapterImage1: "art-14.jpg", chapterImage2: "art-01.jpg"
+        ),
+        DemoNovelSpec(
+            title: "夕暮れの海辺列車に揺られて",
+            coverFile: "novel-06.jpg", authorId: 5, seriesId: 201,
+            tags: ["オリジナル", "海辺", "夕焼け", "切ない"],
+            caption: "茜色の水平線を映すローカル線の車窓から。少しだけ日常を離れて海辺の終着駅へ向かう夕暮れの小旅行。",
+            chapterImage1: "art-03.jpg", chapterImage2: "banner-02.jpg"
+        ),
+        DemoNovelSpec(
+            title: "見習い魔女と星屑のレシピ",
+            coverFile: "novel-07.jpg", authorId: 8, seriesId: 202,
+            tags: ["オリジナル", "ファンタジー", "魔女", "星空"],
+            caption: "港町のバルコニーで小瓶いっぱいの星屑キャンディを作る見習い魔女の、あたたかな夜のお菓子作りファンタジー。",
+            chapterImage1: "banner-06.jpg", chapterImage2: "art-06.jpg"
+        ),
+        DemoNovelSpec(
+            title: "夜空とランタンの夏祭り",
+            coverFile: "novel-08.jpg", authorId: 6, seriesId: 203,
+            tags: ["オリジナル", "夏", "浴衣", "恋愛"],
+            caption: "水色の浴衣に団扇を手にして見上げた、神社の高台から舞い上がる無数のスカイランタン。ひと夏の忘れられない夜。",
+            chapterImage1: "art-13.jpg", chapterImage2: "art-17.jpg"
+        ),
+        DemoNovelSpec(
+            title: "紫陽花の路地と傘を忘れた午後",
+            coverFile: "art-13.jpg", authorId: 6, seriesId: 203,
+            tags: ["オリジナル", "紫陽花", "浴衣", "日常"],
+            caption: "雨上がりの石畳に咲く青紫の紫陽花。傘を忘れた軒先から始まる、しっとりと穏やかな梅雨の短編。",
+            chapterImage1: "banner-01.jpg", chapterImage2: "art-07.jpg"
+        ),
+        DemoNovelSpec(
+            title: "無人駅のベンチで待つ君へ",
+            coverFile: "art-03.jpg", authorId: 1, seriesId: 201,
+            tags: ["オリジナル", "海辺", "夕焼け", "切ない"],
+            caption: "17時30分発の海辺列車を待ちながら、誰もいないホームのベンチで交わした言葉の記録。",
+            chapterImage1: "banner-02.jpg", chapterImage2: "art-20.jpg"
+        ),
+        DemoNovelSpec(
+            title: "雪夜の白狐と朱い鳥居",
+            coverFile: "art-15.jpg", authorId: 6, seriesId: 203,
+            tags: ["オリジナル", "和風", "冬", "ファンタジー"],
+            caption: "しんしんと雪の降る三日月の夜、石灯籠の上で道案内をしてくれた一匹の白狐にまつわる和風奇譚。",
+            chapterImage1: "banner-01.jpg", chapterImage2: "art-07.jpg"
+        ),
+        DemoNovelSpec(
+            title: "雨夜のラーメン屋台と終電",
+            coverFile: "art-19.jpg", authorId: 5, seriesId: 203,
+            tags: ["オリジナル", "夜", "日常", "ノスタルジー"],
+            caption: "高架下を走る最終電車の音と、赤い暖簾の向こうから漂う湯気。雨の夜に心がほどける小さな屋台の物語。",
+            chapterImage1: "art-26.jpg", chapterImage2: "art-17.jpg"
+        ),
+        DemoNovelSpec(
+            title: "雪ミクと真冬のプラネタリウム",
+            coverFile: "art-05.jpg", authorId: 4, seriesId: 202,
+            tags: ["雪ミク", "冬", "星空", "音楽"],
+            caption: "粉雪が舞う冬の夜、小さなプラネタリウムに響き渡る透明な歌声を描いたウィンターショートストーリー。",
+            chapterImage1: "banner-06.jpg", chapterImage2: "art-01.jpg"
+        ),
+        DemoNovelSpec(
+            title: "窓辺のメロンソーダと秘密基地",
+            coverFile: "art-10.jpg", authorId: 2, seriesId: 203,
+            tags: ["オリジナル", "喫茶店", "猫耳", "日常"],
+            caption: "放課後いつも座る窓際の特等席。緑色のクリームソーダの泡を眺めながら夢を語り合う喫茶店メモワール。",
+            chapterImage1: "banner-03.jpg", chapterImage2: "art-28.jpg"
+        ),
+        DemoNovelSpec(
+            title: "蛍火の鉄塔と十七歳の夏",
+            coverFile: "art-17.jpg", authorId: 5, seriesId: 201,
+            tags: ["オリジナル", "蛍", "夏", "青春"],
+            caption: "川辺の葦の向こうに浮かぶ淡い蛍火と鉄塔のシルエット。戻れない十七歳の夏休みを綴った短編。",
+            chapterImage1: "art-20.jpg", chapterImage2: "art-03.jpg"
+        ),
+        DemoNovelSpec(
+            title: "星空キャンプの夜に交わした約束",
+            coverFile: "art-30.jpg", authorId: 8, seriesId: 202,
+            tags: ["オリジナル", "キャンプ", "星空", "冬"],
+            caption: "白い息と温かいココア、パチパチと弾ける焚き火の音。満天の星の下で語り明かす冬キャンプの記録。",
+            chapterImage1: "banner-06.jpg", chapterImage2: "novel-02.jpg"
+        ),
+        DemoNovelSpec(
+            title: "放課後のアトリエと青い線画",
+            coverFile: "novel-03.jpg", authorId: 3, seriesId: 201,
+            tags: ["オリジナル", "創作", "青春", "日常"],
+            caption: "夕陽の差し込む部室で白いキャンバスに向き合うふたり。それぞれの色を探し続ける創作部の青春譚。",
+            chapterImage1: "banner-05.jpg", chapterImage2: "art-11.jpg"
+        ),
+        DemoNovelSpec(
+            title: "無重力の桜が咲く夜に",
+            coverFile: "art-09.jpg", authorId: 8, seriesId: 202,
+            tags: ["オリジナル", "宇宙服", "桜", "SF"],
+            caption: "地球の春を忘れられない軌道ステーションで、満月の光とともに舞い上がる一輪の桜の記憶。",
+            chapterImage1: "banner-06.jpg", chapterImage2: "art-29.jpg"
+        ),
     ]
 
     private static let novelSeriesTitles = [
@@ -1043,35 +1470,25 @@ public actor DemoCatalog {
     ]
 
     private static let novelTagsPool = [
-        "オリジナル", "恋愛", "青春", "短編", "ファンタジー", "日常", "星空", "海辺", "切ない", "喫茶店",
+        "オリジナル", "青春", "星空", "海辺", "日常", "ファンタジー", "短編", "恋愛", "切ない", "喫茶店",
     ]
 
     public func buildNovel(id: Int) -> PixivNovel {
         let safeId = max(101, id)
-        let idx = (safeId - 101) % Self.novelTitles.count
-        let authorId = (idx % Self.names.count) + 1
-        let seriesId = 201 + (idx % 3)
-        let cover = photoURL(safeId)
-        let title = Self.novelTitles[idx]
-        let t1 = Self.novelTagsPool[idx % Self.novelTagsPool.count]
-        let t2 = Self.novelTagsPool[(idx + 2) % Self.novelTagsPool.count]
-        let t3 = Self.novelTagsPool[(idx + 4) % Self.novelTagsPool.count]
-        var tags = [
-            PixivTag(name: t1, translatedName: Self.tagTranslations[t1]),
-            PixivTag(name: t2, translatedName: Self.tagTranslations[t2]),
-            PixivTag(name: t3, translatedName: Self.tagTranslations[t3]),
-        ]
+        let idx = (safeId - 101) % Self.novelSpecs.count
+        let spec = Self.novelSpecs[idx]
+        let cover = assetURL(spec.coverFile, fallbackSlot: idx + 1)
+        var tags = spec.tags.map { PixivTag(name: $0, translatedName: Self.tagTranslations[$0]) }
         if idx == 9 {
             tags.append(PixivTag(name: "AI小説", translatedName: "AI novel"))
         }
-        let caption = "潮風と柔らかな光に包まれた海辺の街で綴る、少し切なくて温かい青春短編です。挿絵と一緒にゆっくりお楽しみください。"
-        let novelSeed = Self.stableSeed("novel-\(safeId)")
+        let novelSeed = Self.stableSeed("novel-\(safeId)-\(spec.coverFile)")
         let totalBookmarks = 180 + (novelSeed % 4_200)
         let totalView = totalBookmarks * 6 + (novelSeed % 850)
         return PixivNovel(
             id: safeId,
-            title: title,
-            caption: caption,
+            title: spec.title,
+            caption: spec.caption,
             restrict: 0,
             xRestrict: 0,
             isOriginal: true,
@@ -1080,8 +1497,8 @@ public actor DemoCatalog {
             tags: tags,
             pageCount: 3,
             textLength: 3_420 + idx * 640,
-            user: buildUser(id: authorId),
-            series: PixivNovelSeriesRef(id: seriesId, title: Self.novelSeriesTitles[seriesId]),
+            user: buildUser(id: spec.authorId),
+            series: PixivNovelSeriesRef(id: spec.seriesId, title: Self.novelSeriesTitles[spec.seriesId]),
             isBookmarked: novelBookmarks.contains(safeId),
             totalBookmarks: totalBookmarks,
             totalView: totalView,
@@ -1099,7 +1516,7 @@ public actor DemoCatalog {
     }
 
     public func rankingNovels(mode: String) -> PixivNovelListResponse {
-        let shift = abs(mode.hashValue) % 6
+        let shift = Self.stableSeed(mode) % 6
         let ids = (0..<18).map { 101 + (($0 + shift) % 18) }
         return PixivNovelListResponse(novels: ids.map { buildNovel(id: $0) }, nextUrl: nil)
     }
@@ -1124,7 +1541,8 @@ public actor DemoCatalog {
 
     public func novelTrendTags() -> [PixivNovelTrendTag] {
         Self.novelTagsPool.enumerated().map { idx, name in
-            PixivNovelTrendTag(tag: name, translatedName: Self.tagTranslations[name], coverURL: photoURL(idx + 5))
+            let matchedCover = Self.novelSpecs.first(where: { $0.tags.contains(name) })?.coverFile ?? "novel-01.jpg"
+            return PixivNovelTrendTag(tag: name, translatedName: Self.tagTranslations[name], coverURL: assetURL(matchedCover, fallbackSlot: idx + 1))
         }
     }
 
@@ -1154,12 +1572,16 @@ public actor DemoCatalog {
 
     public func novelWebData(id: Int) -> PixivNovelWebResponse {
         let novel = buildNovel(id: id)
-        let prevLink: PixivNovelNavLink? = id > 101
-            ? PixivNovelNavLink(id: id - 1, viewable: true, contentOrder: "1", title: buildNovel(id: id - 1).title, coverUrl: photoURL(id - 1))
-            : nil
-        let nextLink: PixivNovelNavLink? = id < 118
-            ? PixivNovelNavLink(id: id + 1, viewable: true, contentOrder: "3", title: buildNovel(id: id + 1).title, coverUrl: photoURL(id + 1))
-            : nil
+        let safeId = novel.id
+        let spec = Self.novelSpecs[(safeId - 101) % Self.novelSpecs.count]
+        let prevNovel = safeId > 101 ? buildNovel(id: safeId - 1) : nil
+        let nextNovel = safeId < 118 ? buildNovel(id: safeId + 1) : nil
+        let prevLink: PixivNovelNavLink? = prevNovel.map {
+            PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "1", title: $0.title, coverUrl: $0.imageUrls.medium)
+        }
+        let nextLink: PixivNovelNavLink? = nextNovel.map {
+            PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "3", title: $0.title, coverUrl: $0.imageUrls.medium)
+        }
         let bodyText = """
         [chapter:第一章 · 午後の海辺にて]
         柔らかな[[rb:潮風 > しおかぜ]]が窓辺のカーテンを揺らした。遠くの水平線には白い雲がゆっくりと流れ、喫茶店のカウンターからは焙煎したばかりの珈琲の香りが漂っている。
@@ -1168,13 +1590,13 @@ public actor DemoCatalog {
 
         氷の入ったメロンソーダの中で、細かい泡が光を受けながら次々と浮かび上がっていく。通りを挟んだ向こう側の防波堤では、制服姿の学生たちが自転車を押しながら笑い合っていた。
 
-        ページをめくると、少し滲んだ水彩の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。
+        ページをめくると、澄んだ空の青色が午後の日差しに透けて見えた。夏の終わりが近づいていることだけは、風の色が静かに教えてくれていた。
 
         [pixivimage:2]
 
         [newpage]
         [chapter:第二章 · 夕暮れの散歩道]
-        日が傾き始める頃、石畳の小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、木々の葉擦れが静かなリズムを刻んでいる。
+        日が傾き始める頃、海沿いの小道を抜けて灯台の見える丘へと向かった。空は淡い青から優しい琥珀色へと移り変わり、波の音が静かなリズムを刻んでいる。
 
         [uploadedimage:demo1]
 
@@ -1186,6 +1608,8 @@ public actor DemoCatalog {
 
         [[jumpuri:Pixiv 公式ガイド > https://www.pixiv.net]]
         """
+        let embeddedImg1 = assetURL(spec.chapterImage1)
+        let embeddedImg2 = assetURL(spec.chapterImage2)
 
         return PixivNovelWebResponse(
             id: String(novel.id),
@@ -1204,12 +1628,12 @@ public actor DemoCatalog {
             images: [
                 "demo1": PixivNovelUploadedImage(
                     novelImageId: "demo1",
-                    urls: PixivNovelUploadedImageURLs(x1200: photoURL(id + 3), original: photoURL(id + 3))
+                    urls: PixivNovelUploadedImageURLs(x1200: embeddedImg2, original: embeddedImg2)
                 )
             ],
             illusts: [
                 "2": PixivNovelEmbeddedIllustContainer(
-                    illust: .init(images: PixivNovelEmbeddedIllustImages(medium: photoURL(2), original: photoURL(2)))
+                    illust: .init(images: PixivNovelEmbeddedIllustImages(medium: embeddedImg1, original: embeddedImg1))
                 )
             ],
             aiType: novel.novelAIType,
@@ -1308,7 +1732,7 @@ public actor DemoCatalog {
         let item = PixivComment(
             id: nextCommentId,
             comment: text,
-            date: "2026-04-18",
+            date: "2026-12-06",
             user: buildUser(id: 1),
             hasReplies: false,
             stamp: stamp

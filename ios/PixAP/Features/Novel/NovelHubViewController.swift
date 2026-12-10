@@ -10,28 +10,62 @@ enum NovelHistoryLockState: Equatable {
     case unlocked
 }
 
+private func novelHubL10n(_ key: String, fallback: String) -> String {
+    PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+}
+
+private func novelHubL10nFormat(_ key: String, fallback: String, _ args: CVarArg...) -> String {
+    String(format: novelHubL10n(key, fallback: fallback), arguments: args)
+}
+
 // MARK: - Novel Hub ViewModel
 
 @MainActor
 final class NovelHubViewModel: ObservableObject {
-    static let rankingModes: [(key: String, title: String)] = [
-        ("day", "每日"),
-        ("day_male", "男性向"),
-        ("day_female", "女性向"),
-        ("week", "每周"),
-        ("week_ai", "AI"),
-        ("week_ai_r18", "AI R-18"),
-        ("day_r18", "日榜 R-18"),
-        ("week_r18", "周榜 R-18"),
-        ("week_r18g", "R-18G"),
-    ]
+    // 用户决策：轻小说排行榜按内容过滤策略（r18FilterRule / r18gFilterRule / aiFilterRule）隐藏对应限制级或 AI 榜单。
+    static var rankingModes: [(key: String, title: String)] {
+        let settings = PixAPRuntime.shared.settings
+        let lang = settings.language
+        let hideR18 = settings.r18FilterRule == .hide
+        let hideR18G = settings.r18gFilterRule == .hide
+        let hideAI = settings.aiFilterRule == .hide
+
+        var modes: [(key: String, title: String)] = [
+            ("day", PixAPL10n.rankingModeTitle(key: "day", language: lang)),
+            ("day_male", PixAPL10n.rankingModeTitle(key: "day_male", language: lang)),
+            ("day_female", PixAPL10n.rankingModeTitle(key: "day_female", language: lang)),
+            ("week", PixAPL10n.rankingModeTitle(key: "week", language: lang)),
+        ]
+        if !hideAI {
+            modes.append(("week_ai", "AI"))
+        }
+        if !hideAI && !hideR18 {
+            modes.append(("week_ai_r18", "AI R-18"))
+        }
+        if !hideR18 {
+            modes.append(("day_r18", PixAPL10n.text("manga_rank_day_r18", language: lang, fallback: "R-18 日榜")))
+            modes.append(("week_r18", PixAPL10n.text("manga_rank_week_r18", language: lang, fallback: "R-18 周榜")))
+        }
+        if !hideR18G {
+            modes.append(("week_r18g", "R-18G"))
+        }
+        return modes
+    }
+
+    var currentRankingModeKey: String {
+        let modes = Self.rankingModes
+        guard !modes.isEmpty else { return "day" }
+        return modes[min(max(0, selectedRankModeIndex), modes.count - 1)].key
+    }
 
     @Published var selectedTab: Int = 0 // 0=推荐, 1=排行, 2=动态, 3=搜索
+    @Published private(set) var filterRevision: Int = 0
 
     // Recommended
     @Published var recommended: [PixivNovel] = []
     @Published var recommendedNextURL: String?
     @Published var loadingRecommended = false
+    @Published var recommendedError: String?
 
     // Ranking
     @Published var selectedRankModeIndex: Int = 0
@@ -39,19 +73,25 @@ final class NovelHubViewModel: ObservableObject {
     @Published var ranking: [PixivNovel] = []
     @Published var rankingNextURL: String?
     @Published var loadingRanking = false
+    @Published var rankingError: String?
     private var rankingGeneration = 0
+    private var lastLoadedRankingModeKey: String?
 
     // QuickView / Dynamic (0=收藏, 1=关注动态, 2=书签, 3=追更, 4=历史)
     @Published var selectedQuickSubTab: Int = 0
     @Published var bookmarkPrivate: Bool = false
     @Published var bookmarkedNovels: [PixivNovel] = []
     @Published var bookmarkedNextURL: String?
+    @Published var quickBookmarksError: String?
     @Published var followNovels: [PixivNovel] = []
     @Published var followNextURL: String?
+    @Published var quickFollowError: String?
     @Published var markedNovels: [PixivMarkedNovel] = []
     @Published var markersNextURL: String?
+    @Published var quickMarkersError: String?
     @Published var watchlistSeries: [PixivNovelWatchlistItem] = []
     @Published var watchlistNextURL: String?
+    @Published var quickWatchlistError: String?
     @Published var historyRecords: [NovelHistoryRecord] = []
     // 用户决策：轻小说中心「动态 → 历史」与插画历史、统计页一致，有数据时必须经屏锁/Face ID 保护；切换分栏、离开页面或退后台立即清空内存历史并重锁。
     @Published private(set) var historyLockState: NovelHistoryLockState = .checking
@@ -59,6 +99,7 @@ final class NovelHubViewModel: ObservableObject {
     @Published var loadingQuick = false
     @Published var loadingMoreQuick = false
     private var quickGeneration = 0
+    private var lastBookmarkPrivateLoaded: Bool?
     private var hasStoredNovelHistory = false
     private var hasAutoPromptedHistoryAuth = false
     private var isHubVisible = false
@@ -85,7 +126,67 @@ final class NovelHubViewModel: ObservableObject {
                 self?.handleWillEnterForeground()
             }
         }
-        lifecycleObservers = [bgObs, fgObs]
+        let settingsObs = center.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let cats = AppSettingsStore.changeCategory(from: note)
+            guard cats.contains(.contentFilter) || cats.contains(.language) else { return }
+            MainActor.assumeIsolated {
+                self?.handleContentPolicyOrMuteChanged()
+            }
+        }
+        let muteObs = center.addObserver(
+            forName: .pixapMuteDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleContentPolicyOrMuteChanged()
+            }
+        }
+        lifecycleObservers = [bgObs, fgObs, settingsObs, muteObs]
+    }
+
+    private func handleContentPolicyOrMuteChanged() {
+        let modes = Self.rankingModes
+        let clampedIdx = min(max(0, selectedRankModeIndex), max(0, modes.count - 1))
+        let previousMode = lastLoadedRankingModeKey
+        if selectedRankModeIndex != clampedIdx {
+            selectedRankModeIndex = clampedIdx
+        }
+        let nextMode = currentRankingModeKey
+        recommended = NovelContentFilter.filterNovels(recommended)
+        ranking = NovelContentFilter.filterNovels(ranking, allowAI: nextMode.contains("_ai"))
+        bookmarkedNovels = NovelContentFilter.filterNovels(bookmarkedNovels)
+        followNovels = NovelContentFilter.filterNovels(followNovels)
+        markedNovels = markedNovels.filter { NovelContentFilter.shouldDisplay($0.novel) }
+        let muteStore = PixAPRuntime.shared.muteStore
+        watchlistSeries = watchlistSeries.filter {
+            !muteStore.isNovelMuted(title: $0.title, seriesTitle: $0.title, caption: "")
+        }
+        filterRevision &+= 1
+        if let previousMode, previousMode != nextMode, selectedTab == 1 {
+            ranking = []
+            rankingNextURL = nil
+            Task { await refreshRanking() }
+        }
+    }
+
+    func prepareForBookmarkRestrictSwitch() {
+        bookmarkedNovels = []
+        bookmarkedNextURL = nil
+        quickBookmarksError = nil
+        loadingQuick = true
+        loadingMoreQuick = false
+    }
+
+    func prepareForRankingModeChange() {
+        ranking = []
+        rankingNextURL = nil
+        rankingError = nil
+        loadingRanking = true
     }
 
     deinit {
@@ -294,11 +395,22 @@ final class NovelHubViewModel: ObservableObject {
     }
 
     func refreshRecommended() async {
+        recommendedError = nil
         loadingRecommended = true
         defer { loadingRecommended = false }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelRecommended() {
-            recommended = resp.novels
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelRecommended()
+            recommended = NovelContentFilter.filterNovels(resp.novels)
             recommendedNextURL = resp.nextUrl
+            recommendedError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            if recommended.isEmpty {
+                recommendedError = error.localizedDescription
+            } else {
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 
@@ -306,16 +418,28 @@ final class NovelHubViewModel: ObservableObject {
         guard let next = recommendedNextURL, !next.isEmpty, !loadingRecommended else { return }
         loadingRecommended = true
         defer { loadingRecommended = false }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelRecommended(nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelRecommended(nextURL: next)
             let existing = Set(recommended.map(\.id))
-            recommended.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels)
+            recommended.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             recommendedNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
     func refreshRanking() async {
         rankingGeneration += 1
         let gen = rankingGeneration
+        let mode = currentRankingModeKey
+        if lastLoadedRankingModeKey != nil && lastLoadedRankingModeKey != mode {
+            ranking = []
+        }
+        lastLoadedRankingModeKey = mode
+        rankingError = nil
         rankingNextURL = nil
         loadingRanking = true
         defer {
@@ -323,34 +447,51 @@ final class NovelHubViewModel: ObservableObject {
                 loadingRanking = false
             }
         }
-        let mode = Self.rankingModes[min(max(0, selectedRankModeIndex), Self.rankingModes.count - 1)].key
         let dateStr: String? = rankDate.map { date in
             let cal = Calendar(identifier: .gregorian)
             let c = cal.dateComponents([.year, .month, .day], from: date)
-            return "\(c.year ?? 2026)-\(c.month ?? 1)-\(c.day ?? 1)"
+            return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
         }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelRanking(mode: mode, date: dateStr) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelRanking(mode: mode, date: dateStr)
             guard rankingGeneration == gen else { return }
-            ranking = resp.novels
+            ranking = NovelContentFilter.filterNovels(resp.novels, allowAI: mode.contains("_ai"))
             rankingNextURL = resp.nextUrl
+            rankingError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard rankingGeneration == gen else { return }
+            if ranking.isEmpty {
+                rankingError = error.localizedDescription
+            } else {
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 
     func loadMoreRanking() async {
         guard let next = rankingNextURL, !next.isEmpty, !loadingRanking else { return }
         let gen = rankingGeneration
+        let mode = currentRankingModeKey
         loadingRanking = true
         defer {
             if rankingGeneration == gen {
                 loadingRanking = false
             }
         }
-        let mode = Self.rankingModes[min(max(0, selectedRankModeIndex), Self.rankingModes.count - 1)].key
-        if let resp = try? await PixAPRuntime.shared.api.getNovelRanking(mode: mode, nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelRanking(mode: mode, nextURL: next)
             guard rankingGeneration == gen else { return }
             let existing = Set(ranking.map(\.id))
-            ranking.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels, allowAI: mode.contains("_ai"))
+            ranking.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             rankingNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard rankingGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -359,6 +500,10 @@ final class NovelHubViewModel: ObservableObject {
         let gen = quickGeneration
         let subTab = selectedQuickSubTab
         let isPrivate = bookmarkPrivate
+        if subTab == 0 && lastBookmarkPrivateLoaded != nil && lastBookmarkPrivateLoaded != isPrivate {
+            bookmarkedNovels = []
+            bookmarkedNextURL = nil
+        }
         loadingQuick = true
         loadingMoreQuick = false
         defer {
@@ -368,38 +513,90 @@ final class NovelHubViewModel: ObservableObject {
         }
         switch subTab {
         case 0:
+            quickBookmarksError = nil
             bookmarkedNextURL = nil
+            lastBookmarkPrivateLoaded = isPrivate
             let uid = (await PixAPRuntime.shared.auth.activeAccount())?.userId ?? "1"
             guard quickGeneration == gen, selectedQuickSubTab == subTab, bookmarkPrivate == isPrivate else { return }
             let userId = Int(uid) ?? 1
-            if let resp = try? await PixAPRuntime.shared.api.getUserBookmarkNovels(
-                userId: userId,
-                restrict: isPrivate ? "private" : "public"
-            ) {
+            do {
+                let resp = try await PixAPRuntime.shared.api.getUserBookmarkNovels(
+                    userId: userId,
+                    restrict: isPrivate ? "private" : "public"
+                )
                 guard quickGeneration == gen, selectedQuickSubTab == subTab, bookmarkPrivate == isPrivate else { return }
-                bookmarkedNovels = resp.novels
+                bookmarkedNovels = NovelContentFilter.filterNovels(resp.novels)
                 bookmarkedNextURL = resp.nextUrl
+                quickBookmarksError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab, bookmarkPrivate == isPrivate else { return }
+                if bookmarkedNovels.isEmpty {
+                    quickBookmarksError = error.localizedDescription
+                } else {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
         case 1:
+            quickFollowError = nil
             followNextURL = nil
-            if let resp = try? await PixAPRuntime.shared.api.getNovelFollow(restrict: "all") {
+            do {
+                let resp = try await PixAPRuntime.shared.api.getNovelFollow(restrict: "all")
                 guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
-                followNovels = resp.novels
+                followNovels = NovelContentFilter.filterNovels(resp.novels)
                 followNextURL = resp.nextUrl
+                quickFollowError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
+                if followNovels.isEmpty {
+                    quickFollowError = error.localizedDescription
+                } else {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
         case 2:
+            quickMarkersError = nil
             markersNextURL = nil
-            if let resp = try? await PixAPRuntime.shared.api.getNovelMarkers() {
+            do {
+                let resp = try await PixAPRuntime.shared.api.getNovelMarkers()
                 guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
-                markedNovels = resp.markedNovels
+                markedNovels = resp.markedNovels.filter { NovelContentFilter.shouldDisplay($0.novel) }
                 markersNextURL = resp.nextUrl
+                quickMarkersError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
+                if markedNovels.isEmpty {
+                    quickMarkersError = error.localizedDescription
+                } else {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
         case 3:
+            quickWatchlistError = nil
             watchlistNextURL = nil
-            if let resp = try? await PixAPRuntime.shared.api.getWatchlistNovel() {
+            do {
+                let resp = try await PixAPRuntime.shared.api.getWatchlistNovel()
                 guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
-                watchlistSeries = resp.series
+                let muteStore = PixAPRuntime.shared.muteStore
+                watchlistSeries = resp.series.filter {
+                    !muteStore.isNovelMuted(title: $0.title, seriesTitle: $0.title, caption: "")
+                }
                 watchlistNextURL = resp.nextUrl
+                quickWatchlistError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard quickGeneration == gen, selectedQuickSubTab == subTab else { return }
+                if watchlistSeries.isEmpty {
+                    quickWatchlistError = error.localizedDescription
+                } else {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
         case 4:
             evaluateHistoryGateIfNeeded()
@@ -423,15 +620,22 @@ final class NovelHubViewModel: ObservableObject {
         let uid = (await PixAPRuntime.shared.auth.activeAccount())?.userId ?? "1"
         guard quickGeneration == gen, selectedQuickSubTab == 0, bookmarkPrivate == isPrivate else { return }
         let userId = Int(uid) ?? 1
-        if let resp = try? await PixAPRuntime.shared.api.getUserBookmarkNovels(
-            userId: userId,
-            restrict: isPrivate ? "private" : "public",
-            nextURL: next
-        ) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getUserBookmarkNovels(
+                userId: userId,
+                restrict: isPrivate ? "private" : "public",
+                nextURL: next
+            )
             guard quickGeneration == gen, selectedQuickSubTab == 0, bookmarkPrivate == isPrivate else { return }
             let existing = Set(bookmarkedNovels.map(\.id))
-            bookmarkedNovels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels)
+            bookmarkedNovels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             bookmarkedNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard quickGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -446,11 +650,18 @@ final class NovelHubViewModel: ObservableObject {
                 loadingMoreQuick = false
             }
         }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelFollow(restrict: "all", nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelFollow(restrict: "all", nextURL: next)
             guard quickGeneration == gen, selectedQuickSubTab == 1 else { return }
             let existing = Set(followNovels.map(\.id))
-            followNovels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels)
+            followNovels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             followNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard quickGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -465,11 +676,18 @@ final class NovelHubViewModel: ObservableObject {
                 loadingMoreQuick = false
             }
         }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelMarkers(nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelMarkers(nextURL: next)
             guard quickGeneration == gen, selectedQuickSubTab == 2 else { return }
             let existing = Set(markedNovels.map(\.id))
-            markedNovels.append(contentsOf: resp.markedNovels.filter { !existing.contains($0.id) })
+            let filtered = resp.markedNovels.filter { NovelContentFilter.shouldDisplay($0.novel) }
+            markedNovels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             markersNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard quickGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -484,11 +702,21 @@ final class NovelHubViewModel: ObservableObject {
                 loadingMoreQuick = false
             }
         }
-        if let resp = try? await PixAPRuntime.shared.api.getWatchlistNovel(nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getWatchlistNovel(nextURL: next)
             guard quickGeneration == gen, selectedQuickSubTab == 3 else { return }
             let existing = Set(watchlistSeries.map(\.id))
-            watchlistSeries.append(contentsOf: resp.series.filter { !existing.contains($0.id) })
+            let muteStore = PixAPRuntime.shared.muteStore
+            let filtered = resp.series.filter {
+                !muteStore.isNovelMuted(title: $0.title, seriesTitle: $0.title, caption: "")
+            }
+            watchlistSeries.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             watchlistNextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard quickGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -535,7 +763,13 @@ final class NovelHubViewModel: ObservableObject {
                 bookmarked: next,
                 restrict: isPrivate ? "private" : "public"
             )
-            NativeHUD.showSuccess(next ? (isPrivate ? "已悄悄收藏" : "已收藏小说") : "已取消收藏")
+            NativeHUD.showSuccess(
+                next
+                    ? (isPrivate
+                        ? novelHubL10n("novel_bookmarked_private", fallback: "已悄悄收藏")
+                        : novelHubL10n("novel_bookmarked_public", fallback: "已收藏小说"))
+                    : novelHubL10n("bookmark_removed", fallback: "已取消收藏")
+            )
         } catch {
             applyLocalBookmark(novelId: novel.id, bookmarked: !next)
             NativeHUD.showError(error.localizedDescription)
@@ -648,11 +882,11 @@ final class NovelHubViewController: UIViewController {
 
     override var keyCommands: [UIKeyCommand]? {
         [
-            UIKeyCommand(title: "返回插画", action: #selector(handleEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
-            UIKeyCommand(title: "小说推荐", action: #selector(selectTab0), input: "1", modifierFlags: .command),
-            UIKeyCommand(title: "小说排行", action: #selector(selectTab1), input: "2", modifierFlags: .command),
-            UIKeyCommand(title: "小说动态", action: #selector(selectTab2), input: "3", modifierFlags: .command),
-            UIKeyCommand(title: "小说搜索", action: #selector(selectTab3), input: "4", modifierFlags: .command),
+            UIKeyCommand(title: novelHubL10n("novel_shortcut_back_to_artworks", fallback: "返回插画"), action: #selector(handleEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
+            UIKeyCommand(title: novelHubL10n("novel_shortcut_recommended", fallback: "小说推荐"), action: #selector(selectTab0), input: "1", modifierFlags: .command),
+            UIKeyCommand(title: novelHubL10n("novel_shortcut_ranking", fallback: "小说排行"), action: #selector(selectTab1), input: "2", modifierFlags: .command),
+            UIKeyCommand(title: novelHubL10n("novel_shortcut_activities", fallback: "小说动态"), action: #selector(selectTab2), input: "3", modifierFlags: .command),
+            UIKeyCommand(title: novelHubL10n("novel_shortcut_search", fallback: "小说搜索"), action: #selector(selectTab3), input: "4", modifierFlags: .command),
         ]
     }
 
@@ -673,11 +907,30 @@ final class NovelHubViewController: UIViewController {
                 let comps = DateComponents(year: picked[0], month: picked[1], day: picked[2])
                 if let date = Calendar(identifier: .gregorian).date(from: comps) {
                     self.viewModel.rankDate = date
+                    self.viewModel.prepareForRankingModeChange()
                     Task { await self.viewModel.refreshRanking() }
                 }
             }
         ) else { return }
         present(picker, animated: true)
+    }
+}
+
+/// SwiftUI bridge around the shared Liquid Glass `NativeErrorStateView` for novel feeds.
+private struct NovelNativeErrorStateView: UIViewRepresentable {
+    let message: String?
+    let onRetry: () -> Void
+
+    func makeUIView(context: Context) -> NativeErrorStateView {
+        let view = NativeErrorStateView()
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.show(message: message, onRetry: onRetry)
+        return view
+    }
+
+    func updateUIView(_ uiView: NativeErrorStateView, context: Context) {
+        uiView.show(message: message, onRetry: onRetry)
     }
 }
 
@@ -745,7 +998,7 @@ private struct NovelHubRootView: View {
                     Image(systemName: "chevron.backward")
                         .font(.system(size: 14, weight: .semibold))
                     if UIDevice.current.isPadOrMac {
-                        Text("插画")
+                        Text(novelHubL10n("illust", fallback: "插画"))
                             .font(.system(size: 13.5, weight: .semibold))
                     }
                 }
@@ -760,11 +1013,16 @@ private struct NovelHubRootView: View {
 
             // 铁律：单层真液态玻璃分段切换器
             LiquidGlassSegmentedBar(
-                titles: ["推荐", "排行", "动态", "搜索"],
+                titles: [
+                    novelHubL10n("recommend", fallback: "推荐"),
+                    novelHubL10n("rank", fallback: "排行"),
+                    novelHubL10n("news", fallback: "动态"),
+                    novelHubL10n("search", fallback: "搜索"),
+                ],
                 selectedIndex: $viewModel.selectedTab,
                 height: 40
             )
-            .frame(maxWidth: UIDevice.current.isPadOrMac ? 340 : 250)
+            .frame(maxWidth: UIDevice.current.isPadOrMac ? 400 : 268)
             .frame(height: 40)
 
             Spacer(minLength: 4)
@@ -787,10 +1045,12 @@ private struct NovelHubRootView: View {
     // MARK: - Tab 0: Recommended
 
     private var recommendedTab: some View {
-        novelGridScroll(
+        let _ = viewModel.filterRevision
+        return novelGridScroll(
             novels: viewModel.recommended,
             isLoading: viewModel.loadingRecommended,
-            emptyText: "暂无推荐小说",
+            errorMessage: viewModel.recommendedError,
+            emptyText: novelHubL10n("novel_empty_recommended", fallback: "暂无推荐小说"),
             onRefresh: { await viewModel.refreshRecommended() },
             onLoadMore: { await viewModel.loadMoreRecommended() }
         )
@@ -799,10 +1059,13 @@ private struct NovelHubRootView: View {
     // MARK: - Tab 1: Ranking
 
     private var rankingTab: some View {
-        VStack(spacing: 10) {
+        let _ = viewModel.filterRevision
+        let modes = NovelHubViewModel.rankingModes
+        let isAIMode = viewModel.currentRankingModeKey.contains("_ai")
+        return VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 LiquidGlassSegmentedBar(
-                    titles: NovelHubViewModel.rankingModes.map(\.title),
+                    titles: modes.map(\.title),
                     selectedIndex: $viewModel.selectedRankModeIndex,
                     height: 36
                 )
@@ -811,13 +1074,16 @@ private struct NovelHubRootView: View {
             }
             .frame(height: 40)
             .onChange(of: viewModel.selectedRankModeIndex) { _, _ in
+                viewModel.prepareForRankingModeChange()
                 Task { await viewModel.refreshRanking() }
             }
 
             novelGridScroll(
                 novels: viewModel.ranking,
                 isLoading: viewModel.loadingRanking,
-                emptyText: "暂无排行小说",
+                errorMessage: viewModel.rankingError,
+                emptyText: novelHubL10n("novel_empty_ranking", fallback: "暂无排行小说"),
+                allowAI: isAIMode,
                 onRefresh: { await viewModel.refreshRanking() },
                 onLoadMore: { await viewModel.loadMoreRanking() }
             )
@@ -829,11 +1095,11 @@ private struct NovelHubRootView: View {
     private var quickViewTab: some View {
         let lang = PixAPRuntime.shared.settings.language
         let subTitles = [
-            "收藏",
-            "关注",
+            PixAPL10n.text("bookmark", language: lang, fallback: "收藏"),
+            PixAPL10n.text("quick_view_following", language: lang, fallback: "关注"),
             PixAPL10n.text("novel_cloud_markers", language: lang, fallback: "书签"),
-            "追更",
-            "历史",
+            PixAPL10n.text("quick_view_watchlist", language: lang, fallback: "追更"),
+            PixAPL10n.text("history", language: lang, fallback: "历史"),
         ]
         return VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -846,19 +1112,23 @@ private struct NovelHubRootView: View {
                     .frame(height: 36)
 
                     if viewModel.selectedQuickSubTab == 0 {
+                        // 用户决策：小说收藏「公开 / 非公开」切换固定为单层液态玻璃胶囊（与速览术语统一）。
                         LiquidGlassSegmentedBar(
-                            titles: ["公开", "私密"],
+                            titles: [
+                                PixAPL10n.text("public", language: lang, fallback: "公开"),
+                                PixAPL10n.text("private", language: lang, fallback: "非公开"),
+                            ],
                             selectedIndex: Binding(
                                 get: { viewModel.bookmarkPrivate ? 1 : 0 },
                                 set: { viewModel.bookmarkPrivate = ($0 == 1) }
                             ),
                             height: 36
                         )
-                        .frame(width: 112, height: 36)
+                        .frame(height: 36)
                     } else if viewModel.selectedQuickSubTab == 4
                                 && viewModel.historyLockState == .unlocked
                                 && !viewModel.historyRecords.isEmpty {
-                        Button("清空") {
+                        Button(PixAPL10n.text("clear", language: lang, fallback: "清空")) {
                             viewModel.clearHistory()
                         }
                         .font(.system(size: 13, weight: .semibold))
@@ -878,23 +1148,29 @@ private struct NovelHubRootView: View {
                 Task { await viewModel.refreshQuickView() }
             }
             .onChange(of: viewModel.bookmarkPrivate) { _, _ in
+                // Clear stale rows immediately so old public/private bookmarks never linger during fetch.
+                viewModel.prepareForBookmarkRestrictSwitch()
                 Task { await viewModel.refreshQuickView() }
             }
 
             switch viewModel.selectedQuickSubTab {
             case 0:
+                let _ = viewModel.filterRevision
                 novelGridScroll(
                     novels: viewModel.bookmarkedNovels,
                     isLoading: viewModel.loadingQuick,
-                    emptyText: "暂无收藏的小说",
+                    errorMessage: viewModel.quickBookmarksError,
+                    emptyText: novelHubL10n("novel_empty_bookmarks", fallback: "暂无收藏的小说"),
                     onRefresh: { await viewModel.refreshQuickView() },
                     onLoadMore: { await viewModel.loadMoreBookmarks() }
                 )
             case 1:
+                let _ = viewModel.filterRevision
                 novelGridScroll(
                     novels: viewModel.followNovels,
                     isLoading: viewModel.loadingQuick,
-                    emptyText: "关注作者暂无新小说",
+                    errorMessage: viewModel.quickFollowError,
+                    emptyText: novelHubL10n("novel_empty_following", fallback: "关注作者暂无新小说"),
                     onRefresh: { await viewModel.refreshQuickView() },
                     onLoadMore: { await viewModel.loadMoreFollowNovels() }
                 )
@@ -909,10 +1185,17 @@ private struct NovelHubRootView: View {
     }
 
     private var markersListView: some View {
+        let _ = viewModel.filterRevision
         let lang = PixAPRuntime.shared.settings.language
         return ScrollView {
             if viewModel.loadingQuick && viewModel.markedNovels.isEmpty {
                 ProgressView().padding(.top, 60)
+            } else if viewModel.markedNovels.isEmpty, let err = viewModel.quickMarkersError {
+                NovelNativeErrorStateView(message: err) {
+                    Task { await viewModel.refreshQuickView() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 320)
+                .padding(.top, 28)
             } else if viewModel.markedNovels.isEmpty {
                 ContentUnavailableView(
                     PixAPL10n.text("novel_cloud_markers_empty", language: lang, fallback: "暂无云端小说书签"),
@@ -922,17 +1205,27 @@ private struct NovelHubRootView: View {
             } else {
                 LazyVGrid(columns: gridColumns, spacing: 12) {
                     ForEach(viewModel.markedNovels) { item in
+                        let coverMaskMode = NovelContentFilter.coverMaskMode(for: item.novel)
                         Button {
                             onOpenMarkedNovel(item.novel, item.novelMarker.page)
                         } label: {
                             HStack(alignment: .top, spacing: 14) {
-                                NovelAsyncImageView(source: item.novel.imageUrls.medium, contentMode: .fill)
-                                    .frame(width: 72, height: 100)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                ZStack {
+                                    NovelAsyncImageView(
+                                        source: coverMaskMode == "replace" ? nil : item.novel.imageUrls.medium,
+                                        contentMode: .fill
                                     )
+                                    if coverMaskMode != "show" {
+                                        NovelNsfwStarMaskOverlay(mode: coverMaskMode, seed: item.novel.id)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                                .frame(width: 72, height: 100)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                )
 
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(item.novel.title)
@@ -965,7 +1258,7 @@ private struct NovelHubRootView: View {
                                         .padding(.vertical, 3.5)
                                         .background(Color.accentColor.opacity(0.12), in: Capsule())
 
-                                        Text("\(item.novel.textLength) 字")
+                                        Text(novelHubL10nFormat("novel_word_count_format", fallback: "%d 字", item.novel.textLength))
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(.tertiary)
                                     }
@@ -1028,8 +1321,14 @@ private struct NovelHubRootView: View {
         ScrollView {
             if viewModel.loadingQuick && viewModel.watchlistSeries.isEmpty {
                 ProgressView().padding(.top, 60)
+            } else if viewModel.watchlistSeries.isEmpty, let err = viewModel.quickWatchlistError {
+                NovelNativeErrorStateView(message: err) {
+                    Task { await viewModel.refreshQuickView() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 320)
+                .padding(.top, 28)
             } else if viewModel.watchlistSeries.isEmpty {
-                ContentUnavailableView("暂无追更小说系列", systemImage: "books.vertical")
+                ContentUnavailableView(novelHubL10n("novel_empty_watchlist", fallback: "暂无追更小说系列"), systemImage: "books.vertical")
                     .padding(.top, 60)
             } else {
                 LazyVGrid(columns: gridColumns, spacing: 12) {
@@ -1052,7 +1351,10 @@ private struct NovelHubRootView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     HStack(spacing: 8) {
-                                        Label("已更 \(series.publishedContentCount) 话", systemImage: "doc.plaintext")
+                                        Label(
+                                            novelHubL10nFormat("novel_series_published_count_format", fallback: "已更 %d 话", series.publishedContentCount),
+                                            systemImage: "doc.plaintext"
+                                        )
                                         Text(String(series.lastPublishedContentDatetime.prefix(10)))
                                     }
                                     .font(.system(size: 11.5))
@@ -1142,7 +1444,7 @@ private struct NovelHubRootView: View {
                 historyLockedOverlayView
             case .unlocked:
                 if viewModel.historyRecords.isEmpty {
-                    ContentUnavailableView("暂无小说阅读记录", systemImage: "clock")
+                    ContentUnavailableView(novelHubL10n("novel_empty_history", fallback: "暂无小说阅读记录"), systemImage: "clock")
                 } else {
                     List {
                         ForEach(viewModel.historyRecords) { rec in
@@ -1166,7 +1468,7 @@ private struct NovelHubRootView: View {
                                 }
                             }
                             .swipeActions {
-                                Button("删除", role: .destructive) {
+                                Button(novelHubL10n("delete", fallback: "删除"), role: .destructive) {
                                     viewModel.deleteHistory(novelId: rec.novelId)
                                 }
                             }
@@ -1219,7 +1521,7 @@ private struct NovelHubRootView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField("搜索小说关键词 / 小说 ID / 粘贴链接", text: $viewModel.searchText)
+                    TextField(novelHubL10n("novel_search_hub_placeholder", fallback: "搜索小说关键词 / 小说 ID / 粘贴链接"), text: $viewModel.searchText)
                         .textFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1263,17 +1565,29 @@ private struct NovelHubRootView: View {
 
                 if let numericID = Int(trimmedQuery), numericID > 0 {
                     VStack(spacing: 0) {
-                        quickJumpRow(title: "直达小说 #\(numericID)", subtitle: "Novel ID", symbol: "book") {
+                        quickJumpRow(
+                            title: novelHubL10nFormat("novel_quick_jump_novel_format", fallback: "直达小说 #%d", numericID),
+                            subtitle: novelHubL10n("novel_id", fallback: "小说 ID"),
+                            symbol: "book"
+                        ) {
                             isSearchFieldFocused = false
                             onOpenNovelId(numericID)
                         }
                         Divider().padding(.leading, 48)
-                        quickJumpRow(title: "直达系列 #\(numericID)", subtitle: "Series ID", symbol: "books.vertical") {
+                        quickJumpRow(
+                            title: novelHubL10nFormat("novel_quick_jump_series_format", fallback: "直达系列 #%d", numericID),
+                            subtitle: novelHubL10n("novel_series_id", fallback: "系列 ID"),
+                            symbol: "books.vertical"
+                        ) {
                             isSearchFieldFocused = false
                             onOpenSeries(numericID)
                         }
                         Divider().padding(.leading, 48)
-                        quickJumpRow(title: "查看作者 #\(numericID)", subtitle: "User ID", symbol: "person") {
+                        quickJumpRow(
+                            title: novelHubL10nFormat("novel_quick_jump_author_format", fallback: "查看作者 #%d", numericID),
+                            subtitle: novelHubL10n("painter_id", fallback: "画师 ID"),
+                            symbol: "person"
+                        ) {
                             isSearchFieldFocused = false
                             onOpenAuthor(numericID)
                         }
@@ -1328,7 +1642,7 @@ private struct NovelHubRootView: View {
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("追加标签")
+                                .accessibilityLabel(novelHubL10n("novel_search_append_tag_a11y", fallback: "追加标签"))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -1345,7 +1659,7 @@ private struct NovelHubRootView: View {
 
                 if trimmedQuery.isEmpty && !viewModel.recentTags.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("最近搜索")
+                        Text(novelHubL10n("novel_recent_searches", fallback: "最近搜索"))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
@@ -1376,7 +1690,7 @@ private struct NovelHubRootView: View {
                     }
                 }
 
-                Text("热门小说标签")
+                Text(novelHubL10n("novel_trending_tags", fallback: "热门小说标签"))
                     .font(.system(size: 16, weight: .bold))
                     .padding(.horizontal, 4)
 
@@ -1456,7 +1770,9 @@ private struct NovelHubRootView: View {
     private func novelGridScroll(
         novels: [PixivNovel],
         isLoading: Bool,
+        errorMessage: String?,
         emptyText: String,
+        allowAI: Bool = false,
         onRefresh: @escaping () async -> Void,
         onLoadMore: @escaping () async -> Void
     ) -> some View {
@@ -1464,6 +1780,12 @@ private struct NovelHubRootView: View {
             if isLoading && novels.isEmpty {
                 ProgressView()
                     .padding(.top, 72)
+            } else if novels.isEmpty, let errorMessage {
+                NovelNativeErrorStateView(message: errorMessage) {
+                    Task { await onRefresh() }
+                }
+                .frame(maxWidth: .infinity, minHeight: 320)
+                .padding(.top, 28)
             } else if novels.isEmpty {
                 ContentUnavailableView(emptyText, systemImage: "book.closed")
                     .padding(.top, 72)
@@ -1472,6 +1794,7 @@ private struct NovelHubRootView: View {
                     ForEach(novels) { novel in
                         NovelCardRowView(
                             novel: novel,
+                            allowAI: allowAI,
                             onTap: { onOpenNovel(novel) },
                             onTapAuthor: { onOpenAuthor(novel.user.id) },
                             onTapSeries: { onOpenSeries($0) },
@@ -1580,6 +1903,7 @@ private struct NovelSearchResultRootView: View {
     @State private var novels: [PixivNovel] = []
     @State private var nextURL: String?
     @State private var loading = false
+    @State private var loadError: String?
     @State private var searchGeneration = 0
     @FocusState private var isSearchFieldFocused: Bool
     @State private var lastAutoHandledLink: String = ""
@@ -1622,7 +1946,7 @@ private struct NovelSearchResultRootView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField("搜索小说", text: $keyword)
+                    TextField(novelHubL10n("novel_search_field_placeholder", fallback: "搜索小说"), text: $keyword)
                         .textFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1663,9 +1987,9 @@ private struct NovelSearchResultRootView: View {
 
             HStack(spacing: 10) {
                 Menu {
-                    Button("最新") { sortKey = "date_desc"; Task { await runSearch() } }
-                    Button("从旧到新") { sortKey = "date_asc"; Task { await runSearch() } }
-                    Button("按热度") { sortKey = "popular_desc"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_sort_newest", fallback: "最新")) { sortKey = "date_desc"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_sort_oldest", fallback: "从旧到新")) { sortKey = "date_asc"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_sort_popular", fallback: "按热度")) { sortKey = "popular_desc"; Task { await runSearch() } }
                 } label: {
                     Label(sortLabel, systemImage: "arrow.up.arrow.down")
                         .font(.system(size: 13, weight: .medium))
@@ -1676,10 +2000,10 @@ private struct NovelSearchResultRootView: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
 
                 Menu {
-                    Button("标签部分一致") { targetKey = "partial_match_for_tags"; Task { await runSearch() } }
-                    Button("标签完全一致") { targetKey = "exact_match_for_tags"; Task { await runSearch() } }
-                    Button("正文匹配") { targetKey = "text"; Task { await runSearch() } }
-                    Button("关键词") { targetKey = "keyword"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_target_partial_tag", fallback: "标签部分一致")) { targetKey = "partial_match_for_tags"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_target_exact_tag", fallback: "标签完全一致")) { targetKey = "exact_match_for_tags"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_target_text", fallback: "正文匹配")) { targetKey = "text"; Task { await runSearch() } }
+                    Button(novelHubL10n("novel_search_target_keyword", fallback: "关键词")) { targetKey = "keyword"; Task { await runSearch() } }
                 } label: {
                     Label(targetLabel, systemImage: "line.3.horizontal.decrease.circle")
                         .font(.system(size: 13, weight: .medium))
@@ -1696,8 +2020,14 @@ private struct NovelSearchResultRootView: View {
             ScrollView {
                 if loading && novels.isEmpty {
                     ProgressView().padding(.top, 64)
+                } else if novels.isEmpty, let err = loadError {
+                    NovelNativeErrorStateView(message: err) {
+                        Task { await runSearch() }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 320)
+                    .padding(.top, 24)
                 } else if novels.isEmpty {
-                    ContentUnavailableView("未找到相关小说", systemImage: "magnifyingglass")
+                    ContentUnavailableView(novelHubL10n("novel_search_empty_result", fallback: "未找到相关小说"), systemImage: "magnifyingglass")
                         .padding(.top, 64)
                 } else {
                     LazyVGrid(columns: cols, spacing: 12) {
@@ -1729,18 +2059,18 @@ private struct NovelSearchResultRootView: View {
 
     private var sortLabel: String {
         switch sortKey {
-        case "date_asc": return "从旧到新"
-        case "popular_desc": return "按热度"
-        default: return "最新"
+        case "date_asc": return novelHubL10n("novel_search_sort_oldest", fallback: "从旧到新")
+        case "popular_desc": return novelHubL10n("novel_search_sort_popular", fallback: "按热度")
+        default: return novelHubL10n("novel_search_sort_newest", fallback: "最新")
         }
     }
 
     private var targetLabel: String {
         switch targetKey {
-        case "exact_match_for_tags": return "标签完全一致"
-        case "text": return "正文"
-        case "keyword": return "关键词"
-        default: return "标签部分一致"
+        case "exact_match_for_tags": return novelHubL10n("novel_search_target_exact_tag", fallback: "标签完全一致")
+        case "text": return novelHubL10n("novel_search_target_text", fallback: "正文匹配")
+        case "keyword": return novelHubL10n("novel_search_target_keyword", fallback: "关键词")
+        default: return novelHubL10n("novel_search_target_partial_tag", fallback: "标签部分一致")
         }
     }
 
@@ -1771,20 +2101,29 @@ private struct NovelSearchResultRootView: View {
         let currentSort = sortKey
         let currentTarget = targetKey
         nextURL = nil
+        loadError = nil
+        novels = []
         loading = true
         defer {
             if searchGeneration == gen {
                 loading = false
             }
         }
-        if let resp = try? await PixAPRuntime.shared.api.searchNovels(
-            word: q,
-            sort: currentSort,
-            searchTarget: currentTarget
-        ) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.searchNovels(
+                word: q,
+                sort: currentSort,
+                searchTarget: currentTarget
+            )
             guard searchGeneration == gen else { return }
-            novels = resp.novels
+            novels = NovelContentFilter.filterNovels(resp.novels)
             nextURL = resp.nextUrl
+            loadError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard searchGeneration == gen else { return }
+            loadError = error.localizedDescription
         }
     }
 
@@ -1798,11 +2137,18 @@ private struct NovelSearchResultRootView: View {
                 loading = false
             }
         }
-        if let resp = try? await PixAPRuntime.shared.api.searchNovels(word: q, nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.searchNovels(word: q, nextURL: next)
             guard searchGeneration == gen else { return }
             let ids = Set(novels.map(\.id))
-            novels.append(contentsOf: resp.novels.filter { !ids.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels)
+            novels.append(contentsOf: filtered.filter { !ids.contains($0.id) })
             nextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            guard searchGeneration == gen else { return }
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -1810,12 +2156,28 @@ private struct NovelSearchResultRootView: View {
         let next = !novel.isBookmarked
         if let idx = novels.firstIndex(where: { $0.id == novel.id }) {
             novels[idx].isBookmarked = next
+            novels[idx].totalBookmarks = max(0, novels[idx].totalBookmarks + (next ? 1 : -1))
         }
-        try? await PixAPRuntime.shared.api.setNovelBookmark(
-            novelId: novel.id,
-            bookmarked: next,
-            restrict: isPrivate ? "private" : "public"
-        )
+        do {
+            try await PixAPRuntime.shared.api.setNovelBookmark(
+                novelId: novel.id,
+                bookmarked: next,
+                restrict: isPrivate ? "private" : "public"
+            )
+            NativeHUD.showSuccess(
+                next
+                    ? (isPrivate
+                        ? novelHubL10n("novel_bookmarked_private", fallback: "已悄悄收藏")
+                        : novelHubL10n("novel_bookmarked_public", fallback: "已收藏小说"))
+                    : novelHubL10n("bookmark_removed", fallback: "已取消收藏")
+            )
+        } catch {
+            if let idx = novels.firstIndex(where: { $0.id == novel.id }) {
+                novels[idx].isBookmarked = !next
+                novels[idx].totalBookmarks = max(0, novels[idx].totalBookmarks + (next ? -1 : 1))
+            }
+            NativeHUD.showError(error.localizedDescription)
+        }
     }
 }
 
@@ -1907,6 +2269,7 @@ private struct NovelSeriesRootView: View {
     @State private var nextURL: String?
     @State private var loading = true
     @State private var loadingMore = false
+    @State private var loadError: String?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -1937,7 +2300,9 @@ private struct NovelSeriesRootView: View {
                                     Task { await toggleWatchlist() }
                                 } label: {
                                     Label(
-                                        detail.watchlistAdded ? "已在追更" : "加入追更",
+                                        detail.watchlistAdded
+                                            ? novelHubL10n("watchlist_added", fallback: "已追更")
+                                            : novelHubL10n("watchlist_add", fallback: "加入追更"),
                                         systemImage: detail.watchlistAdded ? "checkmark.circle.fill" : "plus.circle"
                                     )
                                     .font(.system(size: 13.5, weight: .semibold))
@@ -1959,10 +2324,10 @@ private struct NovelSeriesRootView: View {
                                 .textSelection(.enabled)
 
                             HStack(spacing: 12) {
-                                Label("\(detail.contentCount) 话", systemImage: "doc.plaintext")
-                                Label("\(detail.totalCharacterCount) 字", systemImage: "text.alignleft")
+                                Label(novelHubL10nFormat("novel_series_episode_count_format", fallback: "%d 话", detail.contentCount), systemImage: "doc.plaintext")
+                                Label(novelHubL10nFormat("novel_word_count_format", fallback: "%d 字", detail.totalCharacterCount), systemImage: "text.alignleft")
                                 if detail.isConcluded {
-                                    Text("已完结")
+                                    Text(novelHubL10n("novel_series_concluded", fallback: "已完结"))
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundStyle(.green)
                                         .padding(.horizontal, 8)
@@ -1984,7 +2349,7 @@ private struct NovelSeriesRootView: View {
                         .padding(16)
                         .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-                        Text("章节列表")
+                        Text(novelHubL10n("novel_series_episode_list", fallback: "章节列表"))
                             .font(.system(size: 16, weight: .bold))
                             .padding(.horizontal, 4)
 
@@ -2015,8 +2380,13 @@ private struct NovelSeriesRootView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 80)
                     } else {
-                        ContentUnavailableView("无法加载系列详情", systemImage: "books.vertical")
-                            .padding(.top, 80)
+                        NovelNativeErrorStateView(
+                            message: loadError ?? novelHubL10n("novel_series_load_failed", fallback: "无法加载系列详情")
+                        ) {
+                            Task { await loadSeries() }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 320)
+                        .padding(.top, 36)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -2038,7 +2408,7 @@ private struct NovelSeriesRootView: View {
                 Spacer()
 
                 Button {
-                    onShare(detail?.title ?? "Pixiv 小说系列")
+                    onShare(detail?.title ?? novelHubL10n("novel_series_default_title", fallback: "Pixiv 小说系列"))
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 15, weight: .semibold))
@@ -2055,12 +2425,19 @@ private struct NovelSeriesRootView: View {
     }
 
     private func loadSeries() async {
+        loadError = nil
         loading = true
         defer { loading = false }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelSeries(seriesId: seriesId) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelSeries(seriesId: seriesId)
             detail = resp.novelSeriesDetail
-            novels = resp.novels
+            novels = NovelContentFilter.filterNovels(resp.novels)
             nextURL = resp.nextUrl
+            loadError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            loadError = error.localizedDescription
         }
     }
 
@@ -2068,10 +2445,16 @@ private struct NovelSeriesRootView: View {
         guard let next = nextURL, !next.isEmpty, !loading, !loadingMore else { return }
         loadingMore = true
         defer { loadingMore = false }
-        if let resp = try? await PixAPRuntime.shared.api.getNovelSeries(seriesId: seriesId, nextURL: next) {
+        do {
+            let resp = try await PixAPRuntime.shared.api.getNovelSeries(seriesId: seriesId, nextURL: next)
             let existing = Set(novels.map(\.id))
-            novels.append(contentsOf: resp.novels.filter { !existing.contains($0.id) })
+            let filtered = NovelContentFilter.filterNovels(resp.novels)
+            novels.append(contentsOf: filtered.filter { !existing.contains($0.id) })
             nextURL = resp.nextUrl
+        } catch is CancellationError {
+            return
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -2082,7 +2465,11 @@ private struct NovelSeriesRootView: View {
         detail = current
         do {
             try await PixAPRuntime.shared.api.toggleWatchlistNovel(seriesId: seriesId, add: next)
-            NativeHUD.showSuccess(next ? "已加入追更列表" : "已移出追更列表")
+            NativeHUD.showSuccess(
+                next
+                    ? novelHubL10n("novel_watchlist_added_toast", fallback: "已加入追更列表")
+                    : novelHubL10n("novel_watchlist_removed_toast", fallback: "已移出追更列表")
+            )
         } catch {
             current.watchlistAdded = !next
             detail = current
@@ -2094,11 +2481,27 @@ private struct NovelSeriesRootView: View {
         let next = !novel.isBookmarked
         if let idx = novels.firstIndex(where: { $0.id == novel.id }) {
             novels[idx].isBookmarked = next
+            novels[idx].totalBookmarks = max(0, novels[idx].totalBookmarks + (next ? 1 : -1))
         }
-        try? await PixAPRuntime.shared.api.setNovelBookmark(
-            novelId: novel.id,
-            bookmarked: next,
-            restrict: isPrivate ? "private" : "public"
-        )
+        do {
+            try await PixAPRuntime.shared.api.setNovelBookmark(
+                novelId: novel.id,
+                bookmarked: next,
+                restrict: isPrivate ? "private" : "public"
+            )
+            NativeHUD.showSuccess(
+                next
+                    ? (isPrivate
+                        ? novelHubL10n("novel_bookmarked_private", fallback: "已悄悄收藏")
+                        : novelHubL10n("novel_bookmarked_public", fallback: "已收藏小说"))
+                    : novelHubL10n("bookmark_removed", fallback: "已取消收藏")
+            )
+        } catch {
+            if let idx = novels.firstIndex(where: { $0.id == novel.id }) {
+                novels[idx].isBookmarked = !next
+                novels[idx].totalBookmarks = max(0, novels[idx].totalBookmarks + (next ? -1 : 1))
+            }
+            NativeHUD.showError(error.localizedDescription)
+        }
     }
 }

@@ -233,16 +233,30 @@ enum StatsFormatters {
                 return l10n("stats_scope_week", language: language, fallback: "本周")
             }
             let fmt = DateFormatter()
-            fmt.locale = locale
-            fmt.dateFormat = (language == .enUS) ? "MMM d" : "M月d日"
+            switch language {
+            case .enUS:
+                fmt.locale = Locale(identifier: "en_US_POSIX")
+                fmt.dateFormat = "MMM d"
+            case .ko:
+                fmt.locale = locale
+                fmt.dateFormat = "M월 d일"
+            default:
+                fmt.locale = locale
+                fmt.dateFormat = "M月d日"
+            }
             return "\(fmt.string(from: interval.start)) – \(fmt.string(from: end))"
         case .month:
             let fmt = DateFormatter()
-            fmt.locale = locale
             switch language {
-            case .enUS: fmt.dateFormat = "MMMM yyyy"
-            case .ko: fmt.dateFormat = "yyyy년 M월"
-            default: fmt.dateFormat = "yyyy年M月"
+            case .enUS:
+                fmt.locale = Locale(identifier: "en_US_POSIX")
+                fmt.dateFormat = "MMMM yyyy"
+            case .ko:
+                fmt.locale = locale
+                fmt.dateFormat = "yyyy년 M월"
+            default:
+                fmt.locale = locale
+                fmt.dateFormat = "yyyy年M月"
             }
             return fmt.string(from: anchorDate)
         case .year:
@@ -275,28 +289,15 @@ enum StatsFormatters {
         guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return monthKey }
         switch language {
         case .enUS:
-            let symbols = Calendar.current.shortMonthSymbols
+            var cal = Calendar(identifier: .gregorian)
+            cal.locale = Locale(identifier: "en_US_POSIX")
+            let symbols = cal.shortMonthSymbols
             let mName = (1...12).contains(m) ? symbols[m - 1] : "\(m)"
             return "\(mName) \(String(y).suffix(2))"
         case .ko:
             return "\(m)월"
         default:
             return "\(m)月"
-        }
-    }
-
-    static func monthFullLabel(_ monthKey: String, language: AppLanguage) -> String {
-        let parts = monthKey.split(separator: "-")
-        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return monthKey }
-        switch language {
-        case .enUS:
-            let symbols = Calendar.current.shortMonthSymbols
-            let mName = (1...12).contains(m) ? symbols[m - 1] : "\(m)"
-            return "\(mName) \(y)"
-        case .ko:
-            return "\(y)년 \(m)월"
-        default:
-            return "\(y)年\(m)月"
         }
     }
 

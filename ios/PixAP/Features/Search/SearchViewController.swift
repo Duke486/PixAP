@@ -45,6 +45,7 @@ final class SearchViewController: UIViewController,
         let title: String?
         let placeholder: String?
         let trendTags: [TrendTagItem]?
+        let trendTagIllustIds: [String: Int]?
         let history: [String]?
         let suggestions: [SearchSuggestionItem]?
         let historyTitle: String?
@@ -97,22 +98,23 @@ final class SearchViewController: UIViewController,
         case shortLink(String)
     }
 
-    private var pageTitle = "搜索"
-    private var placeholderText = "搜索"
+    private var pageTitle = ""
+    private var placeholderText = ""
     private var trendTags: [TrendTagItem] = []
+    private var trendTagIllustIds: [String: Int] = [:]
     private var history: [String] = []
     private var suggestions: [SearchSuggestionItem] = []
     private var suggestionCache: [String: [SearchSuggestionItem]] = [:]
     private var aiTranslatedSuggestions: [String: String] = [:]
     private var suggestionTranslationHandles: [String: TranslationHandle] = [:]
-    private var historyTitle = "搜索历史"
-    private var clearHistoryTitle = "清除"
-    private var idArtworkLabel = "作品 ID"
-    private var idArtistLabel = "画师 ID"
-    private var idNovelLabel = "小说 ID"
-    private var idPixivisionLabel = "Pixivision ID"
-    private var photosTitle = "相册"
-    private var filesTitle = "文件"
+    private var historyTitle = ""
+    private var clearHistoryTitle = ""
+    private var idArtworkLabel = ""
+    private var idArtistLabel = ""
+    private var idNovelLabel = ""
+    private var idPixivisionLabel = ""
+    private var photosTitle = ""
+    private var filesTitle = ""
 
     private var sections: [SearchSection] = []
     private var currentQuery = ""
@@ -126,6 +128,7 @@ final class SearchViewController: UIViewController,
     private var endRefreshWorkItem: DispatchWorkItem?
     private var didApplyInitialOffset = false
     private var isSearching = false
+    private var pendingFocusOnAppear = false
     private(set) var hasContent = false
     var onContentReady: (() -> Void)?
 
@@ -184,7 +187,7 @@ final class SearchViewController: UIViewController,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
-        idNovelLabel = PixAPL10n.text("novel_id", language: PixAPRuntime.shared.settings.language, fallback: "小说 ID")
+        refreshLocalizedStrings(language: PixAPRuntime.shared.settings.language)
         buildSearchChrome()
         buildViews()
         applyContentInsets()
@@ -236,6 +239,8 @@ final class SearchViewController: UIViewController,
             let category = AppSettingsStore.changeCategory(from: notification)
             if category.contains(.language) {
                 clearAutocompleteCaches()
+                refreshLocalizedStrings(language: PixAPRuntime.shared.settings.language)
+                applyLocalizedChromeToViews()
             }
             if category.requiresLayoutRefresh && !category.requiresFeedRefetch {
                 if isPixAPActivelyVisible {
@@ -290,6 +295,7 @@ final class SearchViewController: UIViewController,
             return
         }
         trendTags = decoded.trendTags ?? []
+        trendTagIllustIds = decoded.trendTagIllustIds ?? [:]
         history = decoded.history ?? []
         hasContent = true
         cachedInitialUpdate = decoded
@@ -314,6 +320,10 @@ final class SearchViewController: UIViewController,
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setContentScrollView(collectionView, for: .all)
+        if pendingFocusOnAppear {
+            pendingFocusOnAppear = false
+            performFocusSearchNow()
+        }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -396,9 +406,11 @@ final class SearchViewController: UIViewController,
         searchRowContainer.addSubview(searchCapsule)
 
         if !isPad {
+            let lang = PixAPRuntime.shared.settings.language
             var cancelCfg = UIButton.Configuration.glass()
             cancelCfg.cornerStyle = .capsule
-            cancelCfg.title = "取消"
+            cancelCfg.title = PixAPL10n.text("cancel", language: lang, fallback: "取消")
+            cancelCfg.titleLineBreakMode = .byClipping
             cancelCfg.baseForegroundColor = .label
             cancelCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
             cancelCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -408,6 +420,8 @@ final class SearchViewController: UIViewController,
             }
             phoneCancelButton.configuration = cancelCfg
             phoneCancelButton.translatesAutoresizingMaskIntoConstraints = false
+            phoneCancelButton.setContentHuggingPriority(.required, for: .horizontal)
+            phoneCancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
             phoneCancelButton.alpha = 0
             phoneCancelButton.isHidden = true
             phoneCancelButton.addTarget(self, action: #selector(dismissSearch), for: .touchUpInside)
@@ -454,6 +468,7 @@ final class SearchViewController: UIViewController,
     }
 
     private func configureCameraButton(_ button: UIButton) {
+        let lang = PixAPRuntime.shared.settings.language
         var config = UIButton.Configuration.plain()
         config.image = UIImage(
             systemName: "camera.viewfinder",
@@ -464,11 +479,12 @@ final class SearchViewController: UIViewController,
         button.configuration = config
         button.showsMenuAsPrimaryAction = true
         button.menu = makeImageSearchMenu()
-        button.accessibilityLabel = "以图搜图"
+        button.accessibilityLabel = PixAPL10n.text("reverse_image_search", language: lang, fallback: "以图搜图")
         button.accessibilityIdentifier = "search-image-search"
     }
 
     private func makeImageSearchMenu() -> UIMenu {
+        let lang = PixAPRuntime.shared.settings.language
         let photos = UIAction(
             title: photosTitle,
             image: UIImage(systemName: "photo.on.rectangle")
@@ -482,12 +498,52 @@ final class SearchViewController: UIViewController,
             self?.presentReverseImageSearch(initialSource: .files)
         }
         let paste = UIAction(
-            title: "从剪贴板粘贴",
+            title: PixAPL10n.text("reverse_search_from_clipboard", language: lang, fallback: "从剪贴板粘贴"),
             image: UIImage(systemName: "doc.on.clipboard")
         ) { [weak self] _ in
             self?.presentReverseImageSearch(initialSource: .pasteboard)
         }
-        return UIMenu(title: "以图搜图", children: [photos, files, paste])
+        return UIMenu(
+            title: PixAPL10n.text("reverse_image_search", language: lang, fallback: "以图搜图"),
+            children: [photos, files, paste]
+        )
+    }
+
+    private func refreshLocalizedStrings(language lang: AppLanguage) {
+        pageTitle = PixAPL10n.text("search", language: lang, fallback: "搜索")
+        placeholderText = PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索")
+        historyTitle = PixAPL10n.text("search_history", language: lang, fallback: "搜索历史")
+        clearHistoryTitle = PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除")
+        idArtworkLabel = PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID")
+        idArtistLabel = PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID")
+        idNovelLabel = PixAPL10n.text("novel_id", language: lang, fallback: "小说 ID")
+        idPixivisionLabel = PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID")
+        photosTitle = PixAPL10n.text("photos", language: lang, fallback: "相册")
+        filesTitle = PixAPL10n.text("files", language: lang, fallback: "文件")
+    }
+
+    private func applyLocalizedChromeToViews() {
+        let lang = PixAPRuntime.shared.settings.language
+        phoneTitleLabel.text = pageTitle
+        searchField.placeholder = placeholderText
+        cameraButton.accessibilityLabel = PixAPL10n.text("reverse_image_search", language: lang, fallback: "以图搜图")
+        cameraButton.menu = makeImageSearchMenu()
+        if !isPad {
+            var cancelCfg = phoneCancelButton.configuration ?? UIButton.Configuration.glass()
+            cancelCfg.title = PixAPL10n.text("cancel", language: lang, fallback: "取消")
+            phoneCancelButton.configuration = cancelCfg
+            if isSearching {
+                phoneCancelWidthConstraint?.constant = resolvedPhoneCancelButtonWidth()
+            }
+        }
+    }
+
+    // 用户决策：搜索栏取消按钮按实际多语言文本固有宽度自适应，避免日语「キャンセル」或英语「Cancel」被固定宽度截断。
+    private func resolvedPhoneCancelButtonWidth() -> CGFloat {
+        phoneCancelButton.sizeToFit()
+        let intrinsic = ceil(phoneCancelButton.intrinsicContentSize.width)
+        let fitted = ceil(phoneCancelButton.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
+        return max(56, max(intrinsic, fitted))
     }
 
     func presentReverseImageSearch(initialSource: ReverseImageSearchViewController.InitialSource) {
@@ -717,33 +773,64 @@ final class SearchViewController: UIViewController,
 
     // MARK: - Pure-Swift Data Fetching
 
+    private func makeSearchUpdate(
+        trendTags: [TrendTagItem]?,
+        trendTagIllustIds: [String: Int]?,
+        history: [String],
+        language lang: AppLanguage
+    ) -> SearchUpdate {
+        SearchUpdate(
+            title: PixAPL10n.text("search", language: lang, fallback: "搜索"),
+            placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"),
+            trendTags: trendTags,
+            trendTagIllustIds: trendTagIllustIds,
+            history: history,
+            suggestions: nil,
+            historyTitle: PixAPL10n.text("search_history", language: lang, fallback: "搜索历史"),
+            clearHistoryTitle: PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除"),
+            idArtworkLabel: PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID"),
+            idArtistLabel: PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID"),
+            idPixivisionLabel: PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID"),
+            photosTitle: PixAPL10n.text("photos", language: lang, fallback: "相册"),
+            filesTitle: PixAPL10n.text("files", language: lang, fallback: "文件")
+        )
+    }
+
     func fetchLanding() {
         Task { [weak self] in
             guard let self else { return }
             let runtime = PixAPRuntime.shared
             let lang = runtime.settings.language
             let historyList = ((try? runtime.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
-            let novelLabel = PixAPL10n.text("novel_id", language: lang, fallback: "小说 ID")
 
             do {
-                let trends = try await NativeCoreService.shared.fetchSearchTrendTags()
+                let rawTags = try await runtime.api.getIllustTrendTags()
                 guard runtime === PixAPRuntime.shared else { return }
-                let update = SearchUpdate(
-                    title: PixAPL10n.text("search", language: lang, fallback: "搜索"),
-                    placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"),
+                let muteSnap = await runtime.makeMuteFilterSnapshot()
+                let quality = runtime.settings.feedPreviewQuality
+                var illustIds: [String: Int] = [:]
+                let trends: [TrendTagItem] = rawTags.compactMap { t in
+                    if muteSnap.isTagMuted(name: t.tag, translatedName: t.translatedName) {
+                        return nil
+                    }
+                    if let ill = t.illust,
+                       muteSnap.isUserMuted(userId: ill.user.id) || muteSnap.isMuted(ill) {
+                        return nil
+                    }
+                    if let id = t.illust?.id, id > 0 {
+                        illustIds[t.tag] = id
+                    }
+                    let preview = t.illust?.cardPreviewURL(feedPreviewQuality: quality)
+                    let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(preview)
+                    return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
+                }
+                let update = makeSearchUpdate(
                     trendTags: trends,
+                    trendTagIllustIds: illustIds,
                     history: historyList,
-                    suggestions: nil,
-                    historyTitle: PixAPL10n.text("history", language: lang, fallback: "搜索历史"),
-                    clearHistoryTitle: PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除"),
-                    idArtworkLabel: PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID"),
-                    idArtistLabel: PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID"),
-                    idPixivisionLabel: PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID"),
-                    photosTitle: PixAPL10n.text("photos", language: lang, fallback: "相册"),
-                    filesTitle: PixAPL10n.text("files", language: lang, fallback: "文件")
+                    language: lang
                 )
                 await MainActor.run {
-                    self.idNovelLabel = novelLabel
                     self.errorStateView.hide()
                     if !trends.isEmpty {
                         NativeFeedDiskCache.save(update, slot: "search")
@@ -751,22 +838,13 @@ final class SearchViewController: UIViewController,
                     self.apply(update, fromCache: false)
                 }
             } catch {
-                let update = SearchUpdate(
-                    title: PixAPL10n.text("search", language: lang, fallback: "搜索"),
-                    placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"),
+                let update = makeSearchUpdate(
                     trendTags: nil,
+                    trendTagIllustIds: nil,
                     history: historyList,
-                    suggestions: nil,
-                    historyTitle: PixAPL10n.text("history", language: lang, fallback: "搜索历史"),
-                    clearHistoryTitle: PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除"),
-                    idArtworkLabel: PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID"),
-                    idArtistLabel: PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID"),
-                    idPixivisionLabel: PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID"),
-                    photosTitle: PixAPL10n.text("photos", language: lang, fallback: "相册"),
-                    filesTitle: PixAPL10n.text("files", language: lang, fallback: "文件")
+                    language: lang
                 )
                 await MainActor.run {
-                    self.idNovelLabel = novelLabel
                     let wasManualRefresh = self.refreshControl.isRefreshing
                     self.apply(update, fromCache: false)
                     if self.trendTags.isEmpty {
@@ -800,6 +878,7 @@ final class SearchViewController: UIViewController,
         guard isViewLoaded else {
             cachedInitialUpdate = update
             if let trendTags = update.trendTags { self.trendTags = trendTags }
+            if let illustIds = update.trendTagIllustIds { self.trendTagIllustIds = illustIds }
             if let history = update.history { self.history = history }
             if !hasContent && !self.trendTags.isEmpty {
                 hasContent = true
@@ -808,54 +887,14 @@ final class SearchViewController: UIViewController,
             return
         }
         let lang = PixAPRuntime.shared.settings.language
-        pageTitle = fromCache
-            ? PixAPL10n.text("search", language: lang, fallback: "搜索")
-            : (update.title?.isEmpty == false ? update.title! : PixAPL10n.text("search", language: lang, fallback: "搜索"))
-        phoneTitleLabel.text = pageTitle
-
-        placeholderText = fromCache
-            ? PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索")
-            : (update.placeholder ?? PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"))
-        searchField.placeholder = placeholderText
+        refreshLocalizedStrings(language: lang)
+        applyLocalizedChromeToViews()
 
         let previousTags = self.trendTags
         if let trendTags = update.trendTags { self.trendTags = trendTags }
+        if let illustIds = update.trendTagIllustIds { self.trendTagIllustIds = illustIds }
         if let history = update.history { self.history = history }
         if !isSearching, let suggestions = update.suggestions { self.suggestions = suggestions }
-        historyTitle = fromCache
-            ? PixAPL10n.text("history", language: lang, fallback: "搜索历史")
-            : (update.historyTitle ?? historyTitle)
-        clearHistoryTitle = fromCache
-            ? PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除")
-            : (update.clearHistoryTitle ?? clearHistoryTitle)
-        idArtworkLabel = fromCache
-            ? PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID")
-            : (update.idArtworkLabel ?? idArtworkLabel)
-        idArtistLabel = fromCache
-            ? PixAPL10n.text("painter_id", language: lang, fallback: "画师 ID")
-            : (update.idArtistLabel ?? idArtistLabel)
-        idNovelLabel = PixAPL10n.text("novel_id", language: lang, fallback: "小说 ID")
-        idPixivisionLabel = fromCache
-            ? PixAPL10n.text("pixivision", language: lang, fallback: "Pixivision ID")
-            : (update.idPixivisionLabel ?? idPixivisionLabel)
-        var menuNeedsUpdate = false
-        let resolvedPhotos = fromCache
-            ? PixAPL10n.text("photos", language: lang, fallback: "相册")
-            : (update.photosTitle ?? photosTitle)
-        if resolvedPhotos != photosTitle {
-            photosTitle = resolvedPhotos
-            menuNeedsUpdate = true
-        }
-        let resolvedFiles = fromCache
-            ? PixAPL10n.text("files", language: lang, fallback: "文件")
-            : (update.filesTitle ?? filesTitle)
-        if resolvedFiles != filesTitle {
-            filesTitle = resolvedFiles
-            menuNeedsUpdate = true
-        }
-        if menuNeedsUpdate {
-            cameraButton.menu = makeImageSearchMenu()
-        }
 
         if fromCache || previousTags != self.trendTags {
             if !fromCache && !previousTags.isEmpty && previousTags.count == self.trendTags.count {
@@ -956,12 +995,38 @@ final class SearchViewController: UIViewController,
         lastNotifiedQuery = nil
     }
 
+    private func performFocusSearchNow() {
+        setSearching(true)
+        rebuildSections()
+        if !searchField.isFirstResponder {
+            searchField.becomeFirstResponder()
+        }
+    }
+
     func focusSearch() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.setSearching(true)
-            self.rebuildSections()
-            self.searchField.becomeFirstResponder()
+            guard self.isViewLoaded, self.view.window != nil else {
+                self.pendingFocusOnAppear = true
+                self.loadViewIfNeeded()
+                return
+            }
+            self.pendingFocusOnAppear = false
+            self.performFocusSearchNow()
+        }
+    }
+
+    // 用户决策：双击或再次点击底部/侧栏「搜索」Tab 时直接聚焦搜索输入框并唤起键盘（类似 Apple 原生 App 交互）；
+    // 若已处于搜索输入态且键盘已展开，则滚动历史/联想列表回顶。
+    func handleSearchTabReselect() {
+        if isSearching {
+            if !searchField.isFirstResponder {
+                searchField.becomeFirstResponder()
+            } else {
+                scrollToTop()
+            }
+        } else {
+            focusSearch()
         }
     }
 
@@ -1039,7 +1104,7 @@ final class SearchViewController: UIViewController,
         } else {
             collectionView.isHidden = false
         }
-        phoneCancelWidthConstraint?.constant = searching ? 62 : 0
+        phoneCancelWidthConstraint?.constant = searching ? resolvedPhoneCancelButtonWidth() : 0
         phoneCancelLeadingConstraint?.constant = searching ? 8 : 0
         updatePhoneChromePosition()
 
@@ -1404,6 +1469,66 @@ final class SearchViewController: UIViewController,
         (cell as? TrendTagCell)?.cancelTranslation()
     }
 
+    private func resolvedCoverIllustId(for item: TrendTagItem) -> Int? {
+        if let id = trendTagIllustIds[item.tag], id > 0 {
+            return id
+        }
+        if let rawURL = item.imageUrl,
+           let match = rawURL.range(of: #"/(\d+)_p\d+"#, options: .regularExpression) {
+            let slice = rawURL[match].dropFirst()
+            if let underscore = slice.firstIndex(of: "_"),
+               let parsed = Int(slice[..<underscore]),
+               parsed > 0 {
+                return parsed
+            }
+        }
+        return nil
+    }
+
+    private func makeTrendTagPreviewController(
+        for item: TrendTagItem,
+        cachedImage: UIImage?
+    ) -> UIViewController {
+        let previewVC = UIViewController()
+        previewVC.view.backgroundColor = .secondarySystemBackground
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        previewVC.view.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: previewVC.view.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: previewVC.view.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: previewVC.view.trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: previewVC.view.bottomAnchor),
+        ])
+
+        let targetW: CGFloat = isPad ? 340 : 300
+        let preferredSize: (UIImage) -> CGSize = { image in
+            let w = max(1, image.size.width)
+            let h = max(1, image.size.height)
+            let ratio = min(max(h / w, 0.55), 1.65)
+            return CGSize(width: targetW, height: round(targetW * ratio))
+        }
+
+        if let image = cachedImage ?? NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl) {
+            imageView.image = image
+            previewVC.preferredContentSize = preferredSize(image)
+        } else {
+            previewVC.preferredContentSize = CGSize(width: targetW, height: round(targetW * 1.15))
+            _ = NativeArtworkImageLoader.shared.loadImage(
+                path: item.imagePath,
+                url: item.imageUrl,
+                priority: true
+            ) { [weak previewVC, weak imageView] image in
+                guard let previewVC, let imageView, let image else { return }
+                imageView.setArtworkImage(image, animated: true, duration: 0.2)
+                previewVC.preferredContentSize = preferredSize(image)
+            }
+        }
+        return previewVC
+    }
+
     func collectionView(
         _ collectionView: UICollectionView,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
@@ -1411,23 +1536,57 @@ final class SearchViewController: UIViewController,
     ) -> UIContextMenuConfiguration? {
         guard trendTags.indices.contains(indexPath.item) else { return nil }
         let item = trendTags[indexPath.item]
+        let lang = PixAPRuntime.shared.settings.language
+        let coverIllustId = resolvedCoverIllustId(for: item)
+        let cachedCover = (collectionView.cellForItem(at: indexPath) as? TrendTagCell)?.currentArtworkImage
+        let identifier: NSCopying? = coverIllustId.map { NSNumber(value: $0) }
+        let previewProvider: UIContextMenuContentPreviewProvider? = coverIllustId == nil
+            ? nil
+            : { [weak self] in
+                self?.makeTrendTagPreviewController(for: item, cachedImage: cachedCover)
+            }
 
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            let copy = UIAction(
-                title: "复制标签",
+        return UIContextMenuConfiguration(identifier: identifier, previewProvider: previewProvider) { _ in
+            var actions: [UIMenuElement] = []
+            if let illustId = coverIllustId {
+                actions.append(UIAction(
+                    title: PixAPL10n.text("trend_tag_view_cover_artwork", language: lang, fallback: "查看封面作品"),
+                    image: UIImage(systemName: "photo")
+                ) { _ in
+                    PixAPHaptics.selection()
+                    PixAPNavigationBus.navigate(.artwork(id: illustId))
+                })
+            }
+            actions.append(UIAction(
+                title: PixAPL10n.text("copy_tag", language: lang, fallback: "复制标签"),
                 image: UIImage(systemName: "doc.on.doc")
             ) { _ in
                 UIPasteboard.general.string = item.tag
                 PixAPHaptics.notification(.success)
-            }
-            let mute = UIAction(
-                title: "屏蔽标签",
+            })
+            actions.append(UIAction(
+                title: PixAPL10n.text("mute_tag", language: lang, fallback: "屏蔽标签"),
                 image: UIImage(systemName: "eye.slash"),
                 attributes: .destructive
             ) { _ in
                 NativeCoreService.shared.muteTag(name: item.tag)
-            }
-            return UIMenu(title: "", children: [copy, mute])
+            })
+            return UIMenu(title: "", children: actions)
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+        animator: UIContextMenuInteractionCommitAnimating
+    ) {
+        guard let idNumber = configuration.identifier as? NSNumber else { return }
+        let illustId = idNumber.intValue
+        guard illustId > 0 else { return }
+        animator.preferredCommitStyle = .pop
+        animator.addCompletion {
+            PixAPHaptics.selection()
+            PixAPNavigationBus.navigate(.artwork(id: illustId))
         }
     }
 
@@ -1815,7 +1974,7 @@ final class SearchViewController: UIViewController,
 
         let clearButton = UIButton(type: .system)
         clearButton.setTitle(clearHistoryTitle, for: .normal)
-        clearButton.setTitleColor(.systemBlue, for: .normal)
+        clearButton.setTitleColor(.tintColor, for: .normal)
         clearButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         clearButton.isHidden = clearHistoryTitle.isEmpty
         clearButton.accessibilityIdentifier = "search-clear-history"
@@ -1836,256 +1995,6 @@ final class SearchViewController: UIViewController,
             clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
         ])
         return container
-    }
-}
-
-// MARK: - Trend tag card
-
-private final class TrendTagCell: UICollectionViewCell {
-    static let reuseIdentifier = "TrendTagCell"
-
-    private let artworkView = UIImageView()
-    private let scrimView = UIImageView()
-    private let textStack = UIStackView()
-    private let tagLabel = UILabel()
-    private let translatedLabel = UILabel()
-
-    private static let scrimImage: UIImage = {
-        let size = CGSize(width: 16, height: 240)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { context in
-            let cgContext = context.cgContext
-            let colors = [
-                UIColor(white: 0, alpha: 0).cgColor,
-                UIColor(white: 0, alpha: 0.72).cgColor,
-            ] as CFArray
-            guard let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors,
-                locations: [0, 1]
-            ) else { return }
-            cgContext.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: 0, y: 0),
-                end: CGPoint(x: 0, y: size.height),
-                options: []
-            )
-        }
-    }()
-
-    private var imageToken: UUID?
-    private var tagTranslationHandle: TranslationHandle?
-    private var pendingTagToTranslate: String?
-    private var hasResolvedTagTranslation = false
-    private var loadGeneration = 0
-    private var representedTag: String?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        buildView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        loadGeneration += 1
-        pendingTagToTranslate = nil
-        hasResolvedTagTranslation = false
-        cancelTranslation()
-        NativeArtworkImageLoader.shared.cancel(imageToken)
-        imageToken = nil
-        representedTag = nil
-        artworkView.image = nil
-        artworkView.alpha = 1
-        tagLabel.text = nil
-        translatedLabel.text = nil
-        translatedLabel.isHidden = false
-    }
-
-    func cancelTranslation() {
-        tagTranslationHandle?.cancel()
-        tagTranslationHandle = nil
-        TranslationRevealAnimator.cancelAnimations(on: tagLabel)
-    }
-
-    func ensureTranslationIfNeeded() {
-        guard !hasResolvedTagTranslation,
-              tagTranslationHandle == nil,
-              let expectedTag = pendingTagToTranslate,
-              representedTag == expectedTag,
-              TranslationService.shared.canTranslate else {
-            return
-        }
-        var completedSync = false
-        let h = TranslationService.shared.translate(
-            text: expectedTag,
-            priority: .normal,
-            debounceMs: 180
-        ) { [weak self] result in
-            completedSync = true
-            guard let self, self.representedTag == expectedTag else { return }
-            self.tagTranslationHandle = nil
-            switch result {
-            case .translated(let out, let fromCache):
-                self.hasResolvedTagTranslation = true
-                if !out.isEmpty, out != expectedTag {
-                    TranslationRevealAnimator.applyMagicSweep(
-                        to: self.tagLabel,
-                        newText: "#" + out,
-                        animated: !fromCache
-                    )
-                }
-            case .skipped:
-                self.hasResolvedTagTranslation = true
-            case .fallbackOriginal:
-                break
-            }
-        }
-        if !completedSync { tagTranslationHandle = h }
-    }
-
-    func configure(with item: TrendTagItem, crossfadeInPlace: Bool = false) {
-        let sameTag = representedTag == item.tag
-        representedTag = item.tag
-        let officialTranslated = item.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let useTranslatedOnly = TranslationService.shared.isFeatureAvailable
-        accessibilityLabel = officialTranslated.isEmpty
-            ? "#" + item.tag
-            : "#" + item.tag + "，" + officialTranslated
-        accessibilityIdentifier = "trend-tag-" + item.tag
-        isAccessibilityElement = true
-
-        let updateLabels = {
-            if useTranslatedOnly && !officialTranslated.isEmpty {
-                self.tagLabel.text = "#" + officialTranslated
-                self.translatedLabel.text = nil
-                self.translatedLabel.isHidden = true
-            } else {
-                self.tagLabel.text = "#" + item.tag
-                self.translatedLabel.text = nil
-                self.translatedLabel.isHidden = true
-            }
-        }
-        if crossfadeInPlace && !sameTag {
-            UIView.transition(
-                with: textStack,
-                duration: 0.24,
-                options: [.transitionCrossDissolve, .allowUserInteraction],
-                animations: updateLabels,
-                completion: nil
-            )
-        } else {
-            updateLabels()
-        }
-
-        cancelTranslation()
-        hasResolvedTagTranslation = false
-        pendingTagToTranslate = (useTranslatedOnly && officialTranslated.isEmpty) ? item.tag : nil
-        ensureTranslationIfNeeded()
-
-        loadGeneration += 1
-        let generation = loadGeneration
-        NativeArtworkImageLoader.shared.cancel(imageToken)
-        imageToken = nil
-
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: item.imagePath, url: item.imageUrl) {
-            if crossfadeInPlace && artworkView.image !== cached {
-                artworkView.alpha = 1
-                UIView.transition(
-                    with: artworkView,
-                    duration: 0.26,
-                    options: [.transitionCrossDissolve, .allowUserInteraction],
-                    animations: {
-                        self.artworkView.image = cached
-                        self.artworkView.alpha = 1
-                    },
-                    completion: nil
-                )
-            } else {
-                artworkView.setArtworkImage(cached, animated: false)
-            }
-            return
-        }
-
-        if !crossfadeInPlace {
-            artworkView.image = nil
-            artworkView.alpha = 0
-        }
-
-        imageToken = NativeArtworkImageLoader.shared.loadImage(
-            path: item.imagePath,
-            url: item.imageUrl
-        ) { [weak self] image in
-            guard let self,
-                  self.loadGeneration == generation,
-                  self.representedTag == item.tag,
-                  let image else {
-                return
-            }
-            self.artworkView.setArtworkImage(image, animated: true, duration: 0.24)
-        }
-    }
-
-    private func buildView() {
-        contentView.backgroundColor = .pixapCardBackground
-        contentView.layer.cornerRadius = UIDevice.current.isPadOrMac ? 18 : 14
-        contentView.layer.cornerCurve = .continuous
-        contentView.clipsToBounds = true
-
-        artworkView.contentMode = .scaleAspectFill
-        artworkView.clipsToBounds = true
-        artworkView.backgroundColor = .tertiarySystemFill
-        artworkView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(artworkView)
-
-        scrimView.image = Self.scrimImage
-        scrimView.contentMode = .scaleToFill
-        scrimView.isUserInteractionEnabled = false
-        scrimView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(scrimView)
-
-        textStack.axis = .vertical
-        textStack.alignment = .fill
-        textStack.spacing = 2
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-
-        tagLabel.font = .preferredFont(forTextStyle: .headline)
-        tagLabel.adjustsFontForContentSizeCategory = true
-        tagLabel.textColor = .white
-        tagLabel.numberOfLines = 1
-        tagLabel.lineBreakMode = .byTruncatingTail
-        tagLabel.minimumScaleFactor = 0.8
-        tagLabel.adjustsFontSizeToFitWidth = true
-
-        translatedLabel.font = .preferredFont(forTextStyle: .caption1)
-        translatedLabel.adjustsFontForContentSizeCategory = true
-        translatedLabel.textColor = UIColor.white.withAlphaComponent(0.82)
-        translatedLabel.numberOfLines = 1
-        translatedLabel.lineBreakMode = .byTruncatingTail
-
-        textStack.addArrangedSubview(tagLabel)
-        textStack.addArrangedSubview(translatedLabel)
-        contentView.addSubview(textStack)
-
-        NSLayoutConstraint.activate([
-            artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            artworkView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            scrimView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            scrimView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            scrimView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            scrimView.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.6),
-
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
-            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
-            textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
-        ])
     }
 }
 

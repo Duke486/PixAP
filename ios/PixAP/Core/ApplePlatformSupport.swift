@@ -14,14 +14,6 @@ extension UIDevice {
         return userInterfaceIdiom == .pad || userInterfaceIdiom == .mac
         #endif
     }
-
-    var isMacCatalystApp: Bool {
-        #if targetEnvironment(macCatalyst)
-        return true
-        #else
-        return false
-        #endif
-    }
 }
 
 /// Platform capability flags keeping Mac Catalyst sandboxed cleanly (no iOS App Group widget probes).

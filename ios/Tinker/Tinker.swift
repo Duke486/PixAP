@@ -107,58 +107,6 @@ struct SimpleEntry: TimelineEntry {
     let type: String
 }
 
-struct TinkerEntryView: View {
-    var entry: Provider.Entry
-
-    var body: some View {
-        buildContent()
-    }
-
-    @ViewBuilder func buildContent() -> some View {
-        GeometryReader { red in
-            ZStack {
-                if entry.type != "empty", let uiImage = entry.uiImage {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: red.size.width, height: red.size.height, alignment: .center)
-                }
-                VStack {
-                    Spacer()
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title ?? String(localized: "Open PixAP to load artworks"))
-                                .font(.headline.weight(.semibold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                                .shadow(color: .black.opacity(0.85), radius: 2, x: 0, y: 1)
-                            Text(entry.userName.map { "@" + $0 } ?? "")
-                                .font(.caption.weight(.medium))
-                                .foregroundColor(.white.opacity(0.92))
-                                .lineLimit(1)
-                                .shadow(color: .black.opacity(0.85), radius: 2, x: 0, y: 1)
-                        }
-                        Spacer()
-                    }
-                    .padding(14)
-                    .background(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.0),
-                                .init(color: .black.opacity(0.42), location: 0.35),
-                                .init(color: .black.opacity(0.78), location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
-            }.frame(width: red.size.width, height: red.size.height, alignment: .center)
-        }.widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
-    }
-}
-
-@available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *)
 struct SuperCharge: AppIntent {
     static var title: LocalizedStringResource = "Refresh recommend illust"
     static var description = IntentDescription("Refresh recommend illust")
@@ -169,7 +117,6 @@ struct SuperCharge: AppIntent {
     }
 }
 
-@available(iOS 17.0, *)
 private struct TinkerModernEntryView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: Provider.Entry
@@ -265,16 +212,10 @@ private struct TinkerModernEntryView: View {
 
     @ViewBuilder
     private func accentedBackgroundImage(_ image: UIImage) -> some View {
-        if #available(iOS 18.0, *) {
-            Image(uiImage: image)
-                .resizable()
-                .widgetAccentedRenderingMode(.fullColor)
-                .scaledToFill()
-        } else {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-        }
+        Image(uiImage: image)
+            .resizable()
+            .widgetAccentedRenderingMode(.fullColor)
+            .scaledToFill()
     }
 }
 
@@ -283,13 +224,7 @@ struct Tinker: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
-            if #available(iOS 17.0, *) {
-                TinkerModernEntryView(entry: entry)
-            } else {
-                TinkerEntryView(entry: entry)
-                    .padding()
-                    .background()
-            }
+            TinkerModernEntryView(entry: entry)
         }
         .configurationDisplayName("PixAP Artworks")
         .description("Display artwork from your PixAP library.")
@@ -300,7 +235,7 @@ struct Tinker: Widget {
 struct Tinker_Previews: PreviewProvider {
     static var previews: some View {
         let entry = SimpleEntry(date: .now, uiImage: nil, id: 1, illustId: 1, userId: 1, pictureUrl: "https://pixiv.net//", title: "Title", userName: "User", time: 0, type: "")
-        TinkerEntryView(entry: entry)
+        TinkerModernEntryView(entry: entry)
             .previewContext(WidgetPreviewContext(family: .systemSmall))
     }
 }

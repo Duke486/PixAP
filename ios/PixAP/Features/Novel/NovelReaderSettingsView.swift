@@ -247,66 +247,82 @@ struct NovelReaderAppearanceControls: View {
             .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             // 3) Unified Full-Coverage CJK Fonts (with CoreText On-Demand Download on iOS)
+            // 用户决策：阅读器字体下载使用确定进度环形指示与内联进度条/百分比反馈，支持停滞提示、取消与失败重试提示。
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
                     ForEach(NovelFontChoice.allCases) { choice in
-                        let selected = fontFamily == choice.rawValue
-                        let installed = fontManager.isInstalled(choice)
-                        let reactivating = fontManager.isReactivating(choice)
-                        let dlProgress = fontManager.downloadingProgress[choice]
-                        Button {
-                            onSelectFont(choice)
-                        } label: {
-                            ZStack(alignment: .topTrailing) {
-                                VStack(spacing: 3) {
-                                    Text(choice.previewGlyph)
-                                        .font(
-                                            installed
-                                                ? NovelTypography.swiftUIFont(size: 19, family: choice.rawValue, bold: false)
-                                                : .system(size: 19, weight: .regular)
-                                        )
-                                        .foregroundStyle(selected ? Color.accentColor : .primary)
-                                    Text(choice.title)
-                                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? Color.accentColor : .secondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(
-                                    selected ? Color.accentColor.opacity(0.13) : Color(uiColor: .tertiarySystemFill),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-                                )
-
-                                if let progress = dlProgress {
-                                    ProgressView(value: progress)
-                                        .progressViewStyle(.circular)
-                                        .controlSize(.mini)
-                                        .padding(4)
-                                } else if !installed && !reactivating {
-                                    Image(systemName: "icloud.and.arrow.down")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(5)
-                                }
-                            }
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
+                        fontChoiceButton(choice)
                     }
                 }
 
-                let hasDownloadableFonts = NovelFontChoice.allCases.contains {
-                    !fontManager.isInstalled($0) && !fontManager.isReactivating($0)
+                let activeDownloads = NovelFontChoice.allCases.compactMap { choice -> (NovelFontChoice, Double)? in
+                    guard let progress = fontManager.downloadingProgress[choice] else { return nil }
+                    return (choice, progress)
                 }
-                if hasDownloadableFonts {
-                    Text(novelSettingsL10n("novel_font_download_hint", fallback: "带云朵图标的字体轻点即可下载"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 2)
+                if let active = activeDownloads.first {
+                    let isStalled = fontManager.isStalled(active.0)
+                    let pct = Int((min(max(active.1, 0.01), 0.99) * 100).rounded())
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(
+                                isStalled
+                                    ? String(
+                                        format: novelSettingsL10n(
+                                            "novel_font_download_stalled_format",
+                                            fallback: "「%@」连接缓慢，正在等待系统响应…"
+                                        ),
+                                        active.0.title
+                                    )
+                                    : String(
+                                        format: novelSettingsL10n(
+                                            "novel_font_downloading_progress_format",
+                                            fallback: "正在下载「%@」字体… %d%%"
+                                        ),
+                                        active.0.title,
+                                        pct
+                                    )
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isStalled ? Color.orange : Color.secondary)
+                            .lineLimit(2)
+
+                            Spacer(minLength: 6)
+
+                            Button(novelSettingsL10n("cancel", fallback: "取消")) {
+                                PixAPHaptics.selection()
+                                fontManager.cancelDownload(active.0)
+                            }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .buttonStyle(.borderless)
+                        }
+
+                        ProgressView(value: min(max(active.1, 0.02), 1.0))
+                            .progressViewStyle(.linear)
+                            .tint(isStalled ? .orange : .accentColor)
+                    }
+                    .padding(.horizontal, 2)
+                } else if let errorMsg = fontManager.lastDownloadErrorMessage {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                        Text(errorMsg)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 2)
+                } else {
+                    let hasDownloadableFonts = NovelFontChoice.allCases.contains {
+                        !fontManager.isInstalled($0) && !fontManager.isReactivating($0)
+                    }
+                    if hasDownloadableFonts {
+                        Text(novelSettingsL10n("novel_font_download_hint", fallback: "带云朵图标的字体轻点即可下载"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 2)
+                    }
                 }
             }
             .padding(10)
@@ -509,6 +525,89 @@ struct NovelReaderAppearanceControls: View {
         }
         .buttonStyle(.plain)
     }
+
+    @ViewBuilder
+    private func fontChoiceButton(_ choice: NovelFontChoice) -> some View {
+        let selected = fontFamily == choice.rawValue
+        let installed = fontManager.isInstalled(choice)
+        let reactivating = fontManager.isReactivating(choice)
+        let dlProgress = fontManager.downloadingProgress[choice]
+        let isStalled = fontManager.isStalled(choice)
+        let percentText: String? = dlProgress.map { progress in
+            let clamped = min(max(progress, 0.01), 0.99)
+            return "\(Int((clamped * 100).rounded()))%"
+        }
+        Button {
+            onSelectFont(choice)
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 3) {
+                    Text(choice.previewGlyph)
+                        .font(
+                            installed
+                                ? NovelTypography.swiftUIFont(size: 19, family: choice.rawValue, bold: false)
+                                : .system(size: 19, weight: .regular)
+                        )
+                        .foregroundStyle(selected ? Color.accentColor : .primary)
+                    if let percentText {
+                        Text(percentText)
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(isStalled ? Color.orange : Color.accentColor)
+                    } else {
+                        Text(choice.title)
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                    selected ? Color.accentColor.opacity(0.13) : Color(uiColor: .tertiarySystemFill),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                )
+
+                if let progress = dlProgress {
+                    NovelFontDownloadRing(progress: progress, isStalled: isStalled)
+                        .frame(width: 14, height: 14)
+                        .padding(5)
+                } else if !installed && !reactivating {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(5)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct NovelFontDownloadRing: View {
+    let progress: Double
+    let isStalled: Bool
+
+    var body: some View {
+        let clamped = min(max(progress, 0.04), 1.0)
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.16), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    isStalled ? Color.orange : Color.accentColor,
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.2), value: clamped)
+        }
+        .accessibilityHidden(true)
+    }
 }
 
 // MARK: - Live Synced Store for Preferences -> 小说阅读设置
@@ -638,13 +737,11 @@ final class NovelReaderAppearanceStore: ObservableObject {
 
     func selectFont(_ choice: NovelFontChoice) {
         let mgr = NovelFontManager.shared
-        if mgr.isInstalled(choice) || mgr.isReactivating(choice) {
+        if mgr.isInstalled(choice) {
+            mgr.clearDownloadError()
             fontFamily = choice.rawValue
             PixAPHaptics.selection()
             persist()
-            if !mgr.isInstalled(choice) {
-                mgr.reactivateIfNeeded(choice)
-            }
             return
         }
         PixAPHaptics.impact(.light)
@@ -817,6 +914,15 @@ struct NovelReaderSettingsView: View {
     )
     @State private var cachedPreviewPages: [NovelPreviewPage] = []
     @State private var lastPreviewPaginationSignature: NovelPreviewPaginationSignature?
+
+    private var isJapaneseAppLanguage: Bool {
+        PixAPRuntime.shared.settings.language == .ja
+    }
+
+    // 用户决策：日语界面下隐藏爱丽丝预览窗的原文/译文/双语切换胶囊，直接展示日文原文排版预览。
+    private var showsTranslationPreviewControls: Bool {
+        !isJapaneseAppLanguage && TranslationService.shared.isFeatureAvailable
+    }
 
     private var effectivePreviewDark: Bool {
         switch store.readerTheme {
@@ -1070,8 +1176,11 @@ struct NovelReaderSettingsView: View {
 
                 if hasT && hasO {
                     if (minT + 5 + minO) <= avail {
+                        let remTH = NovelCoreTextEngine.measureRemainingHeight(framesetter: tFS, totalLength: tNS.length, offset: tOffset, width: usableWidth)
+                        let remOH = NovelCoreTextEngine.measureRemainingHeight(framesetter: oFS, totalLength: oNS.length, offset: oOffset, width: origMeasureWidth)
+                        let idealOReserve = min(remOH, max(minO, floor((avail - 5) * 0.44)))
                         let maxTBudget = max(minT, avail - 5 - minO)
-                        let tBudget = min(maxTBudget, max(minT, floor((avail - 5) * 0.56)))
+                        let tBudget = min(remTH, min(maxTBudget, max(minT, avail - 5 - idealOReserve)))
                         if let tFit = NovelCoreTextEngine.nextFittedSlice(
                             framesetter: tFS,
                             nsText: tNS,
@@ -1425,7 +1534,7 @@ struct NovelReaderSettingsView: View {
                     keepScreenAwake: $store.keepScreenAwake,
                     showImmersiveStatusBar: $store.showImmersiveStatusBar,
                     isBilingualMode: store.isBilingualMode,
-                    showBilingualToggle: TranslationService.shared.isFeatureAvailable,
+                    showBilingualToggle: showsTranslationPreviewControls,
                     onAdjustFontSize: { delta in
                         store.adjustFontSize(delta: delta)
                     },
@@ -1437,10 +1546,14 @@ struct NovelReaderSettingsView: View {
                     },
                     onToggleBilingual: {
                         store.toggleBilingual()
-                        if store.isBilingualMode {
-                            previewMode = .bilingual
-                        } else if previewMode == .bilingual {
-                            previewMode = .translated
+                        if showsTranslationPreviewControls {
+                            if store.isBilingualMode {
+                                previewMode = .bilingual
+                            } else if previewMode == .bilingual {
+                                previewMode = .translated
+                            }
+                        } else {
+                            previewMode = .original
                         }
                     },
                     onChanged: { _ in
@@ -1469,7 +1582,9 @@ struct NovelReaderSettingsView: View {
             store.syncFromSettings()
             fontManager.refreshInstalledChoices()
             fontManager.reactivatePersistedFontsIfNeeded()
-            if store.isBilingualMode {
+            if !showsTranslationPreviewControls {
+                previewMode = .original
+            } else if store.isBilingualMode {
                 previewMode = .bilingual
             } else if TranslationService.shared.canTranslate {
                 previewMode = .translated
@@ -1488,7 +1603,18 @@ struct NovelReaderSettingsView: View {
         .onChange(of: currentSig) { _, _ in
             rebuildPreviewPagesIfNeeded(size: previewCardSize)
         }
+        .onChange(of: model.settingsRevision) { _, _ in
+            if !showsTranslationPreviewControls && previewMode != .original {
+                resetPreviewTurnState()
+                previewPageIndex = 0
+                previewMode = .original
+            }
+        }
         .onChange(of: store.isBilingualMode) { _, bilingual in
+            guard showsTranslationPreviewControls else {
+                previewMode = .original
+                return
+            }
             if bilingual {
                 previewMode = .bilingual
             } else if previewMode == .bilingual {
@@ -1546,28 +1672,31 @@ struct NovelReaderSettingsView: View {
                 }
             }
 
-            // Floating Original / Translated / Bilingual switcher layered cleanly above the full-card canvas
-            LiquidGlassSegmentedBar(
-                titles: NovelPreviewDisplayMode.allCases.map(\.title),
-                selectedIndex: Binding<Int>(
-                    get: { previewMode.rawValue },
-                    set: { idx in
-                        guard let mode = NovelPreviewDisplayMode(rawValue: idx) else { return }
-                        resetPreviewTurnState()
-                        previewPageIndex = 0
-                        previewMode = mode
-                    }
-                ),
-                height: 28,
-                apportionsByContent: false,
-                horizontalItemPadding: 8,
-                fontSize: 11.5
-            )
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(height: 28)
-            .padding(.top, 7)
-            .padding(.trailing, 10)
-            .zIndex(10)
+            // Floating Original / Translated / Bilingual switcher layered cleanly above the full-card canvas.
+            // Hidden in Japanese UI where JP->JP translation preview is unnecessary.
+            if showsTranslationPreviewControls {
+                LiquidGlassSegmentedBar(
+                    titles: NovelPreviewDisplayMode.allCases.map(\.title),
+                    selectedIndex: Binding<Int>(
+                        get: { previewMode.rawValue },
+                        set: { idx in
+                            guard let mode = NovelPreviewDisplayMode(rawValue: idx) else { return }
+                            resetPreviewTurnState()
+                            previewPageIndex = 0
+                            previewMode = mode
+                        }
+                    ),
+                    height: 28,
+                    apportionsByContent: false,
+                    horizontalItemPadding: 8,
+                    fontSize: 11.5
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 28)
+                .padding(.top, 7)
+                .padding(.trailing, 10)
+                .zIndex(10)
+            }
         }
         .background(theme.backgroundColor)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1594,7 +1723,7 @@ struct NovelReaderSettingsView: View {
                     .font(NovelTypography.swiftUIFont(size: 11.5, family: store.fontFamily, bold: false))
                     .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
                     .lineLimit(1)
-                Spacer(minLength: 136)
+                Spacer(minLength: showsTranslationPreviewControls ? 136 : 8)
             }
             .padding(.horizontal, 14)
             .frame(height: metrics.headerHeight, alignment: .center)
@@ -1717,6 +1846,7 @@ struct NovelReaderSettingsView: View {
                         totalPages: totalPages,
                         metrics: metrics,
                         headerTitle: headerTitle,
+                        reservesModePillSpace: showsTranslationPreviewControls,
                         pageTurnStyleTitle: pageTurnTitleSnapshot,
                         fontSize: fontSizeSnapshot,
                         fontFamily: fontFamilySnapshot,
@@ -2040,7 +2170,7 @@ struct NovelReaderSettingsView: View {
                     .font(NovelTypography.swiftUIFont(size: 11.5, family: store.fontFamily, bold: false))
                     .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
                     .lineLimit(1)
-                Spacer(minLength: 136)
+                Spacer(minLength: showsTranslationPreviewControls ? 136 : 8)
             }
             .padding(.horizontal, 14)
             .frame(height: metrics.headerHeight, alignment: .center)
@@ -2400,6 +2530,7 @@ private struct NovelPreviewCurlPageSnapshotView: View {
     let totalPages: Int
     let metrics: NovelPreviewLayoutMetrics
     let headerTitle: String
+    let reservesModePillSpace: Bool
     let pageTurnStyleTitle: String
     let fontSize: Double
     let fontFamily: String
@@ -2433,7 +2564,7 @@ private struct NovelPreviewCurlPageSnapshotView: View {
                         .foregroundStyle(theme.secondaryTextColor.opacity(0.85))
                         .lineLimit(1)
                 }
-                Spacer(minLength: metrics.isTwoColumn ? 8 : 136)
+                Spacer(minLength: (metrics.isTwoColumn || !reservesModePillSpace) ? 8 : 136)
             }
             .padding(.leading, isRightHalf ? 14 : 14)
             .padding(.trailing, isLeftHalf ? 14 : 14)
@@ -2488,7 +2619,9 @@ private struct NovelPreviewCurlPageSnapshotView: View {
                             NovelImmersiveStatusInfoView(
                                 fontFamily: fontFamily,
                                 textColor: theme.secondaryTextColor.opacity(0.75),
-                                trailingText: page != nil ? "第 \(slotIndex + 1) 页" : nil,
+                                trailingText: page != nil
+                                    ? String(format: novelSettingsL10n("novel_page_number_format", fallback: "第 %d 页"), slotIndex + 1)
+                                    : nil,
                                 isLive: isLivePage
                             )
                         } else {

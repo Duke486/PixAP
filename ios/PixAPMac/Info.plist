@@ -52,11 +52,11 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.graphics-design</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>使用触控 ID、面容 ID 或系统密码解锁 PixAP、浏览历史与统计</string>
+	<string>Use Face ID to unlock PixAP, browsing history, and local statistics.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>请允许APP保存图片到相册</string>
+	<string>Allow PixAP to save artworks and posters to your Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>请允许APP访问相册，用以创建保存图片的相册、保存图片</string>
+	<string>Allow PixAP to access your Photos library to save artworks, organize albums, and choose images for reverse image search.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

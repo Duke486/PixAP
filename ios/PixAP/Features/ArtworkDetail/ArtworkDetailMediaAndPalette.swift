@@ -554,6 +554,7 @@ extension ArtworkDetailViewController {
         pageLoadedTiers.removeAll()
         bottomEdgeReflectionView = nil
         bottomEdgeVisibleHeightConstraint = nil
+        bottomEdgeReflectionAppliedKey = nil
         mediaStack.arrangedSubviews.forEach {
             mediaStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -1119,6 +1120,8 @@ extension ArtworkDetailViewController {
                     if self.pageImageViews.indices.contains(index),
                        self.pageImageViews[index].image == nil {
                         self.showPageRetryButton(at: index)
+                    } else if index == self.renderedPages.count - 1 {
+                        self.refreshBottomEdgeReflectionIfNeeded(animated: true)
                     }
                     if self.isTwoColumnActive && index < 2 && self.padLoadStage == .stage1PrimaryPages {
                         self.advancePadLoadStageIfReady()
@@ -1227,6 +1230,7 @@ extension ArtworkDetailViewController {
             if !isPrimaryMediaIdle {
                 isPrimaryMediaIdle = true
                 onPrimaryMediaIdle?()
+                scheduleAuthorRecentWorksFetchIfReady()
             }
         } else {
             isPrimaryMediaIdle = false
@@ -1277,21 +1281,75 @@ extension ArtworkDetailViewController {
         imageView.setArtworkImage(img, animated: animated, duration: 0.20)
         updatePageAspectRatioIfNeeded(at: index, for: img)
 
-        if index == renderedPages.count - 1, !isTwoColumnActive, let edgeView = bottomEdgeReflectionView {
-            NativeArtworkImageLoader.shared.loadBottomEdgeReflection(
-                from: img,
-                cacheIdentifier: "prog4-\(artworkID)-\(index)-\(tag)"
-            ) { [weak edgeView] reflected in
-                guard let edgeView, let reflected else { return }
-                edgeView.setArtworkImage(reflected, animated: animated, duration: 0.20)
-            }
+        if index == renderedPages.count - 1, tier >= 3 {
+            refreshBottomEdgeReflectionIfNeeded(animated: animated)
         }
         if index == 0 {
             extractPaletteIfNeeded(from: img)
             updatePadAmbientGlow(from: img, animated: animated)
+            if tier >= 3 {
+                scheduleAuthorRecentWorksFetchIfReady()
+            }
         }
         if isTwoColumnActive && index < 2 && padLoadStage == .stage1PrimaryPages {
             advancePadLoadStageIfReady()
+        }
+    }
+
+    /// Computes the bottom-edge reflection bitmap at most once for the final-resolution
+    /// last page (or on 2-column -> 1-column rotation when previously skipped), using a
+    /// tier-independent cache key so progressive swaps never repeat convolution work.
+    func refreshBottomEdgeReflectionIfNeeded(animated: Bool) {
+        guard !isTwoColumnActive,
+              let edgeView = bottomEdgeReflectionView,
+              let lastIndex = renderedPages.indices.last,
+              pageImageViews.indices.contains(lastIndex) else {
+            return
+        }
+        let lastTier = pageLoadedTiers[lastIndex] ?? 0
+        guard lastTier >= 3 || pageFailedIndices.contains(lastIndex) else {
+            return
+        }
+        guard let sourceImage = pageImageViews[lastIndex].image else {
+            return
+        }
+        let cacheKey = "prog4-\(artworkID)-\(lastIndex)"
+        if bottomEdgeReflectionAppliedKey == cacheKey && edgeView.image != nil {
+            return
+        }
+        bottomEdgeReflectionAppliedKey = cacheKey
+        NativeArtworkImageLoader.shared.loadBottomEdgeReflection(
+            from: sourceImage,
+            cacheIdentifier: cacheKey
+        ) { [weak self] reflected in
+            guard let self,
+                  !self.isTwoColumnActive,
+                  self.bottomEdgeReflectionAppliedKey == cacheKey,
+                  let currentEdgeView = self.bottomEdgeReflectionView,
+                  let reflected else {
+                return
+            }
+            currentEdgeView.setArtworkImage(reflected, animated: animated, duration: 0.20)
+        }
+    }
+
+    /// Synchronizes the 2-column ambient backdrop glow when rotating or switching
+    /// from single-column to two-column layout after page 0 has already loaded.
+    func refreshPadAmbientGlowIfNeeded(animated: Bool) {
+        guard isTwoColumnActive else { return }
+        if padAmbientGlowView.image != nil {
+            updatePadAmbientGlowVisibility(animated: animated)
+            return
+        }
+        let page0 = renderedPages.first
+        if let source = pageImageViews.first?.image
+            ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(
+                path: page0?.previewPath ?? initialCard.imagePath,
+                url: page0?.previewUrl ?? initialCard.imageUrl
+            ) {
+            updatePadAmbientGlow(from: source, animated: animated)
+        } else {
+            updatePadAmbientGlowVisibility(animated: animated)
         }
     }
 
@@ -1365,9 +1423,11 @@ extension ArtworkDetailViewController {
             self.infoCardTintView.backgroundColor = palette.infoCardTintOverlay
             self.authorCard.backgroundColor = palette.authorCardBackground
             self.authorCard.layer.borderColor = palette.authorCardBorder.resolvedColor(with: self.traitCollection).cgColor
+            self.authorRecentStripView.applyPalette(palette, traitCollection: self.traitCollection)
             self.seriesBannerView.applyPalette(palette, traitCollection: self.traitCollection)
             self.metadataBadgesView.applyPalette(palette, traitCollection: self.traitCollection)
             self.tagsContainer.applyPalette(palette, traitCollection: self.traitCollection)
+            self.updateCaptionLinkColors()
             self.updateFollowAppearance()
         }
         if animated && !UIAccessibility.isReduceMotionEnabled && view.window != nil {

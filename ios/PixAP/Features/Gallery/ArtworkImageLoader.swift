@@ -28,15 +28,55 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         var isCancelled = false
     }
 
+    private final class WeakImageViewBox: @unchecked Sendable {
+        weak var view: UIImageView?
+        let viewID: ObjectIdentifier
+
+        init(_ view: UIImageView) {
+            self.view = view
+            self.viewID = ObjectIdentifier(view)
+        }
+    }
+
+    private struct RemoteRequestSpec: Sendable {
+        let urlString: String
+        let remoteURL: URL
+        let baseKey: String
+        let storageKey: String
+        let maxPixelBucket: Int?
+        let blurred: Bool
+    }
+
+    private struct FailedRemoteLoadSlot: @unchecked Sendable {
+        let token: UUID
+        let flag: SubscriberCancellationFlag
+        let spec: RemoteRequestSpec
+        let priority: Bool
+        let maxPixelDimension: CGFloat?
+        let associatedViewBox: WeakImageViewBox?
+        let onProgress: ((Double?) -> Void)?
+        let completion: (UIImage?) -> Void
+        let failedAt: TimeInterval
+    }
+
+    private struct NetworkImageSignature: Equatable {
+        let networkMode: NetworkMode
+        let effectivePictureSource: String
+    }
+
     private struct ImageSubscriber: @unchecked Sendable {
         let token: UUID
         let flag: SubscriberCancellationFlag
+        let priority: Bool
+        let maxPixelDimension: CGFloat?
+        let associatedViewBox: WeakImageViewBox?
         let onProgress: ((Double?) -> Void)?
         let completion: (UIImage?) -> Void
     }
 
     private final class InFlightImageRequest: @unchecked Sendable {
         let key: RequestCoalescingKey
+        var remoteSpec: RemoteRequestSpec?
         var subscribers: [UUID: ImageSubscriber] = [:]
         var swiftTask: Task<Void, Never>?
         var urlSessionTask: URLSessionDataTask?
@@ -119,15 +159,25 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         return q
     }()
 
+    private static let maxTrackedFailedLoads = 200
+    private static let maxAutoRetriesPerNetworkChange = 60
+
     private let stateLock = NSLock()
     private var inFlightRequests: [RequestCoalescingKey: InFlightImageRequest] = [:]
     private var tokenToRequestKey: [UUID: RequestCoalescingKey] = [:]
     private var activeCancellationFlags: [UUID: SubscriberCancellationFlag] = [:]
     private var effectOperations: [UUID: EffectOperationEntry] = [:]
+    private var failedRemoteLoads: [UUID: FailedRemoteLoadSlot] = [:]
+    private var failedLoadOrder: [UUID] = []
+    private var viewToFailedToken: [ObjectIdentifier: UUID] = [:]
+    private var failedURLs: Set<String> = []
 
     private var memoryWarningObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
     private var foregroundObserver: NSObjectProtocol?
+    private var settingsObserver: NSObjectProtocol?
+    private var lastNetworkSignature: NetworkImageSignature
+    private var networkRetryTask: Task<Void, Never>?
     private let foregroundCacheCostLimit: Int
     private let foregroundCacheCountLimit = 300
     private let backgroundCacheCostLimit = 32 * 1024 * 1024
@@ -150,6 +200,11 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private init() {
         let isLargeRAM = ProcessInfo.processInfo.physicalMemory >= 6 * 1024 * 1024 * 1024
         foregroundCacheCostLimit = (isLargeRAM ? 256 : 144) * 1024 * 1024
+        let settings = PixAPRuntime.shared.settings
+        lastNetworkSignature = NetworkImageSignature(
+            networkMode: settings.networkMode,
+            effectivePictureSource: settings.effectivePictureSource
+        )
         cache.countLimit = foregroundCacheCountLimit
         cache.totalCostLimit = foregroundCacheCostLimit
         blurCache.countLimit = 150
@@ -183,9 +238,18 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         ) { [weak self] _ in
             self?.handleWillEnterForeground()
         }
+        // 用户决策：切换网络模式或图片站点后自动重拉此前因非取消网络错误加载失败的在屏图片。
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .pixapSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleSettingsDidChange(notification)
+        }
     }
 
     deinit {
+        networkRetryTask?.cancel()
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
         }
@@ -195,6 +259,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         if let foregroundObserver {
             NotificationCenter.default.removeObserver(foregroundObserver)
         }
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     private func handleMemoryWarning() {
@@ -203,6 +270,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         edgeReflectionCache.removeAllObjects()
         ambientBackdropCache.removeAllObjects()
         cache.removeAllObjects()
+        clearFailedRemoteLoads()
     }
 
     private func handleDidEnterBackground() {
@@ -237,6 +305,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         edgeReflectionCache.removeAllObjects()
         ambientBackdropCache.removeAllObjects()
         paletteCache.removeAllObjects()
+        clearFailedRemoteLoads()
     }
 
     /// Returns an already loaded image synchronously without starting a request.
@@ -342,6 +411,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         blurred: Bool = false,
         priority: Bool = false,
         maxPixelDimension: CGFloat? = nil,
+        associatedView: UIImageView? = nil,
         completion: @escaping (UIImage?) -> Void
     ) -> UUID? {
         loadImage(
@@ -350,6 +420,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             blurred: blurred,
             priority: priority,
             maxPixelDimension: maxPixelDimension,
+            associatedView: associatedView,
             completion: completion
         )
     }
@@ -365,9 +436,15 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         blurred: Bool = false,
         priority: Bool = false,
         maxPixelDimension: CGFloat? = nil,
+        associatedView: UIImageView? = nil,
         onProgress: ((Double?) -> Void)? = nil,
         completion: @escaping (UIImage?) -> Void
     ) -> UUID? {
+        let viewBox = associatedView.map(WeakImageViewBox.init)
+        if let viewBox {
+            clearFailedSlot(forViewID: viewBox.viewID)
+        }
+
         let baseKey = cacheKey(path: path, url: url)
         let bucket = Self.quantizedPixelBucket(for: maxPixelDimension)
         let storageKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
@@ -390,6 +467,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 let (token, request, shouldStart) = enrollSubscriber(
                     for: coalescingKey,
                     priority: priority,
+                    maxPixelDimension: maxPixelDimension,
+                    associatedViewBox: viewBox,
                     onProgress: onProgress,
                     completion: completion
                 )
@@ -410,6 +489,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             let (token, request, shouldStart) = enrollSubscriber(
                 for: coalescingKey,
                 priority: priority,
+                maxPixelDimension: maxPixelDimension,
+                associatedViewBox: viewBox,
                 onProgress: onProgress,
                 completion: completion
             )
@@ -435,6 +516,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         let (token, request, shouldStart) = enrollSubscriber(
             for: coalescingKey,
             priority: priority,
+            maxPixelDimension: maxPixelDimension,
+            associatedViewBox: viewBox,
             onProgress: onProgress,
             completion: completion
         )
@@ -615,6 +698,14 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 flag.isCancelled = true
             }
 
+            if let failedSlot = failedRemoteLoads.removeValue(forKey: token) {
+                failedSlot.flag.isCancelled = true
+                if let viewID = failedSlot.associatedViewBox?.viewID,
+                   viewToFailedToken[viewID] == token {
+                    viewToFailedToken.removeValue(forKey: viewID)
+                }
+            }
+
             if let effectEntry = effectOperations.removeValue(forKey: token) {
                 effectEntry.flag.isCancelled = true
                 cancelledEffectOp = effectEntry.operation
@@ -645,11 +736,232 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         cancelledEffectOp?.cancel()
     }
 
+    // MARK: - Network-Change Auto-Retry for Failed Remote Images
+
+    private static func isCancellationError(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+    }
+
+    private func clearFailedSlot(forViewID viewID: ObjectIdentifier) {
+        stateLock.withLock {
+            if let oldToken = viewToFailedToken.removeValue(forKey: viewID) {
+                if let oldSlot = failedRemoteLoads.removeValue(forKey: oldToken) {
+                    oldSlot.flag.isCancelled = true
+                }
+                if tokenToRequestKey[oldToken] == nil {
+                    activeCancellationFlags.removeValue(forKey: oldToken)
+                }
+            }
+        }
+    }
+
+    private func clearFailedRemoteLoads() {
+        stateLock.withLock {
+            for (token, slot) in failedRemoteLoads {
+                slot.flag.isCancelled = true
+                if tokenToRequestKey[token] == nil {
+                    activeCancellationFlags.removeValue(forKey: token)
+                }
+            }
+            failedRemoteLoads.removeAll()
+            failedLoadOrder.removeAll()
+            viewToFailedToken.removeAll()
+            failedURLs.removeAll()
+        }
+    }
+
+    private func handleSettingsDidChange(_ notification: Notification) {
+        let category = AppSettingsStore.changeCategory(from: notification)
+        guard category.contains(.network) else { return }
+        let settings = PixAPRuntime.shared.settings
+        let nextSignature = NetworkImageSignature(
+            networkMode: settings.networkMode,
+            effectivePictureSource: settings.effectivePictureSource
+        )
+        guard nextSignature != lastNetworkSignature else { return }
+        lastNetworkSignature = nextSignature
+
+        networkRetryTask?.cancel()
+        networkRetryTask = Task { @MainActor [weak self] in
+            // Brief debounce so `refreshNetworkHosts()` / `setNetworkMode` finishes invalidating
+            // old HTTP sessions before failed remote images are re-fetched on the new route.
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await PixAPRuntime.shared.network.invalidateConnections()
+            guard !Task.isCancelled else { return }
+            self.retryFailedRemoteLoadsAfterNetworkChange()
+        }
+    }
+
+    @MainActor
+    private static func isViewEligibleForAutoRetry(_ view: UIImageView) -> Bool {
+        guard view.superview != nil else { return false }
+        if view.image != nil && view.alpha >= 0.95 {
+            return false
+        }
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            if (current is UICollectionViewCell || current is UITableViewCell),
+               (current.isHidden || current.alpha < 0.01) {
+                return false
+            }
+            ancestor = current.superview
+        }
+        return true
+    }
+
+    @MainActor
+    private func retryFailedRemoteLoadsAfterNetworkChange() {
+        let drained: [FailedRemoteLoadSlot] = stateLock.withLock {
+            let slots = failedLoadOrder.compactMap { failedRemoteLoads[$0] }
+            failedRemoteLoads.removeAll()
+            failedLoadOrder.removeAll()
+            viewToFailedToken.removeAll()
+            failedURLs.removeAll()
+            return slots
+        }
+        guard !drained.isEmpty else { return }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        var eligible: [(slot: FailedRemoteLoadSlot, onScreen: Bool)] = []
+        var skippedTokens: [UUID] = []
+
+        for slot in drained {
+            if isFlagCancelled(slot.flag) || (now - slot.failedAt) > 900 {
+                skippedTokens.append(slot.token)
+                continue
+            }
+            if let viewBox = slot.associatedViewBox {
+                guard let imageView = viewBox.view, Self.isViewEligibleForAutoRetry(imageView) else {
+                    skippedTokens.append(slot.token)
+                    continue
+                }
+                eligible.append((slot, imageView.window != nil))
+            } else {
+                eligible.append((slot, false))
+            }
+        }
+
+        // Prioritize currently visible views first, then high-priority requests, then most recent failures.
+        eligible.sort { lhs, rhs in
+            if lhs.onScreen != rhs.onScreen { return lhs.onScreen && !rhs.onScreen }
+            if lhs.slot.priority != rhs.slot.priority { return lhs.slot.priority && !rhs.slot.priority }
+            return lhs.slot.failedAt > rhs.slot.failedAt
+        }
+
+        if eligible.count > Self.maxAutoRetriesPerNetworkChange {
+            for overflow in eligible.dropFirst(Self.maxAutoRetriesPerNetworkChange) {
+                skippedTokens.append(overflow.slot.token)
+            }
+            eligible = Array(eligible.prefix(Self.maxAutoRetriesPerNetworkChange))
+        }
+
+        if !skippedTokens.isEmpty {
+            stateLock.withLock {
+                for token in skippedTokens where tokenToRequestKey[token] == nil {
+                    activeCancellationFlags.removeValue(forKey: token)
+                }
+            }
+        }
+
+        for entry in eligible {
+            retryFailedSlot(entry.slot)
+        }
+    }
+
+    @MainActor
+    private func retryFailedSlot(_ slot: FailedRemoteLoadSlot) {
+        let spec = slot.spec
+        if spec.blurred, let cachedBlur = blurCache.object(forKey: spec.baseKey as NSString) {
+            let stillActive = stateLock.withLock { () -> Bool in
+                activeCancellationFlags.removeValue(forKey: slot.token)
+                return !slot.flag.isCancelled
+            }
+            if stillActive {
+                slot.onProgress?(1.0)
+                slot.completion(cachedBlur)
+            }
+            return
+        }
+
+        if let cached = cachedImage(
+            path: nil,
+            url: spec.urlString,
+            blurred: false,
+            maxPixelDimension: slot.maxPixelDimension
+        ) {
+            if spec.blurred {
+                let coalescingKey = RequestCoalescingKey(
+                    storageKey: spec.storageKey,
+                    blurred: true,
+                    maxPixelBucket: spec.maxPixelBucket
+                )
+                guard let (_, request, shouldStart) = enrollExistingSubscriber(
+                    token: slot.token,
+                    flag: slot.flag,
+                    for: coalescingKey,
+                    priority: slot.priority,
+                    maxPixelDimension: slot.maxPixelDimension,
+                    associatedViewBox: slot.associatedViewBox,
+                    onProgress: slot.onProgress,
+                    completion: slot.completion
+                ) else { return }
+                if shouldStart {
+                    enqueueBlur(for: request, source: cached, baseKey: spec.baseKey, priority: slot.priority)
+                }
+            } else {
+                let stillActive = stateLock.withLock { () -> Bool in
+                    activeCancellationFlags.removeValue(forKey: slot.token)
+                    return !slot.flag.isCancelled
+                }
+                if stillActive {
+                    slot.onProgress?(1.0)
+                    slot.completion(cached)
+                }
+            }
+            return
+        }
+
+        let coalescingKey = RequestCoalescingKey(
+            storageKey: spec.storageKey,
+            blurred: spec.blurred,
+            maxPixelBucket: spec.maxPixelBucket
+        )
+        guard let (_, request, shouldStart) = enrollExistingSubscriber(
+            token: slot.token,
+            flag: slot.flag,
+            for: coalescingKey,
+            priority: slot.priority,
+            maxPixelDimension: slot.maxPixelDimension,
+            associatedViewBox: slot.associatedViewBox,
+            onProgress: slot.onProgress,
+            completion: slot.completion
+        ) else { return }
+
+        if shouldStart {
+            startRemoteFetch(
+                for: request,
+                urlString: spec.urlString,
+                remoteURL: spec.remoteURL,
+                baseKey: spec.baseKey,
+                storageKey: spec.storageKey,
+                maxPixelBucket: spec.maxPixelBucket,
+                blurred: spec.blurred,
+                priority: slot.priority
+            )
+        }
+    }
+
     // MARK: - Coalescing & Task Orchestration
 
     private func enrollSubscriber(
         for key: RequestCoalescingKey,
         priority: Bool,
+        maxPixelDimension: CGFloat?,
+        associatedViewBox: WeakImageViewBox?,
         onProgress: ((Double?) -> Void)?,
         completion: @escaping (UIImage?) -> Void
     ) -> (token: UUID, request: InFlightImageRequest, shouldStart: Bool) {
@@ -658,11 +970,57 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         let subscriber = ImageSubscriber(
             token: token,
             flag: flag,
+            priority: priority,
+            maxPixelDimension: maxPixelDimension,
+            associatedViewBox: associatedViewBox,
             onProgress: onProgress,
             completion: completion
         )
 
         return stateLock.withLock {
+            activeCancellationFlags[token] = flag
+            tokenToRequestKey[token] = key
+            if let existing = inFlightRequests[key], !existing.isCancelled, !existing.isFinished {
+                existing.subscribers[token] = subscriber
+                if priority {
+                    existing.decodeOperation?.queuePriority = .high
+                    existing.blurOperation?.queuePriority = .high
+                    existing.urlSessionTask?.priority = URLSessionTask.highPriority
+                }
+                return (token, existing, false)
+            }
+            let created = InFlightImageRequest(key: key)
+            created.subscribers[token] = subscriber
+            inFlightRequests[key] = created
+            return (token, created, true)
+        }
+    }
+
+    private func enrollExistingSubscriber(
+        token: UUID,
+        flag: SubscriberCancellationFlag,
+        for key: RequestCoalescingKey,
+        priority: Bool,
+        maxPixelDimension: CGFloat?,
+        associatedViewBox: WeakImageViewBox?,
+        onProgress: ((Double?) -> Void)?,
+        completion: @escaping (UIImage?) -> Void
+    ) -> (token: UUID, request: InFlightImageRequest, shouldStart: Bool)? {
+        let subscriber = ImageSubscriber(
+            token: token,
+            flag: flag,
+            priority: priority,
+            maxPixelDimension: maxPixelDimension,
+            associatedViewBox: associatedViewBox,
+            onProgress: onProgress,
+            completion: completion
+        )
+
+        return stateLock.withLock {
+            guard !flag.isCancelled else {
+                activeCancellationFlags.removeValue(forKey: token)
+                return nil
+            }
             activeCancellationFlags[token] = flag
             tokenToRequestKey[token] = key
             if let existing = inFlightRequests[key], !existing.isCancelled, !existing.isFinished {
@@ -746,8 +1104,10 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private func completeRequest(
         _ request: InFlightImageRequest,
         image: UIImage?,
-        emitFullProgress: Bool = false
+        emitFullProgress: Bool = false,
+        recordNetworkFailure: Bool = false
     ) {
+        let now = ProcessInfo.processInfo.systemUptime
         let (subscribers, observation): ([ImageSubscriber], NSKeyValueObservation?) = stateLock.withLock {
             guard !request.isFinished else { return ([], nil) }
             request.isFinished = true
@@ -757,6 +1117,52 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             let subs = Array(request.subscribers.values)
             for sub in subs {
                 tokenToRequestKey.removeValue(forKey: sub.token)
+            }
+            let remoteSpec = request.remoteSpec
+            if image != nil, let remoteSpec {
+                failedURLs.remove(remoteSpec.urlString)
+                for sub in subs {
+                    if let removed = failedRemoteLoads.removeValue(forKey: sub.token),
+                       let viewID = removed.associatedViewBox?.viewID,
+                       viewToFailedToken[viewID] == sub.token {
+                        viewToFailedToken.removeValue(forKey: viewID)
+                    }
+                }
+            } else if image == nil && recordNetworkFailure, let remoteSpec {
+                var recordedAny = false
+                for sub in subs where !sub.flag.isCancelled {
+                    if let viewID = sub.associatedViewBox?.viewID,
+                       let previousToken = viewToFailedToken[viewID],
+                       previousToken != sub.token {
+                        if let previousSlot = failedRemoteLoads.removeValue(forKey: previousToken) {
+                            previousSlot.flag.isCancelled = true
+                        }
+                        if tokenToRequestKey[previousToken] == nil {
+                            activeCancellationFlags.removeValue(forKey: previousToken)
+                        }
+                    }
+                    let slot = FailedRemoteLoadSlot(
+                        token: sub.token,
+                        flag: sub.flag,
+                        spec: remoteSpec,
+                        priority: sub.priority,
+                        maxPixelDimension: sub.maxPixelDimension,
+                        associatedViewBox: sub.associatedViewBox,
+                        onProgress: sub.onProgress,
+                        completion: sub.completion,
+                        failedAt: now
+                    )
+                    failedRemoteLoads[sub.token] = slot
+                    failedLoadOrder.append(sub.token)
+                    if let viewID = sub.associatedViewBox?.viewID {
+                        viewToFailedToken[viewID] = sub.token
+                    }
+                    recordedAny = true
+                }
+                if recordedAny {
+                    failedURLs.insert(remoteSpec.urlString)
+                    trimFailedLoadsLocked()
+                }
             }
             request.subscribers.removeAll()
             request.swiftTask = nil
@@ -774,7 +1180,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             guard let self else { return }
             for sub in subscribers {
                 let active: Bool = self.stateLock.withLock {
-                    self.activeCancellationFlags.removeValue(forKey: sub.token)
+                    if self.failedRemoteLoads[sub.token] == nil {
+                        self.activeCancellationFlags.removeValue(forKey: sub.token)
+                    }
                     return !sub.flag.isCancelled
                 }
                 guard active else { continue }
@@ -784,6 +1192,31 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 sub.completion(image)
             }
         }
+    }
+
+    private func trimFailedLoadsLocked() {
+        guard failedLoadOrder.count > Self.maxTrackedFailedLoads else { return }
+        var kept: [UUID] = []
+        kept.reserveCapacity(Self.maxTrackedFailedLoads)
+        for token in failedLoadOrder {
+            if let slot = failedRemoteLoads[token], !slot.flag.isCancelled {
+                kept.append(token)
+            }
+        }
+        while kept.count > Self.maxTrackedFailedLoads {
+            let evicted = kept.removeFirst()
+            if let slot = failedRemoteLoads.removeValue(forKey: evicted) {
+                slot.flag.isCancelled = true
+                if let viewID = slot.associatedViewBox?.viewID,
+                   viewToFailedToken[viewID] == evicted {
+                    viewToFailedToken.removeValue(forKey: viewID)
+                }
+            }
+            if tokenToRequestKey[evicted] == nil {
+                activeCancellationFlags.removeValue(forKey: evicted)
+            }
+        }
+        failedLoadOrder = kept
     }
 
     private func enqueueLocalDecode(
@@ -802,7 +1235,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             guard let self, let op, !op.isCancelled, self.isRequestActive(request) else { return }
 
             guard let decoded = self.localImage(at: localPath, maxPixelBucket: maxPixelBucket) else {
-                self.completeRequest(request, image: nil)
+                let isRemote = self.stateLock.withLock { request.remoteSpec != nil }
+                self.completeRequest(request, image: nil, recordNetworkFailure: isRemote)
                 return
             }
             guard !op.isCancelled, self.isRequestActive(request) else { return }
@@ -840,6 +1274,18 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         blurred: Bool,
         priority: Bool
     ) {
+        let remoteSpec = RemoteRequestSpec(
+            urlString: urlString,
+            remoteURL: remoteURL,
+            baseKey: baseKey,
+            storageKey: storageKey,
+            maxPixelBucket: maxPixelBucket,
+            blurred: blurred
+        )
+        stateLock.withLock {
+            request.remoteSpec = remoteSpec
+        }
+
         let pipelineProgress: (@Sendable (Int64, Int64?) -> Void) = { [weak self] received, expected in
             guard let self else { return }
             let fraction: Double?
@@ -882,8 +1328,14 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
                 }
                 guard stillActive else { return }
 
+                let isNonCancellationError = !Task.isCancelled && !Self.isCancellationError(error)
+                guard isNonCancellationError else {
+                    self.completeRequest(request, image: nil, recordNetworkFailure: false)
+                    return
+                }
+
                 guard self.canUseURLSessionFallback(for: remoteURL) else {
-                    self.completeRequest(request, image: nil)
+                    self.completeRequest(request, image: nil, recordNetworkFailure: true)
                     return
                 }
 
@@ -994,7 +1446,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         priority: Bool
     ) {
         guard canUseURLSessionFallback(for: remoteURL) else {
-            completeRequest(request, image: nil)
+            completeRequest(request, image: nil, recordNetworkFailure: true)
             return
         }
 
@@ -1004,7 +1456,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         }
         urlRequest.cachePolicy = .returnCacheDataElseLoad
 
-        let task = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, _, _ in
+        let task = URLSession.shared.dataTask(with: urlRequest) { [weak self] data, _, error in
             guard let self else { return }
             let (obs, stillActive): (NSKeyValueObservation?, Bool) = self.stateLock.withLock {
                 request.urlSessionTask = nil
@@ -1015,8 +1467,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             obs?.invalidate()
             guard stillActive else { return }
 
-            guard let data else {
-                self.completeRequest(request, image: nil)
+            guard let data, error == nil else {
+                let recordFailure = !Self.isCancellationError(error)
+                self.completeRequest(request, image: nil, recordNetworkFailure: recordFailure)
                 return
             }
             self.broadcastProgress(1.0, for: request)
@@ -1027,7 +1480,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             op.addExecutionBlock { [weak self, weak op] in
                 guard let self, let op, !op.isCancelled, self.isRequestActive(request) else { return }
                 guard let decoded = self.decodedImage(from: data, maxPixelBucket: maxPixelBucket) else {
-                    self.completeRequest(request, image: nil)
+                    self.completeRequest(request, image: nil, recordNetworkFailure: true)
                     return
                 }
                 guard !op.isCancelled, self.isRequestActive(request) else { return }

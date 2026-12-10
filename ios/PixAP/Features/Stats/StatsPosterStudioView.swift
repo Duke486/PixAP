@@ -1,4 +1,3 @@
-import Charts
 import Photos
 import PixAPCore
 import SwiftUI
@@ -67,13 +66,27 @@ struct StatsPosterStudioView: View {
     let initialScope: StatsTimeScope
     let onDismiss: () -> Void
 
+    private enum ExportAction {
+        case save
+        case share
+    }
+
     @State private var layoutKindIndex: Int = 0
     @State private var theme: StatsPosterTheme
     @State private var hideR18: Bool
     @State private var hideAccountName: Bool = false
-    @State private var isExporting: Bool = false
+    @State private var activeExportAction: ExportAction?
     @State private var cachedSnapshot: StatsSnapshot?
     @State private var isLoadingSnapshot: Bool = false
+
+    private var isExporting: Bool {
+        activeExportAction != nil
+    }
+
+    private var hasExportableData: Bool {
+        guard let snap = cachedSnapshot else { return false }
+        return !snap.isEmptyInScope
+    }
 
     private var layoutKind: StatsPosterLayoutKind {
         StatsPosterLayoutKind(rawValue: layoutKindIndex) ?? .longEditorial
@@ -126,12 +139,20 @@ struct StatsPosterStudioView: View {
                     let previewWidth = min(390, max(312, geo.size.width - 32))
                     ScrollView(showsIndicators: false) {
                         if let snap = cachedSnapshot {
-                            posterCanvas(snapshot: snap, width: previewWidth)
-                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
+                            if snap.isEmptyInScope {
+                                emptyPosterPlaceholder
+                                    .frame(maxWidth: 390)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 24)
+                                    .frame(maxWidth: .infinity, minHeight: max(260, geo.size.height - 16))
+                            } else {
+                                posterCanvas(snapshot: snap, width: previewWidth)
+                                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                    .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity)
+                            }
                         } else {
                             ProgressView()
                                 .frame(maxWidth: .infinity, minHeight: max(240, geo.size.height - 16))
@@ -256,7 +277,7 @@ struct StatsPosterStudioView: View {
                     savePosterToPhotos()
                 } label: {
                     HStack(spacing: 7) {
-                        if isExporting {
+                        if activeExportAction == .save {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
@@ -272,15 +293,20 @@ struct StatsPosterStudioView: View {
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
-                .disabled(isExporting || isLoadingSnapshot || cachedSnapshot == nil)
+                .disabled(isExporting || isLoadingSnapshot || !hasExportableData)
                 .accessibilityIdentifier("stats-poster-save-button")
 
                 Button {
                     sharePosterImage()
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
+                        if activeExportAction == .share {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.subheadline.weight(.semibold))
+                        }
                         Text(l10n("share", "分享"))
                             .font(.subheadline.weight(.semibold))
                     }
@@ -290,7 +316,7 @@ struct StatsPosterStudioView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
-                .disabled(isExporting || isLoadingSnapshot || cachedSnapshot == nil)
+                .disabled(isExporting || isLoadingSnapshot || !hasExportableData)
                 .accessibilityIdentifier("stats-poster-share-button")
             }
             .padding(.horizontal, 18)
@@ -380,6 +406,30 @@ struct StatsPosterStudioView: View {
         .buttonStyle(.plain)
     }
 
+    private var emptyPosterPlaceholder: some View {
+        StatsCardContainer(padding: 26) {
+            VStack(spacing: 12) {
+                Image(systemName: hideR18 ? "eye.slash" : "photo.artframe")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(l10n("stats_period_empty", "该时间范围内暂无记录"))
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                if hideR18 {
+                    Text(l10n("stats_poster_empty_r18_hint", "当前已隐藏限制级内容，关闭下方「隐藏限制级」后即可生成海报。"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+        }
+        .accessibilityIdentifier("stats-poster-empty-hint")
+    }
+
     @ViewBuilder
     private func posterCanvas(snapshot: StatsSnapshot, width: CGFloat = 390) -> some View {
         StatsPosterRenderableView(
@@ -395,7 +445,7 @@ struct StatsPosterStudioView: View {
 
     @MainActor
     private func renderHighResPosterImage() -> UIImage? {
-        guard let snap = cachedSnapshot else { return nil }
+        guard let snap = cachedSnapshot, !snap.isEmptyInScope else { return nil }
         let view = StatsPosterRenderableView(
             snapshot: snap,
             layoutKind: layoutKind,
@@ -413,26 +463,35 @@ struct StatsPosterStudioView: View {
     }
 
     private func savePosterToPhotos() {
-        guard !isExporting, let image = renderHighResPosterImage() else { return }
-        isExporting = true
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                Task { @MainActor in
-                    self.isExporting = false
-                    NativeHUD.showError(self.l10n("stats_photos_denied", "请在系统设置中允许访问相册"))
-                }
+        guard !isExporting, hasExportableData else { return }
+        activeExportAction = .save
+        Task { @MainActor in
+            // Yield one frame so SwiftUI presents the loading spinner before synchronous @3x rendering.
+            await Task.yield()
+            guard let image = renderHighResPosterImage() else {
+                activeExportAction = nil
+                NativeHUD.showError(l10n("save_failed", "保存失败"))
                 return
             }
-            PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
-            }) { success, error in
-                Task { @MainActor in
-                    self.isExporting = false
-                    if success {
-                        PixAPHaptics.notification(.success)
-                        NativeHUD.showSuccess(self.l10n("stats_poster_saved", "海报已保存到相册"))
-                    } else {
-                        NativeHUD.showError(error?.localizedDescription ?? self.l10n("save_failed", "保存失败"))
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                guard status == .authorized || status == .limited else {
+                    Task { @MainActor in
+                        self.activeExportAction = nil
+                        NativeHUD.showError(self.l10n("stats_photos_denied", "请在系统设置中允许访问相册"))
+                    }
+                    return
+                }
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }) { success, error in
+                    Task { @MainActor in
+                        self.activeExportAction = nil
+                        if success {
+                            PixAPHaptics.notification(.success)
+                            NativeHUD.showSuccess(self.l10n("stats_poster_saved", "海报已保存到相册"))
+                        } else {
+                            NativeHUD.showError(error?.localizedDescription ?? self.l10n("save_failed", "保存失败"))
+                        }
                     }
                 }
             }
@@ -440,15 +499,49 @@ struct StatsPosterStudioView: View {
     }
 
     private func sharePosterImage() {
-        guard let image = renderHighResPosterImage(),
-              let host = AppRootCoordinator.visibleViewController() else { return }
-        let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
-        if let pop = activity.popoverPresentationController {
-            pop.sourceView = host.view
-            pop.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 80, width: 1, height: 1)
-            pop.permittedArrowDirections = []
+        guard !isExporting, hasExportableData else { return }
+        activeExportAction = .share
+        Task { @MainActor in
+            await Task.yield()
+            guard let image = renderHighResPosterImage() else {
+                activeExportAction = nil
+                NativeHUD.showError(l10n("save_failed", "保存失败"))
+                return
+            }
+            // Write rendered poster to a temporary PNG file so the share sheet streams from disk
+            // instead of pinning a full uncompressed @3x RGBA bitmap in RAM.
+            let tempURL: URL? = await Task.detached(priority: .userInitiated) {
+                guard let pngData = image.pngData() else { return nil }
+                let fileName = "PixAP_Stats_\(UUID().uuidString.prefix(8)).png"
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+                do {
+                    try pngData.write(to: url, options: [.atomic, .completeFileProtection])
+                    return url
+                } catch {
+                    return nil
+                }
+            }.value
+
+            activeExportAction = nil
+            guard let tempURL else {
+                NativeHUD.showError(l10n("save_failed", "保存失败"))
+                return
+            }
+            guard let host = AppRootCoordinator.visibleViewController() else {
+                try? FileManager.default.removeItem(at: tempURL)
+                return
+            }
+            let activity = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
+            activity.completionWithItemsHandler = { _, _, _, _ in
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+            if let pop = activity.popoverPresentationController {
+                pop.sourceView = host.view
+                pop.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 80, width: 1, height: 1)
+                pop.permittedArrowDirections = []
+            }
+            host.present(activity, animated: true)
         }
-        host.present(activity, animated: true)
     }
 }
 
@@ -531,16 +624,25 @@ struct StatsPosterRenderableView: View {
     }
 
     var body: some View {
-        ZStack {
-            posterBackground
+        let compactHeight = (canvasWidth * 4.0 / 3.0).rounded()
+        Group {
             if layoutKind == .longEditorial {
-                longEditorialBody
+                ZStack {
+                    posterBackground
+                    longEditorialBody
+                }
+                .frame(width: canvasWidth)
             } else {
-                compact34CardBody
+                // Strictly lock 3:4 compact social card to exact 3:4 aspect ratio (e.g. 390x520 @3x = 1170x1560).
+                ZStack {
+                    posterBackground
+                    compact34CardBody
+                }
+                .frame(width: canvasWidth, height: compactHeight)
+                .clipped()
+                .environment(\.dynamicTypeSize, .medium)
             }
         }
-        .frame(width: canvasWidth)
-        .frame(minHeight: layoutKind == .compactCard ? canvasWidth * 4.0 / 3.0 : nil)
         .environment(\.colorScheme, theme.effectiveColorScheme)
     }
 
@@ -739,15 +841,7 @@ struct StatsPosterRenderableView: View {
                     }
                     .frame(width: barTotalWidth, height: 8, alignment: .leading)
 
-                    HStack {
-                        posterLegendDot(l10n("illust", "插画"), mix.illustCount, StatsPalette.illust)
-                        Spacer()
-                        posterLegendDot(l10n("manga", "漫画"), mix.mangaCount, StatsPalette.manga)
-                        Spacer()
-                        posterLegendDot(l10n("stats_type_ugoira", "动图"), mix.ugoiraCount, StatsPalette.ugoira)
-                        Spacer()
-                        posterLegendDot(l10n("novel", "小说"), mix.novelCount, StatsPalette.novel)
-                    }
+                    posterLegendRow(mix: mix)
 
                     if ai.total > 0 || mix.novelWordsRead > 0 {
                         HStack {
@@ -789,6 +883,8 @@ struct StatsPosterRenderableView: View {
                                 Text("\(tag.count)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(secondaryText)
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
                             }
                         }
                     }
@@ -863,62 +959,78 @@ struct StatsPosterRenderableView: View {
     // MARK: - Compact 3:4 Social Card
 
     private var compact34CardBody: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let isNarrowPreview = canvasWidth < 350
+        let outerPadding: CGFloat = isNarrowPreview ? 16 : 20
+        let sectionSpacing: CGFloat = isNarrowPreview ? 10 : 14
+        let cardPadding: CGFloat = isNarrowPreview ? 11 : 13
+
+        return VStack(alignment: .leading, spacing: sectionSpacing) {
             posterHeader
 
             // Hero stat block
-            posterCard {
-                VStack(alignment: .leading, spacing: 12) {
+            posterCard(padding: cardPadding) {
+                VStack(alignment: .leading, spacing: isNarrowPreview ? 8 : 11) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(l10n("stats_metric_works", "浏览作品"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(secondaryText)
+                                .lineLimit(1)
                             Text(StatsFormatters.compactCount(snapshot.totalUniqueWorks, language: language))
-                                .font(.system(size: 38, weight: .bold, design: .rounded))
+                                .font(.system(size: isNarrowPreview ? 32 : 36, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(primaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
-                        Spacer()
+                        Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 3) {
                             Text(l10n("stats_metric_duration", "使用时长"))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(secondaryText)
+                                .lineLimit(1)
                             Text(StatsFormatters.durationShort(seconds: snapshot.totalUsageSeconds, language: language))
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .font(.system(size: isNarrowPreview ? 21 : 24, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(highlightTint)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
 
                     Divider().overlay(primaryText.opacity(0.08))
 
-                    HStack {
+                    HStack(spacing: 8) {
                         Label(
                             StatsFormatters.chronotypeTitle(snapshot.chronotype, language: language),
                             systemImage: StatsFormatters.chronotypeSymbol(snapshot.chronotype)
                         )
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(primaryText)
-                        Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
                         Text(snapshot.peakWindowFormatted)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(secondaryText)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     }
                 }
             }
 
             // Top 3 Tags pill showcase
             if !snapshot.topTags.isEmpty {
-                posterCard {
-                    VStack(alignment: .leading, spacing: 10) {
+                posterCard(padding: cardPadding) {
+                    VStack(alignment: .leading, spacing: isNarrowPreview ? 7 : 9) {
                         Text(l10n("stats_top_tags_title", "最爱标签"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(secondaryText)
+                            .lineLimit(1)
 
                         HStack(spacing: 8) {
                             ForEach(Array(snapshot.topTags.prefix(3).enumerated()), id: \.element.id) { idx, tag in
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text("#\(idx + 1)")
                                         .font(.caption2.weight(.bold).monospacedDigit())
                                         .foregroundStyle(idx == 0 ? highlightTint : secondaryText)
@@ -927,8 +1039,8 @@ struct StatsPosterRenderableView: View {
                                         .foregroundStyle(primaryText)
                                         .lineLimit(1)
                                 }
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
+                                .padding(.horizontal, isNarrowPreview ? 9 : 11)
+                                .padding(.vertical, isNarrowPreview ? 7 : 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(primaryText.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
@@ -938,31 +1050,26 @@ struct StatsPosterRenderableView: View {
             }
 
             // Content & AI ribbon
-            posterCard {
+            posterCard(padding: cardPadding) {
                 let mix = snapshot.contentBreakdown
                 let ai = snapshot.aiBreakdown
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        posterLegendDot(l10n("illust", "插画"), mix.illustCount, StatsPalette.illust)
-                        Spacer()
-                        posterLegendDot(l10n("manga", "漫画"), mix.mangaCount, StatsPalette.manga)
-                        Spacer()
-                        posterLegendDot(l10n("stats_type_ugoira", "动图"), mix.ugoiraCount, StatsPalette.ugoira)
-                        Spacer()
-                        posterLegendDot(l10n("novel", "小说"), mix.novelCount, StatsPalette.novel)
-                    }
+                VStack(alignment: .leading, spacing: 7) {
+                    posterLegendRow(mix: mix)
                     if ai.total > 0 {
                         Text("\(l10n("stats_hand_drawn", "手绘")) \(Int((ai.handDrawnShare * 100).rounded()))% · AI \(Int((ai.aiShare * 100).rounded()))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                 }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             posterFooter
         }
-        .padding(22)
+        .padding(outerPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Shared Poster Subcomponents
@@ -973,14 +1080,18 @@ struct StatsPosterRenderableView: View {
                 Text(StatsFormatters.replayTitle(scope: snapshot.scope, anchorDate: snapshot.anchorDate, language: language))
                     .font(.system(size: 24, weight: .bold, design: .rounded))
                     .foregroundStyle(primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if let accountName, !accountName.isEmpty {
                     Text(accountName)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(secondaryText)
+                        .lineLimit(1)
                 } else {
                     Text(l10n("stats_poster_anonymous_subtitle", "我的本地浏览轨迹"))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(secondaryText)
+                        .lineLimit(1)
                 }
             }
             Spacer()
@@ -1047,12 +1158,28 @@ struct StatsPosterRenderableView: View {
             .overlay(shape.strokeBorder(cardStroke, lineWidth: 0.7))
     }
 
+    private func posterLegendRow(mix: StatsContentBreakdown) -> some View {
+        HStack(spacing: 6) {
+            posterLegendDot(l10n("illust", "插画"), mix.illustCount, StatsPalette.illust)
+            Spacer(minLength: 2)
+            posterLegendDot(l10n("manga", "漫画"), mix.mangaCount, StatsPalette.manga)
+            Spacer(minLength: 2)
+            posterLegendDot(l10n("stats_type_ugoira", "动图"), mix.ugoiraCount, StatsPalette.ugoira)
+            Spacer(minLength: 2)
+            posterLegendDot(l10n("novel", "小说"), mix.novelCount, StatsPalette.novel)
+        }
+    }
+
     private func posterLegendDot(_ title: String, _ count: Int, _ color: Color) -> some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text("\(title) \(count)")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(primaryText.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

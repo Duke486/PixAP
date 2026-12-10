@@ -168,10 +168,6 @@ final class UpdateManager: ObservableObject {
         return info
     }
 
-    var hasVisibleBanner: Bool {
-        bannerUpdateInfo != nil
-    }
-
     /// Invoked from the Preferences frequency picker so banner visibility and silent checks stay
     /// bidirectionally synchronized with "永不检查更新".
     func handlePreferenceFrequencyChange(to newValue: UpdateCheckFrequency) {
@@ -468,12 +464,6 @@ final class UpdateManager: ObservableObject {
     func consumePendingDownloadURL() -> String? {
         defer { pendingDownloadURL = nil }
         return pendingDownloadURL
-    }
-
-    func openDownload(for info: ReleaseUpdateInfo, using presenter: SettingsSystemPresenter) {
-        if beginDownload(for: info) == .openImmediately {
-            presenter.openExternalURL(info.htmlURL)
-        }
     }
 
     func copySideStoreSourceURL() {

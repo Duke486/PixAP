@@ -9,10 +9,12 @@ from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZipFile
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 MAX_HISTORY_VERSIONS = 5
 BRAND_TINT_COLOR = "#42A5F5"
 FEDI_USERNAME = "pixap"
 APP_CATEGORY = "entertainment"
+ICON_IMAGE_FILE = "docs/posters/pixap-logo.png"
 HEADER_IMAGE_FILE = "docs/posters/v2-01-hero-home.jpg"
 
 IPHONE_SCREENSHOTS = [
@@ -103,15 +105,31 @@ def _build_version_entry(release: dict, ipa_path: Path) -> tuple[str, dict]:
     return bundle_id, entry
 
 
+def _verify_repo_assets(repo_root: Path = REPO_ROOT) -> None:
+    required_assets = [
+        ICON_IMAGE_FILE,
+        HEADER_IMAGE_FILE,
+        *(rel_path for rel_path, _, _ in IPHONE_SCREENSHOTS),
+        *(rel_path for rel_path, _, _ in IPAD_SCREENSHOTS),
+    ]
+    missing = [rel_path for rel_path in required_assets if not (repo_root / rel_path).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Missing referenced SideStore asset file(s) in repository: " + ", ".join(missing)
+        )
+
+
 def generate_source_multi(entries, repository: str, default_branch: str) -> dict:
     if not entries:
         raise ValueError("At least one (release, ipa_path) entry is required")
+
+    _verify_repo_assets()
 
     owner, repo = repository.lower().split("/")
     raw_url = f"https://raw.githubusercontent.com/{repository}/refs/heads"
     branch_url = f"{raw_url}/{quote(default_branch)}"
     repo_url = f"https://github.com/{repository}"
-    icon_url = f"{branch_url}/docs/posters/pixap-logo.png"
+    icon_url = f"{branch_url}/{ICON_IMAGE_FILE}"
     header_url = f"{branch_url}/{HEADER_IMAGE_FILE}"
 
     iphone_screenshots = [
@@ -140,6 +158,11 @@ def generate_source_multi(entries, repository: str, default_branch: str) -> dict
         bundle_id, version_entry = _build_version_entry(release, ipa_path)
         if bundle_identifier is None:
             bundle_identifier = bundle_id
+        elif bundle_id != bundle_identifier:
+            raise ValueError(
+                f"Inconsistent CFBundleIdentifier in {ipa_path} "
+                f"(version {version_entry['version']}): expected '{bundle_identifier}', got '{bundle_id}'"
+            )
         dedup_key = (version_entry["version"], version_entry["buildVersion"])
         if dedup_key in seen_keys:
             continue

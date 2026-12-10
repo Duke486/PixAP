@@ -110,6 +110,7 @@ public final class SQLiteConnection: @unchecked Sendable {
     public let path: String
     private let lock = NSRecursiveLock()
     private var handle: OpaquePointer?
+    private var transactionDepth: Int = 0
 
     public init(path: String, readOnly: Bool = false) throws {
         self.path = path
@@ -159,14 +160,6 @@ public final class SQLiteConnection: @unchecked Sendable {
         try execute("PRAGMA user_version = \(version);")
     }
 
-    public func tableExists(_ tableName: String) throws -> Bool {
-        let rows = try query(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;",
-            params: [.text(tableName)]
-        )
-        return !rows.isEmpty
-    }
-
     public func hasColumn(table: String, column: String) throws -> Bool {
         let rows = try query("PRAGMA table_info(\(table));")
         return rows.contains { ($0.string("name") ?? "").caseInsensitiveCompare(column) == .orderedSame }
@@ -196,13 +189,30 @@ public final class SQLiteConnection: @unchecked Sendable {
 
     public func transaction<T>(_ body: () throws -> T) throws -> T {
         try lock.withLock {
-            try execute("BEGIN IMMEDIATE TRANSACTION;")
+            let depth = transactionDepth
+            let savepointName = "sp_\(depth)"
+            if depth == 0 {
+                try execute("BEGIN IMMEDIATE TRANSACTION;")
+            } else {
+                try execute("SAVEPOINT \(savepointName);")
+            }
+            transactionDepth = depth + 1
+            defer { transactionDepth = depth }
             do {
                 let result = try body()
-                try execute("COMMIT;")
+                if depth == 0 {
+                    try execute("COMMIT;")
+                } else {
+                    try execute("RELEASE SAVEPOINT \(savepointName);")
+                }
                 return result
             } catch {
-                _ = try? execute("ROLLBACK;")
+                if depth == 0 {
+                    _ = try? execute("ROLLBACK;")
+                } else {
+                    _ = try? execute("ROLLBACK TO SAVEPOINT \(savepointName);")
+                    _ = try? execute("RELEASE SAVEPOINT \(savepointName);")
+                }
                 throw error
             }
         }
@@ -299,8 +309,19 @@ public final class SQLiteConnection: @unchecked Sendable {
             case .double(let d):
                 rc = sqlite3_bind_double(stmt, pos, d)
             case .text(let s):
-                rc = s.withCString { cStr in
-                    sqlite3_bind_text(stmt, pos, cStr, -1, sqliteTransient)
+                let utf8 = Data(s.utf8)
+                if utf8.isEmpty {
+                    rc = sqlite3_bind_text(stmt, pos, "", 0, sqliteTransient)
+                } else {
+                    rc = utf8.withUnsafeBytes { raw in
+                        sqlite3_bind_text(
+                            stmt,
+                            pos,
+                            raw.baseAddress?.assumingMemoryBound(to: CChar.self),
+                            Int32(utf8.count),
+                            sqliteTransient
+                        )
+                    }
                 }
             case .blob(let data):
                 if data.isEmpty {

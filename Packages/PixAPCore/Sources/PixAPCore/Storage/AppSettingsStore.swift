@@ -48,6 +48,7 @@ public struct AppSettingsChangeCategory: OptionSet, Sendable {
     public static let rankingModes  = AppSettingsChangeCategory(rawValue: 1 << 5)
     public static let novelReader   = AppSettingsChangeCategory(rawValue: 1 << 6)
     public static let other         = AppSettingsChangeCategory(rawValue: 1 << 7)
+    public static let storage       = AppSettingsChangeCategory(rawValue: 1 << 8)
 
     /// True only when a setting change can alter server-returned feed payloads or visibility filters.
     public var requiresFeedRefetch: Bool {
@@ -220,6 +221,8 @@ public final class AppSettingsStore: @unchecked Sendable {
     public static let mirrorImageHost = "i.pixiv.re"
     public static let defaultSaveFormat = "{illust_id}_p{part}"
     public static let defaultSeedColorARGB: Int = 0xFF42A5F5
+    public static let imageCacheLimitPresetsMB: [Int] = [256, 512, 1024, 2048]
+    public static let defaultImageCacheLimitMB: Int = 512
 
     public static let allRankingModeKeys: [String] = [
         "day", "day_male", "day_female", "week_original", "week_rookie",
@@ -446,6 +449,53 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    // 用户决策：「启动时打开」通过单设置项多层级下拉菜单同时支持一级页签与速览/首页默认子页选择。
+    public var welcomeQuickViewTab: String {
+        get {
+            if let raw = defaults.string(forKey: k("welcome_quick_view_tab")) {
+                switch raw {
+                case "bookmark", "activity", "watchlist", "following": return raw
+                default: return "bookmark"
+                }
+            }
+            switch defaults.string(forKey: k("welcome_page_type")) {
+            case "news": return "activity"
+            case "followed": return "following"
+            default: return "bookmark"
+            }
+        }
+        set {
+            let normalized: String
+            switch newValue {
+            case "bookmark", "activity", "watchlist", "following": normalized = newValue
+            default: normalized = "bookmark"
+            }
+            guard normalized != defaults.string(forKey: k("welcome_quick_view_tab")) else { return }
+            defaults.set(normalized, forKey: k("welcome_quick_view_tab"))
+            notifyChange(.other)
+        }
+    }
+
+    public var welcomeHomeFeedMode: String {
+        get {
+            let raw = defaults.string(forKey: k("welcome_home_feed_mode")) ?? "recommended"
+            switch raw {
+            case "recommended", "newest_illust", "newest_manga", "mypixiv": return raw
+            default: return "recommended"
+            }
+        }
+        set {
+            let normalized: String
+            switch newValue {
+            case "recommended", "newest_illust", "newest_manga", "mypixiv": normalized = newValue
+            default: normalized = "recommended"
+            }
+            guard normalized != welcomeHomeFeedMode else { return }
+            defaults.set(normalized, forKey: k("welcome_home_feed_mode"))
+            notifyChange(.other)
+        }
+    }
+
     public var welcomeTabIndex: Int {
         switch welcomePageType {
         case "rank": return 1
@@ -579,6 +629,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
+    // 用户决策：色彩模式固定三档（跟随系统 / 浅色 / 深色），深色模式默认 OLED 纯黑（#000000），不做独立的 AMOLED 开关。
     public var themeMode: Int {
         get { defaults.integer(forKey: k("theme_mode")) }
         set {
@@ -586,14 +637,6 @@ public final class AppSettingsStore: @unchecked Sendable {
             guard clamped != themeMode else { return }
             defaults.set(clamped, forKey: k("theme_mode"))
             notifyChange(.appearance)
-        }
-    }
-
-    public var appearanceName: String {
-        switch themeMode {
-        case 1: return "light"
-        case 2: return "dark"
-        default: return "system"
         }
     }
 
@@ -609,29 +652,11 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    public var isAMOLED: Bool {
-        get { defaults.bool(forKey: k("is_amoled")) }
-        set {
-            guard newValue != isAMOLED else { return }
-            defaults.set(newValue, forKey: k("is_amoled"))
-            notifyChange(.appearance)
-        }
-    }
-
     public var isTopMode: Bool {
         get { defaults.bool(forKey: k("is_top_mode")) }
         set {
             guard newValue != isTopMode else { return }
             defaults.set(newValue, forKey: k("is_top_mode"))
-            notifyChange(.layout)
-        }
-    }
-
-    public var padMode: Int {
-        get { defaults.integer(forKey: k("pad_mode")) }
-        set {
-            guard newValue != padMode else { return }
-            defaults.set(newValue, forKey: k("pad_mode"))
             notifyChange(.layout)
         }
     }
@@ -691,14 +716,102 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { networkMode = newValue }
     }
 
+    /// Normalizes a user-entered image host (stripping `https://` and trailing slashes, lowercasing the host)
+    /// while rejecting inputs with whitespace, control characters, credentials, queries, or invalid hostnames.
+    /// Returns `nil` when the input is non-empty and invalid.
+    public static func normalizePictureSource(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return Self.defaultImageHost }
+        guard !trimmed.contains("\\"),
+              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+
+        let explicitHTTP: Bool
+        let candidate: String
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") {
+            explicitHTTP = true
+            candidate = trimmed
+        } else if lower.hasPrefix("https://") {
+            explicitHTTP = false
+            candidate = trimmed
+        } else if trimmed.contains("://") {
+            return nil
+        } else if trimmed.hasPrefix("//") {
+            explicitHTTP = false
+            candidate = "https:" + trimmed
+        } else {
+            explicitHTTP = false
+            candidate = "https://" + trimmed
+        }
+
+        guard let components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              let rawHost = components.host,
+              !rawHost.isEmpty else {
+            return nil
+        }
+
+        let host = rawHost.lowercased()
+        guard Self.isValidPictureSourceHost(host) else {
+            return nil
+        }
+
+        var path = components.path
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        let portSuffix = components.port.map { ":\($0)" } ?? ""
+        let authorityAndPath = "\(host)\(portSuffix)\(path)"
+        return explicitHTTP ? "http://\(authorityAndPath)" : authorityAndPath
+    }
+
+    private static func isValidPictureSourceHost(_ host: String) -> Bool {
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            let inner = host.dropFirst().dropLast()
+            return !inner.isEmpty && inner.unicodeScalars.allSatisfy {
+                ($0.value >= 0x30 && $0.value <= 0x39)
+                    || ($0.value >= 0x61 && $0.value <= 0x66)
+                    || $0 == ":" || $0 == "."
+            }
+        }
+        guard !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("..") else {
+            return false
+        }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.isEmpty else { return false }
+        for label in labels {
+            guard !label.isEmpty, label.count <= 63,
+                  !label.hasPrefix("-"), !label.hasSuffix("-") else {
+                return false
+            }
+            let validChars = label.unicodeScalars.allSatisfy {
+                ($0.value >= 0x30 && $0.value <= 0x39)
+                    || ($0.value >= 0x61 && $0.value <= 0x7A)
+                    || $0 == "-"
+            }
+            guard validChars else { return false }
+        }
+        return true
+    }
+
     public var rawPictureSource: String {
         get {
             let v = defaults.string(forKey: k("picture_source"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return v.isEmpty ? Self.defaultImageHost : v
+            guard !v.isEmpty else { return Self.defaultImageHost }
+            return Self.normalizePictureSource(v) ?? Self.defaultImageHost
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolved = trimmed.isEmpty ? Self.defaultImageHost : trimmed
+            guard let resolved = trimmed.isEmpty ? Self.defaultImageHost : Self.normalizePictureSource(trimmed) else {
+                return
+            }
             guard resolved != rawPictureSource else { return }
             defaults.set(resolved, forKey: k("picture_source"))
             notifyChange(.network)
@@ -739,11 +852,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             let changed = lock.withLock { () -> Bool in
                 let old = nsfwDisplayModeUnlocked()
                 guard old != newValue else { return false }
-                // 用户决策：演示模式严格隔离，严禁在 DemoMode 下写入真实模式键 `flutter.nsfw_display_mode`。
+                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `flutter.nsfw_display_mode`。
                 defaults.set(newValue.rawValue, forKey: k("nsfw_display_mode"))
-                if !isDemoMode {
-                    defaults.set(newValue.rawValue, forKey: "flutter.nsfw_display_mode")
-                }
                 defaults.set(newValue.rawValue, forKey: k("filter_rule_r18"))
                 return true
             }
@@ -793,11 +903,8 @@ public final class AppSettingsStore: @unchecked Sendable {
                 case .show, .only:
                     mirroredMode = .show
                 }
-                // 用户决策：演示模式严格隔离，仅在非 DemoMode 下同步真实模式键 `flutter.nsfw_display_mode`。
+                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `flutter.nsfw_display_mode`。
                 defaults.set(mirroredMode.rawValue, forKey: k("nsfw_display_mode"))
-                if !isDemoMode {
-                    defaults.set(mirroredMode.rawValue, forKey: "flutter.nsfw_display_mode")
-                }
                 return true
             }
             if changed {
@@ -1098,11 +1205,6 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: k("haptic_feedback")); notifyChange() }
     }
 
-    public var useSauceNaoWebView: Bool {
-        get { defaults.bool(forKey: k("use_sauce_nao_webview")) }
-        set { defaults.set(newValue, forKey: k("use_sauce_nao_webview")); notifyChange() }
-    }
-
     /// Optional personal SauceNAO API key to bypass anonymous daily rate limits.
     public var sauceNaoApiKey: String {
         get { defaults.string(forKey: k("saucenao_api_key"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
@@ -1270,10 +1372,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    public func exportBookTagsJSON() throws -> Data {
-        try JSONEncoder().encode(ExportTagHistoryPayload(tagHisotry: nil, bookTags: bookTagList))
-    }
-
+    // 用户决策：完整设置备份导出/导入落地后，移除被其覆盖的旧版单独导出书签标签入口，仅保留 `importBookTagsJSON` 兼容历史文件导入。
     public func importBookTagsJSON(_ data: Data) throws {
         let payload = try JSONDecoder().decode(ExportTagHistoryPayload.self, from: data)
         guard let imported = payload.bookTags else { return }
@@ -1421,6 +1520,35 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var demoCacheMB: Int {
         get { defaults.object(forKey: k("demo_cache_mb")) != nil ? defaults.integer(forKey: k("demo_cache_mb")) : 24 }
         set { defaults.set(max(0, newValue), forKey: k("demo_cache_mb")); notifyChange() }
+    }
+
+    // 用户决策：图片磁盘缓存上限支持在「应用数据」按档位（256MB / 512MB / 1GB / 2GB，默认 512MB）配置，演示模式隔离并纳入完整备份。
+    public var imageCacheLimitMB: Int {
+        get {
+            lock.withLock {
+                let key = k("image_cache_limit_mb")
+                guard defaults.object(forKey: key) != nil else { return Self.defaultImageCacheLimitMB }
+                return min(max(defaults.integer(forKey: key), 128), 4096)
+            }
+        }
+        set {
+            let clamped = min(max(newValue, 128), 4096)
+            let changed = lock.withLock { () -> Bool in
+                let key = k("image_cache_limit_mb")
+                let current: Int
+                if defaults.object(forKey: key) != nil {
+                    current = min(max(defaults.integer(forKey: key), 128), 4096)
+                } else {
+                    current = Self.defaultImageCacheLimitMB
+                }
+                guard clamped != current else { return false }
+                defaults.set(clamped, forKey: key)
+                return true
+            }
+            if changed {
+                notifyChange(.storage)
+            }
+        }
     }
 
     /// Novel reader font size — exact legacy key `flutter.novel_font_size` (12...32pt, default 16pt).
@@ -1677,6 +1805,8 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var exportedAt: Date = Date()
         public var languageNum: Int
         public var welcomePageType: String
+        public var welcomeQuickViewTab: String?
+        public var welcomeHomeFeedMode: String?
         public var zoomQuality: Int
         public var feedPreviewQuality: Int
         public var pictureQuality: Int
@@ -1689,7 +1819,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var hCrossAdaptWidth: Int
         public var themeMode: Int
         public var seedColorARGB: Int
-        public var padMode: Int
+        public var padMode: Int?
         public var padPortraitTwoColumn: Bool?
         public var allowPhoneLandscape: Bool?
         public var networkMode: String
@@ -1703,6 +1833,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var appLockEnabled: Bool
         public var appLockTimeoutSeconds: Int
         public var maxRunningTask: Int?
+        public var imageCacheLimitMB: Int?
         public var saveAfterStar: Bool
         public var starAfterSave: Bool
         public var followAfterStar: Bool
@@ -1750,6 +1881,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             case exportedAt
             case languageNum
             case welcomePageType
+            case welcomeQuickViewTab
+            case welcomeHomeFeedMode
             case zoomQuality
             case feedPreviewQuality
             case pictureQuality
@@ -1776,6 +1909,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             case appLockEnabled
             case appLockTimeoutSeconds
             case maxRunningTask
+            case imageCacheLimitMB
             case saveAfterStar
             case starAfterSave
             case followAfterStar
@@ -1824,6 +1958,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             exportedAt: Date = Date(),
             languageNum: Int,
             welcomePageType: String,
+            welcomeQuickViewTab: String? = nil,
+            welcomeHomeFeedMode: String? = nil,
             zoomQuality: Int,
             feedPreviewQuality: Int,
             pictureQuality: Int,
@@ -1836,7 +1972,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             hCrossAdaptWidth: Int,
             themeMode: Int,
             seedColorARGB: Int,
-            padMode: Int,
+            padMode: Int? = nil,
             padPortraitTwoColumn: Bool? = nil,
             allowPhoneLandscape: Bool? = nil,
             networkMode: String,
@@ -1850,6 +1986,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             appLockEnabled: Bool,
             appLockTimeoutSeconds: Int,
             maxRunningTask: Int? = nil,
+            imageCacheLimitMB: Int? = nil,
             saveAfterStar: Bool,
             starAfterSave: Bool,
             followAfterStar: Bool,
@@ -1896,6 +2033,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.exportedAt = exportedAt
             self.languageNum = languageNum
             self.welcomePageType = welcomePageType
+            self.welcomeQuickViewTab = welcomeQuickViewTab
+            self.welcomeHomeFeedMode = welcomeHomeFeedMode
             self.zoomQuality = zoomQuality
             self.feedPreviewQuality = feedPreviewQuality
             self.pictureQuality = pictureQuality
@@ -1922,6 +2061,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.appLockEnabled = appLockEnabled
             self.appLockTimeoutSeconds = appLockTimeoutSeconds
             self.maxRunningTask = maxRunningTask
+            self.imageCacheLimitMB = imageCacheLimitMB
             self.saveAfterStar = saveAfterStar
             self.starAfterSave = starAfterSave
             self.followAfterStar = followAfterStar
@@ -1987,6 +2127,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.exportedAt = (try? c.decodeIfPresent(Date.self, forKey: .exportedAt)) ?? Date(timeIntervalSince1970: 0)
             self.languageNum = try c.decodeIfPresent(Int.self, forKey: .languageNum) ?? AppLanguage.zhCN.rawValue
             self.welcomePageType = try c.decodeIfPresent(String.self, forKey: .welcomePageType) ?? "home"
+            self.welcomeQuickViewTab = try c.decodeIfPresent(String.self, forKey: .welcomeQuickViewTab)
+            self.welcomeHomeFeedMode = try c.decodeIfPresent(String.self, forKey: .welcomeHomeFeedMode)
             self.zoomQuality = try c.decodeIfPresent(Int.self, forKey: .zoomQuality) ?? 1
             self.feedPreviewQuality = try c.decodeIfPresent(Int.self, forKey: .feedPreviewQuality) ?? 1
             self.pictureQuality = try c.decodeIfPresent(Int.self, forKey: .pictureQuality) ?? 2
@@ -1999,7 +2141,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.hCrossAdaptWidth = try c.decodeIfPresent(Int.self, forKey: .hCrossAdaptWidth) ?? 100
             self.themeMode = try c.decodeIfPresent(Int.self, forKey: .themeMode) ?? 0
             self.seedColorARGB = try c.decodeIfPresent(Int.self, forKey: .seedColorARGB) ?? AppSettingsStore.defaultSeedColorARGB
-            self.padMode = try c.decodeIfPresent(Int.self, forKey: .padMode) ?? 0
+            self.padMode = try c.decodeIfPresent(Int.self, forKey: .padMode)
             self.padPortraitTwoColumn = try c.decodeIfPresent(Bool.self, forKey: .padPortraitTwoColumn)
             self.allowPhoneLandscape = try c.decodeIfPresent(Bool.self, forKey: .allowPhoneLandscape)
             let decodedNetMode = try c.decodeIfPresent(String.self, forKey: .networkMode) ?? NetworkMode.standard.rawValue
@@ -2014,6 +2156,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.appLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .appLockEnabled) ?? false
             self.appLockTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .appLockTimeoutSeconds) ?? 0
             self.maxRunningTask = try c.decodeIfPresent(Int.self, forKey: .maxRunningTask)
+            self.imageCacheLimitMB = try c.decodeIfPresent(Int.self, forKey: .imageCacheLimitMB)
             self.saveAfterStar = try c.decodeIfPresent(Bool.self, forKey: .saveAfterStar) ?? false
             self.starAfterSave = try c.decodeIfPresent(Bool.self, forKey: .starAfterSave) ?? false
             self.followAfterStar = try c.decodeIfPresent(Bool.self, forKey: .followAfterStar) ?? false
@@ -2085,6 +2228,8 @@ public final class AppSettingsStore: @unchecked Sendable {
         let payload = FullSettingsBackupPayload(
             languageNum: languageNum,
             welcomePageType: welcomePageType,
+            welcomeQuickViewTab: welcomeQuickViewTab,
+            welcomeHomeFeedMode: welcomeHomeFeedMode,
             zoomQuality: zoomQuality,
             feedPreviewQuality: feedPreviewQuality,
             pictureQuality: pictureQuality,
@@ -2097,7 +2242,6 @@ public final class AppSettingsStore: @unchecked Sendable {
             hCrossAdaptWidth: hCrossAdaptWidth,
             themeMode: themeMode,
             seedColorARGB: seedColorARGB,
-            padMode: padMode,
             padPortraitTwoColumn: padPortraitTwoColumn,
             allowPhoneLandscape: allowPhoneLandscape,
             networkMode: networkMode.rawValue,
@@ -2111,6 +2255,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             appLockEnabled: appLockEnabled,
             appLockTimeoutSeconds: appLockTimeoutSeconds,
             maxRunningTask: maxRunningTask,
+            imageCacheLimitMB: imageCacheLimitMB,
             saveAfterStar: saveAfterStar,
             starAfterSave: starAfterSave,
             followAfterStar: followAfterStar,
@@ -2185,6 +2330,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             try performBatchUpdate {
                 languageNum = full.languageNum
                 welcomePageType = full.welcomePageType
+                if let qvTab = full.welcomeQuickViewTab { welcomeQuickViewTab = qvTab }
+                if let homeMode = full.welcomeHomeFeedMode { welcomeHomeFeedMode = homeMode }
                 zoomQuality = full.zoomQuality
                 feedPreviewQuality = full.feedPreviewQuality
                 pictureQuality = full.pictureQuality
@@ -2197,7 +2344,6 @@ public final class AppSettingsStore: @unchecked Sendable {
                 hCrossAdaptWidth = full.hCrossAdaptWidth
                 themeMode = full.themeMode
                 seedColorARGB = full.seedColorARGB
-                padMode = full.padMode
                 if let padPortrait = full.padPortraitTwoColumn { padPortraitTwoColumn = padPortrait }
                 if let phoneLandscape = full.allowPhoneLandscape { allowPhoneLandscape = phoneLandscape }
                 // 用户决策：导入旧版备份时，遗留 compat 自动归一化为 standard，且 OAuth 与 API 模式保持统一。
@@ -2224,6 +2370,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 }
                 appLockTimeoutSeconds = full.appLockTimeoutSeconds
                 if let maxTasks = full.maxRunningTask { maxRunningTask = maxTasks }
+                if let cacheLimitMB = full.imageCacheLimitMB { imageCacheLimitMB = cacheLimitMB }
                 saveAfterStar = full.saveAfterStar
                 starAfterSave = full.starAfterSave
                 followAfterStar = full.followAfterStar
@@ -2309,7 +2456,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             if didChangeStats {
                 NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
             }
-            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader, .other])
+            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader, .other, .storage])
             return summary
         }
 

@@ -8,8 +8,11 @@ import Translation
 struct AITranslationSettingsView: View {
     @ObservedObject private var settings = TranslationSettingsStore.shared
     @ObservedObject private var usage = TranslationUsageTracker.shared
+    @Environment(\.scenePhase) private var scenePhase
 
-    @State private var apiKeyInput: String = TranslationKeychain.loadAPIKey()
+    @State private var apiKeyInput: String = TranslationSettingsStore.shared.snapshot.apiKey
+    @State private var lastPersistedAPIKey: String = TranslationSettingsStore.shared.snapshot.apiKey
+    @State private var apiKeySaveTask: Task<Void, Never>?
     @State private var showAPIKey = false
     @State private var isTesting = false
     @State private var testStatusMessage: String?
@@ -18,7 +21,11 @@ struct AITranslationSettingsView: View {
     @State private var cacheEntryCount = 0
     @State private var showClearCacheConfirm = false
     @State private var appleDownloadConfig: TranslationSession.Configuration?
-    @State private var isPreparingApplePack = false
+    @State private var activeDownloadPairID: String?
+    @State private var activeDownloadToken: UInt64 = 0
+    @State private var downloadWatchdogTask: Task<Void, Never>?
+    @State private var backgroundPollingTask: Task<Void, Never>?
+    @State private var isRecheckingPacks = false
 
     private var applePairs: [AppleTranslationPair] {
         AppleTranslationPair.keyPairs(for: settings.currentLanguage)
@@ -27,12 +34,15 @@ struct AITranslationSettingsView: View {
     private var firstDownloadablePair: AppleTranslationPair? {
         applePairs.first { pair in
             let st = settings.applePairStatuses[pair.id] ?? .unknown
-            return st == .supported || st == .unknown
+            let dl = settings.applePackDownloadState(for: pair.id)
+            return (st == .supported || st == .unknown) && !dl.isActive
         }
     }
 
     private var hasCustomAI: Bool {
-        settings.hasAPIKey || settings.isDemoMode
+        settings.hasAPIKey
+            || !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || settings.isDemoMode
     }
 
     private var showUsageCards: Bool {
@@ -132,46 +142,91 @@ struct AITranslationSettingsView: View {
                     if settings.appleNativeFallbackEnabled {
                         ForEach(applePairs) { pair in
                             let status = settings.applePairStatuses[pair.id] ?? .unknown
+                            let dlState = settings.applePackDownloadState(for: pair.id)
                             HStack(spacing: 10) {
                                 Text(localizedPairTitle(pair))
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                appleStatusBadge(for: status)
-                                if status == .supported {
-                                    Button(l10n("translation_download_button", fallback: "下载")) {
-                                        requestAppleLanguagePackDownload(pair: pair)
+                                appleStatusBadge(for: status, downloadState: dlState)
+                                if status != .installed && status != .unsupported {
+                                    switch dlState {
+                                    case .requestingSheet:
+                                        Button(l10n("cancel", fallback: "取消")) {
+                                            cancelActiveApplePackRequest(pairID: pair.id)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    case .downloadingInBackground:
+                                        Button(l10n("retry", fallback: "重试")) {
+                                            requestAppleLanguagePackDownload(pair: pair)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        .disabled(settings.isRequestingAnyApplePackSheet)
+                                    case .idle:
+                                        if status == .supported {
+                                            Button(l10n("translation_download_button", fallback: "下载")) {
+                                                requestAppleLanguagePackDownload(pair: pair)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                            .disabled(settings.isRequestingAnyApplePackSheet)
+                                        }
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                    .disabled(isPreparingApplePack)
                                 }
                             }
                             .listRowBackground(Color.pixapCardBackground)
                         }
 
+                        if let feedback = settings.applePackFeedbackMessage, !feedback.isEmpty {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(
+                                    systemName: settings.applePackFeedbackIsError
+                                        ? "exclamationmark.triangle.fill"
+                                        : (settings.hasBackgroundDownloadingApplePacks
+                                            ? "arrow.down.circle.fill"
+                                            : "checkmark.circle.fill")
+                                )
+                                .foregroundStyle(
+                                    settings.applePackFeedbackIsError
+                                        ? Color.orange
+                                        : (settings.hasBackgroundDownloadingApplePacks ? Color.accentColor : Color.green)
+                                )
+                                .padding(.top, 1)
+                                Text(feedback)
+                                    .font(.footnote)
+                                    .foregroundStyle(settings.applePackFeedbackIsError ? Color.orange : Color.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .listRowBackground(Color.pixapCardBackground)
+                        }
+
                         Button {
-                            if let targetPair = firstDownloadablePair {
-                                requestAppleLanguagePackDownload(pair: targetPair)
-                            } else {
+                            if settings.hasBackgroundDownloadingApplePacks || firstDownloadablePair == nil {
                                 refreshAppleLanguagePacks()
+                            } else if let targetPair = firstDownloadablePair {
+                                requestAppleLanguagePackDownload(pair: targetPair)
                             }
                         } label: {
                             HStack {
+                                let showRecheckAction = settings.hasBackgroundDownloadingApplePacks || firstDownloadablePair == nil
                                 Label(
-                                    firstDownloadablePair != nil
-                                        ? l10n("translation_download_offline_pack", fallback: "下载离线语言包")
-                                        : l10n("translation_recheck_language_packs", fallback: "重新检测语言包"),
-                                    systemImage: firstDownloadablePair != nil ? "arrow.down.circle" : "arrow.clockwise.circle"
+                                    settings.hasBackgroundDownloadingApplePacks
+                                        ? l10n("translation_refresh_download_status", fallback: "刷新下载状态")
+                                        : (showRecheckAction
+                                            ? l10n("translation_recheck_language_packs", fallback: "重新检测语言包")
+                                            : l10n("translation_download_offline_pack", fallback: "下载离线语言包")),
+                                    systemImage: showRecheckAction ? "arrow.clockwise.circle" : "arrow.down.circle"
                                 )
                                 Spacer()
-                                if isPreparingApplePack {
+                                if isRecheckingPacks {
                                     ProgressView()
                                         .controlSize(.small)
                                 }
                             }
                         }
-                        .disabled(isPreparingApplePack)
+                        .disabled(isRecheckingPacks || settings.isRequestingAnyApplePackSheet)
                         .listRowBackground(Color.pixapCardBackground)
                         .accessibilityIdentifier("ai-translation-apple-download-button")
                     }
@@ -198,6 +253,9 @@ struct AITranslationSettingsView: View {
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
+                                    .onSubmit {
+                                        flushAPIKeyInputIfNeeded()
+                                    }
                             } else {
                                 SecureField(
                                     l10n("translation_api_key_placeholder", fallback: "输入 API 密钥（可选）"),
@@ -206,11 +264,14 @@ struct AITranslationSettingsView: View {
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .font(.callout.monospaced())
+                                    .onSubmit {
+                                        flushAPIKeyInputIfNeeded()
+                                    }
                             }
                         }
                         .onChange(of: apiKeyInput) { _, newValue in
-                            settings.updateAPIKey(newValue)
                             testStatusMessage = nil
+                            scheduleAPIKeySave(newValue)
                         }
 
                         Button {
@@ -258,11 +319,11 @@ struct AITranslationSettingsView: View {
                     }
 
                     DisclosureGroup(
-                        l10n("translation_endpoint_and_model", fallback: "接口与模型"),
+                        l10n("translation_endpoint_and_model", fallback: "服务与模型"),
                         isExpanded: $showAdvanced
                     ) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(l10n("translation_endpoint_url", fallback: "接口地址"))
+                            Text(l10n("translation_endpoint_url", fallback: "服务地址"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             TextField(TranslationConfigSnapshot.defaultBaseURL, text: $settings.baseURL)
@@ -303,7 +364,7 @@ struct AITranslationSettingsView: View {
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "自定义 AI"))
                 } footer: {
-                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅保存在本机钥匙串。"))
+                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅安全保存在本机。"))
                 }
 
                 // MARK: - Section 4: Translation Scope
@@ -433,17 +494,137 @@ struct AITranslationSettingsView: View {
         .task {
             cacheEntryCount = await TranslationService.shared.cacheEntryCount()
             await settings.refreshAppleOfflineAvailability()
+            if settings.hasBackgroundDownloadingApplePacks {
+                startBackgroundPollingIfNeeded()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task {
+                await settings.refreshAppleOfflineAvailability()
+            }
+        }
+        .onDisappear {
+            flushAPIKeyInputIfNeeded()
+            downloadWatchdogTask?.cancel()
+            downloadWatchdogTask = nil
+            backgroundPollingTask?.cancel()
+            backgroundPollingTask = nil
+            if let pairID = activeDownloadPairID,
+               settings.applePackDownloadState(for: pairID) == .requestingSheet {
+                settings.markApplePackDownloadingInBackground(
+                    pairID: pairID,
+                    feedbackMessage: l10n(
+                        "translation_pack_background_hint",
+                        fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
+                    )
+                )
+            }
         }
         .translationTask(appleDownloadConfig) { session in
+            let (pairID, token) = await MainActor.run { (activeDownloadPairID, activeDownloadToken) }
+            let startedAt = Date()
+            var prepareError: Error?
             do {
                 try await session.prepareTranslation()
             } catch {
-                // User dismissed system sheet or download failed; refresh live status below.
+                prepareError = error
             }
+
+            if Task.isCancelled {
+                await MainActor.run {
+                    guard activeDownloadToken == token else { return }
+                    if let pairID,
+                       settings.applePackDownloadState(for: pairID) == .requestingSheet {
+                        settings.markApplePackDownloadingInBackground(
+                            pairID: pairID,
+                            feedbackMessage: l10n(
+                                "translation_pack_background_hint",
+                                fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
+                            )
+                        )
+                    }
+                }
+                return
+            }
+
             await TranslationSettingsStore.shared.refreshAppleOfflineAvailability()
+
             await MainActor.run {
-                isPreparingApplePack = false
+                guard activeDownloadToken == token else { return }
+                downloadWatchdogTask?.cancel()
+                downloadWatchdogTask = nil
                 appleDownloadConfig = nil
+                activeDownloadPairID = nil
+
+                guard let pairID else { return }
+                let liveStatus = settings.applePairStatuses[pairID] ?? .unknown
+                if liveStatus == .installed {
+                    let msg = l10n("translation_pack_installed_success", fallback: "离线语言包已安装完成，可立即离线翻译")
+                    settings.finishApplePackRequest(
+                        pairID: pairID,
+                        installed: true,
+                        feedbackMessage: msg,
+                        isError: false
+                    )
+                    NativeHUD.showSuccess(msg)
+                    return
+                }
+
+                if let err = prepareError {
+                    let nsErr = err as NSError
+                    let isUserCancel = (err is CancellationError)
+                        || (nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError)
+                        || nsErr.localizedDescription.localizedCaseInsensitiveContains("cancel")
+                    if isUserCancel {
+                        settings.finishApplePackRequest(
+                            pairID: pairID,
+                            installed: false,
+                            feedbackMessage: l10n(
+                                "translation_pack_download_cancelled_hint",
+                                fallback: "未完成语言包下载；若已在弹窗中开始下载，系统会在后台继续，稍后点「重新检测语言包」即可。"
+                            ),
+                            isError: false
+                        )
+                    } else {
+                        let msg = String(
+                            format: l10n("translation_pack_download_failed_format", fallback: "离线语言包下载失败：%@"),
+                            nsErr.localizedDescription
+                        )
+                        settings.finishApplePackRequest(
+                            pairID: pairID,
+                            installed: false,
+                            feedbackMessage: msg,
+                            isError: true
+                        )
+                        NativeHUD.showError(msg)
+                    }
+                    return
+                }
+
+                // `prepareTranslation()` returned without throwing while status is still `.supported`:
+                // user either closed the system sheet while download runs in background, or dismissed it early.
+                let elapsed = Date().timeIntervalSince(startedAt)
+                if elapsed >= 2.0 {
+                    settings.markApplePackDownloadingInBackground(
+                        pairID: pairID,
+                        feedbackMessage: l10n(
+                            "translation_pack_background_hint",
+                            fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
+                        )
+                    )
+                    startBackgroundPollingIfNeeded()
+                } else {
+                    settings.finishApplePackRequest(
+                        pairID: pairID,
+                        installed: false,
+                        feedbackMessage: l10n(
+                            "translation_pack_download_cancelled_hint",
+                            fallback: "未完成语言包下载；若已在弹窗中开始下载，系统会在后台继续，稍后点「重新检测语言包」即可。"
+                        ),
+                        isError: false
+                    )
+                }
             }
         }
         .confirmationDialog(
@@ -462,44 +643,130 @@ struct AITranslationSettingsView: View {
     }
 
     @ViewBuilder
-    private func appleStatusBadge(for status: AppleLanguagePackStatus) -> some View {
-        let tint: Color = {
-            switch status {
-            case .installed: return .green
-            case .supported: return .accentColor
-            case .unsupported, .unknown: return .secondary
-            }
-        }()
-        let symbol: String = {
-            switch status {
-            case .installed: return "checkmark.circle.fill"
-            case .supported: return "icloud.and.arrow.down"
-            case .unsupported: return "nosign"
-            case .unknown: return "ellipsis.circle"
-            }
-        }()
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
+    private func appleStatusBadge(
+        for status: AppleLanguagePackStatus,
+        downloadState: ApplePackDownloadState
+    ) -> some View {
+        if status != .installed && downloadState.isActive {
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(
+                    downloadState == .requestingSheet
+                        ? l10n("translation_pack_preparing", fallback: "准备中")
+                        : l10n("translation_pack_downloading", fallback: "后台下载中")
+                )
                 .font(.caption2.weight(.semibold))
-            Text(localizedStatusBadgeTitle(for: status))
-                .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+        } else {
+            let tint: Color = {
+                switch status {
+                case .installed: return .green
+                case .supported: return .accentColor
+                case .unsupported, .unknown: return .secondary
+                }
+            }()
+            let symbol: String = {
+                switch status {
+                case .installed: return "checkmark.circle.fill"
+                case .supported: return "icloud.and.arrow.down"
+                case .unsupported: return "nosign"
+                case .unknown: return "ellipsis.circle"
+                }
+            }()
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.caption2.weight(.semibold))
+                Text(localizedStatusBadgeTitle(for: status))
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.12), in: Capsule())
         }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(tint.opacity(0.12), in: Capsule())
     }
 
     private func refreshAppleLanguagePacks() {
         Task {
-            isPreparingApplePack = true
+            isRecheckingPacks = true
             await settings.refreshAppleOfflineAvailability()
-            isPreparingApplePack = false
+            isRecheckingPacks = false
+            if settings.hasBackgroundDownloadingApplePacks {
+                startBackgroundPollingIfNeeded()
+            } else {
+                backgroundPollingTask?.cancel()
+                backgroundPollingTask = nil
+            }
+        }
+    }
+
+    private func cancelActiveApplePackRequest(pairID: String) {
+        activeDownloadToken &+= 1
+        downloadWatchdogTask?.cancel()
+        downloadWatchdogTask = nil
+        appleDownloadConfig = nil
+        activeDownloadPairID = nil
+        settings.clearApplePackDownloadState(pairID: pairID)
+        Task {
+            await settings.refreshAppleOfflineAvailability()
+        }
+    }
+
+    private func startBackgroundPollingIfNeeded() {
+        guard backgroundPollingTask == nil else { return }
+        backgroundPollingTask = Task { @MainActor in
+            defer { backgroundPollingTask = nil }
+            for _ in 0..<45 {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled else { return }
+                await settings.refreshAppleOfflineAvailability()
+                if !settings.hasBackgroundDownloadingApplePacks {
+                    return
+                }
+            }
         }
     }
 
     private func requestAppleLanguagePackDownload(pair: AppleTranslationPair) {
-        isPreparingApplePack = true
+        activeDownloadToken &+= 1
+        let token = activeDownloadToken
+        activeDownloadPairID = pair.id
+        settings.beginApplePackRequest(pairID: pair.id)
+
+        // 用户决策：当系统离线语言包弹窗被关闭转入后台下载或系统服务响应缓慢时，12 秒后自动转为可交互的「后台下载中」状态并开启轮询，避免永久锁死界面。
+        downloadWatchdogTask?.cancel()
+        downloadWatchdogTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled, activeDownloadToken == token else { return }
+            await settings.refreshAppleOfflineAvailability()
+            guard !Task.isCancelled, activeDownloadToken == token else { return }
+            if settings.applePairStatuses[pair.id] == .installed {
+                let msg = l10n("translation_pack_installed_success", fallback: "离线语言包已安装完成，可立即离线翻译")
+                settings.finishApplePackRequest(
+                    pairID: pair.id,
+                    installed: true,
+                    feedbackMessage: msg,
+                    isError: false
+                )
+                appleDownloadConfig = nil
+                activeDownloadPairID = nil
+                return
+            }
+            settings.markApplePackDownloadingInBackground(
+                pairID: pair.id,
+                feedbackMessage: l10n(
+                    "translation_pack_background_hint",
+                    fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
+                )
+            )
+            startBackgroundPollingIfNeeded()
+        }
+
         let nextConfig = TranslationSession.Configuration(
             source: pair.sourceLanguage,
             target: pair.targetLanguage
@@ -511,7 +778,37 @@ struct AITranslationSettingsView: View {
         }
     }
 
+    // 用户决策：API 密钥输入采用 400ms 防抖写入，并在提交、测试连接与页面退出时立即落盘，避免逐字触发安全存储 IPC 与全局刷新风暴。
+    private func scheduleAPIKeySave(_ rawValue: String) {
+        apiKeySaveTask?.cancel()
+        apiKeySaveTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            commitAPIKeyInput(rawValue)
+        }
+    }
+
+    private func flushAPIKeyInputIfNeeded() {
+        apiKeySaveTask?.cancel()
+        apiKeySaveTask = nil
+        commitAPIKeyInput(apiKeyInput)
+    }
+
+    private func commitAPIKeyInput(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != lastPersistedAPIKey || settings.circuitBrokenMessage != nil else {
+            return
+        }
+        if settings.updateAPIKey(trimmed) {
+            lastPersistedAPIKey = trimmed
+        } else {
+            testSucceeded = false
+            testStatusMessage = l10n("translation_api_key_save_failed", fallback: "密钥保存失败，请解锁设备后重试")
+        }
+    }
+
     private func runConnectionTest() {
+        flushAPIKeyInputIfNeeded()
         isTesting = true
         testStatusMessage = nil
         Task {

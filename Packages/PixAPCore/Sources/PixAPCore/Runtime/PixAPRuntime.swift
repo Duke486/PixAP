@@ -140,7 +140,7 @@ public final class PixAPRuntime: @unchecked Sendable {
             old.closeAllDatabases()
             Task.detached(priority: .utility) {
                 await old.downloads.cancelAllActive()
-                await old.network.invalidateConnections()
+                await old.network.closeSessions()
             }
         }
         replacement.bootstrap()

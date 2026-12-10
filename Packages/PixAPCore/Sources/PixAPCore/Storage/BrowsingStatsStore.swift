@@ -1093,14 +1093,14 @@ public final class BrowsingStatsStore: @unchecked Sendable {
         }
 
         let demoAuthors: [(id: Int, name: String, avatar: String, weight: Int)] = [
-            (1, "凪咲ハル", DemoGalleryCatalog.avatars[0].primaryURLString, 6),
-            (2, "小鳥遊みお", DemoGalleryCatalog.avatars[1].primaryURLString, 5),
-            (3, "蒼井レン", DemoGalleryCatalog.avatars[2].primaryURLString, 4),
-            (4, "shiori*", DemoGalleryCatalog.avatars[3].primaryURLString, 4),
-            (5, "kuroha_7", DemoGalleryCatalog.avatars[4].primaryURLString, 3),
-            (6, "柚木そら", DemoGalleryCatalog.avatars[5].primaryURLString, 3),
-            (7, "mira.sketch", DemoGalleryCatalog.avatars[0].primaryURLString, 2),
-            (8, "星見カナタ", DemoGalleryCatalog.avatars[1].primaryURLString, 2),
+            (1, "凪咲ハル", DemoGalleryCatalog.avatar(forArtistId: 1).primaryURLString, 6),
+            (2, "小鳥遊みお", DemoGalleryCatalog.avatar(forArtistId: 2).primaryURLString, 5),
+            (3, "蒼井レン", DemoGalleryCatalog.avatar(forArtistId: 3).primaryURLString, 4),
+            (4, "shiori*", DemoGalleryCatalog.avatar(forArtistId: 4).primaryURLString, 4),
+            (5, "kuroha_7", DemoGalleryCatalog.avatar(forArtistId: 5).primaryURLString, 3),
+            (6, "柚木そら", DemoGalleryCatalog.avatar(forArtistId: 6).primaryURLString, 3),
+            (7, "mira.sketch", DemoGalleryCatalog.avatar(forArtistId: 7).primaryURLString, 2),
+            (8, "星見カナタ", DemoGalleryCatalog.avatar(forArtistId: 8).primaryURLString, 2),
         ]
         let weightedAuthors: [(id: Int, name: String, avatar: String)] = demoAuthors.flatMap { a in
             Array(repeating: (a.id, a.name, a.avatar), count: a.weight)
@@ -1335,7 +1335,7 @@ public final class BrowsingStatsStore: @unchecked Sendable {
                     .int(5),
                     .int(4),
                     .text("林间来信"),
-                    .text(DemoGalleryCatalog.avatars[3].primaryURLString),
+                    .text(DemoGalleryCatalog.avatar(forArtistId: 4).primaryURLString),
                     .bool(false),
                     .bool(false),
                     .int(1),

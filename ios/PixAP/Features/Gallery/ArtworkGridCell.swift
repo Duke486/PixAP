@@ -25,11 +25,13 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     private var infoHeightConstraint: NSLayoutConstraint!
     private var imageToken: UUID?
+    private var footerGlowToken: UUID?
     private var titleTranslationHandle: TranslationHandle?
     private var pendingTranslationParams: (id: Int, title: String, isR18: Bool, priority: TranslationPriority, debounceMs: Int)?
     private var hasResolvedTranslation = false
     private var loadGeneration = 0
     private var representedID: Int?
+    private var representedTitle: String = ""
     private var bookmarked = false
     private var lastShadowBounds: CGRect = .zero
     private var lastBadgeHeight: CGFloat = -1
@@ -43,8 +45,13 @@ final class ArtworkGridCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         buildView()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
-            self.updateCardElevation()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, previousTraits) in
+            if self.traitCollection.userInterfaceStyle != previousTraits.userInterfaceStyle {
+                self.updateCardElevation()
+            }
+            if self.traitCollection.preferredContentSizeCategory != previousTraits.preferredContentSizeCategory {
+                self.refreshTypographyForContentSizeCategory()
+            }
         }
     }
 
@@ -56,6 +63,7 @@ final class ArtworkGridCell: UICollectionViewCell {
     deinit {
         titleTranslationHandle?.cancel()
         NativeArtworkImageLoader.shared.cancel(imageToken)
+        NativeArtworkImageLoader.shared.cancel(footerGlowToken)
     }
 
     override func prepareForReuse() {
@@ -66,6 +74,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         cancelTranslation()
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
+        NativeArtworkImageLoader.shared.cancel(footerGlowToken)
+        footerGlowToken = nil
         artworkView.layer.removeAllAnimations()
         artworkView.image = nil
         artworkView.alpha = 1
@@ -75,6 +85,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         footerGlowView.alpha = traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.21
         nsfwOverlay.reset()
         representedID = nil
+        representedTitle = ""
         onToggleBookmark = nil
         titleLabel.text = nil
         authorLabel.text = nil
@@ -120,12 +131,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             case .translated(let translated, let fromCache):
                 self.hasResolvedTranslation = true
                 if translated != originalTitle {
-                    let w = self.bounds.width > 20 ? self.bounds.width : 175
-                    self.infoHeightConstraint.constant = Self.footerHeight(
-                        for: translated,
-                        cardWidth: w,
-                        pureImageMode: self.infoContainer.isHidden
-                    )
+                    // Footer height is already reserved consistently via `Self.footerHeight(...)`
+                    // so arriving translations never shrink or expand the artwork container by 18pt.
                     TranslationRevealAnimator.applyMagicSweep(
                         to: self.titleLabel,
                         newText: translated,
@@ -151,7 +158,12 @@ final class ArtworkGridCell: UICollectionViewCell {
             lastBadgeHeight = badgeH
             badgeEffectView.layer.cornerRadius = badgeH / 2
         }
-        if bounds != lastShadowBounds {
+        if traitCollection.userInterfaceStyle == .dark {
+            if layer.shadowPath != nil {
+                layer.shadowPath = nil
+            }
+            lastShadowBounds = .zero
+        } else if bounds != lastShadowBounds {
             lastShadowBounds = bounds
             layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: contentView.layer.cornerRadius).cgPath
         }
@@ -159,9 +171,30 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     private func updateCardElevation() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        layer.shadowOpacity = dark ? 0.30 : 0.09
+        // 用户决策：OLED 纯黑深色模式下关闭不可见的黑色投影以减少每张卡片的 GPU 阴影合成开销。
+        layer.shadowOpacity = dark ? 0 : 0.09
+        if dark {
+            layer.shadowPath = nil
+            lastShadowBounds = .zero
+        } else if !bounds.isEmpty {
+            lastShadowBounds = bounds
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: contentView.layer.cornerRadius).cgPath
+        }
         footerGlowView.alpha = dark ? 0.28 : 0.21
         contentView.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.08) : UIColor.black.withAlphaComponent(0.05)).cgColor
+    }
+
+    private func refreshTypographyForContentSizeCategory() {
+        titleLabel.font = Self.titleFont
+        authorLabel.font = Self.authorFont
+        if !infoContainer.isHidden {
+            let cardW = bounds.width > 20 ? bounds.width : 175
+            infoHeightConstraint.constant = Self.footerHeight(
+                for: representedTitle,
+                cardWidth: cardW,
+                pureImageMode: false
+            )
+        }
     }
 
     func configure(
@@ -192,10 +225,13 @@ final class ArtworkGridCell: UICollectionViewCell {
         onToggleBookmark: (() -> Void)? = nil
     ) {
         representedID = item.id
+        representedTitle = item.title
         self.onToggleBookmark = onToggleBookmark
         bookmarked = item.isBookmarked
         accessibilityIdentifier = "artwork-cell-\(item.id)"
 
+        titleLabel.font = Self.titleFont
+        authorLabel.font = Self.authorFont
         titleLabel.text = item.title
         titleLabel.isHidden = item.title.isEmpty
         authorLabel.text = item.authorName
@@ -228,6 +264,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         let generation = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         imageToken = nil
+        NativeArtworkImageLoader.shared.cancel(footerGlowToken)
+        footerGlowToken = nil
 
         // 4-dimension content masking (R-18, R-18G, Spoiler, AI) with legacy NSFW fallback.
         // `show` leaves the overlay fully hidden, so no blur, no emitter, and no extra cost.
@@ -262,7 +300,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             path: item.imagePath,
             url: item.imageUrl,
             blurred: needsBlur,
-            maxPixelDimension: maxPixelDim
+            maxPixelDimension: maxPixelDim,
+            associatedView: artworkView
         ) { [weak self] image in
             guard let self, self.loadGeneration == generation, self.representedID == item.id else { return }
             guard let image else { return }
@@ -292,7 +331,7 @@ final class ArtworkGridCell: UICollectionViewCell {
             footerGlowView.image = cachedGlow
             return
         }
-        NativeArtworkImageLoader.shared.loadAmbientFooterGlow(
+        footerGlowToken = NativeArtworkImageLoader.shared.loadAmbientFooterGlow(
             from: image,
             path: item.imagePath,
             url: item.imageUrl
@@ -311,18 +350,38 @@ final class ArtworkGridCell: UICollectionViewCell {
         }
     }
 
-    private static var cachedTitleFontCategory: UIContentSizeCategory?
+    private static var cachedFontCategory: UIContentSizeCategory?
     private static var cachedTitleFontValue: UIFont?
+    private static var cachedAuthorFontValue: UIFont?
     private static let footerHeightCache: NSCache<NSString, NSNumber> = {
         let cache = NSCache<NSString, NSNumber>()
         cache.countLimit = 2000
         return cache
     }()
 
+    private static func dynamicFooterHeights() -> (singleLine: CGFloat, twoLine: CGFloat) {
+        let titleLine = ceil(titleFont.lineHeight)
+        let authorLine = ceil(authorFont.lineHeight)
+        let stackSpacing: CGFloat = 2
+        // 9.5pt top & bottom padding preserves exact 54pt / 72pt height at default Dynamic Type
+        // while expanding cleanly for larger Accessibility text sizes.
+        let verticalPadding: CGFloat = 19
+        let singleLine = max(54, ceil(titleLine + stackSpacing + authorLine + verticalPadding))
+        let twoLine = max(72, ceil(titleLine * 2 + stackSpacing + authorLine + verticalPadding))
+        return (singleLine, twoLine)
+    }
+
     static func footerHeight(for title: String, cardWidth: CGFloat, pureImageMode: Bool) -> CGFloat {
         guard !pureImageMode else { return 0 }
+        let heights = dynamicFooterHeights()
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 54 }
+        guard !trimmed.isEmpty else { return heights.singleLine }
+        // 用户决策：启用标题翻译且原文需翻译时，提前按两行标题高度预留统一页脚，避免译文到达后画作区跳变 18pt。
+        let translationConfig = TranslationSettingsStore.shared.snapshot
+        if translationConfig.canTranslate,
+           LocalTextFilter.shouldTranslate(trimmed, targetLanguage: translationConfig.targetLanguage) {
+            return heights.twoLine
+        }
         let font = Self.titleFont // Also refreshes cache if Dynamic Type category changed
         let quantizedWidth = Int(cardWidth.rounded())
         let cacheKey = "\(quantizedWidth)|\(trimmed)" as NSString
@@ -331,7 +390,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         }
         let textWidth = max(60, cardWidth - 54)
         let singleLineWidth = ceil((trimmed as NSString).size(withAttributes: [.font: font]).width)
-        let height: CGFloat = singleLineWidth > textWidth ? 72 : 54
+        let height: CGFloat = singleLineWidth > textWidth ? heights.twoLine : heights.singleLine
         footerHeightCache.setObject(NSNumber(value: Double(height)), forKey: cacheKey)
         return height
     }
@@ -401,7 +460,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        authorLabel.font = .preferredFont(forTextStyle: .caption1)
+        authorLabel.font = Self.authorFont
         authorLabel.adjustsFontForContentSizeCategory = true
         authorLabel.textColor = .secondaryLabel
         authorLabel.numberOfLines = 1
@@ -580,22 +639,29 @@ final class ArtworkGridCell: UICollectionViewCell {
         onToggleBookmark?()
     }
 
-    private static var titleFont: UIFont {
+    private static func refreshCachedFontsIfNeeded() {
         let category = UIApplication.shared.preferredContentSizeCategory
-        if category == cachedTitleFontCategory, let font = cachedTitleFontValue {
-            return font
+        if category == cachedFontCategory, cachedTitleFontValue != nil, cachedAuthorFontValue != nil {
+            return
         }
-        if cachedTitleFontCategory != nil {
+        if cachedFontCategory != nil {
             footerHeightCache.removeAllObjects()
         }
-        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .subheadline)
-            .addingAttributes([
-                .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]
-            ])
-        let font = UIFont(descriptor: descriptor, size: 0)
-        cachedTitleFontCategory = category
-        cachedTitleFontValue = font
-        return font
+        cachedTitleFontValue = UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
+        cachedAuthorFontValue = UIFontMetrics(forTextStyle: .caption1)
+            .scaledFont(for: .systemFont(ofSize: 12, weight: .regular))
+        cachedFontCategory = category
+    }
+
+    private static var titleFont: UIFont {
+        refreshCachedFontsIfNeeded()
+        return cachedTitleFontValue ?? UIFont.systemFont(ofSize: 15, weight: .semibold)
+    }
+
+    private static var authorFont: UIFont {
+        refreshCachedFontsIfNeeded()
+        return cachedAuthorFontValue ?? UIFont.systemFont(ofSize: 12, weight: .regular)
     }
 }
 

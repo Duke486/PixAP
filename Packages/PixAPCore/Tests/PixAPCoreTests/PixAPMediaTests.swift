@@ -120,13 +120,16 @@ final class PixAPMediaTests: XCTestCase {
         store.close()
     }
 
-    func testDemoGalleryCatalogShuffledCyclicOrderAndExactDimensions() async {
-        XCTAssertEqual(DemoGalleryCatalog.artworks.count, 20)
-        XCTAssertEqual(DemoGalleryCatalog.avatars.count, 6)
-        XCTAssertEqual(Set(DemoGalleryCatalog.artworks.map(\.file)).count, 20)
-        XCTAssertEqual(Set(DemoGalleryCatalog.avatars.map(\.file)).count, 6)
+    func testDemoGalleryCatalogShuffledCyclicOrderAndExactDimensions() async throws {
+        XCTAssertEqual(DemoGalleryCatalog.artworks.count, 30)
+        XCTAssertEqual(DemoGalleryCatalog.avatars.count, 10)
+        XCTAssertEqual(DemoGalleryCatalog.manga.count, 8)
+        XCTAssertEqual(DemoGalleryCatalog.novels.count, 8)
+        XCTAssertEqual(DemoGalleryCatalog.banners.count, 6)
+        XCTAssertEqual(DemoGalleryCatalog.allItems.count, 62)
+        XCTAssertEqual(Set(DemoGalleryCatalog.allItems.map(\.file)).count, 62)
 
-        for item in DemoGalleryCatalog.artworks + DemoGalleryCatalog.avatars {
+        for item in DemoGalleryCatalog.allItems {
             XCTAssertEqual(item.candidateURLs.count, 2)
             XCTAssertTrue(item.candidateURLs[0].absoluteString.hasPrefix(DemoGalleryCatalog.rawBaseURL))
             XCTAssertTrue(item.candidateURLs[1].absoluteString.hasPrefix(DemoGalleryCatalog.jsDelivrBaseURL))
@@ -135,25 +138,81 @@ final class PixAPMediaTests: XCTestCase {
             XCTAssertNotNil(DemoGalleryCatalog.fallbackBundledURL(for: item.primaryURLString))
         }
 
-        // Verify a single DemoCatalog session shuffles all 20 artworks and cycles cleanly with exact dimensions
+        // Verify all 8 demo artists receive unique avatars and dedicated 16:9 banners
+        let artistAvatars = (1...8).map { DemoGalleryCatalog.avatar(forArtistId: $0).file }
+        XCTAssertEqual(Set(artistAvatars).count, 8)
+        for artistId in 1...8 {
+            let banner = DemoGalleryCatalog.banner(forArtistId: artistId)
+            XCTAssertEqual(banner.kind, .banner)
+            XCTAssertGreaterThan(banner.width, banner.height)
+        }
+
+        // Verify a single DemoCatalog session shuffles all 30 artworks and cycles cleanly with exact matched metadata
         let demo = DemoCatalog()
         let seq = await demo.currentArtworkSequence()
-        XCTAssertEqual(seq.count, 20)
+        XCTAssertEqual(seq.count, 30)
         XCTAssertEqual(Set(seq.map(\.file)), Set(DemoGalleryCatalog.artworks.map(\.file)))
 
         var firstCycleURLs: [String] = []
-        for id in 1...20 {
+        for id in 1...30 {
             let ill = await demo.buildIllust(id: id)
             let expected = seq[id - 1]
             XCTAssertEqual(ill.imageUrls.medium, expected.primaryURLString)
             XCTAssertEqual(ill.width, expected.width)
             XCTAssertEqual(ill.height, expected.height)
+            XCTAssertEqual(ill.user.id, expected.authorId)
             firstCycleURLs.append(ill.imageUrls.medium)
         }
-        XCTAssertEqual(Set(firstCycleURLs).count, 20, "First 20 demo illusts must cycle through all 20 unique artworks")
+        XCTAssertEqual(Set(firstCycleURLs).count, 30, "First 30 demo illusts must cycle through all 30 unique artworks")
 
-        let wrapped = await demo.buildIllust(id: 21)
-        XCTAssertEqual(wrapped.imageUrls.medium, seq[0].primaryURLString, "ID 21 must wrap back to slot 0")
+        let wrapped = await demo.buildIllust(id: 31)
+        XCTAssertEqual(wrapped.imageUrls.medium, seq[0].primaryURLString, "ID 31 must wrap back to slot 0")
+
+        // Verify Manga tab starts with dedicated multi-page manga chapters & Novel covers use dedicated 2:3 novel assets
+        let mangaFeed = await demo.mangaRecommend()
+        XCTAssertEqual(mangaFeed.illusts.first?.id, 1001)
+        XCTAssertEqual(mangaFeed.illusts.first?.pageCount, 3)
+        XCTAssertEqual(mangaFeed.illusts.first?.imageUrls.medium, DemoGalleryCatalog.item(named: "manga-01-p1.jpg")?.primaryURLString)
+
+        let novel1 = await demo.buildNovel(id: 101)
+        XCTAssertEqual(novel1.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-01.jpg")?.primaryURLString)
+        let novel4 = await demo.buildNovel(id: 104)
+        XCTAssertEqual(novel4.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-04.jpg")?.primaryURLString)
+
+        // Verify all 13 demo Pixivision articles use remote URLs (never remote URLs inside local *Path) and resolve cleanly
+        let articleIds = [1, 2, 3, 4, 539, 9502, 9567, 9599, 11634, 12176, 12231, 12259, 12288]
+        for aid in articleIds {
+            let detail = await PixivisionClient.buildDemoArticle(
+                urlString: "https://www.pixivision.net/zh/a/\(aid)",
+                nsfwMode: "mask",
+                demo: demo
+            )
+            XCTAssertNil(detail.coverPath, "Article \(aid) coverPath must be nil when using remote coverUrl")
+            let coverUrl = try XCTUnwrap(detail.coverUrl, "Article \(aid) missing coverUrl")
+            XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: coverUrl), "Article \(aid) coverUrl not in DemoGalleryCatalog")
+
+            for work in detail.works {
+                XCTAssertNil(work.imagePath)
+                XCTAssertNil(work.avatarPath)
+                let wUrl = try XCTUnwrap(work.imageUrl)
+                XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: wUrl))
+                let roundTrip = await demo.buildIllust(id: work.id)
+                XCTAssertEqual(roundTrip.imageUrls.large, wUrl, "Article \(aid) work \(work.id) must round-trip cleanly")
+            }
+            for block in detail.interviewBlocks {
+                if let imgUrl = block.imageUrl {
+                    XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: imgUrl), "Article \(aid) block imageUrl invalid")
+                }
+                if let avUrl = block.avatarUrl {
+                    XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: avUrl), "Article \(aid) block avatarUrl invalid")
+                }
+            }
+            for entry in detail.collectionArticles {
+                XCTAssertNil(entry.thumbnailPath)
+                let thumb = try XCTUnwrap(entry.thumbnailUrl)
+                XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: thumb))
+            }
+        }
     }
 
     func testDemoGalleryMultiChannelFallback7DayCacheAndOfflinePlaceholder() async throws {

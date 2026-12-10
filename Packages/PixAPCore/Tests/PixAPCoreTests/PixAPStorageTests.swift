@@ -387,7 +387,6 @@ final class PixAPStorageTests: XCTestCase {
     func testLocalizationSingleSourceOfTruthAllFiveLanguages() throws {
         let verifiedKeys = [
             "home",
-            "about_origin",
             "network_mode_standard",
             "network_mode_standard_subtitle",
             "network_mode_ech",
@@ -447,19 +446,9 @@ final class PixAPStorageTests: XCTestCase {
             "full_settings_backup_detail",
             "full_settings_backup_imported",
             "settings_and_data_backup",
-            "browsing_history_backup",
-            "backup_legacy_compatible_hint",
-            "import",
             "export",
-            "update_available_title",
-            "update_available_title_format",
             "update_available_message_format",
-            "skip_this_version",
             "go_to_download",
-            "later",
-            "already_latest_version_format",
-            "check_update_failed_format",
-            "skipped_version_format",
             "update_detected",
             "ignore",
             "show_details",
@@ -486,14 +475,10 @@ final class PixAPStorageTests: XCTestCase {
             "debug_menu_section_update",
             "debug_menu_section_ui",
             "debug_simulate_update",
-            "debug_simulate_update_detail",
             "debug_launch_oobe",
-            "debug_launch_oobe_detail",
             "debug_launch_alice_novel",
-            "debug_launch_alice_novel_detail",
             "debug_reset_multi_page_jump_guide",
             "debug_reset_multi_page_jump_guide_done",
-            "sync_official_mute",
             "sync_official_mute_list",
             "regex_hint",
             "translation_enable",
@@ -508,7 +493,6 @@ final class PixAPStorageTests: XCTestCase {
             "reverse_search_from_clipboard",
             "reverse_search_similarity_format",
             "all",
-            "search_paste_opening_artwork",
             "novel_retranslate_block",
             "novel_copy_translation",
             "novel_copy_original",
@@ -530,6 +514,21 @@ final class PixAPStorageTests: XCTestCase {
             "oobe_network_ech_detail",
             "oobe_next_step",
             "oobe_previous_step",
+            // Wave N1 newly localized keys
+            "ai_translation_empty_response",
+            "column_adapt_label",
+            "custom_host_hint",
+            "custom_host_invalid",
+            "home_login_card_subtitle",
+            "rank_restore_latest",
+            "ranking_guest_subtitle",
+            "novel_cloud_marker_synced_page_format",
+            "novel_episode_order_percent_format",
+            "search_empty_illust_format",
+            "search_ugoira_filter",
+            "spotlight_video_tap_to_play_format",
+            "translation_api_key_save_failed",
+            "trend_tag_view_cover_artwork",
         ]
 
         for language in AppLanguage.allCases {
@@ -2517,7 +2516,19 @@ final class PixAPStorageTests: XCTestCase {
 
     func testLocalizationNewKeysAndNonChineseEnglishFallback() throws {
         // 1) Verify newly added keys exist with accurate, distinct translations across all 5 languages
-        let newKeys = ["home_login_card_title", "ranking_guest_title"]
+        let newKeys = [
+            "home_login_card_title",
+            "home_login_card_subtitle",
+            "ranking_guest_title",
+            "ranking_guest_subtitle",
+            "rank_restore_latest",
+            "ai_translation_empty_response",
+            "column_adapt_label",
+            "custom_host_hint",
+            "custom_host_invalid",
+            "translation_api_key_save_failed",
+            "trend_tag_view_cover_artwork",
+        ]
         for key in newKeys {
             var valuesByLang: [AppLanguage: String] = [:]
             for language in AppLanguage.allCases {
@@ -2581,12 +2592,21 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(untranslatedJa.isEmpty, "Found untranslated Japanese keys matching English: \(untranslatedJa.sorted())")
         XCTAssertTrue(untranslatedKo.isEmpty, "Found untranslated Korean keys matching English: \(untranslatedKo.sorted())")
 
-        // Spot-check previously untranslated ja/ko entries
+        // Spot-check previously untranslated ja/ko entries & jargon polish
         XCTAssertEqual(PixAPL10n.text("custom_host", language: .ja), "カスタムホスト")
         XCTAssertEqual(PixAPL10n.text("input", language: .ja), "入力")
         XCTAssertNotEqual(PixAPL10n.text("custom_host", language: .ko), PixAPL10n.text("custom_host", language: .enUS))
         XCTAssertNotEqual(PixAPL10n.text("app_data", language: .ko), PixAPL10n.text("app_data", language: .enUS))
         XCTAssertNotEqual(PixAPL10n.text("bulletin_board", language: .ko), PixAPL10n.text("bulletin_board", language: .enUS))
+        for language in AppLanguage.allCases {
+            let footer = PixAPL10n.text("translation_custom_ai_footer", language: language)
+            XCTAssertFalse(footer.lowercased().contains("keychain"), "Keychain jargon must not appear in \(language)")
+            XCTAssertFalse(footer.contains("钥匙串") || footer.contains("鑰匙圈") || footer.contains("キーチェーン") || footer.contains("키체인"))
+        }
+        XCTAssertEqual(PixAPL10n.text("min_bookmarks_filter_title", language: .zhCN), "最低收藏数（本地筛选）")
+        XCTAssertEqual(PixAPL10n.text("min_bookmarks_filter_title", language: .zhTW), "最低收藏數（本機篩選）")
+        XCTAssertEqual(PixAPL10n.text("translation_endpoint_and_model", language: .zhCN), "服务与模型")
+        XCTAssertEqual(PixAPL10n.text("translation_endpoint_url", language: .zhCN), "服务地址")
 
         // 3) Missing-key fallback contract: ja / ko / enUS fall back to `.enUS` before `.zhCN`
         for language in AppLanguage.allCases {
@@ -2669,5 +2689,154 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(sfw, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
         XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(r18, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
         XCTAssertTrue(WidgetTimelinePublisher.allowsIllust(r18g, widgetPolicy: .allowR18G, spoilerRule: .show, aiRule: .show, banAI: false))
+    }
+
+    func testLegacyPadModeBackupCompatibilityAndPictureSourceNormalization() throws {
+        // Legacy backups carrying removed runtime keys (`padMode`, `appearanceName`, `isAMOLED`, `useSauceNaoWebView`)
+        // must remain 100% decodable and importable without errors.
+        let legacyJSON = """
+        {
+          "schemaVersion": 2,
+          "languageNum": 1,
+          "welcomePageType": "home",
+          "crossCount": 2,
+          "themeMode": 2,
+          "padMode": 1,
+          "appearanceName": "dark",
+          "isAMOLED": true,
+          "useSauceNaoWebView": true,
+          "networkMode": "standard",
+          "r18FilterRule": "mask"
+        }
+        """
+        let legacyData = Data(legacyJSON.utf8)
+        let decoded = try JSONDecoder().decode(AppSettingsStore.FullSettingsBackupPayload.self, from: legacyData)
+        XCTAssertEqual(decoded.padMode, 1)
+        XCTAssertEqual(decoded.themeMode, 2)
+
+        let store = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
+        let summary = try store.importFullBackupJSON(legacyData)
+        XCTAssertTrue(summary.importedSettings)
+        XCTAssertEqual(store.language, .zhCN)
+        XCTAssertEqual(store.themeMode, 2)
+        XCTAssertEqual(store.r18FilterRule, .mask)
+
+        // Custom image host normalization & validation
+        XCTAssertEqual(AppSettingsStore.normalizePictureSource("https://I.Pixiv.Re/"), "i.pixiv.re")
+        XCTAssertEqual(AppSettingsStore.normalizePictureSource("  i.pximg.net  "), "i.pximg.net")
+        XCTAssertEqual(AppSettingsStore.normalizePictureSource(""), AppSettingsStore.defaultImageHost)
+        XCTAssertNil(AppSettingsStore.normalizePictureSource("bad host with spaces"))
+        XCTAssertNil(AppSettingsStore.normalizePictureSource("ftp://i.pixiv.re"))
+        XCTAssertNil(AppSettingsStore.normalizePictureSource("user:pass@i.pixiv.re"))
+    }
+
+    func testWaveN2NovelKeywordMuteAndImageCacheLimitBackupRoundTrip() throws {
+        // 1) Local novel keyword mute (title / series / HTML-stripped caption + backup merge)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pixap-mute-n2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let muteStore = MuteStore(locations: StorageLocations(documentsDirectory: dir, demoMode: false, appGroupDirectory: dir, cachesDirectory: dir))
+        XCTAssertTrue(muteStore.listNovelMutedKeywords().isEmpty)
+        muteStore.addNovelMutedKeyword("  NTR  ")
+        muteStore.addNovelMutedKeyword("ntr") // case-insensitive dedup
+        muteStore.addNovelMutedKeyword("剧透")
+        XCTAssertEqual(muteStore.listNovelMutedKeywords().count, 2)
+
+        XCTAssertTrue(muteStore.isNovelMuted(title: "Some NTR Story", seriesTitle: nil, caption: ""))
+        XCTAssertTrue(muteStore.isNovelMuted(title: "Normal Title", seriesTitle: "含剧透系列", caption: ""))
+        XCTAssertTrue(muteStore.isNovelMuted(title: "Normal", seriesTitle: nil, caption: "<p>Warning: &lt;<b>ntr</b>&gt; inside</p>"))
+        XCTAssertFalse(muteStore.isNovelMuted(title: "Cozy Cafe", seriesTitle: "Slice of Life", caption: "<p>Sweet story</p>"))
+
+        let exportedMute = try muteStore.exportJSON()
+        muteStore.removeNovelMutedKeyword("ntr")
+        XCTAssertEqual(muteStore.listNovelMutedKeywords().count, 1)
+        XCTAssertFalse(muteStore.isNovelMuted(title: "Some NTR Story", seriesTitle: nil, caption: ""))
+
+        try muteStore.importJSON(exportedMute)
+        XCTAssertEqual(muteStore.listNovelMutedKeywords().count, 2)
+        XCTAssertTrue(muteStore.isNovelMuted(title: "Some NTR Story", seriesTitle: nil, caption: ""))
+
+        // 2) Configurable image disk cache limit (default 512 MB, presets, DemoMode isolation, backup round-trip)
+        let suite = "test.image.cache.limit.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(AppSettingsStore.imageCacheLimitPresetsMB, [256, 512, 1024, 2048])
+        let live = AppSettingsStore(defaults: defaults, isDemoMode: false)
+        let demo = AppSettingsStore(defaults: defaults, isDemoMode: true)
+        XCTAssertEqual(live.imageCacheLimitMB, 512)
+        XCTAssertEqual(demo.imageCacheLimitMB, 512)
+
+        demo.imageCacheLimitMB = 2048
+        XCTAssertEqual(demo.imageCacheLimitMB, 2048)
+        XCTAssertEqual(live.imageCacheLimitMB, 512)
+
+        live.imageCacheLimitMB = 1024
+        let backup = try live.exportFullBackupJSON()
+        live.imageCacheLimitMB = 256
+        XCTAssertEqual(live.imageCacheLimitMB, 256)
+        _ = try live.importFullBackupJSON(backup)
+        XCTAssertEqual(live.imageCacheLimitMB, 1024)
+    }
+
+    func testWelcomeSubtabSettingsBackupAndIssue3Localizations() throws {
+        let suite = "test.welcome.subtabs.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertEqual(store.welcomePageType, "home")
+        XCTAssertEqual(store.welcomeQuickViewTab, "bookmark")
+        XCTAssertEqual(store.welcomeHomeFeedMode, "recommended")
+
+        // Legacy Flutter `news` / `followed` values infer matching QuickView sub-tab before explicit override.
+        defaults.set("news", forKey: "flutter.welcome_page_type")
+        XCTAssertEqual(store.welcomePageType, "quick_view")
+        XCTAssertEqual(store.welcomeQuickViewTab, "activity")
+        defaults.set("followed", forKey: "flutter.welcome_page_type")
+        XCTAssertEqual(store.welcomeQuickViewTab, "following")
+
+        // Explicit sub-tab selection, sanitization, and full backup round-trip.
+        store.welcomePageType = "quick_view"
+        store.welcomeQuickViewTab = "watchlist"
+        store.welcomeHomeFeedMode = "newest_manga"
+        XCTAssertEqual(store.welcomeTabIndex, 2)
+        XCTAssertEqual(store.welcomeQuickViewTab, "watchlist")
+        XCTAssertEqual(store.welcomeHomeFeedMode, "newest_manga")
+
+        let backup = try store.exportFullBackupJSON()
+        store.welcomePageType = "home"
+        store.welcomeQuickViewTab = "invalid_value"
+        store.welcomeHomeFeedMode = "invalid_mode"
+        XCTAssertEqual(store.welcomeQuickViewTab, "bookmark")
+        XCTAssertEqual(store.welcomeHomeFeedMode, "recommended")
+
+        _ = try store.importFullBackupJSON(backup)
+        XCTAssertEqual(store.welcomePageType, "quick_view")
+        XCTAssertEqual(store.welcomeQuickViewTab, "watchlist")
+        XCTAssertEqual(store.welcomeHomeFeedMode, "newest_manga")
+
+        // Verify all new Issue #3 localization keys resolve in all 5 supported languages.
+        let newKeys = [
+            "novel_font_download_offline_format",
+            "novel_font_download_timeout_format",
+            "novel_font_download_stalled_format",
+            "novel_font_downloading_progress_format",
+            "translation_pack_installed_success",
+            "translation_pack_background_hint",
+            "translation_pack_download_cancelled_hint",
+            "translation_pack_download_failed_format",
+            "translation_pack_preparing",
+            "translation_pack_downloading",
+            "translation_refresh_download_status",
+        ]
+        for key in newKeys {
+            for lang in AppLanguage.allCases {
+                let text = PixAPL10n.text(key, language: lang, fallback: "__MISSING__")
+                XCTAssertNotEqual(text, "__MISSING__", "Missing l10n key '\(key)' for language \(lang)")
+                XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
     }
 }

@@ -34,7 +34,7 @@ final class SpotlightListViewController: UIViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "亮点特辑"
+        title = PixAPL10n.text("spotlight", language: PixAPRuntime.shared.settings.language, fallback: "亮点特辑")
         view.backgroundColor = .pixapGroupedBackground
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -296,6 +296,7 @@ private final class SpotlightListCardCell: UICollectionViewCell {
     private var coverHeightConstraint: NSLayoutConstraint!
     private var token: UUID?
     private var representedId: Int?
+    private var borderAccentColor: UIColor?
 
     var transitionImageView: UIImageView { coverView }
 
@@ -305,8 +306,11 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         contentView.layer.cornerRadius = 16
         contentView.layer.cornerCurve = .continuous
         contentView.layer.borderWidth = 0.8
-        contentView.layer.borderColor = UIColor.separator.withAlphaComponent(0.18).cgColor
         contentView.clipsToBounds = true
+        updateBorderColor()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateBorderColor()
+        }
 
         coverView.contentMode = .scaleAspectFill
         coverView.clipsToBounds = true
@@ -316,7 +320,7 @@ private final class SpotlightListCardCell: UICollectionViewCell {
 
         categoryBadge.font = .systemFont(ofSize: 10.5, weight: .bold)
         categoryBadge.textColor = .white
-        categoryBadge.backgroundColor = .systemBlue
+        categoryBadge.backgroundColor = .tintColor
         categoryBadge.layer.cornerRadius = 9
         categoryBadge.layer.cornerCurve = .continuous
         categoryBadge.clipsToBounds = true
@@ -324,7 +328,7 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         contentView.addSubview(categoryBadge)
 
         metaLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        metaLabel.textColor = .systemBlue
+        metaLabel.textColor = .tintColor
         metaLabel.numberOfLines = 1
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(metaLabel)
@@ -385,6 +389,12 @@ private final class SpotlightListCardCell: UICollectionViewCell {
     private var headlineTranslationHandle: TranslationHandle?
     private var subtitleTranslationHandle: TranslationHandle?
 
+    private func updateBorderColor() {
+        let color = borderAccentColor?.withAlphaComponent(0.26)
+            ?? UIColor.separator.withAlphaComponent(0.18)
+        contentView.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         headlineTranslationHandle?.cancel()
@@ -396,6 +406,8 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(token)
         token = nil
         representedId = nil
+        borderAccentColor = nil
+        updateBorderColor()
         coverView.image = nil
         coverView.alpha = 1
         headlineLabel.text = nil
@@ -409,7 +421,8 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         categoryBadge.text = "  \(style.displayLabel)  "
         categoryBadge.backgroundColor = style.accentColor.withAlphaComponent(0.92)
         metaLabel.textColor = style.accentColor
-        contentView.layer.borderColor = style.accentColor.withAlphaComponent(0.26).cgColor
+        borderAccentColor = style.accentColor
+        updateBorderColor()
 
         let pub = item.publishDate ?? ""
         metaLabel.text = pub.isEmpty ? style.displayLabel : "\(style.displayLabel) · \(pub)"
@@ -435,27 +448,39 @@ private final class SpotlightListCardCell: UICollectionViewCell {
         if TranslationService.shared.canTranslate {
             let expectedID = item.id
             if !parsed.headline.isEmpty {
-                headlineTranslationHandle = TranslationService.shared.translate(
+                var completedSync = false
+                let handle = TranslationService.shared.translate(
                     text: parsed.headline,
                     priority: .high,
                     debounceMs: 180
                 ) { [weak self] result in
+                    completedSync = true
                     guard let self, self.representedId == expectedID else { return }
+                    self.headlineTranslationHandle = nil
                     if case .translated(let out, let fromCache) = result, out != parsed.headline {
                         TranslationRevealAnimator.applyMagicSweep(to: self.headlineLabel, newText: out, animated: !fromCache)
                     }
                 }
+                if !completedSync {
+                    headlineTranslationHandle = handle
+                }
             }
             if let sub = parsed.subtitle, !sub.isEmpty {
-                subtitleTranslationHandle = TranslationService.shared.translate(
+                var completedSync = false
+                let handle = TranslationService.shared.translate(
                     text: sub,
                     priority: .high,
                     debounceMs: 180
                 ) { [weak self] result in
+                    completedSync = true
                     guard let self, self.representedId == expectedID else { return }
+                    self.subtitleTranslationHandle = nil
                     if case .translated(let out, let fromCache) = result, out != sub {
                         TranslationRevealAnimator.applyMagicSweep(to: self.subtitleLabel, newText: out, animated: !fromCache)
                     }
+                }
+                if !completedSync {
+                    subtitleTranslationHandle = handle
                 }
             }
         }

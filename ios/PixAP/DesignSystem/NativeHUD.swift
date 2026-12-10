@@ -4,7 +4,6 @@ import UIKit
 enum NativeHUD {
     private static weak var current: UIView?
     private static var finish: ((Int?) -> Void)?
-    private static weak var loading: UIView?
 
     private static func keyWindow() -> UIWindow? {
         UIApplication.shared.connectedScenes
@@ -39,23 +38,28 @@ enum NativeHUD {
                        "error": "xmark.circle.fill", "info": "info.circle"]
         var config = UIButton.Configuration.glass()
         config.title = message
+        config.titleLineBreakMode = .byWordWrapping
         if actions.count == 1, let actionLabel = actions.first, !actionLabel.isEmpty {
             config.subtitle = actionLabel
+            config.titleAlignment = .leading
+        } else if message.count > 36 || message.contains("\n") {
             config.titleAlignment = .leading
         }
         config.image = UIImage(systemName: symbols[kind] ?? "info.circle")
         config.imagePadding = 8
-        config.cornerStyle = .capsule
+        config.cornerStyle = (message.count > 52 || message.contains("\n")) ? .large : .capsule
         let hud = UIButton(configuration: config)
         hud.applyLiquidGlassButtonStyle()
-        hud.titleLabel?.numberOfLines = 1
-        hud.titleLabel?.lineBreakMode = .byTruncatingTail
+        // 用户决策：HUD 提示支持多行换行与最大宽度约束，避免 403 诊断等较长提示被单行截断。
+        hud.titleLabel?.numberOfLines = 0
+        hud.titleLabel?.lineBreakMode = .byWordWrapping
         hud.translatesAutoresizingMaskIntoConstraints = false
         window.addSubview(hud)
         NSLayoutConstraint.activate([
             hud.centerXAnchor.constraint(equalTo: window.centerXAnchor),
             hud.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor, constant: 8),
-            hud.widthAnchor.constraint(lessThanOrEqualTo: window.safeAreaLayoutGuide.widthAnchor, constant: -16),
+            hud.widthAnchor.constraint(lessThanOrEqualTo: window.safeAreaLayoutGuide.widthAnchor, constant: -24),
+            hud.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
             hud.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         ])
         current = hud
@@ -86,38 +90,17 @@ enum NativeHUD {
         if kind == "success" { PixAPHaptics.notification(.success) }
         else if kind == "error" { PixAPHaptics.notification(.error) }
         else if kind == "warning" { PixAPHaptics.notification(.warning) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (actions.isEmpty ? 2 : 5)) { [weak hud] in
+        let displayDuration: TimeInterval
+        if !actions.isEmpty {
+            displayDuration = 5
+        } else if kind == "error" && (message.count > 40 || message.contains("\n")) {
+            displayDuration = 4
+        } else {
+            displayDuration = 2
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration) { [weak hud] in
             if let hud, current === hud { finish?(nil) }
         }
-    }
-
-    static func setLoading(_ visible: Bool, in window: UIWindow) {
-        loading?.removeFromSuperview()
-        loading = nil
-        guard visible else { return }
-        let cover = UIView(frame: window.bounds)
-        cover.backgroundColor = UIColor.black.withAlphaComponent(0.12)
-        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let badge = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        badge.layer.cornerRadius = 20
-        badge.layer.cornerCurve = .continuous
-        badge.clipsToBounds = true
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        let spinner = UIActivityIndicatorView(style: .large)
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        badge.contentView.addSubview(spinner)
-        cover.addSubview(badge)
-        NSLayoutConstraint.activate([
-            badge.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-            badge.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
-            badge.widthAnchor.constraint(equalToConstant: 76),
-            badge.heightAnchor.constraint(equalToConstant: 76),
-            spinner.centerXAnchor.constraint(equalTo: badge.contentView.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: badge.contentView.centerYAnchor)
-        ])
-        window.addSubview(cover)
-        spinner.startAnimating()
-        loading = cover
     }
 }
 
@@ -140,9 +123,8 @@ final class NativeErrorStateView: UIView {
         backgroundColor = .clear
         isHidden = true
 
-        card.layer.cornerRadius = 26
-        card.layer.cornerCurve = .continuous
-        card.clipsToBounds = true
+        // 用户决策：玻璃容器使用现代 cornerConfiguration 裁切，内部主按钮改用非玻璃 `.filled()` 消除玻璃叠玻璃。
+        card.cornerConfiguration = .corners(radius: 26)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
 
@@ -159,16 +141,21 @@ final class NativeErrorStateView: UIView {
         iconView.tintColor = .secondaryLabel
         iconView.contentMode = .scaleAspectFit
 
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = UIFontMetrics(forTextStyle: .headline)
+            .scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
 
-        messageLabel.font = .systemFont(ofSize: 13.5)
+        messageLabel.font = UIFontMetrics(forTextStyle: .footnote)
+            .scaledFont(for: .systemFont(ofSize: 13.5))
+        messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = .secondaryLabel
         messageLabel.textAlignment = .center
-        messageLabel.numberOfLines = 3
+        messageLabel.numberOfLines = 0
 
-        var cfg = UIButton.Configuration.prominentGlass()
+        var cfg = UIButton.Configuration.filled()
         cfg.cornerStyle = .capsule
         cfg.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold))
         cfg.imagePadding = 6
@@ -210,7 +197,7 @@ final class NativeErrorStateView: UIView {
             ? message!
             : PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接或代理设置后重试")
         messageLabel.text = detail
-        var cfg = retryButton.configuration ?? UIButton.Configuration.prominentGlass()
+        var cfg = retryButton.configuration ?? UIButton.Configuration.filled()
         cfg.title = PixAPL10n.text("retry", language: lang, fallback: "重试")
         retryButton.configuration = cfg
         retryHandler = onRetry
