@@ -17,6 +17,9 @@ struct AITranslationSettingsView: View {
     @State private var isTesting = false
     @State private var testStatusMessage: String?
     @State private var testSucceeded = false
+    @State private var isTestingVision = false
+    @State private var visionTestMessage: String?
+    @State private var visionTestSucceeded = false
     @State private var showAdvanced = false
     @State private var cacheEntryCount = 0
     @State private var showClearCacheConfirm = false
@@ -92,7 +95,7 @@ struct AITranslationSettingsView: View {
             if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
                 return l10n(
                     "translation_engine_summary_custom_with_offline",
-                    fallback: "当前：自定义 AI（不可用时切换系统离线翻译）"
+                    fallback: "当前：自定义 AI，支持离线回退"
                 )
             }
             return l10n("translation_engine_summary_custom", fallback: "当前：自定义 AI")
@@ -103,7 +106,7 @@ struct AITranslationSettingsView: View {
         if settings.isDemoMode {
             return l10n("translation_engine_summary_demo", fallback: "当前：演示模式")
         }
-        return l10n("translation_engine_summary_unconfigured", fallback: "请下载系统离线语言包或填写 AI 密钥")
+        return l10n("translation_engine_summary_unconfigured", fallback: "请下载离线语言包或填写 AI 密钥")
     }
 
     var body: some View {
@@ -184,14 +187,14 @@ struct AITranslationSettingsView: View {
                                 Image(
                                     systemName: settings.applePackFeedbackIsError
                                         ? "exclamationmark.triangle.fill"
-                                        : (settings.hasBackgroundDownloadingApplePacks
+                                        : ((settings.isRequestingAnyApplePackSheet || settings.hasBackgroundDownloadingApplePacks)
                                             ? "arrow.down.circle.fill"
                                             : "checkmark.circle.fill")
                                 )
                                 .foregroundStyle(
                                     settings.applePackFeedbackIsError
                                         ? Color.orange
-                                        : (settings.hasBackgroundDownloadingApplePacks ? Color.accentColor : Color.green)
+                                        : ((settings.isRequestingAnyApplePackSheet || settings.hasBackgroundDownloadingApplePacks) ? Color.accentColor : Color.green)
                                 )
                                 .padding(.top, 1)
                                 Text(feedback)
@@ -233,10 +236,11 @@ struct AITranslationSettingsView: View {
                 } header: {
                     Text(l10n("translation_system_offline_section", fallback: "系统离线翻译"))
                 } footer: {
+                    // 用户决策：系统离线翻译底部说明保持精简，不被下载提示替换。
                     Text(
                         l10n(
                             "translation_system_offline_footer",
-                            fallback: "下载语言包后即可离线翻译；自定义 AI 不可用时也会自动切换。"
+                            fallback: "可离线翻译，自定义 AI 不可用时自动切换。"
                         )
                     )
                 }
@@ -247,7 +251,7 @@ struct AITranslationSettingsView: View {
                         Group {
                             if showAPIKey {
                                 TextField(
-                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥（可选）"),
+                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
                                     text: $apiKeyInput
                                 )
                                     .textInputAutocapitalization(.never)
@@ -258,7 +262,7 @@ struct AITranslationSettingsView: View {
                                     }
                             } else {
                                 SecureField(
-                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥（可选）"),
+                                    l10n("translation_api_key_placeholder", fallback: "输入 API 密钥"),
                                     text: $apiKeyInput
                                 )
                                     .textInputAutocapitalization(.never)
@@ -271,6 +275,7 @@ struct AITranslationSettingsView: View {
                         }
                         .onChange(of: apiKeyInput) { _, newValue in
                             testStatusMessage = nil
+                            visionTestMessage = nil
                             scheduleAPIKeySave(newValue)
                         }
 
@@ -304,7 +309,7 @@ struct AITranslationSettingsView: View {
                             }
                         }
                     }
-                    .disabled(isTesting || !hasCustomAI)
+                    .disabled(isTesting || isTestingVision || !hasCustomAI)
                     .listRowBackground(Color.pixapCardBackground)
 
                     if let testStatusMessage {
@@ -364,7 +369,7 @@ struct AITranslationSettingsView: View {
                 } header: {
                     Text(l10n("translation_custom_ai_section", fallback: "自定义 AI"))
                 } footer: {
-                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅安全保存在本机。"))
+                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅保存在本机。"))
                 }
 
                 // MARK: - Section 4: Translation Scope
@@ -379,6 +384,65 @@ struct AITranslationSettingsView: View {
                     .accessibilityIdentifier("ai-translation-comments-toggle")
 
                     if hasCustomAI {
+                        // 用户决策：图片翻译必须使用支持图片输入的自定义 AI；DS 官方 Flash 默认支持无需探测，
+                        // 其它模型仅在用户尝试打开「翻译图片」时在选项内部执行检测、显示结果并展示「重新检测」按钮，不单独另开一行。
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(
+                                isOn: Binding(
+                                    get: { settings.translateImages },
+                                    set: { handleTranslateImagesToggle($0) }
+                                )
+                            ) {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(l10n("translation_translate_images", fallback: "翻译图片"))
+                                        Text(
+                                            l10n(
+                                                "translation_translate_images_subtitle",
+                                                fallback: "实验性功能，大图右上角菜单可用"
+                                            )
+                                        )
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "text.viewfinder")
+                                }
+                            }
+                            .disabled(isTestingVision || isTesting)
+                            .accessibilityIdentifier("ai-translation-images-toggle")
+
+                            if isTestingVision || visionTestMessage != nil {
+                                HStack(alignment: .center, spacing: 8) {
+                                    if isTestingVision {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                        Text(l10n("translation_vision_checking", fallback: "正在检测图片支持…"))
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                        Spacer(minLength: 0)
+                                    } else if let visionTestMessage {
+                                        Image(systemName: visionTestSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                            .font(.footnote)
+                                            .foregroundStyle(visionTestSucceeded ? .green : .orange)
+                                        Text(visionTestMessage)
+                                            .font(.footnote)
+                                            .foregroundStyle(visionTestSucceeded ? Color.secondary : Color.orange)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 8)
+                                        Button(l10n("translation_retest_vision", fallback: "重新检测")) {
+                                            runVisionSupportCheck(enableOnSuccess: true)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        .disabled(isTestingVision || isTesting)
+                                        .accessibilityIdentifier("ai-translation-retest-vision-button")
+                                    }
+                                }
+                            }
+                        }
+                        .listRowBackground(Color.pixapCardBackground)
+
                         Toggle(isOn: $settings.novelAdvancedTranslationEnabled) {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -498,6 +562,14 @@ struct AITranslationSettingsView: View {
                 startBackgroundPollingIfNeeded()
             }
         }
+        .onChange(of: settings.baseURL) { _, _ in
+            testStatusMessage = nil
+            visionTestMessage = nil
+        }
+        .onChange(of: settings.model) { _, _ in
+            testStatusMessage = nil
+            visionTestMessage = nil
+        }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
             Task {
@@ -514,10 +586,7 @@ struct AITranslationSettingsView: View {
                settings.applePackDownloadState(for: pairID) == .requestingSheet {
                 settings.markApplePackDownloadingInBackground(
                     pairID: pairID,
-                    feedbackMessage: l10n(
-                        "translation_pack_background_hint",
-                        fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
-                    )
+                    feedbackMessage: applePackDownloadingNotice
                 )
             }
         }
@@ -538,10 +607,7 @@ struct AITranslationSettingsView: View {
                        settings.applePackDownloadState(for: pairID) == .requestingSheet {
                         settings.markApplePackDownloadingInBackground(
                             pairID: pairID,
-                            feedbackMessage: l10n(
-                                "translation_pack_background_hint",
-                                fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
-                            )
+                            feedbackMessage: applePackDownloadingNotice
                         )
                     }
                 }
@@ -582,7 +648,7 @@ struct AITranslationSettingsView: View {
                             installed: false,
                             feedbackMessage: l10n(
                                 "translation_pack_download_cancelled_hint",
-                                fallback: "未完成语言包下载；若已在弹窗中开始下载，系统会在后台继续，稍后点「重新检测语言包」即可。"
+                                fallback: "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
                             ),
                             isError: false
                         )
@@ -608,10 +674,7 @@ struct AITranslationSettingsView: View {
                 if elapsed >= 2.0 {
                     settings.markApplePackDownloadingInBackground(
                         pairID: pairID,
-                        feedbackMessage: l10n(
-                            "translation_pack_background_hint",
-                            fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
-                        )
+                        feedbackMessage: applePackDownloadingNotice
                     )
                     startBackgroundPollingIfNeeded()
                 } else {
@@ -620,7 +683,7 @@ struct AITranslationSettingsView: View {
                         installed: false,
                         feedbackMessage: l10n(
                             "translation_pack_download_cancelled_hint",
-                            fallback: "未完成语言包下载；若已在弹窗中开始下载，系统会在后台继续，稍后点「重新检测语言包」即可。"
+                            fallback: "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
                         ),
                         isError: false
                     )
@@ -732,11 +795,18 @@ struct AITranslationSettingsView: View {
         }
     }
 
+    private var applePackDownloadingNotice: String {
+        l10n(
+            "translation_pack_background_hint",
+            fallback: "下载任务由系统翻译组件进行，PixAP 无法干预。可在系统「翻译」App 右上角「语言管理」中查看进度。"
+        )
+    }
+
     private func requestAppleLanguagePackDownload(pair: AppleTranslationPair) {
         activeDownloadToken &+= 1
         let token = activeDownloadToken
         activeDownloadPairID = pair.id
-        settings.beginApplePackRequest(pairID: pair.id)
+        settings.beginApplePackRequest(pairID: pair.id, feedbackMessage: applePackDownloadingNotice)
 
         // 用户决策：当系统离线语言包弹窗被关闭转入后台下载或系统服务响应缓慢时，12 秒后自动转为可交互的「后台下载中」状态并开启轮询，避免永久锁死界面。
         downloadWatchdogTask?.cancel()
@@ -759,10 +829,7 @@ struct AITranslationSettingsView: View {
             }
             settings.markApplePackDownloadingInBackground(
                 pairID: pair.id,
-                feedbackMessage: l10n(
-                    "translation_pack_background_hint",
-                    fallback: "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
-                )
+                feedbackMessage: applePackDownloadingNotice
             )
             startBackgroundPollingIfNeeded()
         }
@@ -807,32 +874,118 @@ struct AITranslationSettingsView: View {
         }
     }
 
+    private func handleTranslateImagesToggle(_ desiredOn: Bool) {
+        guard desiredOn else {
+            settings.translateImages = false
+            visionTestMessage = nil
+            return
+        }
+        flushAPIKeyInputIfNeeded()
+        guard hasCustomAI else {
+            settings.translateImages = false
+            return
+        }
+        if settings.effectiveVisionSupportStatus == .supported {
+            visionTestMessage = nil
+            settings.translateImages = true
+            return
+        }
+        // Keep switch OFF while probing; turn ON only if the model passes the vision test.
+        settings.translateImages = false
+        runVisionSupportCheck(enableOnSuccess: true)
+    }
+
+    private func runVisionSupportCheck(enableOnSuccess: Bool) {
+        flushAPIKeyInputIfNeeded()
+        guard !isTestingVision, hasCustomAI else { return }
+        isTestingVision = true
+        visionTestMessage = nil
+        Task {
+            do {
+                let status = try await TranslationService.shared.testVisionSupport()
+                if status == .supported {
+                    visionTestSucceeded = true
+                    visionTestMessage = l10n(
+                        "translation_vision_check_passed",
+                        fallback: "当前模型支持图片输入"
+                    )
+                    if enableOnSuccess {
+                        settings.translateImages = true
+                    }
+                    PixAPHaptics.notification(.success)
+                } else {
+                    visionTestSucceeded = false
+                    settings.translateImages = false
+                    visionTestMessage = l10n(
+                        "translation_vision_check_unsupported",
+                        fallback: "当前模型不支持图片输入，无法开启"
+                    )
+                    PixAPHaptics.notification(.warning)
+                }
+            } catch let err as TranslationClientError {
+                visionTestSucceeded = false
+                if enableOnSuccess {
+                    settings.translateImages = false
+                }
+                visionTestMessage = localizedClientErrorMessage(err)
+                PixAPHaptics.notification(.error)
+            } catch {
+                visionTestSucceeded = false
+                if enableOnSuccess {
+                    settings.translateImages = false
+                }
+                visionTestMessage = String(
+                    format: l10n("translation_test_failed_format", fallback: "连接失败：%@"),
+                    error.localizedDescription
+                )
+                PixAPHaptics.notification(.error)
+            }
+            isTestingVision = false
+        }
+    }
+
+    private func localizedClientErrorMessage(_ err: TranslationClientError) -> String {
+        switch err {
+        case .unauthorized(_, let msg):
+            return String(format: l10n("translation_error_invalid_key_format", fallback: "密钥无效：%@"), msg)
+        case .rateLimited:
+            return l10n("translation_error_rate_limited", fallback: "请求过于频繁，请稍后再试")
+        case .invalidConfiguration(let msg):
+            return msg
+        case .contentFiltered(let msg):
+            return String(format: l10n("translation_error_content_filtered_format", fallback: "内容被服务拦截：%@"), msg)
+        case .visionUnsupported:
+            return l10n("translation_vision_check_unsupported", fallback: "当前模型不支持图片输入，无法开启")
+        case .transientNetwork(let msg):
+            return String(format: l10n("translation_error_network_format", fallback: "网络错误：%@"), msg)
+        case .invalidResponse(let msg):
+            return String(format: l10n("translation_error_invalid_response_format", fallback: "返回格式异常：%@"), msg)
+        }
+    }
+
     private func runConnectionTest() {
         flushAPIKeyInputIfNeeded()
         isTesting = true
         testStatusMessage = nil
+        visionTestMessage = nil
         Task {
             do {
                 let res = try await TranslationService.shared.testConnection()
                 testSucceeded = true
-                let fmt = l10n("translation_test_success_format", fallback: "连接成功 · %d ms · %@（「%@」）")
-                testStatusMessage = String(format: fmt, res.latencyMs, res.model, res.sampleOutput)
+                switch res.visionSupport {
+                case .supported:
+                    let fmt = l10n("translation_test_success_vision_format", fallback: "连接成功 · %d ms · 支持图片")
+                    testStatusMessage = String(format: fmt, res.latencyMs)
+                case .unsupported:
+                    let fmt = l10n("translation_test_success_text_only_format", fallback: "连接成功 · %d ms · 仅支持文本")
+                    testStatusMessage = String(format: fmt, res.latencyMs)
+                case .unknown:
+                    let fmt = l10n("translation_test_success_simple_format", fallback: "连接成功 · %d ms")
+                    testStatusMessage = String(format: fmt, res.latencyMs)
+                }
             } catch let err as TranslationClientError {
                 testSucceeded = false
-                switch err {
-                case .unauthorized(_, let msg):
-                    testStatusMessage = String(format: l10n("translation_error_invalid_key_format", fallback: "密钥无效：%@"), msg)
-                case .rateLimited:
-                    testStatusMessage = l10n("translation_error_rate_limited", fallback: "请求过于频繁，请稍后再试")
-                case .invalidConfiguration(let msg):
-                    testStatusMessage = msg
-                case .contentFiltered(let msg):
-                    testStatusMessage = String(format: l10n("translation_error_content_filtered_format", fallback: "内容被服务拦截：%@"), msg)
-                case .transientNetwork(let msg):
-                    testStatusMessage = String(format: l10n("translation_error_network_format", fallback: "网络错误：%@"), msg)
-                case .invalidResponse(let msg):
-                    testStatusMessage = String(format: l10n("translation_error_invalid_response_format", fallback: "返回格式异常：%@"), msg)
-                }
+                testStatusMessage = localizedClientErrorMessage(err)
             } catch {
                 testSucceeded = false
                 testStatusMessage = String(

@@ -7681,6 +7681,9 @@ private struct NovelProseBlockRow: View, Equatable {
                 originalText: plainText,
                 translatedText: trimmedTranslation,
                 bilingualCopyText: trimmedTranslation.map { formattedBilingualCopy(translated: $0) },
+                theme: theme,
+                fontFamily: fontFamily,
+                fontSize: fontSize,
                 canRetranslate: canRetranslate,
                 isRetranslating: isRetranslating,
                 onRetranslate: onRetranslate
@@ -7689,117 +7692,101 @@ private struct NovelProseBlockRow: View, Equatable {
     }
 }
 
-/// Zero-shrink native popover menu for novel prose blocks and paged prose slices.
-/// Replaces `.contextMenu` so long-pressing a paragraph never lifts or shrinks the entire book page.
-// 用户决策：长按小说正文段落弹出原位轻巧悬浮气泡菜单，避免整页缩小预览。
+/// Native iOS `.contextMenu` with a compact themed paragraph excerpt preview.
+/// Preserves Apple's fluid spring lift, backdrop blur, and Liquid Glass menu morph animation
+/// while preventing full-page shrinkage when long-pressing tall paragraphs in paged mode.
+// 用户决策：小说段落长按恢复原生 `.contextMenu` 优雅阻尼与玻璃展开动画，并通过紧凑段落预览卡避免翻页模式下整页缩小。
 private struct NovelProseActionMenuModifier: ViewModifier {
     let excerptText: String
     let originalText: String
     let translatedText: String?
     let bilingualCopyText: String?
+    let theme: NovelReaderTheme
+    let fontFamily: String
+    let fontSize: Double
     let canRetranslate: Bool
     let isRetranslating: Bool
     let onRetranslate: () -> Void
 
-    @State private var showActionMenu = false
+    @Environment(\.colorScheme) private var systemColorScheme
 
-    private var previewSnippet: String {
-        let collapsed = excerptText
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+    private var effectiveColorScheme: ColorScheme {
+        switch theme {
+        case .night: return .dark
+        case .paper, .sepia, .sage: return .light
+        case .auto: return systemColorScheme
+        }
+    }
+
+    private var previewExcerpt: String {
+        let formatted = NovelTypography.formatProse(excerptText, firstLineIndent: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if collapsed.count <= 64 { return collapsed }
-        return String(collapsed.prefix(64)) + "…"
+        if formatted.count <= 220 { return formatted }
+        return String(formatted.prefix(220)) + "…"
     }
 
     func body(content: Content) -> some View {
         content
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.42, maximumDistance: 10)
-                    .onEnded { _ in
-                        NovelProseMenuCoordinator.markLongPressTriggered()
-                        PixAPHaptics.impact(.medium)
-                        showActionMenu = true
-                    }
-            )
-            .popover(isPresented: $showActionMenu) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !previewSnippet.isEmpty {
-                        Text(previewSnippet)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                        Divider()
-                    }
-
-                    if let translated = translatedText {
-                        proseMenuButton(title: novelReaderL10n("novel_copy_translation", fallback: "复制译文"), systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = NovelTypography.formatProse(translated, firstLineIndent: false)
-                            PixAPHaptics.selection()
-                            NativeHUD.showSuccess(novelReaderL10n("novel_copied_translation", fallback: "已复制译文"))
-                        }
-                        Divider()
-                        if let bilingual = bilingualCopyText {
-                            proseMenuButton(title: novelReaderL10n("novel_copy_bilingual", fallback: "复制双语对照"), systemImage: "rectangle.split.1x2") {
-                                UIPasteboard.general.string = bilingual
-                                PixAPHaptics.selection()
-                                NativeHUD.showSuccess(novelReaderL10n("novel_copied_bilingual", fallback: "已复制双语对照"))
-                            }
-                            Divider()
-                        }
-                    }
-
-                    proseMenuButton(title: novelReaderL10n("novel_copy_original", fallback: "复制原文"), systemImage: "doc.plaintext") {
-                        UIPasteboard.general.string = NovelTypography.formatProse(originalText, firstLineIndent: false)
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contextMenu {
+                if let translated = translatedText {
+                    Button {
+                        UIPasteboard.general.string = NovelTypography.formatProse(translated, firstLineIndent: false)
                         PixAPHaptics.selection()
-                        NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
+                        NativeHUD.showSuccess(novelReaderL10n("novel_copied_translation", fallback: "已复制译文"))
+                    } label: {
+                        Label(novelReaderL10n("novel_copy_translation", fallback: "复制译文"), systemImage: "doc.on.doc")
                     }
 
-                    if canRetranslate {
-                        Divider()
-                        proseMenuButton(
-                            title: novelReaderL10n(isRetranslating ? "novel_retranslating_short" : "novel_retranslate_block", fallback: isRetranslating ? "正在重新翻译…" : "重新翻译此段"),
-                            systemImage: "arrow.clockwise",
-                            disabled: isRetranslating
-                        ) {
-                            onRetranslate()
+                    if let bilingual = bilingualCopyText {
+                        Button {
+                            UIPasteboard.general.string = bilingual
+                            PixAPHaptics.selection()
+                            NativeHUD.showSuccess(novelReaderL10n("novel_copied_bilingual", fallback: "已复制双语对照"))
+                        } label: {
+                            Label(novelReaderL10n("novel_copy_bilingual", fallback: "复制双语对照"), systemImage: "rectangle.split.1x2")
                         }
                     }
                 }
-                .frame(minWidth: 210, maxWidth: 256)
-                .presentationCompactAdaptation(.popover)
-            }
-    }
 
-    private func proseMenuButton(
-        title: String,
-        systemImage: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            showActionMenu = false
-            action()
-        } label: {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(.body)
-                Spacer(minLength: 12)
-                Image(systemName: systemImage)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                Button {
+                    UIPasteboard.general.string = NovelTypography.formatProse(originalText, firstLineIndent: false)
+                    PixAPHaptics.selection()
+                    NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
+                } label: {
+                    Label(novelReaderL10n("novel_copy_original", fallback: "复制原文"), systemImage: "doc.plaintext")
+                }
+
+                if canRetranslate {
+                    Divider()
+                    Button {
+                        onRetranslate()
+                    } label: {
+                        Label(
+                            novelReaderL10n(
+                                isRetranslating ? "novel_retranslating_short" : "novel_retranslate_block",
+                                fallback: isRetranslating ? "正在重新翻译…" : "重新翻译此段"
+                            ),
+                            systemImage: "arrow.clockwise"
+                        )
+                    }
+                    .disabled(isRetranslating)
+                }
+            } preview: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(previewExcerpt)
+                        .font(NovelTypography.swiftUIFont(size: min(max(fontSize, 14.5), 18.0), family: fontFamily, bold: false))
+                        .foregroundStyle(theme.primaryTextColor)
+                        .lineSpacing(5)
+                        .lineLimit(6)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
+                .frame(minWidth: 260, idealWidth: 316, maxWidth: 340, alignment: .leading)
+                .background(theme.backgroundColor)
+                .environment(\.colorScheme, effectiveColorScheme)
             }
-            .foregroundStyle(disabled ? .tertiary : .primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
     }
 }
 
@@ -9008,6 +8995,9 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                     originalText: originalBlockText,
                     translatedText: trimmedTranslation,
                     bilingualCopyText: trimmedTranslation.map { formattedBilingualCopy(translated: $0) },
+                    theme: theme,
+                    fontFamily: fontFamily,
+                    fontSize: fontSize,
                     canRetranslate: canRetranslate,
                     isRetranslating: isRetranslating,
                     onRetranslate: onRetranslate

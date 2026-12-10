@@ -121,13 +121,17 @@ private struct TinkerModernEntryView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: Provider.Entry
 
+    private var isAccented: Bool {
+        renderingMode == .accented
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 // In iOS 18/26 transparent/tinted/Liquid Glass Home Screen (`.accented`) mode,
                 // WidgetKit strips `.containerBackground`, so draw the artwork full-bleed inside
                 // the content layer with `.widgetAccentedRenderingMode(.fullColor)`.
-                if renderingMode == .accented, let image = entry.uiImage {
+                if isAccented, let image = entry.uiImage {
                     accentedBackgroundImage(image)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
@@ -135,14 +139,15 @@ private struct TinkerModernEntryView: View {
                     Color.clear
                 }
 
-                // 用户决策：小组件底部采用四段深色过渡幕布 + 紧凑文字阴影，右上角刷新钮配半透深底圆徽，确保纯白/浅色同色背景画作下文字与图标均清晰可辨。
-                if entry.uiImage != nil {
+                // 用户决策：仅在全彩模式（fullColor）下叠加底部深色过渡幕布与深底圆徽；
+                // 在透明/色调（accented）模式下严禁绘制 Color.black 渐变/圆底/阴影，防止 WidgetKit 按透明度将其染成与文字同色的白底/黑底。
+                if !isAccented, entry.uiImage != nil {
                     LinearGradient(
                         stops: [
-                            .init(color: .clear, location: 0.34),
-                            .init(color: .black.opacity(0.26), location: 0.56),
-                            .init(color: .black.opacity(0.70), location: 0.80),
-                            .init(color: .black.opacity(0.88), location: 1.0),
+                            .init(color: .clear, location: 0.38),
+                            .init(color: .black.opacity(0.24), location: 0.58),
+                            .init(color: .black.opacity(0.62), location: 0.82),
+                            .init(color: .black.opacity(0.80), location: 1.0),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -157,15 +162,19 @@ private struct TinkerModernEntryView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 28, height: 28)
-                                .background(
-                                    Circle()
-                                        .fill(Color.black.opacity(0.42))
-                                )
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                                )
-                                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                                .background {
+                                    if !isAccented {
+                                        Circle()
+                                            .fill(Color.black.opacity(0.42))
+                                    }
+                                }
+                                .overlay {
+                                    if !isAccented {
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+                                    }
+                                }
+                                .shadow(color: isAccented ? .clear : .black.opacity(0.35), radius: 2, x: 0, y: 1)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Refresh artwork")
@@ -177,13 +186,13 @@ private struct TinkerModernEntryView: View {
                                 .font(.headline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
-                                .shadow(color: .black.opacity(0.88), radius: 2, x: 0, y: 1)
+                                .shadow(color: isAccented ? .clear : .black.opacity(0.82), radius: 2, x: 0, y: 1)
                             if let userName = entry.userName, !userName.isEmpty {
                                 Text("@" + userName)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
-                                    .shadow(color: .black.opacity(0.88), radius: 2, x: 0, y: 1)
+                                    .shadow(color: isAccented ? .clear : .black.opacity(0.82), radius: 2, x: 0, y: 1)
                             }
                         }
                         Spacer()
@@ -195,7 +204,7 @@ private struct TinkerModernEntryView: View {
         }
         .widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
         .containerBackground(for: .widget) {
-            if renderingMode == .accented {
+            if isAccented {
                 Color.clear
             } else {
                 ZStack {

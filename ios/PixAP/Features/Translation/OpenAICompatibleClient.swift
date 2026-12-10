@@ -2,6 +2,7 @@ import Foundation
 import NaturalLanguage
 import PixAPCore
 import Translation
+import UIKit
 
 /// Errors classified for retry, negative caching, AIMD rate limiting, and circuit-breaking.
 enum TranslationClientError: Error, Equatable, Sendable {
@@ -9,6 +10,7 @@ enum TranslationClientError: Error, Equatable, Sendable {
     case unauthorized(statusCode: Int, message: String)   // 401 / 402 -> global circuit breaker
     case rateLimited(retryAfter: TimeInterval?)           // 429 -> AIMD backoff
     case contentFiltered(String)                          // 400 content_filter / refusal
+    case visionUnsupported(String)                        // model/endpoint does not accept image_url input
     case transientNetwork(String)
     case invalidResponse(String)
 }
@@ -47,6 +49,19 @@ struct TranslationConnectionTestResult: Sendable {
     let latencyMs: Int
     let model: String
     let sampleOutput: String
+    let visionSupport: VisionSupportStatus
+
+    init(
+        latencyMs: Int,
+        model: String,
+        sampleOutput: String,
+        visionSupport: VisionSupportStatus = .unknown
+    ) {
+        self.latencyMs = latencyMs
+        self.model = model
+        self.sampleOutput = sampleOutput
+        self.visionSupport = visionSupport
+    }
 }
 
 /// Detects common LLM refusal phrases across Chinese, English, and Japanese so refusal boilerplate
@@ -466,6 +481,13 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
     }
 
     func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult {
+        try await testConnection(config: config, forceVisionProbe: false)
+    }
+
+    func testConnection(
+        config: TranslationConfigSnapshot,
+        forceVisionProbe: Bool
+    ) async throws -> TranslationConnectionTestResult {
         let start = CFAbsoluteTimeGetCurrent()
         let sample = "雨後の風景"
         let isCustomAI = !config.usesAppleNativeOnly && !config.usesDemoMock
@@ -520,17 +542,575 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         } else {
             modelLabel = resolvedModelName(config)
         }
+
+        let visionSupport: VisionSupportStatus
+        if config.usesDemoMock {
+            if config.isOfficialDeepSeekFlash && forceVisionProbe {
+                visionSupport = (try? await testVisionSupport(config: config)) ?? .unknown
+            } else {
+                visionSupport = .supported
+            }
+        } else if isCustomAI {
+            if config.isOfficialDeepSeekFlash && !forceVisionProbe {
+                visionSupport = .supported
+            } else {
+                visionSupport = (try? await testVisionSupport(config: probeConfig)) ?? .unknown
+            }
+        } else {
+            visionSupport = .unknown
+        }
+
         return TranslationConnectionTestResult(
             latencyMs: max(1, elapsedMs),
             model: modelLabel,
-            sampleOutput: out
+            sampleOutput: out,
+            visionSupport: visionSupport
         )
+    }
+
+    // MARK: - VLM Multimodal Image Translation & Vision Capability Probe
+
+    /// Sends a tiny generated `96×96` test image (`739`) to verify whether the configured model
+    /// genuinely accepts OpenAI `image_url` multimodal input.
+    // 用户决策：同时在「测试连接」与独立「检测图片支持」中校验模型图片输入能力，仅通过检测后才允许开启图片翻译（DS 官方 Flash 默认支持）。
+    func testVisionSupport(config: TranslationConfigSnapshot) async throws -> VisionSupportStatus {
+        if config.usesDemoMock {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            return .supported
+        }
+        guard let endpoint = config.resolvedEndpointURL else {
+            throw TranslationClientError.invalidConfiguration("无效的服务地址")
+        }
+        let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API 密钥")
+        }
+        guard let jpegData = Self.makeVisionProbeJPEGData() else {
+            throw TranslationClientError.invalidConfiguration("无法生成探测图片")
+        }
+        let modelName = resolvedModelName(config)
+        do {
+            let res = try await executeMultimodalChat(
+                endpoint: endpoint,
+                apiKey: apiKey,
+                modelName: modelName,
+                systemPrompt: "You are a vision capability check. Reply only with the exact digits shown in the image.",
+                userPrompt: "What 3-digit number is written in this image? Reply with digits only.",
+                imageJPEGData: jpegData,
+                imageDetail: "low",
+                temperature: 0.0,
+                maxTokens: 24
+            )
+            let digitsOnly = res.content.filter(\.isNumber)
+            return digitsOnly.contains("739") ? .supported : .unsupported
+        } catch TranslationClientError.visionUnsupported {
+            return .unsupported
+        }
+    }
+
+    /// Single-pass end-to-end VLM comic/illustration translation with optional on-device Vision pixel anchors:
+    /// - Downscales & compresses the image (`<= 380 KB`) to control upload size.
+    /// - When on-device Vision `anchors` are provided, grounds each translated block directly onto pixel-exact
+    ///   anchor unions (eliminating coordinate drift, connected peanut-bubble merging, and tiny-box cramming)
+    ///   while still letting the VLM visually correct OCR typos and add missed stylized SFX/titles.
+    /// - When `anchors` is empty, uses split-lobe pure-VLM grounding.
+    // 用户决策：图片翻译采用单次 VLM 端到端翻译与定位 + 端侧 Vision 像素锚框融合，彻底杜绝连体双气泡合并露字、坐标漂移与极小框塞字，客户端本地擦除并嵌字。
+    func translateImageBlocks(
+        image: UIImage,
+        targetLanguage: AppLanguagePolicy,
+        context: TranslationContext,
+        anchors: [ImageTextAnchor] = [],
+        config: TranslationConfigSnapshot
+    ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
+        if config.usesDemoMock {
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            let isZH = targetLanguage.isChinese
+            let sampleBlocks: [ImageTranslationBlock] = [
+                ImageTranslationBlock(
+                    id: 0,
+                    normalizedRect: CGRect(x: 0.62, y: 0.14, width: 0.24, height: 0.26),
+                    translatedText: isZH ? "今天的风真舒服呢！" : "The breeze feels wonderful today!",
+                    originalText: "今日の風、気持ちいいね！",
+                    direction: isZH ? .vertical : .horizontal,
+                    kind: .bubble,
+                    scale: .normal
+                ),
+            ]
+            return (sampleBlocks, TranslationUsageMetrics(promptTokens: 420, promptCacheHitTokens: 0, completionTokens: 64))
+        }
+
+        guard let endpoint = config.resolvedEndpointURL else {
+            throw TranslationClientError.invalidConfiguration("无效的服务地址")
+        }
+        let apiKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API 密钥")
+        }
+        guard let prepared = Self.compressImageForVLM(image) else {
+            throw TranslationClientError.invalidConfiguration("图片编码失败")
+        }
+
+        let targetName: String
+        switch targetLanguage {
+        case .zhCN: targetName = "Simplified Chinese"
+        case .zhTW: targetName = "Traditional Chinese"
+        case .enUS: targetName = "English"
+        case .ko: targetName = "Korean"
+        case .ja: targetName = "Japanese"
+        }
+
+        let allowVertical = targetLanguage.isChinese
+        let directionRule = allowVertical
+            ? #""direction": "vertical" ONLY for vertical text (manga bubbles, vertical taglines, vertical whispers); "horizontal" for all horizontal text (titles, narration strips, poster bars, infographic callouts, horizontal SFX)."#
+            : #""direction": always use "horizontal" for this target language."#
+
+        let hasAnchors = !anchors.isEmpty
+        let systemPrompt: String
+        var contextLines: [String] = []
+
+        if hasAnchors {
+            systemPrompt = """
+            You are a precision manga, comic, poster, and Japanese infographic translator & typesetter.
+            You are given the full image AND a list of on-device pixel-accurate OCR text anchors (each anchor has an id, exact bounding box in 0..1000, direction, and draft OCR text).
+
+            YOUR GOAL: Output strict JSON blocks so local typesetting cleanly replaces 100% of the readable text with ZERO exposed source text, ZERO merged bubble lobes, and ZERO text cramming.
+
+            CRITICAL RULES:
+            1. ACCOUNT FOR EVERY READABLE ANCHOR (PIXEL-EXACT GROUNDING):
+               - Every readable anchor ID in the list MUST be assigned to exactly ONE output block (skip ONLY artist signatures, @handles, watermarks, URLs, or meaningless noise).
+               - Never leave a readable lobe or small bubble's anchor unassigned, and never reuse the same anchor ID twice.
+               - Visually read the image at each anchor's box to fix any OCR typos, broken words, or missing punctuation.
+            2. STRICT GROUPING VS SPLITTING RULES:
+               - ONLY merge 2+ anchors ("anchors": [id1, id2, ...]) when they are immediately adjacent columns/lines of ONE single continuous paragraph inside the EXACT SAME single bubble lobe, single callout card, or single heading+body card (very small gap, same background, no pinched bubble neck, no blank visual divider).
+               - NEVER merge anchors across TWO lobes of a connected/peanut/figure-8 speech bubble (joined by a pinched waist) — output ONE separate block per lobe containing ONLY that lobe's anchors and ONLY that lobe's translation!
+               - NEVER merge two distinct text clusters separated by a clear blank gap inside a wide bubble — output separate blocks!
+               - NEVER merge separate poster lines or separate callout boxes into one giant block unless they truly form one single wrapped paragraph inside the same card.
+               - When "anchors" is non-empty, the client automatically computes the pixel-accurate union box from those anchors.
+            3. CATCH MISSED STYLIZED TEXT / SFX:
+               - Visually scan the entire image for any readable text NOT covered by any anchor (such as stylized colored SFX, curved titles, or hand-drawn words).
+               - Add an extra block with "anchors": [] and "box": [x1, y1, x2, y2] in 0..1000. Use the nearby anchor boxes above as an exact coordinate ruler so your box tightly covers the actual ink!
+            4. SPACE-MATCHED NATURAL TRANSLATION (NO CRAMMING):
+               - Translate into natural, lively, idiomatic \(targetName).
+               - Match translation length strictly to the physical space of that block's anchor(s). Keep tiny bubbles, short labels, and badges punchy and concise — NEVER put a long explanation or text from another bubble into a small box!
+               - Preserve line breaks (\\n) when a card/box explicitly stacks structured lines (e.g. title + body, or key-value profile lines).
+            5. METADATA:
+               - \(directionRule)
+               - "kind": "bubble" (speech/thought bubble or solid narration box), "caption" (title bar, callout card, badge, poster info strip), or "sfx" (floating stylized SFX or unboxed text directly over artwork/photo).
+               - "scale": "small", "normal", or "large" matching relative lettering size.
+            6. OUTPUT STRICT JSON ONLY (no markdown, no explanation):
+            {"blocks":[{"anchors":[1,2],"original":"verified source","text":"\(targetName) translation","direction":"vertical","kind":"bubble","scale":"normal"}]}
+            If there is no translatable text, output {"blocks":[]}.
+            """
+
+            contextLines.append(
+                "Translate all readable text in this image into \(targetName) using the pixel-accurate anchors below (and add any missed stylized text/SFX with anchors:[] and exact box)."
+            )
+            contextLines.append("Image dimensions: \(Int(prepared.width))x\(Int(prepared.height)).")
+            if let title = context.artworkTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                contextLines.append("Artwork title: \(title)")
+            }
+            if !context.knownTags.isEmpty {
+                contextLines.append("Tags: \(context.knownTags.prefix(6).joined(separator: ", "))")
+            }
+            contextLines.append("Pre-detected anchors (0..1000 coords):")
+            for anchor in anchors.prefix(48) {
+                let x1 = Int((anchor.normalizedRect.minX * 1000).rounded())
+                let y1 = Int((anchor.normalizedRect.minY * 1000).rounded())
+                let x2 = Int((anchor.normalizedRect.maxX * 1000).rounded())
+                let y2 = Int((anchor.normalizedRect.maxY * 1000).rounded())
+                let dirTag = anchor.isVertical ? "V" : "H"
+                let cleanOCR = anchor.ocrText
+                    .replacingOccurrences(of: "\"", with: "'")
+                    .replacingOccurrences(of: "\n", with: " ")
+                contextLines.append("  #\(anchor.id): dir=\(dirTag) box=[\(x1), \(y1), \(x2), \(y2)] ocr=\"\(cleanOCR)\"")
+            }
+        } else {
+            systemPrompt = """
+            You are a precision manga, comic, poster, and Japanese infographic translator & typesetter.
+            Locate EVERY visually distinct text region so local typesetting covers 100% of the source text with ZERO exposed source text and ZERO text cramming.
+
+            STRICT RULES:
+            1. ONE BLOCK PER VISUAL TEXT REGION (NEVER MERGE ACROSS LOBES OR GAPS):
+               - Connected / figure-8 / peanut / multi-lobe speech bubbles (two or more lobes joined by a pinched waist) MUST be split into SEPARATE blocks — ONE block per lobe! Put ONLY the text inside that lobe in that block.
+               - If a wide bubble or panel has two distinct text clusters separated by a clear blank gap, output TWO separate blocks.
+               - Only combine adjacent columns/lines that form ONE continuous tightly-spaced paragraph inside a single lobe or card.
+            2. ACCURATE FULL-EXTENT BOUNDING BOXES:
+               - "box": [x1, y1, x2, y2] in integers 0..1000 ([0,0]=top-left, [1000,1000]=bottom-right).
+               - Cover ALL characters and punctuation of that cluster plus slight safety margin inside the bubble so ZERO source ink peeks out.
+               - NEVER assign long multi-sentence text to a small box.
+            3. SPACE-MATCHED NATURAL TRANSLATION:
+               - Translate into natural, lively, idiomatic \(targetName) matching the visual space of that box (especially punchy & concise for tiny bubbles/labels).
+            4. SKIP NOISE:
+               - Skip artist signatures, @handles, watermarks, URLs.
+            5. METADATA:
+               - \(directionRule)
+               - "kind": "bubble" (dialogue/thought/narration with solid background), "caption" (title bar, callout card, badge, info strip), or "sfx" (floating stylized SFX or unboxed text directly over artwork).
+               - "scale": "small", "normal", or "large".
+            6. OUTPUT STRICT JSON ONLY (emit "original" and "box" before "text"):
+            {"blocks":[{"original":"source text in this single region","box":[x1,y1,x2,y2],"text":"\(targetName) translation","direction":"vertical","kind":"bubble","scale":"normal"}]}
+            If there is no translatable text, output {"blocks":[]}.
+            """
+
+            contextLines.append("Detect every distinct text region (splitting connected peanut bubble lobes into separate blocks), bound each region accurately in 0..1000, and translate into \(targetName).")
+            if let title = context.artworkTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                contextLines.append("Artwork title: \(title)")
+            }
+            if !context.knownTags.isEmpty {
+                contextLines.append("Tags: \(context.knownTags.prefix(6).joined(separator: ", "))")
+            }
+        }
+
+        let userPrompt = contextLines.joined(separator: "\n")
+
+        let modelName = resolvedModelName(config)
+        let res = try await executeMultimodalChat(
+            endpoint: endpoint,
+            apiKey: apiKey,
+            modelName: modelName,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            imageJPEGData: prepared.data,
+            imageDetail: "high",
+            temperature: 0.10,
+            maxTokens: 4096
+        )
+
+        if TranslationRefusalDetector.looksLikeRefusal(original: "", output: res.content) {
+            throw TranslationClientError.contentFiltered("模型拒绝翻译此图片")
+        }
+
+        let blocks = Self.parseImageTranslationBlocks(
+            rawContent: res.content,
+            imageWidth: prepared.width,
+            imageHeight: prepared.height,
+            allowVertical: allowVertical,
+            anchors: anchors
+        )
+        return (blocks, res.usage)
+    }
+
+    private func executeMultimodalChat(
+        endpoint: URL,
+        apiKey: String,
+        modelName: String,
+        systemPrompt: String,
+        userPrompt: String,
+        imageJPEGData: Data,
+        imageDetail: String,
+        temperature: Double,
+        maxTokens: Int,
+        allowHintRetry: Bool = true
+    ) async throws -> StreamedResult {
+        let dataURL = "data:image/jpeg;base64,\(imageJPEGData.base64EncodedString())"
+        var payload: [String: Any] = [
+            "model": modelName,
+            "temperature": temperature,
+            "max_tokens": maxTokens,
+            "stream": false,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                [
+                    "role": "user",
+                    "content": [
+                        ["type": "text", "text": userPrompt],
+                        ["type": "image_url", "image_url": ["url": dataURL, "detail": imageDetail]],
+                    ],
+                ],
+            ],
+        ]
+        let addedHint = attachNoThinkingHintIfApplicable(
+            payload: &payload,
+            endpoint: endpoint,
+            modelName: modelName
+        )
+
+        let bodyData = try JSONSerialization.data(withJSONObject: payload)
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = bodyData
+        request.timeoutInterval = 45
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw TranslationClientError.transientNetwork(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw TranslationClientError.invalidResponse("非 HTTP 响应")
+        }
+
+        if !(200...299).contains(http.statusCode) {
+            let msg = parseErrorMessage(from: data) ?? ""
+            let low = msg.lowercased()
+            if http.statusCode == 401 || http.statusCode == 402 {
+                throw TranslationClientError.unauthorized(
+                    statusCode: http.statusCode,
+                    message: msg.isEmpty ? "API 密钥无效或余额不足" : msg
+                )
+            }
+            if http.statusCode == 429 {
+                let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                throw TranslationClientError.rateLimited(retryAfter: retryAfter)
+            }
+            let isContentFilter = low.contains("content") && (low.contains("filter") || low.contains("policy") || low.contains("moderat") || low.contains("safety"))
+                || low.contains("inappropriate") || low.contains("sensitive") || low.contains("nsfw")
+                || low.contains("risk") || low.contains("inspection")
+            if isContentFilter {
+                throw TranslationClientError.contentFiltered(msg.isEmpty ? "内容触发安全审查" : msg)
+            }
+            if http.statusCode == 403 {
+                throw TranslationClientError.unauthorized(statusCode: 403, message: msg.isEmpty ? "访问被拒绝" : msg)
+            }
+            let isVisionReject = low.contains("image_url")
+                || low.contains("image input")
+                || low.contains("does not support image")
+                || low.contains("not support vision")
+                || low.contains("multimodal")
+                || low.contains("vision")
+                || (low.contains("image") && (low.contains("unsupported") || low.contains("not support") || low.contains("invalid") || low.contains("unknown variant")))
+                || (low.contains("content") && low.contains("expected a string"))
+            if isVisionReject {
+                throw TranslationClientError.visionUnsupported(msg.isEmpty ? "当前模型不支持图片输入" : msg)
+            }
+            if (http.statusCode == 400 || http.statusCode == 422), addedHint, allowHintRetry {
+                markNoThinkingHintUnsupported(endpoint: endpoint, model: modelName)
+                return try await executeMultimodalChat(
+                    endpoint: endpoint,
+                    apiKey: apiKey,
+                    modelName: modelName,
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt,
+                    imageJPEGData: imageJPEGData,
+                    imageDetail: imageDetail,
+                    temperature: temperature,
+                    maxTokens: maxTokens,
+                    allowHintRetry: false
+                )
+            }
+            if http.statusCode == 400 || http.statusCode == 422 {
+                throw TranslationClientError.invalidResponse(msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+            }
+            throw TranslationClientError.transientNetwork(msg.isEmpty ? "HTTP \(http.statusCode)" : msg)
+        }
+
+        let parsed = try parseCompletionResponse(data: data)
+        if parsed.finishReason == "content_filter" {
+            throw TranslationClientError.contentFiltered("content_filter")
+        }
+        return StreamedResult(content: parsed.content, usage: parsed.usage)
+    }
+
+    /// Generates a tiny 96×96 high-contrast JPEG containing "739" for cheap vision capability probing (~2 KB).
+    private static func makeVisionProbeJPEGData() -> Data? {
+        let size = CGSize(width: 96, height: 96)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 34, weight: .bold),
+                .foregroundColor: UIColor.black,
+            ]
+            let text = "739" as NSString
+            let textSize = text.size(withAttributes: attrs)
+            let origin = CGPoint(
+                x: floor((size.width - textSize.width) * 0.5),
+                y: floor((size.height - textSize.height) * 0.5)
+            )
+            text.draw(at: origin, withAttributes: attrs)
+        }
+        return image.jpegData(compressionQuality: 0.85)
+    }
+
+    /// Scales and compresses an artwork image to keep VLM payload fast & lightweight (~150–380 KB)
+    /// while preserving crisp comic text legibility and exact aspect ratio.
+    private static func compressImageForVLM(_ image: UIImage) -> (data: Data, width: CGFloat, height: CGFloat)? {
+        let srcW = image.size.width * image.scale
+        let srcH = image.size.height * image.scale
+        guard srcW > 4, srcH > 4, srcW.isFinite, srcH.isFinite else { return nil }
+
+        let aspect = max(srcW / srcH, srcH / srcW)
+        let maxSide: CGFloat = aspect > 1.85 ? 1440 : 1280
+        let ratio = min(1.0, maxSide / max(srcW, srcH))
+        let targetW = max(1, (srcW * ratio).rounded())
+        let targetH = max(1, (srcH * ratio).rounded())
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: CGSize(width: targetW, height: targetH), format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            image.draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        }
+
+        let maxBytes = 380 * 1024
+        for quality in [CGFloat(0.80), 0.70, 0.58] {
+            if let data = resized.jpegData(compressionQuality: quality), data.count <= maxBytes {
+                return (data, targetW, targetH)
+            }
+        }
+        guard let fallback = resized.jpegData(compressionQuality: 0.50) else { return nil }
+        return (fallback, targetW, targetH)
+    }
+
+    /// Parses structured VLM JSON blocks, resolving pixel-exact Vision `anchors` unions when present
+    /// and tolerating markdown code fences plus `0...1`, `0...1000`, or pixel coordinates for VLM-only boxes.
+    static func parseImageTranslationBlocks(
+        rawContent: String,
+        imageWidth: CGFloat,
+        imageHeight: CGFloat,
+        allowVertical: Bool,
+        anchors: [ImageTextAnchor] = []
+    ) -> [ImageTranslationBlock] {
+        let stripped = Self.stripThinkBlocks(rawContent).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else { return [] }
+
+        let jsonString: String
+        if let start = stripped.firstIndex(of: "{"), let end = stripped.lastIndex(of: "}"), start < end {
+            jsonString = String(stripped[start...end])
+        } else if let start = stripped.firstIndex(of: "["), let end = stripped.lastIndex(of: "]"), start < end {
+            jsonString = #"{"blocks":"# + String(stripped[start...end]) + "}"
+        } else {
+            return []
+        }
+
+        guard let data = jsonString.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawBlocks = root["blocks"] as? [[String: Any]] else {
+            return []
+        }
+
+        let anchorsByID: [Int: ImageTextAnchor] = Dictionary(uniqueKeysWithValues: anchors.map { ($0.id, $0) })
+        var usedAnchorIDs = Set<Int>()
+        var result: [ImageTranslationBlock] = []
+        result.reserveCapacity(min(rawBlocks.count, 40))
+
+        for entry in rawBlocks.prefix(40) {
+            let translated = (entry["text"] as? String ?? entry["translated"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !translated.isEmpty else { continue }
+            let original = (entry["original"] as? String ?? entry["source"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var resolvedRect: CGRect?
+            if !anchorsByID.isEmpty, let rawAnchorIDs = entry["anchors"] as? [Any], !rawAnchorIDs.isEmpty {
+                let ids: [Int] = rawAnchorIDs.compactMap { v in
+                    if let i = v as? Int { return i }
+                    if let d = v as? Double { return Int(d) }
+                    if let s = v as? String { return Int(s.trimmingCharacters(in: .whitespaces)) }
+                    return nil
+                }
+                let matched = ids.compactMap { id -> ImageTextAnchor? in
+                    guard !usedAnchorIDs.contains(id), let anc = anchorsByID[id] else { return nil }
+                    return anc
+                }
+                if !matched.isEmpty {
+                    matched.forEach { usedAnchorIDs.insert($0.id) }
+                    var union = matched[0].normalizedRect
+                    for anc in matched.dropFirst() {
+                        union = union.union(anc.normalizedRect)
+                    }
+                    // Gentle padding around tight OCR ink bounds so full glyphs & corner strokes are cleanly erased.
+                    let padX = max(0.010, min(0.024, union.width * 0.08))
+                    let padY = max(0.006, min(0.020, union.height * 0.06))
+                    let left = max(0.0, union.minX - padX)
+                    let top = max(0.0, union.minY - padY)
+                    let right = min(1.0, union.maxX + padX)
+                    let bottom = min(1.0, union.maxY + padY)
+                    resolvedRect = CGRect(x: left, y: top, width: max(0.015, right - left), height: max(0.015, bottom - top))
+                }
+            }
+
+            if resolvedRect == nil {
+                guard let rawBox = (entry["box"] as? [Any]) ?? (entry["bbox"] as? [Any]) ?? (entry["bbox_2d"] as? [Any]),
+                      rawBox.count == 4 else { continue }
+                let nums: [CGFloat] = rawBox.compactMap { v -> CGFloat? in
+                    if let d = v as? Double { return CGFloat(d) }
+                    if let i = v as? Int { return CGFloat(i) }
+                    if let s = v as? String, let d = Double(s) { return CGFloat(d) }
+                    return nil
+                }
+                guard nums.count == 4 else { continue }
+
+                let maxVal = nums.max() ?? 0
+                let nx1: CGFloat
+                let ny1: CGFloat
+                let nx2: CGFloat
+                let ny2: CGFloat
+                if maxVal <= 1.05 {
+                    nx1 = nums[0]; ny1 = nums[1]; nx2 = nums[2]; ny2 = nums[3]
+                } else if maxVal <= 1005 {
+                    nx1 = nums[0] / 1000.0; ny1 = nums[1] / 1000.0; nx2 = nums[2] / 1000.0; ny2 = nums[3] / 1000.0
+                } else {
+                    let w = max(imageWidth, 1)
+                    let h = max(imageHeight, 1)
+                    nx1 = nums[0] / w; ny1 = nums[1] / h; nx2 = nums[2] / w; ny2 = nums[3] / h
+                }
+
+                let left = min(max(0, min(nx1, nx2)), 0.99)
+                let right = min(max(left + 0.015, max(nx1, nx2)), 1.0)
+                let top = min(max(0, min(ny1, ny2)), 0.99)
+                let bottom = min(max(top + 0.015, max(ny1, ny2)), 1.0)
+                resolvedRect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            }
+
+            guard let rect = resolvedRect,
+                  rect.width >= 0.015, rect.height >= 0.015, !(rect.width > 0.92 && rect.height > 0.92) else {
+                continue
+            }
+
+            let rawDir = (entry["direction"] as? String ?? entry["orientation"] as? String ?? "").lowercased()
+            let direction: ImageTextDirection
+            if !allowVertical {
+                direction = .horizontal
+            } else if rawDir == "vertical" || rawDir == "v" {
+                direction = .vertical
+            } else if rawDir == "horizontal" || rawDir == "h" {
+                direction = .horizontal
+            } else {
+                direction = (rect.height > rect.width * 1.15) ? .vertical : .horizontal
+            }
+
+            let rawKind = (entry["kind"] as? String ?? entry["type"] as? String ?? "").lowercased()
+            let kind = ImageTextKind(rawValue: rawKind) ?? .bubble
+
+            let rawScale = (entry["scale"] as? String ?? entry["size"] as? String ?? "").lowercased()
+            let scale = ImageTextScale(rawValue: rawScale) ?? .normal
+
+            result.append(
+                ImageTranslationBlock(
+                    id: result.count,
+                    normalizedRect: rect,
+                    translatedText: translated,
+                    originalText: original.isEmpty ? translated : original,
+                    direction: direction,
+                    kind: kind,
+                    scale: scale
+                )
+            )
+        }
+        return result
     }
 
     private static func shouldFallbackToAppleNative(for error: TranslationClientError) -> Bool {
         switch error {
         case .contentFiltered, .transientNetwork, .invalidResponse, .rateLimited, .invalidConfiguration:
             return true
+        case .visionUnsupported:
+            return false
         case .unauthorized(let statusCode, _):
             return statusCode == 403
         }

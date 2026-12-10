@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import PixAPCore
@@ -198,6 +199,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
 
     let isEnabled: Bool
     let translateComments: Bool
+    let translateImages: Bool
     let novelAdvancedTranslationEnabled: Bool
     let novelMemoryRetentionDays: Int
     let baseURL: String
@@ -213,6 +215,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     init(
         isEnabled: Bool,
         translateComments: Bool,
+        translateImages: Bool = false,
         novelAdvancedTranslationEnabled: Bool,
         novelMemoryRetentionDays: Int,
         baseURL: String,
@@ -226,6 +229,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     ) {
         self.isEnabled = isEnabled
         self.translateComments = translateComments
+        self.translateImages = translateImages
         self.novelAdvancedTranslationEnabled = novelAdvancedTranslationEnabled
         self.novelMemoryRetentionDays = novelMemoryRetentionDays
         self.baseURL = baseURL
@@ -284,6 +288,7 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
+            translateImages: translateImages,
             novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
             novelMemoryRetentionDays: novelMemoryRetentionDays,
             baseURL: baseURL,
@@ -295,6 +300,17 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
             appleNativeFallbackEnabled: true,
             hasInstalledAppleOfflinePack: hasInstalledAppleOfflinePack
         )
+    }
+
+    /// True when targeting DeepSeek's official API with `deepseek-flash` (natively supports vision input).
+    var isOfficialDeepSeekFlash: Bool {
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let effectiveModel = trimmedModel.isEmpty ? Self.defaultModel.lowercased() : trimmedModel
+        guard effectiveModel == "deepseek-flash" else { return false }
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedBase.isEmpty { return true }
+        guard let host = resolvedEndpointURL?.host?.lowercased() else { return false }
+        return host == "api.deepseek.com"
     }
 
     // 用户决策：AI 翻译端点解析自动清除多余尾斜杠，对裸域名补齐 /v1/chat/completions，同时保留自定义版本路径与完整 /chat/completions 地址。
@@ -377,6 +393,57 @@ final class TranslationCircuitBreaker: @unchecked Sendable {
             message = nil
         }
     }
+}
+
+/// Cached vision/image-input support status for a `(baseURL, model)` pair.
+enum VisionSupportStatus: String, Equatable, Sendable {
+    case unknown
+    case supported
+    case unsupported
+}
+
+enum ImageTextDirection: String, Equatable, Sendable {
+    case vertical
+    case horizontal
+}
+
+enum ImageTextKind: String, Equatable, Sendable {
+    case bubble
+    case caption
+    case sfx
+}
+
+enum ImageTextScale: String, Equatable, Sendable {
+    case small
+    case normal
+    case large
+}
+
+/// Pixel-exact text region anchor detected on-device via Apple Vision (`RecognizeDocumentsRequest`),
+/// sent alongside the image so the VLM produces zero-drift grounding and clean multi-lobe splitting.
+struct ImageTextAnchor: Identifiable, Equatable, Sendable {
+    let id: Int
+    /// Normalized UIKit bounding box (origin top-left, 0...1).
+    let normalizedRect: CGRect
+    let ocrText: String
+    let isVertical: Bool
+}
+
+/// Structured comic/image translation region returned by VLM (or R-18 on-device fallback).
+struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
+    let id: Int
+    /// Normalized UIKit bounding box (origin top-left, 0...1).
+    let normalizedRect: CGRect
+    let translatedText: String
+    let originalText: String
+    let direction: ImageTextDirection
+    let kind: ImageTextKind
+    let scale: ImageTextScale
+}
+
+struct ImageTranslationResult: Sendable {
+    let blocks: [ImageTranslationBlock]
+    let usedAppleOfflineFallback: Bool
 }
 
 /// Notifications posted whenever translation availability, settings, or language changes.

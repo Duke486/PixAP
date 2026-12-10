@@ -9762,40 +9762,6 @@
         }
       }
     },
-    "more_from_author" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "More from Artist"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作者其他作品"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作者其他作品"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作者のその他の作品"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "작가의 다른 작품"
-          }
-        }
-      }
-    },
     "more_login_subtitle" : {
       "localizations" : {
         "en" : {
@@ -17960,40 +17926,6 @@
         }
       }
     },
-    "ocr_scanning" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recognizing text…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在识别图片文字…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在辨識圖片文字…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像内のテキストを認識中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 텍스트 인식 중…"
-          }
-        }
-      }
-    },
     "ocr_translate_image" : {
       "localizations" : {
         "en" : {
@@ -18024,40 +17956,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이미지 텍스트 번역"
-          }
-        }
-      }
-    },
-    "ocr_translation_unavailable" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable translation in Preferences first"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先在偏好设置中开启翻译功能"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請先在偏好設定中開啟翻譯功能"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "先に設定で翻訳機能を有効にしてください"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "먼저 설정에서 번역 기능을 켜 주세요"
           }
         }
       }
@@ -30177,31 +30075,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter API Key (Optional)"
+            "value" : "Enter API Key"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "输入 API 密钥（可选）"
+            "value" : "输入 API 密钥"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "輸入 API 金鑰（選填）"
+            "value" : "輸入 API 金鑰"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API キーを入力（任意）"
+            "value" : "API キーを入力"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "API 키 입력 (선택 사항)"
+            "value" : "API 키 입력"
           }
         }
       }
@@ -30517,31 +30415,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Used first when provided. Your key is stored only in this device's system secure storage."
+            "value" : "Used first when provided. Your key is stored only on this device."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "填写后优先使用，密钥仅保存在本机系统安全存储。"
+            "value" : "填写后优先使用，密钥仅保存在本机。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "填寫後優先使用，金鑰僅儲存在本機系統安全儲存。"
+            "value" : "填寫後優先使用，金鑰僅儲存在本機。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定時は優先して使用されます。キーはこの端末のシステムの安全なストレージにのみ保存されます。"
+            "value" : "入力時は優先使用されます。キーはこの端末内にのみ保存されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "입력하면 우선 사용되며, 키는 이 기기의 시스템 보안 저장소에만 저장됩니다."
+            "value" : "입력하면 우선 사용되며 키는 이 기기에만 저장됩니다."
           }
         }
       }
@@ -30857,31 +30755,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Active: Custom AI (switches to system offline translation if unavailable)"
+            "value" : "Active: Custom AI with offline fallback"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当前：自定义 AI（不可用时切换系统离线翻译）"
+            "value" : "当前：自定义 AI，支持离线回退"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目前：自訂 AI（無法使用時切換系統離線翻譯）"
+            "value" : "目前：自訂 AI，支援離線回退"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在：カスタム AI（利用不可時はオフライン翻訳に切替）"
+            "value" : "現在：カスタム AI、オフライン切替対応"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현재: 사용자 지정 AI (사용 불가 시 시스템 오프라인 번역으로 전환)"
+            "value" : "현재: 사용자 지정 AI, 오프라인 전환 지원"
           }
         }
       }
@@ -30925,19 +30823,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Download an offline language pack or enter an AI key"
+            "value" : "Download an offline pack or enter an AI key"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请下载系统离线语言包或填写 AI 密钥"
+            "value" : "请下载离线语言包或填写 AI 密钥"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請下載系統離線語言包或填寫 AI 金鑰"
+            "value" : "請下載離線語言套件或填寫 AI 金鑰"
           }
         },
         "ja" : {
@@ -31572,31 +31470,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "System language downloads may take a few minutes in the background. You can also check progress in Settings → Apps → Translate → Downloaded Languages."
+            "value" : "Downloads are handled by the system translation service; PixAP cannot control them. Check progress via top-right Manage Languages in the Translate app."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "システム言語パックのダウンロードはバックグラウンドで数分かかる場合があります。設定 → アプリ → 翻訳 → ダウンロードした言語 でも進捗を確認できます。"
+            "value" : "ダウンロードはシステムの翻訳コンポーネントが行うため、PixAP からは制御できません。システム「翻訳」App 右上の言語管理で進捗を確認できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "시스템 언어 팩 다운로드는 백그라운드에서 몇 분 걸릴 수 있습니다. 설정 → 앱 → 번역 → 다운로드된 언어에서도 진행 상태를 확인할 수 있습니다."
+            "value" : "다운로드는 시스템 번역 구성 요소에서 처리되며 PixAP에서 제어할 수 없습니다. 시스템 '번역' 앱 오른쪽 상단의 언어 관리에서 진행 상태를 확인할 수 있습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系统语言包下载可能需要数分钟并在后台继续；也可前往系统「设置 → App → 翻译 → 已下载的语言」查看进度。"
+            "value" : "下载任务由系统翻译组件进行，PixAP 无法干预。可在系统「翻译」App 右上角「语言管理」中查看进度。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系統語言套件下載可能需要數分鐘並在背景繼續；也可前往系統「設定 → App → 翻譯 → 已下載的語言」查看進度。"
+            "value" : "下載任務由系統翻譯元件進行，PixAP 無法干預。可在系統「翻譯」App 右上角「語言管理」中查看進度。"
           }
         }
       }
@@ -31641,31 +31539,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Download not completed yet. If you started downloading in the system sheet, it will continue in the background—tap Recheck later."
+            "value" : "Not finished yet. If downloading in the background, tap Recheck later."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロードは完了していません。システムシートで開始した場合はバックグラウンドで継続されます。しばらくしてから再確認してください。"
+            "value" : "ダウンロード未完了です。バックグラウンドで進行中の場合は後ほど再確認してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드가 완료되지 않았습니다. 시스템 시트에서 다운로드를 시작했다면 백그라운드에서 계속 진행되며 잠시 후 다시 확인할 수 있습니다."
+            "value" : "다운로드가 완료되지 않았습니다. 백그라운드에서 진행 중이면 잠시 후 다시 확인하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未完成语言包下载；若已在弹窗中开始下载，系统会在后台继续，稍后点「重新检测语言包」即可。"
+            "value" : "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未完成語言套件下載；若已在彈窗中開始下載，系統會在背景繼續，稍後點「重新偵測語言套件」即可。"
+            "value" : "未完成下載；若已在背景進行，稍後點「重新偵測語言套件」即可。"
           }
         }
       }
@@ -32424,35 +32322,36 @@
       }
     },
     "translation_system_offline_footer" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Translate offline after downloading language packs; also used automatically if Custom AI is unavailable."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载语言包后即可离线翻译；自定义 AI 不可用时也会自动切换。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載語言包後即可離線翻譯；自訂 AI 無法使用時也會自動切換。"
+            "value" : "Works offline and serves as a fallback when custom AI is unavailable."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "言語パックをダウンロードするとオフラインで翻訳できます。カスタム AI が利用できない場合も自動で切り替わります。"
+            "value" : "オフライン翻訳に対応し、カスタム AI が利用できない際に自動で切り替わります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "언어 팩을 다운로드하면 오프라인으로 번역할 수 있으며, 사용자 지정 AI를 사용할 수 없을 때도 자동으로 전환됩니다."
+            "value" : "오프라인 번역이 가능하며, 사용자 지정 AI를 사용할 수 없을 때 자동 전환됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可离线翻译，自定义 AI 不可用时自动切换。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可離線翻譯，自訂 AI 不可用時自動切換。"
           }
         }
       }
@@ -32559,40 +32458,6 @@
         }
       }
     },
-    "translation_test_success_format" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected · %d ms · %@ (\"%@\")"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接成功 · %d ms · %@（「%@」）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線成功 · %d ms · %@（「%@」）"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続成功 · %d ms · %@（「%@」）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "연결 성공 · %d ms · %@ (\"%@\")"
-          }
-        }
-      }
-    },
     "translation_title" : {
       "localizations" : {
         "en" : {
@@ -32657,6 +32522,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "댓글 번역"
+          }
+        }
+      }
+    },
+    "translation_translate_images" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translate Images"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像を翻訳"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻译图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻譯圖片"
+          }
+        }
+      }
+    },
+    "translation_translate_images_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimental, available in the full-screen image menu"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実験的機能、全画面画像ビューアの右上メニューから使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실험적 기능, 전체 화면 이미지 우측 상단 메뉴에서 사용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性功能，大图右上角菜单可用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "實驗性功能，大圖右上角選單可用"
           }
         }
       }
@@ -33919,6 +33854,516 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "홈 화면 위젯"
+          }
+        }
+      }
+    },
+    "translation_vision_check_passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model supports image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型支持图片输入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型支援圖片輸入"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このモデルは画像入力に対応しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원합니다"
+          }
+        }
+      }
+    },
+    "translation_vision_check_unsupported" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model does not support image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型不支持图片输入，无法开启"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型不支援圖片輸入，無法開啟"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このモデルは画像入力に非対応のため有効化できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원하지 않아 켤 수 없습니다"
+          }
+        }
+      }
+    },
+    "translation_test_success_vision_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms · Vision Ready"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms · 支持图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms · 支援圖片"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms · 画像対応"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms · 이미지 지원"
+          }
+        }
+      }
+    },
+    "translation_test_success_text_only_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms · Text Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms · 仅支持文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms · 僅支援文字"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms · テキストのみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms · 텍스트만 지원"
+          }
+        }
+      }
+    },
+    "translation_test_success_simple_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms"
+          }
+        }
+      }
+    },
+    "translation_error_invalid_key_short" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid API key"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 密钥无效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 金鑰無效"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API キーが無効です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 키가 유효하지 않습니다"
+          }
+        }
+      }
+    },
+    "debug_pretend_unknown_ds_vision_once" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretend DS Vision Support Unknown Next Test"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次测试假装不知道DS支持图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次測試假裝不知道DS支援圖片"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回テスト時にDSの画像対応を未確認として扱う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 테스트에서 DS 이미지 지원 여부를 모르는 것으로 처리"
+          }
+        }
+      }
+    },
+    "debug_pretend_unknown_ds_vision_once_done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Armed: next DS image translation check will run a live vision probe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生效，下次开启或检测 DS 图片翻译将强制实测"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生效，下次開啟或偵測 DS 圖片翻譯將強制實測"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定済み：次回のDS画像対応確認で実際に検証します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "적용됨: 다음 DS 이미지 번역 확인 시 실제 검증을 수행합니다"
+          }
+        }
+      }
+    },
+    "ocr_translating_image" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translating image…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在翻译图片…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在翻譯圖片…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像を翻訳中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역 중…"
+          }
+        }
+      }
+    },
+    "ocr_fallback_offline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched to on-device offline translation…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切换本地离线翻译…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切換本機離線翻譯…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフライン翻訳に切り替えました…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 번역으로 전환했습니다…"
+          }
+        }
+      }
+    },
+    "ocr_content_filtered" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked by model policy. Install an offline language pack as fallback."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒绝翻译此图片，可安装系统离线语言包兜底"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒絕翻譯此圖片，可安裝系統離線語言套件備援"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルにより拒否されました。オフライン言語パックをインストールすると代替翻訳できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델이 번역을 거부했습니다. 오프라인 언어 팩을 설치하면 대체 번역이 가능합니다."
+          }
+        }
+      }
+    },
+    "ocr_model_vision_unsupported" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current model does not support image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型不支持图片输入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型不支援圖片輸入"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のモデルは画像入力に対応していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원하지 않습니다"
+          }
+        }
+      }
+    },
+    "ocr_translate_failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image translation failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图片翻译失败"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖片翻譯失敗"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像の翻訳に失敗しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역에 실패했습니다"
+          }
+        }
+      }
+    },
+    "translation_vision_checking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking image support…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检测图片支持…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在偵測圖片支援…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像対応を確認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 지원 확인 중…"
+          }
+        }
+      }
+    },
+    "translation_retest_vision" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recheck"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新检测"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新偵測"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再確認"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 확인"
           }
         }
       }

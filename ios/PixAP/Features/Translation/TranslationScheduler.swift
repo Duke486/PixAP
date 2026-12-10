@@ -671,6 +671,13 @@ actor TranslationScheduler {
                 }
             }
 
+        case .visionUnsupported:
+            for item in items {
+                for sub in activeSubscribers(batchID: batchID, cacheKey: item.cacheKey) {
+                    sub.completion(.fallbackOriginal)
+                }
+            }
+
         case .transientNetwork, .invalidResponse, .invalidConfiguration:
             // Transient/network/parse errors are never persisted to negative_cache; retry once for all live items.
             if allowRetry || items.count > 1 {

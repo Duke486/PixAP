@@ -85,6 +85,21 @@ final class TranslationService {
         return snap.canTranslate && snap.translateComments
     }
 
+    var isImageTranslationEnabled: Bool {
+        let snap = settings.snapshot
+        // 用户决策：图片翻译必须配置 VLM 且已通过图片支持确认（DS 官方 Flash 默认支持），并开启「翻译图片」开关。
+        let hasVLM = snap.hasAPIKey || snap.isDemoMode
+        return snap.isFeatureAvailable
+            && snap.isEnabled
+            && snap.translateImages
+            && hasVLM
+            && settings.effectiveVisionSupportStatus == .supported
+    }
+
+    var canTranslateImages: Bool {
+        isImageTranslationEnabled
+    }
+
     /// Requests translation of a short/medium text (title, tag, comment, search trend/suggestion).
     /// Supports optional viewport dwell `debounceMs` (e.g. 200ms for waterfall feeds) and immediate
     /// cancellation when the caller scrolls off-screen or reuses a cell.
@@ -545,10 +560,70 @@ final class TranslationService {
     func testConnection() async throws -> TranslationConnectionTestResult {
         settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
-        let result = try await client.testConnection(config: config)
+        let forceProbe = settings.debugPretendUnknownDSVisionOnce
+        let result = try await client.testConnection(config: config, forceVisionProbe: forceProbe)
         settings.circuitBrokenMessage = nil
         await scheduler.resetCircuitBreaker()
+        if forceProbe {
+            settings.consumeDebugPretendUnknownDSVisionOnce()
+        }
+        if result.visionSupport != .unknown {
+            settings.recordVisionSupportStatus(result.visionSupport, baseURL: config.baseURL, model: config.model)
+        }
         return result
+    }
+
+    func testVisionSupport() async throws -> VisionSupportStatus {
+        settings.syncExternalDefaultsIfNeeded()
+        let config = settings.snapshot
+        defer {
+            settings.consumeDebugPretendUnknownDSVisionOnce()
+        }
+        let status = try await client.testVisionSupport(config: config)
+        settings.recordVisionSupportStatus(status, baseURL: config.baseURL, model: config.model)
+        return status
+    }
+
+    func translateImage(
+        _ image: UIImage,
+        context: TranslationContext,
+        anchors: [ImageTextAnchor] = []
+    ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
+        settings.syncExternalDefaultsIfNeeded()
+        let config = settings.snapshot
+        guard config.isFeatureAvailable, config.isEnabled, config.translateImages else {
+            throw TranslationClientError.invalidConfiguration("未开启图片翻译")
+        }
+        guard config.hasAPIKey || config.isDemoMode else {
+            throw TranslationClientError.invalidConfiguration("请先配置支持图片的 AI 模型")
+        }
+        let targetLang = config.targetLanguage.isJapanese ? .zhCN : config.targetLanguage
+        do {
+            let res = try await client.translateImageBlocks(
+                image: image,
+                targetLanguage: targetLang,
+                context: context,
+                anchors: anchors,
+                config: config
+            )
+            if res.usage.promptTokens > 0 || res.usage.completionTokens > 0 {
+                usage.recordAPIUsage(
+                    prompt: res.usage.promptTokens,
+                    cacheHit: res.usage.promptCacheHitTokens,
+                    completion: res.usage.completionTokens
+                )
+            }
+            return res
+        } catch let err as TranslationClientError {
+            if case .visionUnsupported = err {
+                settings.recordVisionSupportStatus(.unsupported, baseURL: config.baseURL, model: config.model)
+            } else if case .unauthorized(_, let msg) = err {
+                if TranslationCircuitBreaker.shared.trip(message: msg) {
+                    handleCircuitBreakNotice(message: msg)
+                }
+            }
+            throw err
+        }
     }
 
     func handleCircuitBreakNotice(message: String) {

@@ -132,12 +132,6 @@ final class ArtworkDetailViewController: UIViewController,
     private let authorAvatar = UIImageView()
     private let authorNameLabel = UILabel()
     private let followButton = UIButton(type: .system)
-    let authorRecentStripView = AuthorRecentWorksStripView()
-    private var authorRecentWorks: [ArtworkCardItem] = []
-    private var authorRecentWorksFetchedUserId: Int = 0
-    private var didScheduleAuthorRecentWorks = false
-    private var authorRecentWorksDelayWorkItem: DispatchWorkItem?
-    private var authorRecentWorksTask: Task<Void, Never>?
 
     let seriesBannerView = SeriesBannerView()
     private let titleHeaderRow = UIStackView()
@@ -252,8 +246,6 @@ final class ArtworkDetailViewController: UIViewController,
         padStageFallbackWorkItem?.cancel()
         scrollUnlockSafetyWorkItem?.cancel()
         quickJumpFinishWorkItem?.cancel()
-        authorRecentWorksDelayWorkItem?.cancel()
-        authorRecentWorksTask?.cancel()
         pdfExportTask?.cancel()
         ugoiraFetchTask?.cancel()
         if let player = ugoiraPlayer {
@@ -306,7 +298,6 @@ final class ArtworkDetailViewController: UIViewController,
             self.rebuildMoreMenu()
             self.rebuildBookmarkMenu()
             self.updateFollowAppearance()
-            self.authorRecentStripView.updateLocalization()
             self.renderDetails()
         }
 
@@ -448,10 +439,6 @@ final class ArtworkDetailViewController: UIViewController,
             padStageFallbackWorkItem = nil
             quickJumpFinishWorkItem?.cancel()
             quickJumpFinishWorkItem = nil
-            authorRecentWorksDelayWorkItem?.cancel()
-            authorRecentWorksDelayWorkItem = nil
-            authorRecentWorksTask?.cancel()
-            authorRecentWorksTask = nil
             pdfExportTask?.cancel()
             pdfExportTask = nil
             stopAndReleaseUgoira()
@@ -1377,17 +1364,6 @@ final class ArtworkDetailViewController: UIViewController,
             followButton.centerYAnchor.constraint(equalTo: authorCard.centerYAnchor),
         ])
 
-        authorRecentStripView.isHidden = true
-        authorRecentStripView.onSelectItem = { [weak self] authorItems, idx in
-            guard let self else { return }
-            self.onOpenRelated(authorItems, idx) { [weak self] targetId in
-                self?.authorRecentStripView.sourceImageView(for: targetId)
-            }
-        }
-        authorRecentStripView.onTapSeeAll = { [weak self] in
-            self?.handleOpenAuthor()
-        }
-
         titleLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 20, weight: .bold))
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 0
@@ -1453,7 +1429,8 @@ final class ArtworkDetailViewController: UIViewController,
             self?.navigateToTagSearch(tag)
         }
 
-        [authorCard, authorRecentStripView, seriesBannerView, titleHeaderRow, metaLabel, metadataBadgesView, captionTextView, tagsContainer]
+        // 用户决策：作品详情页不展示「作者其他作品」横条。
+        [authorCard, seriesBannerView, titleHeaderRow, metaLabel, metadataBadgesView, captionTextView, tagsContainer]
             .forEach { infoContentStack.addArrangedSubview($0) }
 
         if translationStateObserver == nil {
@@ -1708,83 +1685,6 @@ final class ArtworkDetailViewController: UIViewController,
         }
     }
 
-    // MARK: - Author Recent Works Horizontal Strip (Strictly Idle-Gated per AGENTS.md #5)
-
-    // 用户决策：详情页作者近作横向预览条严格在主图首图加载完成后延迟懒加载，绝不抢占主图带宽。
-    func scheduleAuthorRecentWorksFetchIfReady() {
-        let targetAuthorId = detail.authorId
-        guard targetAuthorId > 0,
-              authorRecentWorksFetchedUserId != targetAuthorId,
-              !didScheduleAuthorRecentWorks,
-              !isBeingDismissed,
-              view.window != nil else {
-            return
-        }
-        didScheduleAuthorRecentWorks = true
-        authorRecentWorksDelayWorkItem?.cancel()
-
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.authorRecentWorksDelayWorkItem = nil
-            guard !self.isBeingDismissed,
-                  self.view.window != nil,
-                  self.detail.authorId == targetAuthorId else {
-                self.didScheduleAuthorRecentWorks = false
-                return
-            }
-            self.fetchAuthorRecentWorks(userId: targetAuthorId)
-        }
-        authorRecentWorksDelayWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
-    }
-
-    private func fetchAuthorRecentWorks(userId: Int) {
-        authorRecentWorksTask?.cancel()
-        let currentArtworkId = artworkID
-        let preferManga = isMangaArtwork
-        authorRecentWorksTask = Task { @MainActor [weak self] in
-            let primaryType = preferManga ? "manga" : "illust"
-            var page = await NativeCoreService.shared.fetchUserWorksPage(userId: userId, workType: primaryType)
-            guard let self, !Task.isCancelled else { return }
-            var candidates = page.items.filter { $0.id != currentArtworkId }
-            if candidates.isEmpty && primaryType == "manga" {
-                page = await NativeCoreService.shared.fetchUserWorksPage(userId: userId, workType: "illust")
-                guard !Task.isCancelled else { return }
-                candidates = page.items.filter { $0.id != currentArtworkId }
-            }
-            self.authorRecentWorksTask = nil
-            guard self.detail.authorId == userId, !self.isBeingDismissed else { return }
-            self.authorRecentWorksFetchedUserId = userId
-
-            let filtered = Array(
-                NativeFeedDiskCache.reapplyLiveContentFilter(to: candidates, allowAI: false)
-                    .prefix(10)
-            )
-            self.authorRecentWorks = filtered
-            guard !filtered.isEmpty else {
-                self.authorRecentStripView.isHidden = true
-                return
-            }
-            self.authorRecentStripView.configure(
-                items: filtered,
-                nsfwMode: self.detail.nsfwMode,
-                palette: self.currentPalette,
-                traitCollection: self.traitCollection
-            )
-            if self.authorRecentStripView.isHidden {
-                self.authorRecentStripView.isHidden = false
-                if self.view.window != nil && !UIAccessibility.isReduceMotionEnabled {
-                    self.authorRecentStripView.alpha = 0
-                    UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-                        self.authorRecentStripView.alpha = 1
-                    }
-                } else {
-                    self.authorRecentStripView.alpha = 1
-                }
-            }
-        }
-    }
-
     func updateVisibleRelatedCards(force: Bool) {
         guard relatedState == .loaded,
               activeRelatedSlotView === relatedMasonryView,
@@ -1998,9 +1898,6 @@ final class ArtworkDetailViewController: UIViewController,
                 self.fetchUgoiraFramesAsyncIfNeeded()
             }
             self.renderDetails()
-            if (self.pageLoadedTiers[0] ?? 0) >= 3 || self.isPrimaryMediaIdle {
-                self.scheduleAuthorRecentWorksFetchIfReady()
-            }
             self.recordBrowsingStatsIfVisible()
             self.view.layoutIfNeeded()
             self.updateJumpButtonState(animated: false)
@@ -2546,7 +2443,7 @@ final class ArtworkDetailViewController: UIViewController,
     }
 
     /// Dismisses the full contiguous chain of nested `ArtworkPagerViewController` instances
-    /// (e.g. opened via related artworks or author recent works) before navigating to tag search,
+    /// (e.g. opened via related artworks) before navigating to tag search,
     /// ensuring no orphaned detail pagers remain stacked behind the search results sheet.
     private func navigateToTagSearch(_ tag: String) {
         let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2826,6 +2723,7 @@ final class ArtworkDetailViewController: UIViewController,
             artworkID: artworkID,
             isUgoira: detail.isUgoira,
             isManga: isMangaArtwork,
+            translationContext: currentTranslationContext,
             initialUgoiraImages: [],
             initialUgoiraDelays: [],
             initialUgoiraFrames: detail.isUgoira ? loadedUgoiraFrames : [],

@@ -548,20 +548,28 @@ struct NovelReaderAppearanceControls: View {
                                 ? NovelTypography.swiftUIFont(size: 19, family: choice.rawValue, bold: false)
                                 : .system(size: 19, weight: .regular)
                         )
+                        .lineLimit(1)
+                        .frame(height: 24)
                         .foregroundStyle(selected ? Color.accentColor : .primary)
                     if let percentText {
                         Text(percentText)
                             .font(.system(size: 11, weight: .semibold))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .frame(height: 14)
                             .foregroundStyle(isStalled ? Color.orange : Color.accentColor)
                     } else {
                         Text(choice.title)
                             .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(height: 14)
                             .foregroundStyle(selected ? Color.accentColor : .secondary)
                     }
                 }
+                // 用户决策：固定各字体选项卡片高度（58pt）与字形行高，避免不同 CJK 字体固有行高差异导致按钮大小不一。
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .frame(height: 58)
                 .background(
                     selected ? Color.accentColor.opacity(0.13) : Color(uiColor: .tertiarySystemFill),
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)

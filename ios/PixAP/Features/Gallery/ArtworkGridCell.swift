@@ -131,8 +131,15 @@ final class ArtworkGridCell: UICollectionViewCell {
             case .translated(let translated, let fromCache):
                 self.hasResolvedTranslation = true
                 if translated != originalTitle {
-                    // Footer height is already reserved consistently via `Self.footerHeight(...)`
-                    // so arriving translations never shrink or expand the artwork container by 18pt.
+                    let w = self.bounds.width > 20 ? self.bounds.width : 175
+                    let nextFooterH = Self.footerHeight(
+                        for: translated,
+                        cardWidth: w,
+                        pureImageMode: self.infoContainer.isHidden
+                    )
+                    if abs(self.infoHeightConstraint.constant - nextFooterH) > 0.5 {
+                        self.infoHeightConstraint.constant = nextFooterH
+                    }
                     TranslationRevealAnimator.applyMagicSweep(
                         to: self.titleLabel,
                         newText: translated,
@@ -376,12 +383,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         let heights = dynamicFooterHeights()
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return heights.singleLine }
-        // 用户决策：启用标题翻译且原文需翻译时，提前按两行标题高度预留统一页脚，避免译文到达后画作区跳变 18pt。
-        let translationConfig = TranslationSettingsStore.shared.snapshot
-        if translationConfig.canTranslate,
-           LocalTextFilter.shouldTranslate(trimmed, targetLanguage: translationConfig.targetLanguage) {
-            return heights.twoLine
-        }
+        // 用户决策：作品卡片页脚按实际标题宽度紧凑测算（单行 54pt / 两行 72pt），不为外语短标题强制预留两行空白。
         let font = Self.titleFont // Also refreshes cache if Dynamic Type category changed
         let quantizedWidth = Int(cardWidth.rounded())
         let cacheKey = "\(quantizedWidth)|\(trimmed)" as NSString

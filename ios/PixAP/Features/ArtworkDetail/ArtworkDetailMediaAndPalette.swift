@@ -1230,7 +1230,6 @@ extension ArtworkDetailViewController {
             if !isPrimaryMediaIdle {
                 isPrimaryMediaIdle = true
                 onPrimaryMediaIdle?()
-                scheduleAuthorRecentWorksFetchIfReady()
             }
         } else {
             isPrimaryMediaIdle = false
@@ -1287,9 +1286,6 @@ extension ArtworkDetailViewController {
         if index == 0 {
             extractPaletteIfNeeded(from: img)
             updatePadAmbientGlow(from: img, animated: animated)
-            if tier >= 3 {
-                scheduleAuthorRecentWorksFetchIfReady()
-            }
         }
         if isTwoColumnActive && index < 2 && padLoadStage == .stage1PrimaryPages {
             advancePadLoadStageIfReady()
@@ -1423,7 +1419,6 @@ extension ArtworkDetailViewController {
             self.infoCardTintView.backgroundColor = palette.infoCardTintOverlay
             self.authorCard.backgroundColor = palette.authorCardBackground
             self.authorCard.layer.borderColor = palette.authorCardBorder.resolvedColor(with: self.traitCollection).cgColor
-            self.authorRecentStripView.applyPalette(palette, traitCollection: self.traitCollection)
             self.seriesBannerView.applyPalette(palette, traitCollection: self.traitCollection)
             self.metadataBadgesView.applyPalette(palette, traitCollection: self.traitCollection)
             self.tagsContainer.applyPalette(palette, traitCollection: self.traitCollection)

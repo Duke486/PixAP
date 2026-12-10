@@ -261,12 +261,14 @@ final class TranslationSettingsStore: ObservableObject {
     private enum Keys {
         static let enabled = "pixap.ai_tr.enabled"
         static let translateComments = "pixap.ai_tr.translate_comments"
+        static let translateImages = "pixap.ai_tr.translate_images"
         static let novelAdvanced = "pixap.ai_tr.novel_advanced"
         static let novelMemoryRetentionDays = "pixap.ai_tr.novel_memory_retention_days"
         static let baseURL = "pixap.ai_tr.base_url"
         static let model = "pixap.ai_tr.model"
         static let maxConcurrency = "pixap.ai_tr.max_concurrency"
         static let appleNativeFallback = "pixap.ai_tr.apple_native_fallback"
+        static let visionSupportCache = "pixap.ai_tr.vision_support_cache"
     }
 
     static let defaultNovelMemoryRetentionDays = 14
@@ -301,6 +303,15 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
+    // 用户决策：图片翻译为实验性功能，默认关闭；未开启时不展示大图查看器中的图片翻译按钮。
+    @Published var translateImages: Bool {
+        didSet {
+            guard oldValue != translateImages else { return }
+            writeDefault(translateImages, forKey: Keys.translateImages)
+            broadcastStateChange()
+        }
+    }
+
     @Published var novelAdvancedTranslationEnabled: Bool {
         didSet {
             guard oldValue != novelAdvancedTranslationEnabled else { return }
@@ -322,6 +333,7 @@ final class TranslationSettingsStore: ObservableObject {
         didSet {
             guard oldValue != baseURL else { return }
             writeDefault(baseURL, forKey: Keys.baseURL)
+            refreshCachedVisionSupportStatus()
             broadcastStateChange()
         }
     }
@@ -330,6 +342,7 @@ final class TranslationSettingsStore: ObservableObject {
         didSet {
             guard oldValue != model else { return }
             writeDefault(model, forKey: Keys.model)
+            refreshCachedVisionSupportStatus()
             broadcastStateChange()
         }
     }
@@ -364,6 +377,8 @@ final class TranslationSettingsStore: ObservableObject {
     @Published private(set) var applePackDownloadStates: [String: ApplePackDownloadState] = [:]
     @Published private(set) var applePackFeedbackMessage: String?
     @Published private(set) var applePackFeedbackIsError: Bool = false
+    @Published private(set) var visionSupportStatus: VisionSupportStatus = .unknown
+    @Published private(set) var debugPretendUnknownDSVisionOnce: Bool = false
 
     private static let backgroundDownloadExpirySeconds: TimeInterval = 15 * 60
 
@@ -392,6 +407,8 @@ final class TranslationSettingsStore: ObservableObject {
             self.translateComments = true
         }
 
+        self.translateImages = defaults.bool(forKey: Keys.translateImages)
+
         self.novelAdvancedTranslationEnabled = defaults.bool(forKey: Keys.novelAdvanced)
         if defaults.object(forKey: Keys.novelMemoryRetentionDays) != nil {
             self.novelMemoryRetentionDays = max(0, defaults.integer(forKey: Keys.novelMemoryRetentionDays))
@@ -412,6 +429,12 @@ final class TranslationSettingsStore: ObservableObject {
         } else {
             self.appleNativeFallbackEnabled = true
         }
+
+        self.visionSupportStatus = Self.loadVisionSupportStatus(
+            defaults: defaults,
+            baseURL: self.baseURL,
+            model: self.model
+        )
 
         let center = NotificationCenter.default
         let settingsObserver = center.addObserver(
@@ -470,6 +493,7 @@ final class TranslationSettingsStore: ObservableObject {
         TranslationConfigSnapshot(
             isEnabled: isEnabled,
             translateComments: translateComments,
+            translateImages: translateImages,
             novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
             novelMemoryRetentionDays: novelMemoryRetentionDays,
             baseURL: baseURL,
@@ -495,9 +519,9 @@ final class TranslationSettingsStore: ObservableObject {
         applePackDownloadStates.values.contains(where: \.isBackgroundDownloading)
     }
 
-    func beginApplePackRequest(pairID: String) {
+    func beginApplePackRequest(pairID: String, feedbackMessage: String? = nil) {
         applePackDownloadStates[pairID] = .requestingSheet
-        applePackFeedbackMessage = nil
+        applePackFeedbackMessage = feedbackMessage
         applePackFeedbackIsError = false
     }
 
@@ -589,6 +613,86 @@ final class TranslationSettingsStore: ObservableObject {
         TranslationCircuitBreaker.shared.reset()
         broadcastStateChange()
         return true
+    }
+
+    private static func visionCacheKey(baseURL: String, model: String) -> String {
+        let host = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let mdl = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let effHost = host.isEmpty ? TranslationConfigSnapshot.defaultBaseURL.lowercased() : host
+        let effMdl = mdl.isEmpty ? TranslationConfigSnapshot.defaultModel.lowercased() : mdl
+        return "\(effHost)|\(effMdl)"
+    }
+
+    private static func loadVisionSupportStatus(
+        defaults: UserDefaults,
+        baseURL: String,
+        model: String
+    ) -> VisionSupportStatus {
+        let dict = defaults.dictionary(forKey: Keys.visionSupportCache) as? [String: String] ?? [:]
+        let key = visionCacheKey(baseURL: baseURL, model: model)
+        return dict[key].flatMap(VisionSupportStatus.init(rawValue:)) ?? .unknown
+    }
+
+    // 用户决策：DS 官方 deepseek-flash 默认支持图片输入无需探测；其它模型/地址须通过图片支持检测后才允许开启「翻译图片」。
+    var isOfficialDeepSeekFlash: Bool {
+        snapshot.isOfficialDeepSeekFlash
+    }
+
+    var effectiveVisionSupportStatus: VisionSupportStatus {
+        if isOfficialDeepSeekFlash && debugPretendUnknownDSVisionOnce {
+            return .unknown
+        }
+        if visionSupportStatus != .unknown {
+            return visionSupportStatus
+        }
+        if isDemoMode {
+            return .supported
+        }
+        if isOfficialDeepSeekFlash {
+            return .supported
+        }
+        return .unknown
+    }
+
+    /// One-shot debug helper: makes the next image-translation toggle / test treat official DS Flash
+    /// as unverified so the real vision probe flow can be tested end-to-end.
+    func armDebugPretendUnknownDSVisionOnce() {
+        debugPretendUnknownDSVisionOnce = true
+        recordVisionSupportStatus(.unknown)
+        if translateImages {
+            translateImages = false
+        }
+    }
+
+    func consumeDebugPretendUnknownDSVisionOnce() {
+        if debugPretendUnknownDSVisionOnce {
+            debugPretendUnknownDSVisionOnce = false
+        }
+    }
+
+    private func refreshCachedVisionSupportStatus() {
+        let next = Self.loadVisionSupportStatus(defaults: defaults, baseURL: baseURL, model: model)
+        if visionSupportStatus != next {
+            visionSupportStatus = next
+        }
+        // If user switched to a model/endpoint that is not confirmed vision-capable, auto-disable image translation.
+        if translateImages && effectiveVisionSupportStatus != .supported {
+            translateImages = false
+        }
+    }
+
+    func recordVisionSupportStatus(_ status: VisionSupportStatus, baseURL targetBaseURL: String? = nil, model targetModel: String? = nil) {
+        let b = targetBaseURL ?? baseURL
+        let m = targetModel ?? model
+        var dict = defaults.dictionary(forKey: Keys.visionSupportCache) as? [String: String] ?? [:]
+        let key = Self.visionCacheKey(baseURL: b, model: m)
+        if status == .unknown {
+            dict.removeValue(forKey: key)
+        } else {
+            dict[key] = status.rawValue
+        }
+        writeDefault(dict, forKey: Keys.visionSupportCache)
+        refreshCachedVisionSupportStatus()
     }
 
     func resetAdvancedDefaults() {

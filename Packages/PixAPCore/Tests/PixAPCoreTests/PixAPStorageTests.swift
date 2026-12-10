@@ -2830,12 +2830,45 @@ final class PixAPStorageTests: XCTestCase {
             "translation_pack_preparing",
             "translation_pack_downloading",
             "translation_refresh_download_status",
+            "translation_translate_images",
+            "translation_translate_images_subtitle",
+            "translation_vision_checking",
+            "translation_retest_vision",
+            "translation_vision_check_passed",
+            "translation_vision_check_unsupported",
+            "translation_test_success_vision_format",
+            "translation_test_success_text_only_format",
+            "translation_test_success_simple_format",
+            "translation_error_invalid_key_short",
+            "debug_pretend_unknown_ds_vision_once",
+            "debug_pretend_unknown_ds_vision_once_done",
+            "ocr_translating_image",
+            "ocr_fallback_offline",
+            "ocr_content_filtered",
+            "ocr_model_vision_unsupported",
+            "ocr_translate_failed",
         ]
         for key in newKeys {
             for lang in AppLanguage.allCases {
                 let text = PixAPL10n.text(key, language: lang, fallback: "__MISSING__")
                 XCTAssertNotEqual(text, "__MISSING__", "Missing l10n key '\(key)' for language \(lang)")
                 XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+
+        // User decision: translation settings copy avoids parenthetical clutter.
+        let noParenKeys = [
+            "translation_engine_summary_custom_with_offline",
+            "translation_api_key_placeholder",
+            "translation_translate_images_subtitle",
+            "translation_test_success_vision_format",
+            "translation_test_success_text_only_format",
+            "translation_test_success_simple_format",
+        ]
+        for key in noParenKeys {
+            for lang in AppLanguage.allCases {
+                let text = PixAPL10n.text(key, language: lang, fallback: "")
+                XCTAssertFalse(text.contains("(") || text.contains("（"), "Unexpected parenthesis in '\(key)' (\(lang)): \(text)")
             }
         }
     }

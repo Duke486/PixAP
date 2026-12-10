@@ -1149,6 +1149,7 @@ struct SimpleMarkdownView: View {
 struct AboutDebugMenuSheetView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject var updateManager: UpdateManager
+    @ObservedObject private var translationSettings = TranslationSettingsStore.shared
     let dismissGuardDuration: TimeInterval
     let onClose: () -> Void
     let onLaunchOOBEPreview: () -> Void
@@ -1347,6 +1348,42 @@ struct AboutDebugMenuSheetView: View {
                     .buttonStyle(.plain)
                     .listRowBackground(Color.pixapCardBackground)
                     .accessibilityIdentifier("settings-debug-forget-stats-oobe")
+                }
+
+                // 用户决策：调试菜单提供一次性操作项「下次测试假装不知道DS支持图片」，点击后清除 DS Flash 默认支持状态，
+                // 让下一次开启或测试图片支持时完整走一遍真实的图片能力探测流程。
+                Section(header: Text(model.l10n("translation_title", fallback: "翻译"))) {
+                    Button {
+                        model.triggerHaptic()
+                        translationSettings.armDebugPretendUnknownDSVisionOnce()
+                        PixAPHaptics.notification(.success)
+                        NativeHUD.showSuccess(
+                            model.l10n(
+                                "debug_pretend_unknown_ds_vision_once_done",
+                                fallback: "已生效，下次开启或检测 DS 图片翻译将强制实测"
+                            )
+                        )
+                    } label: {
+                        HStack(spacing: 8) {
+                            SettingsRowLabel(
+                                title: model.l10n(
+                                    "debug_pretend_unknown_ds_vision_once",
+                                    fallback: "下次测试假装不知道DS支持图片"
+                                ),
+                                symbol: "eye.trianglebadge.exclamationmark"
+                            )
+                            Spacer()
+                            if translationSettings.debugPretendUnknownDSVisionOnce {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.pixapCardBackground)
+                    .accessibilityIdentifier("settings-debug-pretend-unknown-ds-vision")
                 }
             }
             .listStyle(.insetGrouped)

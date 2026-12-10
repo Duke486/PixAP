@@ -120,7 +120,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 </p>
 
 - **Effortless Filtering**: Switch between Illustrations, Manga, Novels, and Artists right inside the search bar, and filter by AI status (All / Human-Only / AI-Only), popularity, or date range.
-- **Live Suggestions & Direct Links**: Get instant tag suggestions as you type, or paste any Pixiv / Pixivision link to jump straight to that page.
+- **Live Suggestions & Direct Links**: Get instant tag suggestions as you type, re-tap the Search tab to jump straight into the search box, or paste any Pixiv / Pixivision link to open that page directly.
 - **Three Reverse Search Engines**: Search from Photos, Camera, Clipboard, or by long-pressing any artwork using **SauceNAO**, **Ascii2D**, or **Trace.moe**.
 
 ---
@@ -156,6 +156,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 
 - **Works Out of the Box**: Download Apple's system offline language packs once to translate captions, tags, comments, and novels on-device at zero cost.
 - **Optional Custom AI**: Connect your own compatible AI model (API keys stay in your device Keychain) with optional novel context memory—and automatic fallback to offline translation if anything fails.
+- **Comic & Image Translation (Experimental)**: With a vision-capable custom AI model, translate manga speech bubbles, posters, and Japanese infographics from the full-screen viewer menu with automatic local bubble cleanup, vertical/horizontal typesetting, and tap-to-peek original artwork.
 
 ---
 
@@ -176,8 +177,8 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
 </p>
 
-- **Browse Comfortably Anywhere**: Independently choose to show, starfield-blur, replace, or hide **R-18**, **R-18G**, **Spoiler**, and **AI-Generated** works.
-- **Mutes & App Lock**: Mute tags, artists, artworks, or comments, sync your official Pixiv mute list, and protect the app with Face ID / Passcode and an App Switcher privacy mask.
+- **Browse Comfortably Anywhere**: Independently choose to show, starfield-blur, replace, or hide **R-18**, **R-18G**, **Spoiler**, and **AI-Generated** works, plus a separate sensitive-content policy for Home Screen Widgets.
+- **Mutes & App Lock**: Mute tags, novel keywords, artists, artworks, or comments, sync your official Pixiv mute list, and protect the app with Face ID / Passcode and an App Switcher privacy mask.
 
 ---
 
@@ -187,9 +188,9 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-09-more-preferences.jpg" alt="More Page and Preferences" width="100%" />
 </p>
 
-- **Tailored for Every Screen**: Quick cards for Manga and Novels at the top of *More*, native split view on iPad, and optional landscape browsing on iPhone.
+- **Tailored for Every Screen**: Quick cards for Manga and Novels at the top of *More*, fine-grained launch-tab selection (down to specific Home feeds or QuickView tabs), native split view on iPad, and optional landscape browsing on iPhone.
 - **Private On-Device Statistics**: Off by default; when enabled, tracks your trends, peak hours, favorite tags, and top artists purely on your device (never uploaded, protected by Face ID), complete with Replay stories and shareable posters.
-- **Easy Updates & Backups**: Check for updates in-app, back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
+- **Easy Updates & Backups**: Check for updates in-app, configure your image disk cache limit, and back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
 
 ---
 
@@ -224,7 +225,7 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-See [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for unsigned IPA packaging reference.
+See [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) for the public GitHub Actions unsigned IPA build & provenance workflow (and [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for local reference).
 
 </details>
 
