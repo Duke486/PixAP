@@ -82,7 +82,17 @@ public enum PixAPL10n {
         ]
     }
 
-    public static func rankingModeTitle(key: String, language: AppLanguage) -> String {
+    public static func rankingModeTitle(key: String, language: AppLanguage, isDemoMode: Bool = false) -> String {
+        // 用户决策：演示模式排行页的 R-18 模糊演示分栏（`day_r18`）禁止命名为 R18，统一展示为「剧透」及对应语种短词。
+        if isDemoMode && key == "day_r18" {
+            switch language {
+            case .zhCN: return "剧透"
+            case .zhTW: return "劇透"
+            case .enUS: return "Spoiler"
+            case .ja: return "ネタバレ"
+            case .ko: return "스포일러"
+            }
+        }
         switch key {
         case "day_r18_ai": return "🆁18 AI"
         case "day_r18": return "🆁18"

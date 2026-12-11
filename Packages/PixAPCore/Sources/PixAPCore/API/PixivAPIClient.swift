@@ -300,7 +300,9 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
             let resp = await demo.rankingIllusts(mode: mode, date: date, offset: offset)
-            cacheIllusts(resp.illusts)
+            if !mode.contains("r18") {
+                cacheIllusts(resp.illusts)
+            }
             return resp
         }
         let resp: PixivIllustsResponse

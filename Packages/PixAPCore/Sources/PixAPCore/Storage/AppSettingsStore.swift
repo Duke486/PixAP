@@ -228,9 +228,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         "day", "day_male", "day_female", "week_original", "week_rookie",
         "week", "month", "day_ai", "day_r18_ai", "day_r18", "week_r18", "week_r18g"
     ]
+    // 用户决策：演示模式排行页保留 R-18 分栏（内部键 `day_r18`）用于安全演示模糊/遮罩效果，UI 标题展示为「剧透」（不得出现 R18），图片仍从无害演示图库随机抽取。
     public static let demoRankingModeKeys: [String] = [
         "day", "day_male", "day_female", "week_original", "week_rookie",
-        "week", "month", "day_ai"
+        "week", "month", "day_ai", "day_r18"
     ]
 
     public let defaults: UserDefaults
@@ -408,6 +409,16 @@ public final class AppSettingsStore: @unchecked Sendable {
             if !defaults.bool(forKey: k("demo_rank_seeded")) {
                 defaults.set(Self.demoRankingModeKeys, forKey: k("mode_list"))
                 defaults.set(true, forKey: k("demo_rank_seeded"))
+                defaults.set(true, forKey: k("demo_rank_spoiler_seeded"))
+            } else if !defaults.bool(forKey: k("demo_rank_spoiler_seeded")) {
+                var stored = defaults.stringArray(forKey: k("mode_list")) ?? []
+                if stored.isEmpty {
+                    stored = Self.demoRankingModeKeys
+                } else if !stored.contains("day_r18") {
+                    stored.append("day_r18")
+                }
+                defaults.set(stored, forKey: k("mode_list"))
+                defaults.set(true, forKey: k("demo_rank_spoiler_seeded"))
             }
         }
     }

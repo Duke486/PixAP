@@ -182,6 +182,41 @@ final class PixAPMediaTests: XCTestCase {
         let novel12 = await demo.buildNovel(id: 112)
         XCTAssertEqual(novel12.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-09.jpg")?.primaryURLString)
 
+        // Verify DemoMode Ranking includes `day_r18` titled "剧透" (never "R18") with randomized harmless NSFW-blurred artworks
+        XCTAssertTrue(AppSettingsStore.demoRankingModeKeys.contains("day_r18"))
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .zhCN, isDemoMode: true), "剧透")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .zhTW, isDemoMode: true), "劇透")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .enUS, isDemoMode: true), "Spoiler")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .ja, isDemoMode: true), "ネタバレ")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .ko, isDemoMode: true), "스포일러")
+        XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "day_r18", language: .zhCN, isDemoMode: false), "🆁18")
+        for lang in AppLanguage.allCases {
+            let title = PixAPL10n.rankingModeTitle(key: "day_r18", language: lang, isDemoMode: true)
+            XCTAssertFalse(title.contains("18"), "Demo ranking spoiler tab must never display R18: \(title)")
+        }
+
+        let r18Page1 = await demo.rankingIllusts(mode: "day_r18", date: nil, offset: 0)
+        XCTAssertEqual(r18Page1.illusts.count, 24)
+        XCTAssertEqual(Set(r18Page1.illusts.map(\.id)).count, 24)
+        for ill in r18Page1.illusts {
+            XCTAssertTrue(ill.isNsfw)
+            XCTAssertEqual(ill.xRestrict, 1)
+            XCTAssertEqual(ill.sanityLevel, 6)
+            XCTAssertNotNil(DemoGalleryCatalog.item(forRemoteURL: ill.imageUrls.medium))
+        }
+
+        // Verify existing DemoMode settings migrate once to append `day_r18`, and stay un-checked if user removes it later
+        let migSuite = "com.duke486.pixap.demorankmig.\(UUID().uuidString)"
+        let migDefaults = UserDefaults(suiteName: migSuite)!
+        defer { migDefaults.removePersistentDomain(forName: migSuite) }
+        migDefaults.set(true, forKey: "pixap.demo.demo_rank_seeded")
+        migDefaults.set(["day", "week"], forKey: "pixap.demo.mode_list")
+        let migratedSettings = AppSettingsStore(defaults: migDefaults, appGroupDefaults: migDefaults, isDemoMode: true)
+        XCTAssertEqual(migratedSettings.rankingModeList, ["day", "week", "day_r18"])
+        migratedSettings.rankingModeList = ["day", "week"]
+        let reloadedSettings = AppSettingsStore(defaults: migDefaults, appGroupDefaults: migDefaults, isDemoMode: true)
+        XCTAssertEqual(reloadedSettings.rankingModeList, ["day", "week"])
+
         // Verify all 13 demo Pixivision articles use remote URLs (never remote URLs inside local *Path) and resolve cleanly
         let articleIds = [1, 2, 3, 4, 539, 9502, 9567, 9599, 11634, 12176, 12231, 12259, 12288]
         for aid in articleIds {

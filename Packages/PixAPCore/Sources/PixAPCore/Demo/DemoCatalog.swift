@@ -330,6 +330,8 @@ public actor DemoCatalog {
     // 用户决策：每次开启演示模式或冷启动时，将 40 张多元风格演示插画洗牌一次以保持发现页新鲜感，但每张作品的标题、标签、简介、画师身份、头像与主页横幅均与其真实画面精确绑定，杜绝图文错配。
     private var shuffledArtworks: [DemoGalleryItem]
     private var shuffledAvatars: [DemoGalleryItem]
+    // 用户决策：演示模式排行页「剧透」（`day_r18`）分栏使用无害演示图库随机顺序展示并启用模糊遮罩。
+    private var shuffledR18RankingIds: [Int]
 
     private static func makeShuffledArtworks() -> [DemoGalleryItem] {
         var list = DemoGalleryCatalog.artworks.shuffled()
@@ -351,6 +353,10 @@ public actor DemoCatalog {
         self.shuffledAvatars = (shuffledAvatars?.isEmpty == false)
             ? shuffledAvatars!
             : DemoGalleryCatalog.avatars
+        let uniqueCount = max(1, self.shuffledArtworks.count)
+        let firstWave = Array(1...uniqueCount).shuffled()
+        let secondWave = uniqueCount < 72 ? Array((uniqueCount + 1)...72).shuffled() : []
+        self.shuffledR18RankingIds = firstWave + secondWave
     }
 
     public func currentArtworkSequence() -> [DemoGalleryItem] {
@@ -665,15 +671,18 @@ public actor DemoCatalog {
     }
 
     public func rankingIllusts(mode: String, date: String?, offset: Int = 0) -> PixivIllustsResponse {
-        var ids = Array(1...72)
+        let isR18 = mode.contains("r18")
+        var ids = isR18 ? shuffledR18RankingIds : Array(1...72)
         if mode.contains("ai") {
             let ai = ids.filter { $0 % 7 == 0 && $0 % 5 != 0 }
             let rest = ids.filter { !ai.contains($0) }
             ids = ai + rest
         }
-        let shift = Self.stableSeed("\(mode)/\(date ?? "latest")") % ids.count
+        let shift = isR18
+            ? (date.map { Self.stableSeed("r18/\($0)") % max(1, ids.count) } ?? 0)
+            : (Self.stableSeed("\(mode)/\(date ?? "latest")") % max(1, ids.count))
         let rotated = Array(ids[shift...]) + Array(ids[..<shift])
-        let slice = Array(rotated.dropFirst(offset).prefix(24)).map { buildIllust(id: $0) }
+        let slice = Array(rotated.dropFirst(offset).prefix(24)).map { buildIllust(id: $0, forceNsfw: isR18) }
         let nextOffset = offset + slice.count
         return PixivIllustsResponse(
             illusts: slice,

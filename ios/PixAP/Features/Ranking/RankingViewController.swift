@@ -488,7 +488,7 @@ final class RankingViewController: UIViewController,
         let lang = runtime.settings.language
         let keys = runtime.isDemoMode ? AppSettingsStore.demoRankingModeKeys : AppSettingsStore.allRankingModeKeys
         allModeKeys = keys
-        allModeTitles = keys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+        allModeTitles = keys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang, isDemoMode: runtime.isDemoMode) }
 
         let saved = runtime.settings.rankingModeList.filter { keys.contains($0) }
         activeModeKeys = saved.isEmpty ? keys : saved
@@ -499,8 +499,9 @@ final class RankingViewController: UIViewController,
     }
 
     private var activeTitles: [String] {
-        let lang = PixAPRuntime.shared.settings.language
-        return activeModeKeys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang) }
+        let runtime = PixAPRuntime.shared
+        let lang = runtime.settings.language
+        return activeModeKeys.map { PixAPL10n.rankingModeTitle(key: $0, language: lang, isDemoMode: runtime.isDemoMode) }
     }
 
     private static let pixivJSTTimeZone = TimeZone(identifier: "Asia/Tokyo") ?? TimeZone(secondsFromGMT: 9 * 3600)!
