@@ -92,7 +92,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
     </td>
     <td width="50%" valign="top">
       <h3>🔒 隐私过滤与本地统计</h3>
-      敏感或 AI 作品可按需模糊、替换或隐藏；支持面容 ID 应用锁，以及仅存于本机的浏览统计与回忆海报。
+      特定类型或 AI 作品可按需模糊、替换或隐藏；支持面容 ID 应用锁，以及仅存于本机的浏览统计与回忆海报。
     </td>
   </tr>
 </table>
@@ -118,7 +118,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
   <img src="docs/posters/v2-03-search-discovery.jpg" alt="搜索与排行" width="100%" />
 </p>
 
-- 支持按插画、漫画、小说、画师搜索并筛选 AI 作品与热门收藏，粘贴 Pixiv 链接即可直达。
+- 支持按插画、漫画、小说、画师进行多维度标签、AI 与收藏筛选，粘贴 Pixiv 链接即可直达。
 - 内置 **SauceNAO**、**Ascii2D** 与 **Trace.moe**，相册、拍照或长按大图都能一键搜图。
 
 ---
@@ -177,7 +177,7 @@ PixAP 完全使用 Swift 原生编写，专为 Apple 设备打磨，追求轻快
   <img src="docs/posters/v2-08-content-privacy.jpg" alt="星尘遮罩与内容过滤" width="100%" />
 </p>
 
-- 可针对 R-18、剧透与 AI 作品分别设置星尘模糊、替换或隐藏，桌面小组件也能单独控制。
+- **内置灵活的内容过滤**：可针对特定内容、剧透与 AI 生成作品分别设置隐藏、遮罩或替换，桌面小组件也能单独控制。
 - 支持屏蔽标签、关键词、画师与作品，内置面容 ID 应用锁与后台防窥。
 
 ---
@@ -238,6 +238,14 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
 未签名 IPA 公开编译与构建溯源流程见 [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml)（本地参考脚本见 [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml)）。
 
 </details>
+
+---
+
+## 合规与免责声明
+
+- **非官方开源客户端**：PixAP 仅作为个人学习 Swift / Apple 原生界面架构的第三方开源浏览工具，与 pixiv Inc. 及 Apple Inc. 无任何官方关联。
+- **不托管内容与代理服务**：本项目不存储、不分发、不中转任何作品内容，也不提供任何网络代理或访问加速服务；所有内容均由用户通过自有 Pixiv 账号，在遵守官方服务条款与当地网络环境下直接访问。
+- **内容分级与合规使用**：客户端默认开启内容分级过滤保护，请仅在符合您所在国家/地区法律法规及年龄要求的前提下使用本项目。本项目完全免费、无商业化行为，禁止将其用于任何违法违规或商业用途。
 
 ---
 

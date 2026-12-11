@@ -39,7 +39,7 @@ APP_LOCALIZED_DESCRIPTION = (
     "Features:\n"
     "- Pure Swift UI, true-black Dark Mode, and iPad layouts\n"
     "- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n"
-    "- Popularity-estimated search for non-premium accounts, plus AI and bookmark filters\n"
+    "- Multi-dimensional tag, AI, and bookmark filtering across artworks and novels\n"
     "- CoreText light novel reader with page-turn animations and bilingual reading\n"
     "- Offline system translation and optional OpenAI-compatible AI translation\n"
     "- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n"

@@ -92,7 +92,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
     </td>
     <td width="50%" valign="top">
       <h3>🔒 Privacy Controls &amp; Local Stats</h3>
-      Blur, replace, or hide sensitive and AI artworks independently, lock the app with Face ID, and explore on-device browsing recaps and posters.
+      Blur, replace, or hide specific categories and AI artworks independently, lock the app with Face ID, and explore on-device browsing recaps and posters.
     </td>
   </tr>
 </table>
@@ -118,7 +118,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-03-search-discovery.jpg" alt="Search and Rankings" width="100%" />
 </p>
 
-- Search Illustrations, Manga, Novels, and Artists with AI and popularity filters, or paste any Pixiv link to jump straight in.
+- Search Illustrations, Manga, Novels, and Artists with multi-dimensional tag, AI, and bookmark filters, or paste any Pixiv link to jump straight in.
 - Built-in reverse image search with **SauceNAO**, **Ascii2D**, and **Trace.moe** from Photos, Camera, or any artwork.
 
 ---
@@ -177,7 +177,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
 </p>
 
-- Independently blur, replace, or hide R-18, spoiler, and AI works, with separate controls for Home Screen Widgets.
+- **Flexible content filtering**: independently hide, blur, or replace specific content, spoilers, and AI-generated works, with separate controls for Home Screen Widgets.
 - Mute tags, keywords, artists, and artworks, and lock the app with Face ID and a background privacy mask.
 
 ---
@@ -238,6 +238,14 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
 See [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) for the public GitHub Actions unsigned IPA build & provenance workflow (and [docs/build-workflows/build_ios.yml](docs/build-workflows/build_ios.yml) for local reference).
 
 </details>
+
+---
+
+## Compliance & Disclaimer
+
+- **Unofficial Open-Source Client**: PixAP is a third-party open-source browsing client built for learning Swift and Apple-native UI architecture. It is not affiliated with or endorsed by pixiv Inc. or Apple Inc.
+- **No Content Hosting or Proxy Service**: This project does not host, redistribute, or relay any artwork content, nor does it provide any network proxy or traffic acceleration service. All content is accessed directly by users via their own Pixiv accounts in compliance with Pixiv's Terms of Service and local network regulations.
+- **Content Rating & Lawful Use**: Strict content rating filters are enabled by default. Please use this project only in accordance with the laws, regulations, and age requirements of your jurisdiction. PixAP is completely free and non-commercial; any unlawful or commercial use is prohibited.
 
 ---
 
