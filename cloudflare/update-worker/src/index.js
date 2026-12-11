@@ -63,7 +63,7 @@ async function handleLatest(request, url, env, ctx) {
   const hasPeriodParam = url.searchParams.has("f");
   const hasDebugParam = url.searchParams.has("debug");
   const isDebugRequested = request.method === "GET" && url.searchParams.get("debug") === "1";
-  const isAuthorizedDebug = isDebugRequested && (await isAuthorizedStatsRequest(request, env));
+  const isAuthorizedDebug = isDebugRequested && (await isAuthorizedStatsRequest(request, url, env));
   const disableCache = hasPeriodParam || hasDebugParam;
 
   // Fetch release FIRST so 502 upstream failures never inflate D1 counters on client retries.
@@ -122,13 +122,15 @@ function shouldCountAnonymousRequest(request) {
   return true;
 }
 
-async function isAuthorizedStatsRequest(request, env) {
+// 用户决策：保留 ?token= 查询参数与 Authorization: Bearer 双方式鉴权，方便直接在浏览器通过书签打开统计面板。
+async function isAuthorizedStatsRequest(request, url, env) {
   const expectedToken = env.STATS_TOKEN;
   if (typeof expectedToken !== "string" || !expectedToken) return false;
-  // Strictly accept ONLY `Authorization: Bearer <token>`; never read secrets from URL query strings.
   const authHeader = request.headers.get("Authorization") || "";
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const provided = match ? match[1].trim() : "";
+  const bearerToken = match ? match[1].trim() : "";
+  const queryToken = (url.searchParams.get("token") || "").trim();
+  const provided = bearerToken || queryToken;
   if (!provided) return false;
   return timingSafeEqualString(provided, expectedToken);
 }
@@ -704,7 +706,7 @@ async function handleStats(request, url, env) {
     });
   }
 
-  if (!(await isAuthorizedStatsRequest(request, env))) {
+  if (!(await isAuthorizedStatsRequest(request, url, env))) {
     return jsonResponse({ error: "unauthorized" }, 401, {
       "Cache-Control": "no-store",
       "WWW-Authenticate": 'Bearer realm="pixap-stats"',
