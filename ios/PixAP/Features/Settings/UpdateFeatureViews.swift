@@ -110,7 +110,7 @@ final class UpdateManager: ObservableObject {
     private var isLaunchCheckSleeping = false
     private var activeCheckGeneration: UInt64 = 0
     private var lastObservedFrequency: UpdateCheckFrequency
-    private let simulatedPublishedAt = Date()
+    let simulatedPublishedAt = Date()
     private var settingsObserver: NSObjectProtocol?
     private var pendingDownloadURL: String?
 
@@ -141,8 +141,18 @@ final class UpdateManager: ObservableObject {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     }
 
+    var fallbackSimulatedReleaseInfo: ReleaseUpdateInfo {
+        UpdateClient.simulatedRelease(
+            currentVersion: currentVersion,
+            language: settings.language,
+            publishedAt: simulatedPublishedAt
+        )
+    }
+
+    // 用户决策：调试菜单「假装有新版本」默认把获取到的当前最新版本作为新版来假装；如果无法获取（含离线或演示模式），再展示纯示例性文本。
     var simulatedReleaseInfo: ReleaseUpdateInfo {
         UpdateClient.simulatedRelease(
+            fromLatest: runtime.isDemoMode ? nil : latestRelease,
             currentVersion: currentVersion,
             language: settings.language,
             publishedAt: simulatedPublishedAt
@@ -293,9 +303,7 @@ final class UpdateManager: ObservableObject {
                 let info = try await self.performUpdateCheck(currentVersion: version)
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
-                self.latestRelease = info
-                if !info.recentReleases.isEmpty { self.recentReleases = info.recentReleases }
-                self.aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
+                self.applyFetchedRelease(info)
                 if info.hasUpdate && self.settings.ignoreUpdateVersion != info.version {
                     self.isBannerDismissedForSession = false
                 }
@@ -331,6 +339,7 @@ final class UpdateManager: ObservableObject {
     /// Triggered automatically whenever the user opens the About page (or taps version to retry).
     func checkImmediatelyForAbout() {
         if debugSimulateUpdate {
+            fetchLatestForDebugSimulationIfNeeded()
             objectWillChange.send()
             return
         }
@@ -377,9 +386,7 @@ final class UpdateManager: ObservableObject {
                 let info = try await self.performUpdateCheck(currentVersion: version)
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
-                self.latestRelease = info
-                if !info.recentReleases.isEmpty { self.recentReleases = info.recentReleases }
-                self.aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
+                self.applyFetchedRelease(info)
             } catch {
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.aboutStatus = .failed
@@ -404,12 +411,65 @@ final class UpdateManager: ObservableObject {
         case openImmediately
     }
 
+    private func applyFetchedRelease(_ info: ReleaseUpdateInfo) {
+        let fallbackVersion = fallbackSimulatedReleaseInfo.version
+        latestRelease = info
+        if !info.recentReleases.isEmpty {
+            recentReleases = info.recentReleases
+        }
+        aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
+        if debugSimulateUpdate,
+           let activeDetail = detailSheetInfo,
+           activeDetail.version == fallbackVersion {
+            detailSheetInfo = simulatedReleaseInfo
+        }
+    }
+
+    private func fetchLatestForDebugSimulationIfNeeded() {
+        guard debugSimulateUpdate, !runtime.isDemoMode, latestRelease == nil else { return }
+        if isCheckInFlight {
+            if isLaunchCheckSleeping {
+                cancelLaunchCheckTask()
+            } else {
+                return
+            }
+        }
+        let version = currentVersion
+        guard !version.isEmpty else { return }
+
+        activeCheckGeneration &+= 1
+        let generation = activeCheckGeneration
+        isCheckInFlight = true
+        let allowAnonymous = settings.anonymousUsageCountingEnabled && !runtime.isDemoMode
+
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeCheckGeneration == generation {
+                    self.isCheckInFlight = false
+                }
+            }
+            do {
+                let outcome = try await UpdateClient.checkWithOutcome(
+                    currentVersion: version,
+                    allowAnonymousCounting: allowAnonymous,
+                    pendingPeriod: []
+                )
+                guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
+                self.applyFetchedRelease(outcome.info)
+            } catch {
+                // Failed to fetch latest release: keep `latestRelease` nil so `simulatedReleaseInfo`
+                // falls back to local placeholder release notes.
+            }
+        }
+    }
+
     func ignoreVersion(_ info: ReleaseUpdateInfo) {
         PixAPHaptics.impact(.light)
         let lang = settings.language
         pendingDownloadURL = nil
         withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
-            if debugSimulateUpdate && info.version == simulatedReleaseInfo.version {
+            if debugSimulateUpdate {
                 debugIgnoredSimulated = true
             } else {
                 settings.ignoreUpdateVersion = info.version
@@ -481,17 +541,23 @@ final class UpdateManager: ObservableObject {
     }
 
     func setDebugSimulateUpdate(_ enabled: Bool) {
+        let activeSimulatedVersion = simulatedReleaseInfo.version
+        let fallbackVersion = fallbackSimulatedReleaseInfo.version
         withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
             debugSimulateUpdate = enabled
             debugBannerDismissed = false
             debugIgnoredSimulated = false
             debugOverrideNeverFrequency = enabled
-            if !enabled, let activeDetail = detailSheetInfo, activeDetail.version == simulatedReleaseInfo.version {
+            if !enabled,
+               let activeDetail = detailSheetInfo,
+               activeDetail.version == activeSimulatedVersion || activeDetail.version == fallbackVersion {
                 pendingDownloadURL = nil
                 detailSheetInfo = nil
             }
         }
-        if !enabled && !runtime.isDemoMode {
+        if enabled {
+            fetchLatestForDebugSimulationIfNeeded()
+        } else if !runtime.isDemoMode {
             checkImmediatelyForAbout()
         }
     }
@@ -671,6 +737,14 @@ struct UpdateDetailSheetView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     heroHeader
                     notesCard
+                    if !recentHistoryEntries.isEmpty {
+                        RecentReleasesDividerSection(
+                            entries: recentHistoryEntries,
+                            currentVersion: currentVersion,
+                            language: language,
+                            l10n: l10n
+                        )
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
@@ -726,24 +800,31 @@ struct UpdateDetailSheetView: View {
         .padding(.top, 4)
     }
 
+    // 用户决策：更新详情页将「本次新版本更新内容」与「近期历史版本」拆分为独立卡片与明显视觉层级，确保主次泾渭分明。
     private var notesCard: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(l10n("update_release_notes", "更新内容"))
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
+            HStack(alignment: .center, spacing: 8) {
+                Text(l10n("update_release_notes", "更新内容"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 14) {
-                SimpleMarkdownView(markdown: resolvedReleaseNotes)
-                if !recentHistoryEntries.isEmpty {
-                    RecentReleasesDividerSection(entries: recentHistoryEntries, language: language, l10n: l10n)
-                }
+                Text(info.tagName)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+
+                Spacer(minLength: 0)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.pixapCardBackground, in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75))
+            .padding(.horizontal, 6)
+
+            SimpleMarkdownView(markdown: resolvedReleaseNotes, emphasis: .primary)
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.pixapCardBackground, in: shape)
+                .overlay(shape.strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 1))
         }
     }
 
@@ -1023,14 +1104,26 @@ enum SimpleMarkdownBlock: Equatable, Identifiable {
 }
 
 struct SimpleMarkdownView: View {
+    enum Emphasis {
+        case primary
+        case muted
+    }
+
     let markdown: String
+    var emphasis: Emphasis = .primary
 
     private var blocks: [SimpleMarkdownBlock] {
         SimpleMarkdownBlock.parse(markdown)
     }
 
+    private var isMuted: Bool { emphasis == .muted }
+    private var bodyFont: Font { isMuted ? .footnote : .subheadline }
+    private var bodyColor: Color { isMuted ? .secondary : .primary }
+    private var headingColor: Color { isMuted ? .primary.opacity(0.82) : .primary }
+    private var markerColor: Color { isMuted ? .secondary.opacity(0.75) : Color.accentColor }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: isMuted ? 8 : 10) {
             ForEach(blocks) { block in
                 blockView(block)
             }
@@ -1044,18 +1137,18 @@ struct SimpleMarkdownView: View {
         case let .heading(_, level, text):
             inlineText(text)
                 .font(headingFont(for: level))
-                .foregroundStyle(.primary)
-                .padding(.top, level <= 2 ? 4 : 2)
+                .foregroundStyle(headingColor)
+                .padding(.top, level <= 2 ? (isMuted ? 2 : 4) : (isMuted ? 1 : 2))
 
         case let .bulletItem(_, indent, text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(indent == 0 ? "•" : "◦")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(bodyFont.weight(.semibold))
+                    .foregroundStyle(markerColor)
                 inlineText(text)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineSpacing(3)
+                    .font(bodyFont)
+                    .foregroundStyle(bodyColor)
+                    .lineSpacing(isMuted ? 2.5 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(indent) * 14)
@@ -1063,19 +1156,19 @@ struct SimpleMarkdownView: View {
         case let .numberedItem(_, number, text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(number).")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Color.accentColor)
+                    .font(bodyFont.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(markerColor)
                 inlineText(text)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineSpacing(3)
+                    .font(bodyFont)
+                    .foregroundStyle(bodyColor)
+                    .lineSpacing(isMuted ? 2.5 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
         case let .blockquote(_, text):
             HStack(alignment: .top, spacing: 10) {
                 Capsule()
-                    .fill(Color.accentColor.opacity(0.45))
+                    .fill(isMuted ? Color.secondary.opacity(0.32) : Color.accentColor.opacity(0.45))
                     .frame(width: 3)
                 inlineText(text)
                     .font(.footnote)
@@ -1089,7 +1182,7 @@ struct SimpleMarkdownView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(bodyColor)
                     .padding(10)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1104,14 +1197,21 @@ struct SimpleMarkdownView: View {
 
         case let .paragraph(_, text):
             inlineText(text)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .lineSpacing(3.5)
+                .font(bodyFont)
+                .foregroundStyle(bodyColor)
+                .lineSpacing(isMuted ? 2.5 : 3.5)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func headingFont(for level: Int) -> Font {
+        if isMuted {
+            switch level {
+            case 1: return .subheadline.weight(.bold)
+            case 2: return .subheadline.weight(.semibold)
+            default: return .footnote.weight(.semibold)
+            }
+        }
         switch level {
         case 1: return .title3.weight(.bold)
         case 2: return .headline.weight(.bold)

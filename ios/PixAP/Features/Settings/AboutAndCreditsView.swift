@@ -575,11 +575,10 @@ private struct CreditAvatarView: View {
 extension UpdateManager {
     /// Returns up to 5 recent releases for the About "Release Notes" sheet.
     var activeChangelogEntries: [ReleaseHistoryEntry] {
-        if debugSimulateUpdate || PixAPRuntime.shared.isDemoMode {
-            let baseVersion = debugSimulateUpdate ? simulatedReleaseInfo.version : currentVersion
+        if PixAPRuntime.shared.isDemoMode {
             return Array(
                 ReleaseNotesLocalizer.simulatedRecentReleases(
-                    latestVersion: baseVersion,
+                    latestVersion: currentVersion,
                     latestDate: Date(),
                     count: ReleaseNotesLocalizer.defaultRecentLimit
                 ).prefix(ReleaseNotesLocalizer.defaultRecentLimit)
@@ -591,11 +590,20 @@ extension UpdateManager {
         if let latest = latestRelease {
             return latest.recentHistoryReleases(excludingLatest: false, limit: ReleaseNotesLocalizer.defaultRecentLimit)
         }
+        if debugSimulateUpdate {
+            return Array(
+                ReleaseNotesLocalizer.simulatedRecentReleases(
+                    latestVersion: fallbackSimulatedReleaseInfo.version,
+                    latestDate: simulatedPublishedAt,
+                    count: ReleaseNotesLocalizer.defaultRecentLimit
+                ).prefix(ReleaseNotesLocalizer.defaultRecentLimit)
+            )
+        }
         return []
     }
 
     func loadRecentReleasesIfNeeded(force: Bool = false) {
-        if debugSimulateUpdate || PixAPRuntime.shared.isDemoMode {
+        if PixAPRuntime.shared.isDemoMode {
             return
         }
         if !force && recentReleases.count >= 2 {
@@ -635,13 +643,15 @@ extension UpdateManager {
     }
 }
 
-/// Inline divider + "以下为近期的版本更新：" section rendered inside `UpdateDetailSheetView`
-/// immediately below the latest version's release notes.
-// 用户决策：更新日志当前版本内容下方显示分割线与「以下为近期的版本更新：」，随后列出最近 5 个版本的多语言更新日志。
+/// Distinct external divider band + independent muted history cards rendered inside `UpdateDetailSheetView`
+/// below the latest version's primary release notes card.
+// 用户决策：更新详情页将近期历史版本置于主卡片之外，通过带分割线的独立过渡区与降噪次级卡片呈现，与上方最新版本泾渭分明。
 struct RecentReleasesDividerSection: View {
     let entries: [ReleaseHistoryEntry]
+    var currentVersion: String? = nil
     let language: AppLanguage
     let l10n: (String, String?) -> String
+    @Environment(\.colorScheme) private var colorScheme
 
     private func formattedDate(_ date: Date?) -> String? {
         guard let date else { return nil }
@@ -652,44 +662,86 @@ struct RecentReleasesDividerSection: View {
         return formatter.string(from: date)
     }
 
+    private var historyCardFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.pixapCardBackground.opacity(0.76)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Divider()
-                .padding(.top, 4)
+        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(minWidth: 16, maxWidth: .infinity)
+                    .frame(height: 0.75)
 
-            Text(l10n("update_recent_versions_header", "以下为近期的版本更新："))
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                if index > 0 {
-                    Divider()
-                        .opacity(0.45)
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.caption2.weight(.semibold))
+                    Text(l10n("update_recent_versions_header", "以下为近期的版本更新："))
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
+                .foregroundStyle(.secondary)
+                .layoutPriority(1)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(minWidth: 16, maxWidth: .infinity)
+                    .frame(height: 0.75)
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+
+            ForEach(entries) { entry in
+                let isInstalledCurrent = currentVersion.map { entry.version == $0 } ?? false
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 8) {
                         Text(entry.tagName)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(isInstalledCurrent ? Color.primary.opacity(0.88) : Color.secondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .background(Color.primary.opacity(isInstalledCurrent ? 0.11 : 0.07), in: Capsule())
+
+                        if isInstalledCurrent {
+                            Text(l10n("changelog_current_version_badge", "当前版本"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
+                                )
+                        }
+
+                        Spacer(minLength: 8)
 
                         if let dateText = formattedDate(entry.publishedAt) {
                             Text(dateText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
-
-                        Spacer(minLength: 0)
                     }
 
                     let bodyText = entry.resolvedReleaseNotes(for: language)
                     if !bodyText.isEmpty {
-                        SimpleMarkdownView(markdown: bodyText)
+                        Divider()
+                            .opacity(0.45)
+                        SimpleMarkdownView(markdown: bodyText, emphasis: .muted)
                     }
                 }
+                .padding(15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(historyCardFill, in: cardShape)
+                .overlay(
+                    cardShape.strokeBorder(
+                        Color.primary.opacity(isInstalledCurrent ? 0.14 : 0.06),
+                        lineWidth: 0.75
+                    )
+                )
             }
         }
     }
@@ -700,6 +752,8 @@ struct ReleaseChangelogSheetView: View {
     @ObservedObject var model: MoreSettingsModel
     @ObservedObject var updateManager: UpdateManager
     let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     private var language: AppLanguage {
         model.settings.language
@@ -757,24 +811,34 @@ struct ReleaseChangelogSheetView: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            ForEach(entries) { entry in
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                                 let isCurrent = entry.version == updateManager.currentVersion
+                                let isHighlighted = isCurrent || (index == 0 && !entries.contains { $0.version == updateManager.currentVersion })
+                                let fill: Color = isHighlighted
+                                    ? Color.pixapCardBackground
+                                    : (colorScheme == .dark ? Color.white.opacity(0.045) : Color.pixapCardBackground.opacity(0.76))
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(alignment: .center, spacing: 8) {
                                         Text(entry.tagName)
                                             .font(.subheadline.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(isHighlighted ? Color.accentColor : Color.secondary)
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 3)
-                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                            .background(
+                                                isHighlighted ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07),
+                                                in: Capsule()
+                                            )
 
                                         if isCurrent {
                                             Text(model.l10n("changelog_current_version_badge", fallback: "当前版本"))
                                                 .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Color.accentColor)
                                                 .padding(.horizontal, 7)
                                                 .padding(.vertical, 3)
-                                                .background(Color.primary.opacity(0.07), in: Capsule())
+                                                .overlay(
+                                                    Capsule()
+                                                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.75)
+                                                )
                                         }
 
                                         Spacer(minLength: 8)
@@ -782,20 +846,28 @@ struct ReleaseChangelogSheetView: View {
                                         if let dateText = formattedDate(entry.publishedAt) {
                                             Text(dateText)
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(isHighlighted ? .secondary : .tertiary)
                                         }
                                     }
 
                                     let bodyText = entry.resolvedReleaseNotes(for: language)
                                     if !bodyText.isEmpty {
-                                        SimpleMarkdownView(markdown: bodyText)
+                                        Divider()
+                                            .opacity(0.45)
+                                        SimpleMarkdownView(
+                                            markdown: bodyText,
+                                            emphasis: isHighlighted ? .primary : .muted
+                                        )
                                     }
                                 }
                                 .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.pixapCardBackground, in: cardShape)
+                                .background(fill, in: cardShape)
                                 .overlay(
-                                    cardShape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+                                    cardShape.strokeBorder(
+                                        isHighlighted ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06),
+                                        lineWidth: isHighlighted ? 1 : 0.75
+                                    )
                                 )
                             }
                         }

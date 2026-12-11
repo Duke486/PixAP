@@ -62,8 +62,9 @@ public struct DemoGalleryItem: Sendable, Equatable, Hashable {
     }
 }
 
-/// Curated multi-category catalog of 62 clean, zero-oil-texture Pixiv-style assets
-/// (30 artworks, 10 artist avatars, 8 manga pages/covers, 8 novel covers, 6 wide 16:9 banners)
+/// Curated multi-category catalog of 80 clean, zero-oil-texture Pixiv-style assets
+/// (40 artworks, 10 artist avatars, 13 manga pages/covers including 5 crisp Japanese-dialogue
+/// showcase pages for image translation, 9 novel covers, 8 unique 16:9 artist banners)
 /// hosted under `assets/demo-gallery/` in the `Duke486/PixAP` GitHub repository.
 // 用户决策：演示模式图片存放于仓库独立目录 `assets/demo-gallery/`（不打包进 IPA），采用纯平滑数字板绘/赛璐璐/像素/网点漫画等去油画味多元风格，并按作品、漫画、小说封面、宽幅横幅与画师头像严格匹配情景与文字；优先 GitHub Raw 并自动降级 jsDelivr CDN，本地独立缓存 7 天（清理缓存可清空），断网时回退内置轻量占位图。
 public enum DemoGalleryCatalog {
@@ -110,18 +111,18 @@ public enum DemoGalleryCatalog {
             caption: "2026年の雪ミク記念イラスト❄️ 雪の結晶と淡い氷色のグラデーションにこだわりました。"
         ),
         DemoGalleryItem(
-            file: "art-06.jpg", width: 765, height: 1024,
-            title: "古い石門と魔導書",
-            tags: ["ファンタジー", "エルフ", "水彩"],
+            file: "art-06.jpg", width: 768, height: 1024,
+            title: "夕映えの旅エルフ",
+            tags: ["ファンタジー", "エルフ", "夕焼け", "透明感"],
             fallbackIndex: 5, kind: .artwork, authorId: 3,
-            caption: "旅の途中で古い石門にもたれて本を読む静かなひととき。線画を活かした淡彩仕上げです。"
+            caption: "茜色の夕空と黄金の逆光に包まれる旅のエルフ少女✨ 透明感のあるアニメ塗りを目指しました。"
         ),
         DemoGalleryItem(
             file: "art-07.jpg", width: 768, height: 1024,
-            title: "紅葉の鳥居と巫女",
-            tags: ["巫女", "紅葉", "和風", "女の子"],
+            title: "木漏れ日と紅葉",
+            tags: ["紅葉", "秋", "女の子", "透明感"],
             fallbackIndex: 6, kind: .artwork, authorId: 6,
-            caption: "秋晴れの神社と舞い散る紅葉を描きました🍁 朱色の鳥居と青空のコントラストが映える一枚です。"
+            caption: "秋晴れの木漏れ日と真っ赤な紅葉🍁 ニット帽とカーディガンのあったかコーデを描きました。"
         ),
         DemoGalleryItem(
             file: "art-08.jpg", width: 1200, height: 670,
@@ -159,11 +160,11 @@ public enum DemoGalleryCatalog {
             caption: "Mint green oversized jacket study with crisp graphic lines. Thank you for every bookmark!"
         ),
         DemoGalleryItem(
-            file: "art-13.jpg", width: 765, height: 1024,
+            file: "art-13.jpg", width: 768, height: 1024,
             title: "雨上がりの紫陽花",
-            tags: ["オリジナル", "浴衣", "紫陽花", "和風"],
+            tags: ["オリジナル", "浴衣", "紫陽花", "透明感"],
             fallbackIndex: 12, kind: .artwork, authorId: 6,
-            caption: "梅雨の雨上がりに石畳を歩く浴衣姿。淡い藤色と水色の紫陽花を丁寧に描きました☔️"
+            caption: "雨上がりの青空とビニール傘に光る水滴☔️ 水色の紫陽花浴衣で爽やかにまとめました。"
         ),
         DemoGalleryItem(
             file: "art-14.jpg", width: 1024, height: 768,
@@ -174,10 +175,10 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-15.jpg", width: 768, height: 1024,
-            title: "雪夜の白狐",
-            tags: ["和風", "狐", "冬", "版画"],
+            title: "雪夜の白狐少女",
+            tags: ["和風", "狐耳", "冬", "女の子"],
             fallbackIndex: 14, kind: .artwork, authorId: 6,
-            caption: "現代浮世絵・木版画風のフラットな配色で雪夜の白狐を描きました。藍と朱色の対比がお気に入りです。"
+            caption: "雪の降る神社で手のひらに雪の結晶を乗せる白狐少女❄️ 白と朱のコントラストにこだわりました。"
         ),
         DemoGalleryItem(
             file: "art-16.jpg", width: 960, height: 960,
@@ -202,10 +203,10 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-19.jpg", width: 1024, height: 768,
-            title: "雨夜のラーメン屋台",
-            tags: ["ドット絵", "風景", "夜", "ノスタルジー"],
+            title: "しおかぜ駅 · 16bit RPG",
+            tags: ["ドット絵", "ゲーム画面風", "海辺", "風景"],
             fallbackIndex: 18, kind: .artwork, authorId: 5,
-            caption: "高架下を走る通勤電車と雨上がりの水たまりをドット絵で打ちました🍜 自販機の映り込みがお気に入りです。"
+            caption: "懐かしの携帯機JRPG風に海辺のローカル駅をドット絵で打ちました🚃 会話ウィンドウまで全部ドットです！"
         ),
         DemoGalleryItem(
             file: "art-20.jpg", width: 960, height: 960,
@@ -250,11 +251,11 @@ public enum DemoGalleryCatalog {
             caption: "お題箱から「ほっぺをぷにっとする仲良し二人」☕️ ゆるっと描いた日常まとめの一枚です。"
         ),
         DemoGalleryItem(
-            file: "art-26.jpg", width: 1024, height: 768,
-            title: "Coastal Twilight '88",
-            tags: ["レトロ", "海辺", "夕焼け", "ノスタルジー"],
-            fallbackIndex: 25, kind: .artwork, authorId: 5,
-            caption: "80年代後半のシティポップOVAをイメージしたセル画風イラスト🚗 夕暮れの海岸ドライブ。"
+            file: "art-26.jpg", width: 768, height: 1024,
+            title: "青空へと続く白い階段",
+            tags: ["青空", "夏", "透明感", "女の子"],
+            fallbackIndex: 25, kind: .artwork, authorId: 1,
+            caption: "入道雲の広がる夏の空へまっすぐ伸びる白い階段☁️ 振り返る一瞬の透明感を大切にしました。"
         ),
         DemoGalleryItem(
             file: "art-27.jpg", width: 768, height: 1024,
@@ -272,10 +273,10 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-29.jpg", width: 1024, height: 768,
-            title: "ハンガー点検中",
-            tags: ["メカ", "SF", "オリジナル", "背景"],
+            title: "スカイポートの相棒ドロイド",
+            tags: ["SF", "メカ", "女の子", "オリジナル"],
             fallbackIndex: 28, kind: .artwork, authorId: 3,
-            caption: "丸型キャノピーの小型作業用二足メカと整備士さん。クリアな線画と最小限の影でまとめました。"
+            caption: "晴れた空中港デッキで相棒の小型浮遊ドロイドと記念撮影✌️ 白×コバルトブルーの爽やかSF配色！"
         ),
         DemoGalleryItem(
             file: "art-30.jpg", width: 768, height: 1024,
@@ -283,6 +284,76 @@ public enum DemoGalleryCatalog {
             tags: ["キャンプ", "星空", "冬", "日常"],
             fallbackIndex: 29, kind: .artwork, authorId: 8,
             caption: "満天の星の下、焚き火を囲んで温かいココアで乾杯🔥 冬の夜キャンプって最高ですよね。"
+        ),
+        DemoGalleryItem(
+            file: "art-31.jpg", width: 1024, height: 768,
+            title: "キャラクター設定資料 · ハル",
+            tags: ["設定資料", "オリジナル", "セーラー服", "キャラクターデザイン"],
+            fallbackIndex: 10, kind: .artwork, authorId: 1,
+            caption: "看板っ子ハルちゃんの三面図＋表情差分＋カラーパレット設定シートです📐 創作の参考にどうぞ！"
+        ),
+        DemoGalleryItem(
+            file: "art-32.jpg", width: 768, height: 1024,
+            title: "MINT STYLE · 秋号",
+            tags: ["ファッション", "テックウェア", "オリジナル", "雑誌風"],
+            fallbackIndex: 11, kind: .artwork, authorId: 7,
+            caption: "架空のシティガール雑誌表紙風イラスト！ミント配色ウインドブレーカーと縦組みタイポでまとめました。"
+        ),
+        DemoGalleryItem(
+            file: "art-33.jpg", width: 960, height: 960,
+            title: "猫耳カフェのちびステッカー",
+            tags: ["ちびキャラ", "猫耳", "グッズ", "喫茶店"],
+            fallbackIndex: 9, kind: .artwork, authorId: 2,
+            caption: "次回のイベント頒布用に描いた猫耳ちゃん6種ちびステッカーシートです🐱 どれがお好きですか？"
+        ),
+        DemoGalleryItem(
+            file: "art-34.jpg", width: 768, height: 1024,
+            title: "新作アクスタ届きました！",
+            tags: ["グッズ", "アクスタ", "セーラー服", "オリジナル"],
+            fallbackIndex: 10, kind: .artwork, authorId: 1,
+            caption: "ハルちゃんのアクリルスタンドとミニステッカーのサンプルが届きました✨ 印刷くっきりで大満足です！"
+        ),
+        DemoGalleryItem(
+            file: "art-35.jpg", width: 960, height: 960,
+            title: "窓辺のひとやすみ",
+            tags: ["オリジナル", "透明感", "セーラー服", "青空"],
+            fallbackIndex: 0, kind: .artwork, authorId: 1,
+            caption: "朝の光が差し込む教室でちょっと休憩☀️ 白×水色のハイキーな透明感を目指しました。"
+        ),
+        DemoGalleryItem(
+            file: "art-36.jpg", width: 960, height: 960,
+            title: "BLUE FREQUENCY // EP",
+            tags: ["初音ミク", "VOCALOID", "音楽", "ポップ"],
+            fallbackIndex: 3, kind: .artwork, authorId: 4,
+            caption: "ボカロオリジナルミニアルバムのジャケット風イラスト🎤 シアン×マゼンタの爽快なグラフィック構成です！"
+        ),
+        DemoGalleryItem(
+            file: "art-37.jpg", width: 960, height: 960,
+            title: "絵描きのカバンの中身",
+            tags: ["持ち物", "創作", "日常", "オリジナル"],
+            fallbackIndex: 20, kind: .artwork, authorId: 3,
+            caption: "お出かけスケッチの日の持ち物をフラットレイ風に並べてみました🎒 猫パスケースと液タブは必須です。"
+        ),
+        DemoGalleryItem(
+            file: "art-38.jpg", width: 768, height: 1024,
+            title: "純喫茶の苺パフェとメロンソーダ",
+            tags: ["食べ物", "スイーツ", "喫茶店", "日常"],
+            fallbackIndex: 1, kind: .artwork, authorId: 2,
+            caption: "レースカーテン越しの午後光にきらめく苺パフェとクリームソーダ🍓 飯テロ失礼します！"
+        ),
+        DemoGalleryItem(
+            file: "art-39.jpg", width: 1024, height: 768,
+            title: "海辺の古書店と屋根裏アトリエ",
+            tags: ["背景", "断面図", "星空", "猫"],
+            fallbackIndex: 29, kind: .artwork, authorId: 8,
+            caption: "1階が古書店、2階が望遠鏡と液タブのある屋根裏アトリエな海辺の小さな家の断面図です🌙"
+        ),
+        DemoGalleryItem(
+            file: "art-40.jpg", width: 768, height: 1024,
+            title: "青空のふたり",
+            tags: ["オリジナル", "青空", "セーラー服", "透明感"],
+            fallbackIndex: 7, kind: .artwork, authorId: 1,
+            caption: "水色と紺色の対照的なセーラー服で夏の雲海をふわりと舞うふたり☁️✨"
         ),
     ]
 
@@ -356,6 +427,41 @@ public enum DemoGalleryCatalog {
             fallbackIndex: 16, kind: .manga, authorId: 2,
             caption: "液タブの上って一番あったかいもんね……（実話ベースのエッセイ漫画）"
         ),
+        DemoGalleryItem(
+            file: "manga-05-p1.jpg", width: 810, height: 1080,
+            title: "放課後のメロンソーダ約束",
+            tags: ["漫画", "日常", "喫茶店", "セーラー服"],
+            fallbackIndex: 9, kind: .manga, authorId: 2,
+            caption: "放課後の純喫茶でメロンソーダと苺ケーキを分け合うフルカラー3ページ短編漫画です🍈🍰"
+        ),
+        DemoGalleryItem(
+            file: "manga-05-p2.jpg", width: 810, height: 1080,
+            title: "放課後のメロンソーダ約束 P2",
+            tags: ["漫画", "日常", "喫茶店", "セーラー服"],
+            fallbackIndex: 10, kind: .manga, authorId: 2,
+            caption: "一口ちょうだい作戦がバレた瞬間！"
+        ),
+        DemoGalleryItem(
+            file: "manga-05-p3.jpg", width: 810, height: 1080,
+            title: "放課後のメロンソーダ約束 P3",
+            tags: ["漫画", "日常", "喫茶店", "セーラー服"],
+            fallbackIndex: 11, kind: .manga, authorId: 2,
+            caption: "来週は限定いちごパフェを食べに行く約束🍓"
+        ),
+        DemoGalleryItem(
+            file: "manga-06.jpg", width: 810, height: 1080,
+            title: "締切とねこ",
+            tags: ["漫画", "4コマ", "猫", "創作"],
+            fallbackIndex: 16, kind: .manga, authorId: 5,
+            caption: "あと一時間で原稿が終わるはずだった夜のモノクロ4コマです🐈"
+        ),
+        DemoGalleryItem(
+            file: "manga-07.jpg", width: 810, height: 1080,
+            title: "新刊と即売会の朝",
+            tags: ["漫画", "4コマ", "創作", "日常"],
+            fallbackIndex: 13, kind: .manga, authorId: 3,
+            caption: "初めて新刊とアクスタを頒布した日の思い出フルカラー4コマ✨ いつも応援ありがとうございます！"
+        ),
     ]
 
     public static let novels: [DemoGalleryItem] = [
@@ -367,15 +473,18 @@ public enum DemoGalleryCatalog {
         DemoGalleryItem(file: "novel-06.jpg", width: 640, height: 960, title: "夕暮れの海辺列車に揺られて", tags: ["オリジナル", "海辺", "切ない"], fallbackIndex: 25, kind: .novel, authorId: 5),
         DemoGalleryItem(file: "novel-07.jpg", width: 640, height: 960, title: "見習い魔女と星屑のレシピ", tags: ["オリジナル", "ファンタジー", "星空"], fallbackIndex: 26, kind: .novel, authorId: 8),
         DemoGalleryItem(file: "novel-08.jpg", width: 640, height: 960, title: "夜空とランタンの夏祭り", tags: ["オリジナル", "夏", "恋愛"], fallbackIndex: 27, kind: .novel, authorId: 6),
+        DemoGalleryItem(file: "novel-09.jpg", width: 640, height: 960, title: "雨夜の歩道橋とミント色の自販機", tags: ["オリジナル", "夜", "日常"], fallbackIndex: 22, kind: .novel, authorId: 7),
     ]
 
     public static let banners: [DemoGalleryItem] = [
         DemoGalleryItem(file: "banner-01.jpg", width: 1200, height: 675, title: "雪夜の朱橋", tags: ["和風", "冬", "風景"], fallbackIndex: 28, kind: .banner, authorId: 6),
         DemoGalleryItem(file: "banner-02.jpg", width: 1200, height: 675, title: "海を渡る夏列車", tags: ["青空", "海辺", "風景"], fallbackIndex: 29, kind: .banner, authorId: 1),
         DemoGalleryItem(file: "banner-03.jpg", width: 1200, height: 675, title: "窓辺の喫茶時間", tags: ["喫茶店", "猫", "日常"], fallbackIndex: 30, kind: .banner, authorId: 2),
-        DemoGalleryItem(file: "banner-04.jpg", width: 1200, height: 675, title: "POP SOUND WAVE", tags: ["ポップ", "音楽", "VOCALOID"], fallbackIndex: 31, kind: .banner, authorId: 4),
+        DemoGalleryItem(file: "banner-04.jpg", width: 1200, height: 674, title: "STARLIGHT LIVE STAGE", tags: ["ポップ", "音楽", "VOCALOID"], fallbackIndex: 31, kind: .banner, authorId: 4),
         DemoGalleryItem(file: "banner-05.jpg", width: 1200, height: 675, title: "晴れた日のデジタルデスク", tags: ["創作", "スケッチ", "日常"], fallbackIndex: 30, kind: .banner, authorId: 3),
         DemoGalleryItem(file: "banner-06.jpg", width: 1200, height: 675, title: "銀河と天文台", tags: ["星空", "風景", "夜"], fallbackIndex: 31, kind: .banner, authorId: 8),
+        DemoGalleryItem(file: "banner-07.jpg", width: 1200, height: 674, title: "黄昏の高架線", tags: ["風景", "夕焼け", "ノスタルジー"], fallbackIndex: 29, kind: .banner, authorId: 5),
+        DemoGalleryItem(file: "banner-08.jpg", width: 1200, height: 674, title: "MINT SKYLINE", tags: ["風景", "テックウェア", "ファッション"], fallbackIndex: 28, kind: .banner, authorId: 7),
     ]
 
     public static let allItems: [DemoGalleryItem] = artworks + avatars + manga + novels + banners
@@ -418,10 +527,10 @@ public enum DemoGalleryCatalog {
         case 1: file = "banner-02.jpg" // 凪咲ハル: 晴空海岸电车
         case 2: file = "banner-03.jpg" // 小鳥遊みお: 午后咖啡馆窗景
         case 3: file = "banner-05.jpg" // 蒼井レン: 清透数位屏工作台
-        case 4: file = "banner-04.jpg" // shiori*: 波普音乐舞台
-        case 5: file = "banner-06.jpg" // kuroha_7: 深蓝星夜天文台
+        case 4: file = "banner-04.jpg" // shiori*: 星光音乐舞台
+        case 5: file = "banner-07.jpg" // kuroha_7: 黄昏雨后高架电车
         case 6: file = "banner-01.jpg" // 柚木そら: 雪夜朱红拱桥
-        case 7: file = "banner-05.jpg" // mira.sketch: 清透数位屏工作台
+        case 7: file = "banner-08.jpg" // mira.sketch: 薄荷青都市天际线
         default: file = "banner-06.jpg" // 星見カナタ: 银河天文台
         }
         return itemsByFilename[file] ?? banners[0]

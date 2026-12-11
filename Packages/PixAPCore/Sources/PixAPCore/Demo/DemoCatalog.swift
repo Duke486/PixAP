@@ -144,13 +144,26 @@ public actor DemoCatalog {
         "青春": "youth",
         "短編": "short story",
         "切ない": "bittersweet",
+        "秋": "autumn",
+        "狐耳": "fox ears",
+        "ゲーム画面風": "game screen",
+        "設定資料": "character sheet",
+        "キャラクターデザイン": "character design",
+        "雑誌風": "magazine cover",
+        "ちびキャラ": "chibi",
+        "グッズ": "merchandise",
+        "アクスタ": "acrylic standee",
+        "持ち物": "everyday carry",
+        "食べ物": "food",
+        "スイーツ": "sweets",
+        "断面図": "cutaway",
     ]
     private static let foreignTags = [
         "初音ミク", "オリジナル", "青空", "ドット絵", "ポップ", "和風",
         "セーラー服", "喫茶店", "星空", "風景", "テックウェア", "猫耳",
     ]
     private static let themes = [
-        "透明感", "ツインテール", "日常", "浴衣", "紅葉", "巫女", "版画", "レトロ",
+        "透明感", "ツインテール", "日常", "浴衣", "紅葉", "設定資料", "グッズ", "スイーツ",
         "アイソメトリック", "メカ", "キャンプ", "雪ミク", "VOCALOID", "落書き", "漫画", "4コマ",
         "宇宙服", "エルフ", "メイド", "入道雲", "蛍", "夏", "冬", "夕焼け",
     ]
@@ -192,6 +205,36 @@ public actor DemoCatalog {
     private static let mangaCatalog: [DemoMangaDefinition] = [
         DemoMangaDefinition(
             id: 1001,
+            title: "放課後のメロンソーダ約束",
+            authorId: 2,
+            pageFiles: ["manga-05-p1.jpg", "manga-05-p2.jpg", "manga-05-p3.jpg"],
+            tags: ["漫画", "日常", "喫茶店", "セーラー服", "オリジナル"],
+            caption: "放課後の純喫茶でメロンソーダと苺ケーキを分け合うフルカラー3ページ短編漫画です🍈🍰 ぜひスワイプ＆画像翻訳でも読んでみてください！",
+            seriesId: 2,
+            seriesTitle: "放課後の純喫茶メモ"
+        ),
+        DemoMangaDefinition(
+            id: 1002,
+            title: "締切とねこ",
+            authorId: 5,
+            pageFiles: ["manga-06.jpg"],
+            tags: ["漫画", "4コマ", "猫", "創作", "日常"],
+            caption: "「あと一時間で原稿が終わるぞ…！」からの猫ちゃん乱入モノクロ4コマ漫画🐈",
+            seriesId: 3,
+            seriesTitle: "作画デスクの日常"
+        ),
+        DemoMangaDefinition(
+            id: 1003,
+            title: "新刊と即売会の朝",
+            authorId: 3,
+            pageFiles: ["manga-07.jpg"],
+            tags: ["漫画", "4コマ", "創作", "日常", "オリジナル"],
+            caption: "初めて新刊とアクスタを頒布した即売会の朝の思い出フルカラー4コマ✨",
+            seriesId: 1,
+            seriesTitle: "放課後スケッチ部"
+        ),
+        DemoMangaDefinition(
+            id: 1004,
             title: "放課後のラムネ",
             authorId: 3,
             pageFiles: ["manga-01-p1.jpg", "manga-01-p2.jpg", "manga-01-p3.jpg"],
@@ -201,7 +244,7 @@ public actor DemoCatalog {
             seriesTitle: "放課後スケッチ部"
         ),
         DemoMangaDefinition(
-            id: 1002,
+            id: 1005,
             title: "猫耳喫茶の研修日記",
             authorId: 2,
             pageFiles: ["manga-02-p1.jpg", "manga-02-p2.jpg", "manga-02-p3.jpg"],
@@ -211,7 +254,7 @@ public actor DemoCatalog {
             seriesTitle: "猫耳喫茶の研修日記"
         ),
         DemoMangaDefinition(
-            id: 1003,
+            id: 1006,
             title: "急な雨とミニ傘",
             authorId: 3,
             pageFiles: ["manga-03.jpg"],
@@ -221,7 +264,7 @@ public actor DemoCatalog {
             seriesTitle: "放課後スケッチ部"
         ),
         DemoMangaDefinition(
-            id: 1004,
+            id: 1007,
             title: "締切前夜のペンタブ猫",
             authorId: 2,
             pageFiles: ["manga-04.jpg"],
@@ -231,7 +274,7 @@ public actor DemoCatalog {
             seriesTitle: "作画デスクの日常"
         ),
         DemoMangaDefinition(
-            id: 1005,
+            id: 1008,
             title: "放課後のラムネ · 夕暮れ番外編",
             authorId: 1,
             pageFiles: ["manga-01-p2.jpg", "manga-01-p3.jpg"],
@@ -241,17 +284,7 @@ public actor DemoCatalog {
             seriesTitle: "放課後スケッチ部"
         ),
         DemoMangaDefinition(
-            id: 1006,
-            title: "猫耳喫茶の閉店後ケーキ",
-            authorId: 2,
-            pageFiles: ["manga-02-p1.jpg", "manga-02-p3.jpg"],
-            tags: ["漫画", "猫耳", "喫茶店", "猫"],
-            caption: "閉店後に看板猫とショートケーキを分け合うほっこり回🍰",
-            seriesId: 2,
-            seriesTitle: "猫耳喫茶の研修日記"
-        ),
-        DemoMangaDefinition(
-            id: 1007,
+            id: 1009,
             title: "放課後のふたり・ミニ落書き集",
             authorId: 3,
             pageFiles: ["art-14.jpg", "manga-03.jpg", "manga-01-p2.jpg"],
@@ -261,10 +294,10 @@ public actor DemoCatalog {
             seriesTitle: "放課後まとめログ"
         ),
         DemoMangaDefinition(
-            id: 1008,
+            id: 1010,
             title: "ティータイム落書き＆猫エッセイ",
             authorId: 2,
-            pageFiles: ["art-25.jpg", "manga-02-p2.jpg", "manga-04.jpg"],
+            pageFiles: ["art-25.jpg", "manga-02-p2.jpg", "manga-06.jpg"],
             tags: ["漫画", "日常", "猫", "落書き"],
             caption: "お題箱のカラーイラストと喫茶店・愛猫エッセイ漫画のまとめです☕️",
             seriesId: 3,
@@ -294,7 +327,7 @@ public actor DemoCatalog {
     private var commentsByNovel: [Int: [PixivComment]] = [:]
     private var nextCommentId = 90_000
 
-    // 用户决策：每次开启演示模式或冷启动时，将 30 张多元风格演示插画洗牌一次以保持发现页新鲜感，但每张作品的标题、标签、简介、画师身份、头像与主页横幅均与其真实画面精确绑定，杜绝图文错配。
+    // 用户决策：每次开启演示模式或冷启动时，将 40 张多元风格演示插画洗牌一次以保持发现页新鲜感，但每张作品的标题、标签、简介、画师身份、头像与主页横幅均与其真实画面精确绑定，杜绝图文错配。
     private var shuffledArtworks: [DemoGalleryItem]
     private var shuffledAvatars: [DemoGalleryItem]
 
@@ -990,7 +1023,7 @@ public actor DemoCatalog {
                     ? "Translated Short Manga Selection [11] - Warm Slice of Life -"
                     : (isJA ? "癒やしの日常ショートマンガ特集 [11]" : "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -"),
                 pureTitle: isEN ? "Short Manga Selection" : (isJA ? "日常マンガ特集" : "汉化漫画作品特辑"),
-                thumbnail: assetURL("manga-01-p1.jpg"),
+                thumbnail: assetURL("manga-05-p1.jpg"),
                 articleUrl: "https://www.pixivision.net/\(isEN ? "en" : (isJA ? "ja" : "zh"))/a/11634",
                 publishDate: "2026-11-28",
                 category: "spotlight",
@@ -1086,13 +1119,13 @@ public actor DemoCatalog {
 
     public func watchlistManga() -> PixivWatchlistMangaResponse {
         let catalog: [(sid: Int, title: String, cover: String, authorId: Int, latestId: Int, count: Int)] = [
-            (1, "放課後スケッチ部", "manga-01-p1.jpg", 3, 1001, 12),
-            (2, "猫耳喫茶の研修日記", "manga-02-p1.jpg", 2, 1002, 9),
-            (3, "作画デスクの日常", "manga-04.jpg", 2, 1004, 15),
-            (4, "放課後まとめログ", "manga-03.jpg", 3, 1003, 7),
-            (5, "夕暮れ無人駅ダイアリー", "art-03.jpg", 1, 1005, 8),
+            (1, "放課後スケッチ部", "manga-07.jpg", 3, 1003, 12),
+            (2, "放課後の純喫茶メモ", "manga-05-p1.jpg", 2, 1001, 9),
+            (3, "作画デスクの日常", "manga-06.jpg", 5, 1002, 15),
+            (4, "放課後まとめログ", "manga-01-p1.jpg", 3, 1004, 7),
+            (5, "夕暮れ無人駅ダイアリー", "art-03.jpg", 1, 1008, 8),
             (6, "四季の和風帖", "art-13.jpg", 6, 1006, 6),
-            (7, "星降る丘のスケッチ", "art-30.jpg", 8, 1007, 10),
+            (7, "星降る丘のスケッチ", "art-39.jpg", 8, 1007, 10),
         ]
         let series = watchedSeries.sorted().map { sid -> PixivWatchlistMangaSeries in
             let meta = catalog.first(where: { $0.sid == sid }) ?? catalog[0]
@@ -1409,15 +1442,15 @@ public actor DemoCatalog {
             title: "雪夜の白狐と朱い鳥居",
             coverFile: "art-15.jpg", authorId: 6, seriesId: 203,
             tags: ["オリジナル", "和風", "冬", "ファンタジー"],
-            caption: "しんしんと雪の降る三日月の夜、石灯籠の上で道案内をしてくれた一匹の白狐にまつわる和風奇譚。",
+            caption: "しんしんと雪の降る夜、鳥居の灯りの下で雪の結晶を差し出してくれた白狐の少女にまつわる和風奇譚。",
             chapterImage1: "banner-01.jpg", chapterImage2: "art-07.jpg"
         ),
         DemoNovelSpec(
-            title: "雨夜のラーメン屋台と終電",
-            coverFile: "art-19.jpg", authorId: 5, seriesId: 203,
+            title: "雨夜の歩道橋とミント色の自販機",
+            coverFile: "novel-09.jpg", authorId: 7, seriesId: 203,
             tags: ["オリジナル", "夜", "日常", "ノスタルジー"],
-            caption: "高架下を走る最終電車の音と、赤い暖簾の向こうから漂う湯気。雨の夜に心がほどける小さな屋台の物語。",
-            chapterImage1: "art-26.jpg", chapterImage2: "art-17.jpg"
+            caption: "雨上がりの歩道橋、淡いミント色に光る自販機の前で交わした言葉。都会の黄昏が心をそっと照らす短編。",
+            chapterImage1: "banner-07.jpg", chapterImage2: "banner-08.jpg"
         ),
         DemoNovelSpec(
             title: "雪ミクと真冬のプラネタリウム",

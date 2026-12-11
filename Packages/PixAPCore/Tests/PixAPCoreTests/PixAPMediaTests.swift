@@ -121,13 +121,13 @@ final class PixAPMediaTests: XCTestCase {
     }
 
     func testDemoGalleryCatalogShuffledCyclicOrderAndExactDimensions() async throws {
-        XCTAssertEqual(DemoGalleryCatalog.artworks.count, 30)
+        XCTAssertEqual(DemoGalleryCatalog.artworks.count, 40)
         XCTAssertEqual(DemoGalleryCatalog.avatars.count, 10)
-        XCTAssertEqual(DemoGalleryCatalog.manga.count, 8)
-        XCTAssertEqual(DemoGalleryCatalog.novels.count, 8)
-        XCTAssertEqual(DemoGalleryCatalog.banners.count, 6)
-        XCTAssertEqual(DemoGalleryCatalog.allItems.count, 62)
-        XCTAssertEqual(Set(DemoGalleryCatalog.allItems.map(\.file)).count, 62)
+        XCTAssertEqual(DemoGalleryCatalog.manga.count, 13)
+        XCTAssertEqual(DemoGalleryCatalog.novels.count, 9)
+        XCTAssertEqual(DemoGalleryCatalog.banners.count, 8)
+        XCTAssertEqual(DemoGalleryCatalog.allItems.count, 80)
+        XCTAssertEqual(Set(DemoGalleryCatalog.allItems.map(\.file)).count, 80)
 
         for item in DemoGalleryCatalog.allItems {
             XCTAssertEqual(item.candidateURLs.count, 2)
@@ -138,23 +138,24 @@ final class PixAPMediaTests: XCTestCase {
             XCTAssertNotNil(DemoGalleryCatalog.fallbackBundledURL(for: item.primaryURLString))
         }
 
-        // Verify all 8 demo artists receive unique avatars and dedicated 16:9 banners
+        // Verify all 8 demo artists receive unique avatars and unique dedicated 16:9 banners
         let artistAvatars = (1...8).map { DemoGalleryCatalog.avatar(forArtistId: $0).file }
         XCTAssertEqual(Set(artistAvatars).count, 8)
-        for artistId in 1...8 {
-            let banner = DemoGalleryCatalog.banner(forArtistId: artistId)
+        let artistBanners = (1...8).map { DemoGalleryCatalog.banner(forArtistId: $0) }
+        XCTAssertEqual(Set(artistBanners.map(\.file)).count, 8)
+        for banner in artistBanners {
             XCTAssertEqual(banner.kind, .banner)
             XCTAssertGreaterThan(banner.width, banner.height)
         }
 
-        // Verify a single DemoCatalog session shuffles all 30 artworks and cycles cleanly with exact matched metadata
+        // Verify a single DemoCatalog session shuffles all 40 artworks and cycles cleanly with exact matched metadata
         let demo = DemoCatalog()
         let seq = await demo.currentArtworkSequence()
-        XCTAssertEqual(seq.count, 30)
+        XCTAssertEqual(seq.count, 40)
         XCTAssertEqual(Set(seq.map(\.file)), Set(DemoGalleryCatalog.artworks.map(\.file)))
 
         var firstCycleURLs: [String] = []
-        for id in 1...30 {
+        for id in 1...40 {
             let ill = await demo.buildIllust(id: id)
             let expected = seq[id - 1]
             XCTAssertEqual(ill.imageUrls.medium, expected.primaryURLString)
@@ -163,21 +164,23 @@ final class PixAPMediaTests: XCTestCase {
             XCTAssertEqual(ill.user.id, expected.authorId)
             firstCycleURLs.append(ill.imageUrls.medium)
         }
-        XCTAssertEqual(Set(firstCycleURLs).count, 30, "First 30 demo illusts must cycle through all 30 unique artworks")
+        XCTAssertEqual(Set(firstCycleURLs).count, 40, "First 40 demo illusts must cycle through all 40 unique artworks")
 
-        let wrapped = await demo.buildIllust(id: 31)
-        XCTAssertEqual(wrapped.imageUrls.medium, seq[0].primaryURLString, "ID 31 must wrap back to slot 0")
+        let wrapped = await demo.buildIllust(id: 41)
+        XCTAssertEqual(wrapped.imageUrls.medium, seq[0].primaryURLString, "ID 41 must wrap back to slot 0")
 
-        // Verify Manga tab starts with dedicated multi-page manga chapters & Novel covers use dedicated 2:3 novel assets
+        // Verify Manga tab leads with Japanese-dialogue translation showcase chapters & Novel covers use dedicated 2:3 assets
         let mangaFeed = await demo.mangaRecommend()
         XCTAssertEqual(mangaFeed.illusts.first?.id, 1001)
         XCTAssertEqual(mangaFeed.illusts.first?.pageCount, 3)
-        XCTAssertEqual(mangaFeed.illusts.first?.imageUrls.medium, DemoGalleryCatalog.item(named: "manga-01-p1.jpg")?.primaryURLString)
+        XCTAssertEqual(mangaFeed.illusts.first?.imageUrls.medium, DemoGalleryCatalog.item(named: "manga-05-p1.jpg")?.primaryURLString)
 
         let novel1 = await demo.buildNovel(id: 101)
         XCTAssertEqual(novel1.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-01.jpg")?.primaryURLString)
         let novel4 = await demo.buildNovel(id: 104)
         XCTAssertEqual(novel4.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-04.jpg")?.primaryURLString)
+        let novel12 = await demo.buildNovel(id: 112)
+        XCTAssertEqual(novel12.imageUrls.medium, DemoGalleryCatalog.item(named: "novel-09.jpg")?.primaryURLString)
 
         // Verify all 13 demo Pixivision articles use remote URLs (never remote URLs inside local *Path) and resolve cleanly
         let articleIds = [1, 2, 3, 4, 539, 9502, 9567, 9599, 11634, 12176, 12231, 12259, 12288]

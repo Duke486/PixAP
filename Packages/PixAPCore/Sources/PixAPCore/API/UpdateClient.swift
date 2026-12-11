@@ -49,6 +49,22 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
         hasUpdate = try c.decode(Bool.self, forKey: .hasUpdate)
     }
+
+    /// Returns a copy marked as an available update (`hasUpdate = true`) for Debug Menu simulation
+    /// while preserving the real release's tag, URL, publish date, localized notes, and history.
+    public func asSimulatedUpdate() -> ReleaseUpdateInfo {
+        guard !hasUpdate else { return self }
+        return ReleaseUpdateInfo(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: releaseNotes,
+            localizedReleaseNotes: localizedReleaseNotes,
+            recentReleases: recentReleases,
+            publishedAt: publishedAt,
+            hasUpdate: true
+        )
+    }
 }
 
 // MARK: - Anonymous Active User Counting (Zero-ID Period Marker)
@@ -1018,6 +1034,23 @@ public enum UpdateClient {
                 entryDepth -= 1
             }
         }
+    }
+
+    // 用户决策：调试菜单「假装有新版本」默认把获取到的当前最新版本作为新版来假装；若无法获取最新发行版（含离线或演示模式），再回退展示本地纯示例性排版占位文案。
+    public static func simulatedRelease(
+        fromLatest latest: ReleaseUpdateInfo?,
+        currentVersion: String,
+        language: AppLanguage = .zhCN,
+        publishedAt: Date = Date()
+    ) -> ReleaseUpdateInfo {
+        if let latest {
+            return latest.asSimulatedUpdate()
+        }
+        return simulatedRelease(
+            currentVersion: currentVersion,
+            language: language,
+            publishedAt: publishedAt
+        )
     }
 
     /// Generates a deterministic, harmless local Release payload for Debug Menu simulation

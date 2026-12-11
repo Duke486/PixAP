@@ -456,4 +456,64 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         XCTAssertEqual(fromAtom[0].resolvedReleaseNotes(for: .zhCN), "2.7 附件简中")
         XCTAssertEqual(fromAtom[1].resolvedReleaseNotes(for: .enUS), "Atom 2.6")
     }
+
+    func testSimulatedReleasePrefersFetchedLatestAndFallsBackToPlaceholder() {
+        let publishDate = Date(timeIntervalSince1970: 1_765_000_000)
+        let recent = [
+            ReleaseHistoryEntry(
+                tagName: "v2.5.1",
+                version: "2.5.1",
+                htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.5.1",
+                releaseNotes: "Real notes 2.5.1",
+                localizedReleaseNotes: ["zh-CN": "真实 2.5.1 简中", "en-US": "Real 2.5.1 EN"],
+                publishedAt: publishDate
+            ),
+            ReleaseHistoryEntry(
+                tagName: "v2.5.0",
+                version: "2.5.0",
+                htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.5.0",
+                releaseNotes: "Real notes 2.5.0",
+                localizedReleaseNotes: ["zh-CN": "真实 2.5.0 简中", "en-US": "Real 2.5.0 EN"],
+                publishedAt: publishDate.addingTimeInterval(-86_400 * 7)
+            ),
+        ]
+        let fetchedLatest = ReleaseUpdateInfo(
+            tagName: "v2.5.1",
+            version: "2.5.1",
+            htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.5.1",
+            releaseNotes: "Real notes 2.5.1",
+            localizedReleaseNotes: ["zh-CN": "真实 2.5.1 简中", "en-US": "Real 2.5.1 EN"],
+            recentReleases: recent,
+            publishedAt: publishDate,
+            hasUpdate: false
+        )
+
+        // When current latest release is available, pretend it is a new update preserving real metadata & notes.
+        let simulatedFromLatest = UpdateClient.simulatedRelease(
+            fromLatest: fetchedLatest,
+            currentVersion: "2.5.1",
+            language: .zhCN
+        )
+        XCTAssertTrue(simulatedFromLatest.hasUpdate)
+        XCTAssertEqual(simulatedFromLatest.tagName, "v2.5.1")
+        XCTAssertEqual(simulatedFromLatest.version, "2.5.1")
+        XCTAssertEqual(simulatedFromLatest.htmlURL, "https://github.com/Duke486/PixAP/releases/tag/v2.5.1")
+        XCTAssertEqual(simulatedFromLatest.publishedAt, publishDate)
+        XCTAssertEqual(simulatedFromLatest.resolvedReleaseNotes(for: .zhCN), "真实 2.5.1 简中")
+        XCTAssertEqual(simulatedFromLatest.resolvedReleaseNotes(for: .enUS), "Real 2.5.1 EN")
+        XCTAssertEqual(simulatedFromLatest.recentHistoryReleases(excludingLatest: true, limit: 5).map(\.tagName), ["v2.5.0"])
+
+        // When latest release cannot be fetched, fall back to deterministic local placeholder release notes.
+        let fallbackSimulated = UpdateClient.simulatedRelease(
+            fromLatest: nil,
+            currentVersion: "2.5.1",
+            language: .zhCN,
+            publishedAt: publishDate
+        )
+        XCTAssertTrue(fallbackSimulated.hasUpdate)
+        XCTAssertEqual(fallbackSimulated.tagName, "v2.6.0")
+        XCTAssertEqual(fallbackSimulated.version, "2.6.0")
+        XCTAssertTrue(fallbackSimulated.resolvedReleaseNotes(for: .zhCN).contains("模拟更新预览"))
+        XCTAssertTrue(fallbackSimulated.resolvedReleaseNotes(for: .enUS).contains("Simulated Update Preview"))
+    }
 }

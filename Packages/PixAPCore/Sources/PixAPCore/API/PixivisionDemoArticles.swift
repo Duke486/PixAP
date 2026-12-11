@@ -176,10 +176,10 @@ extension PixivisionClient {
             let illPop = await demo.illustByFile("art-18.jpg")
             let coverUrl = galleryURL("banner-04.jpg")
             let blocks: [PixivisionInterviewBlock] = [
-                PixivisionInterviewBlock(type: "heading", text: "第1名：雨夜高架桥与复古像素风（ドット絵）"),
+                PixivisionInterviewBlock(type: "heading", text: "第1名：16-bit 像素游戏画面风（ドット絵）"),
                 PixivisionInterviewBlock(
                     type: "quote",
-                    text: "以利落点阵与克制夜景配色描绘雨夜拉面屋台和通勤电车，本月在社区引发大量收藏与点阵技巧讨论。",
+                    text: "以利落点阵与怀旧对话窗口再现海边无人车站，本月在社区引发大量收藏与点阵绘制技巧讨论。",
                     caption: "摘自 pixiv 百科全书"
                 ),
                 PixivisionInterviewBlock(
@@ -193,10 +193,10 @@ extension PixivisionClient {
                     width: illPixel.width,
                     height: illPixel.height
                 ),
-                PixivisionInterviewBlock(type: "heading", text: "第2名：高饱和波普平涂与乐队角色"),
+                PixivisionInterviewBlock(type: "heading", text: "第2名：高饱和波普平涂与专辑封套设计"),
                 PixivisionInterviewBlock(
                     type: "quote",
-                    text: "青、品红与柠檬黄的干脆纯平色块搭配漫画网点，成为近期极具辨识度的人气角色画风关键词。",
+                    text: "青、品红与纯白碰撞出的干脆平面色块搭配利落排版，成为近期极具辨识度的人气音乐插画风格。",
                     caption: "摘自 pixiv 百科全书"
                 ),
                 PixivisionInterviewBlock(
@@ -248,7 +248,7 @@ extension PixivisionClient {
         if articleId == 12288 {
             let entries: [PixivisionCollectionEntry] = [
                 PixivisionCollectionEntry(id: 1, title: "青空与夏日微光 - 原创插画特辑 -", articleUrl: "https://www.pixivision.net/zh/a/1", publishDate: "2026-12-01", category: "spotlight", subcategoryLabel: "插画", thumbnailPath: nil, thumbnailUrl: galleryURL("banner-02.jpg"), sectionHeading: "人气插画与漫画特辑", tags: ["青空", "透明感"]),
-                PixivisionCollectionEntry(id: 11634, title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -", articleUrl: "https://www.pixivision.net/zh/a/11634", publishDate: "2026-11-28", category: "spotlight", subcategoryLabel: "漫画", thumbnailPath: nil, thumbnailUrl: galleryURL("manga-01-p1.jpg"), sectionHeading: "人气插画与漫画特辑", tags: ["漫画", "日常"]),
+                PixivisionCollectionEntry(id: 11634, title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -", articleUrl: "https://www.pixivision.net/zh/a/11634", publishDate: "2026-11-28", category: "spotlight", subcategoryLabel: "漫画", thumbnailPath: nil, thumbnailUrl: galleryURL("manga-05-p1.jpg"), sectionHeading: "人气插画与漫画特辑", tags: ["漫画", "日常"]),
                 PixivisionCollectionEntry(id: 12176, title: "凪咲ハル专访：描绘青空与海风的透明感秘诀", articleUrl: "https://www.pixivision.net/zh/a/12176", publishDate: "2026-11-30", category: "inspiration", subcategoryLabel: "专访", thumbnailPath: nil, thumbnailUrl: galleryURL("art-08.jpg"), sectionHeading: "编辑精选阅读", tags: ["专访", "青空"]),
                 PixivisionCollectionEntry(id: 12231, title: "保持热爱与节奏的创作随笔", articleUrl: "https://www.pixivision.net/zh/a/12231", publishDate: "2026-11-26", category: "inspiration", subcategoryLabel: "专栏", thumbnailPath: nil, thumbnailUrl: galleryURL("banner-03.jpg"), sectionHeading: "编辑精选阅读", tags: ["专栏", "日常"]),
                 PixivisionCollectionEntry(id: 12259, title: "2026年11月百科浏览排行榜热门画风", articleUrl: "https://www.pixivision.net/zh/a/12259", publishDate: "2026-11-29", category: "inspiration", subcategoryLabel: "趣闻", thumbnailPath: nil, thumbnailUrl: galleryURL("banner-04.jpg"), sectionHeading: "编辑精选阅读", tags: ["趣闻", "ドット絵"]),
@@ -288,79 +288,79 @@ extension PixivisionClient {
                 coverFile: "banner-02.jpg",
                 description: "收集那些被澄澈蓝天、夏日积云与海风点亮的清透画面，一起感受爽朗明快的二次元板绘魅力。",
                 tags: ["插画", "青空", "夏", "透明感"],
-                workFiles: ["art-01.jpg", "art-11.jpg", "art-08.jpg", "art-03.jpg", "art-20.jpg", "art-21.jpg", "art-14.jpg", "art-04.jpg"],
+                workFiles: ["art-40.jpg", "art-35.jpg", "art-26.jpg", "art-11.jpg", "art-01.jpg", "art-08.jpg", "art-03.jpg", "art-20.jpg"],
                 mangaIds: []
             ),
             11634: FeatureConfig(
                 category: "漫画",
                 title: "精选汉化版漫画作品特辑 [11] - 温暖日常短篇 -",
-                coverFile: "manga-01-p1.jpg",
-                description: "放学后的冰镇波子汽水、手忙脚乱的猫耳咖啡店、雨天迷你小黄伞与睡在数位屏上的胖猫——轻松治愈的短篇漫画合集。",
+                coverFile: "manga-05-p1.jpg",
+                description: "放学后纯喫茶店的哈密瓜苏打约定、截稿前夜的猫主子、即卖会新刊完售四格与波子汽水日常——轻松治愈的短篇漫画合集。",
                 tags: ["漫画", "日常", "4コマ", "オリジナル"],
-                workFiles: ["art-14.jpg", "art-25.jpg"],
+                workFiles: ["art-33.jpg", "art-34.jpg"],
                 mangaIds: [1001, 1002, 1003, 1004, 1005, 1006]
             ),
             9567: FeatureConfig(
                 category: "画法教程",
                 title: "竟然这么简单！？ - 只需五步的彩线平涂上色教程特辑 -",
                 coverFile: "banner-05.jpg",
-                description: "告别脏暗涂抹感！用干脆的彩线（色トレス）和利落硬边二分阴影，轻松画出清透干净的现代日系板绘。",
-                tags: ["画法教程", "オリジナル", "透明感", "ポップ"],
-                workFiles: ["art-11.jpg", "art-21.jpg", "art-22.jpg", "art-23.jpg", "art-24.jpg", "art-04.jpg", "art-14.jpg", "art-12.jpg"],
+                description: "告别脏暗涂抹感！从角色三视图设定、随身物品平铺到利落硬边二分阴影，轻松画出清透干净的现代日系板绘。",
+                tags: ["画法教程", "設定資料", "透明感", "ポップ"],
+                workFiles: ["art-31.jpg", "art-35.jpg", "art-37.jpg", "art-11.jpg", "art-21.jpg", "art-24.jpg", "art-32.jpg", "art-36.jpg"],
                 mangaIds: []
             ),
             9502: FeatureConfig(
                 category: "创作过程",
                 title: "上色小讲座！ - 清透数位板绘创作过程特辑 -",
-                coverFile: "art-11.jpg",
-                description: "从线稿配色到背景图形构成，拆解清爽通透的日系角色插画上色步骤。",
-                tags: ["创作过程", "透明感", "セーラー服", "オリジナル"],
-                workFiles: ["art-11.jpg", "art-01.jpg", "art-05.jpg", "art-24.jpg", "art-27.jpg", "art-02.jpg", "art-16.jpg", "art-22.jpg"],
+                coverFile: "art-31.jpg",
+                description: "从角色设定三视图、线稿配色到立体剖面构图，拆解清爽通透的日系角色插画创作步骤。",
+                tags: ["创作过程", "透明感", "設定資料", "オリジナル"],
+                workFiles: ["art-31.jpg", "art-34.jpg", "art-39.jpg", "art-29.jpg", "art-38.jpg", "art-06.jpg", "art-07.jpg", "art-13.jpg"],
                 mangaIds: []
             ),
             9599: FeatureConfig(
                 category: "和风",
-                title: "四季古韵 - 和风浴衣与鸟居插画特辑 -",
+                title: "四季古韵 - 和风浴衣与雪夜白狐插画特辑 -",
                 coverFile: "banner-01.jpg",
-                description: "朱红鸟居、红叶石阶、雨后紫阳花浴衣与雪夜白狐——领略清爽明快的现代日系和风插画。",
-                tags: ["和風", "浴衣", "巫女", "版画"],
-                workFiles: ["art-07.jpg", "art-13.jpg", "art-15.jpg", "art-09.jpg", "art-17.jpg", "art-06.jpg"],
+                description: "雨后透明伞紫阳花浴衣、秋日木漏红叶与雪夜白狐少女——领略清爽明快的现代日系和风插画。",
+                tags: ["和風", "浴衣", "狐耳", "紅葉"],
+                workFiles: ["art-15.jpg", "art-13.jpg", "art-07.jpg", "art-09.jpg", "art-17.jpg", "art-06.jpg"],
                 mangaIds: []
             ),
             539: FeatureConfig(
                 category: "小说",
                 title: "【小说封面】星夜与海风装帧封面特辑",
-                coverFile: "novel-02.jpg",
-                description: "为青春短篇与奇幻物语量身定制的留白构图与轻小说插画封面精选。",
+                coverFile: "novel-04.jpg",
+                description: "为青春短篇与都市奇幻物语量身定制的留白构图与轻小说插画封面精选。",
                 tags: ["小说", "星空", "海辺", "オリジナル"],
-                workFiles: ["novel-01.jpg", "novel-02.jpg", "novel-03.jpg", "novel-04.jpg", "novel-05.jpg", "novel-06.jpg", "novel-07.jpg", "novel-08.jpg"],
+                workFiles: ["novel-01.jpg", "novel-02.jpg", "novel-03.jpg", "novel-04.jpg", "novel-05.jpg", "novel-06.jpg", "novel-07.jpg", "novel-08.jpg", "novel-09.jpg"],
                 mangaIds: []
             ),
             2: FeatureConfig(
                 category: "插画",
-                title: "雨夜与复古点阵 - 像素艺术特辑 -",
+                title: "海边车站与点阵世界 - 像素艺术与场景特辑 -",
                 coverFile: "art-19.jpg",
-                description: "在有限的像素格子中凝聚雨夜温度、通勤电车与城市微光。",
-                tags: ["ドット絵", "夜", "風景", "ノスタルジー"],
-                workFiles: ["art-19.jpg", "art-26.jpg", "art-17.jpg", "art-28.jpg", "art-29.jpg", "art-30.jpg"],
+                description: "在利落的像素格子与建筑剖面中凝聚海风温度、复古游戏界面与城市黄昏微光。",
+                tags: ["ドット絵", "ゲーム画面風", "風景", "断面図"],
+                workFiles: ["art-19.jpg", "art-39.jpg", "art-28.jpg", "art-29.jpg", "art-17.jpg", "art-30.jpg"],
                 mangaIds: []
             ),
             3: FeatureConfig(
                 category: "插画",
-                title: "80年代复古海岸 - City-Pop 赛璐璐特辑 -",
+                title: "仰望无尽夏日 - 青空阶梯与清透人像特辑 -",
                 coverFile: "art-26.jpg",
-                description: "夕阳海岸公路、复古双门轿跑与胶片质感赛璐璐动画风精选。",
-                tags: ["レトロ", "夕焼け", "海辺", "ノスタルジー"],
-                workFiles: ["art-26.jpg", "art-03.jpg", "art-20.jpg", "art-19.jpg", "art-08.jpg", "art-18.jpg"],
+                description: "通往夏日积云的纯白阶梯、清透蓝白双人浮空与海边黄昏微风精选。",
+                tags: ["青空", "透明感", "海辺", "夏"],
+                workFiles: ["art-26.jpg", "art-40.jpg", "art-35.jpg", "art-03.jpg", "art-20.jpg", "art-08.jpg"],
                 mangaIds: []
             ),
             4: FeatureConfig(
                 category: "插画",
-                title: "撞色与节拍 - 波普音乐角色特辑 -",
-                coverFile: "art-18.jpg",
-                description: "高饱和纯平撞色、网点节奏与活力满满的音乐主题插画。",
-                tags: ["ポップ", "音楽", "VOCALOID", "オリジナル"],
-                workFiles: ["art-18.jpg", "art-04.jpg", "art-24.jpg", "art-21.jpg", "art-27.jpg", "art-12.jpg"],
+                title: "撞色与节拍 - 波普音乐与潮流杂志特辑 -",
+                coverFile: "art-36.jpg",
+                description: "高饱和纯平撞色、日系潮流杂志排版与活力满满的音乐专辑封套插画。",
+                tags: ["ポップ", "音楽", "雑誌風", "VOCALOID"],
+                workFiles: ["art-36.jpg", "art-32.jpg", "art-18.jpg", "art-04.jpg", "art-24.jpg", "art-12.jpg"],
                 mangaIds: []
             ),
         ]
