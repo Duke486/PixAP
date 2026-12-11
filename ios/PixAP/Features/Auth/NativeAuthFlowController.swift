@@ -518,7 +518,7 @@ struct NativeOOBEView: View {
                     Text(model.l10n("oobe_language_title", fallback: "选择语言"))
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .multilineTextAlignment(.center)
-                    Text(model.l10n("oobe_language_subtitle", fallback: "选择后将立即应用于界面与翻译策略"))
+                    Text(model.l10n("oobe_language_subtitle", fallback: "选择后将立即应用于界面与翻译"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

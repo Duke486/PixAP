@@ -7,6 +7,7 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
     public let version: String
     public let htmlURL: String
     public let releaseNotes: String
+    public let localizedReleaseNotes: [String: String]
     public let publishedAt: Date?
     public let hasUpdate: Bool
 
@@ -17,6 +18,7 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         version: String,
         htmlURL: String,
         releaseNotes: String,
+        localizedReleaseNotes: [String: String] = [:],
         publishedAt: Date? = nil,
         hasUpdate: Bool
     ) {
@@ -24,8 +26,50 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         self.version = version
         self.htmlURL = htmlURL
         self.releaseNotes = releaseNotes
+        self.localizedReleaseNotes = localizedReleaseNotes
         self.publishedAt = publishedAt
         self.hasUpdate = hasUpdate
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, publishedAt, hasUpdate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tagName = try c.decode(String.self, forKey: .tagName)
+        version = try c.decode(String.self, forKey: .version)
+        htmlURL = try c.decode(String.self, forKey: .htmlURL)
+        releaseNotes = try c.decode(String.self, forKey: .releaseNotes)
+        localizedReleaseNotes = try c.decodeIfPresent([String: String].self, forKey: .localizedReleaseNotes) ?? [:]
+        publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
+        hasUpdate = try c.decode(Bool.self, forKey: .hasUpdate)
+    }
+
+    // 用户决策：根据客户端当前语言优先展示对应语言的更新日志，缺失时按语言回退链降级至默认 Release 正文。
+    public func resolvedReleaseNotes(for language: AppLanguage) -> String {
+        ReleaseNotesLocalizer.resolve(
+            language: language,
+            localizedNotes: localizedReleaseNotes,
+            fallbackBody: releaseNotes
+        )
+    }
+
+    func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseUpdateInfo {
+        guard !extra.isEmpty else { return self }
+        var merged = localizedReleaseNotes
+        for (k, v) in extra where !v.isEmpty {
+            merged[k] = v
+        }
+        return ReleaseUpdateInfo(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: releaseNotes,
+            localizedReleaseNotes: merged,
+            publishedAt: publishedAt,
+            hasUpdate: hasUpdate
+        )
     }
 }
 
@@ -373,7 +417,8 @@ public enum UpdateClient {
         }
         if http.statusCode == 304, let cached {
             do {
-                return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+                let info = try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+                return await ReleaseNotesLocalizer.enrichFromGitHubPayload(info, payloadData: cached.payload, session: session)
             } catch {
                 conditionalCacheStore.clear(channel: githubAPICacheChannel)
                 throw error
@@ -386,7 +431,7 @@ public enum UpdateClient {
         if let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
             conditionalCacheStore.store(channel: githubAPICacheChannel, etag: etag, payload: data)
         }
-        return info
+        return await ReleaseNotesLocalizer.enrichFromGitHubPayload(info, payloadData: data, session: session)
     }
 
     private static func fetchFromReleasesAtom(
@@ -402,7 +447,8 @@ public enum UpdateClient {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub Atom feed HTTP status")
         }
-        return try parseAtomFeed(data, currentVersion: currentVersion)
+        let info = try parseAtomFeed(data, currentVersion: currentVersion)
+        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
     }
 
     private static func fetchFromLatestWebEndpoint(
@@ -419,17 +465,17 @@ public enum UpdateClient {
             if let http = response as? HTTPURLResponse {
                 if (200..<300).contains(http.statusCode) {
                     if let info = try? parseWebLatestJSONPayload(data, finalURL: http.url, currentVersion: currentVersion) {
-                        return info
+                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
                     }
                     if let finalURL = http.url,
                        let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion) {
-                        return info
+                        return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
                     }
                 } else if (300..<400).contains(http.statusCode),
                           let location = http.value(forHTTPHeaderField: "Location"),
                           let redirectURL = URL(string: location, relativeTo: latestReleaseWebEndpoint)?.absoluteURL,
                           let info = try? parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion) {
-                    return info
+                    return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
                 }
             }
         } catch {
@@ -447,11 +493,12 @@ public enum UpdateClient {
         }
         if let finalURL = http.url,
            let info = try? parseReleaseRedirectURL(finalURL, currentVersion: currentVersion) {
-            return info
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
         }
         if let location = http.value(forHTTPHeaderField: "Location"),
            let redirectURL = URL(string: location, relativeTo: latestReleaseWebEndpoint)?.absoluteURL {
-            return try parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion)
+            let info = try parseReleaseRedirectURL(redirectURL, currentVersion: currentVersion)
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
         }
         throw PixAPTransportError.malformedHTTPResponse("Unable to resolve GitHub latest release tag")
     }
@@ -504,6 +551,8 @@ public enum UpdateClient {
         }
         let htmlUrl = sanitizeReleaseURL(json["html_url"] as? String)
         let notes = (json["body"] as? String) ?? ""
+        let localizedNotes = (json["localized_bodies"] as? [String: Any])
+            .map(ReleaseNotesLocalizer.parseLocalizedJSONDictionary) ?? [:]
         let publishedRaw = (json["published_at"] as? String) ?? (json["created_at"] as? String)
         let publishedAt = publishedRaw.flatMap(parseISO8601Date(_:))
         let cleanRemote = stripLeadingV(tag)
@@ -513,6 +562,7 @@ public enum UpdateClient {
             version: cleanRemote,
             htmlURL: htmlUrl,
             releaseNotes: notes,
+            localizedReleaseNotes: localizedNotes,
             publishedAt: publishedAt,
             hasUpdate: hasUpdate
         )
@@ -1009,64 +1059,14 @@ public enum UpdateClient {
         let parsed = parseSemver(currentVersion)
         let nextVersion = "\(parsed[0]).\(parsed[1] + 1).0"
         let tag = "v\(nextVersion)"
-        let notes: String
-        switch language {
-        case .enUS:
-            notes = """
-            ## Simulated Update Preview (\(tag))
-
-            ### Formatting Sample
-            - **Sample Item 1**: Placeholder text used to verify *emphasis*, **bold**, and `inline code` layout.
-            - **Sample Item 2**: Not an actual release note — generated locally for debug UI inspection only.
-
-            > Debug preview only. Real updates will display the official GitHub Release notes here.
-            """
-        case .zhTW:
-            notes = """
-            ## 模擬更新預覽（\(tag)）
-
-            ### 排版範例
-            - **範例項目一**：用於確認標題、清單、**粗體**與`行內程式碼`的顯示效果。
-            - **範例項目二**：此處僅為本地產生的測試佔位文字，並非實際版本更新紀錄。
-
-            > 僅供除錯介面預覽使用；正式檢查到新版本時，這裡會顯示真實的發行說明。
-            """
-        case .ja:
-            notes = """
-            ## テスト用アップデート表示（\(tag)）
-
-            ### 表示サンプル
-            - **サンプル項目 1**：見出し・箇条書き・**太字**・`インラインコード` の表示確認用テキストです。
-            - **サンプル項目 2**：実際の変更内容ではなく、デバッグ表示専用のダミー文言です。
-
-            > これは UI 確認用のダミー表示です。実際の更新時には公式リリースノートが表示されます。
-            """
-        case .ko:
-            notes = """
-            ## 모의 업데이트 미리보기 (\(tag))
-
-            ### 서식 테스트 예시
-            - **예시 항목 1**: 제목, 목록, **굵게**, `인라인 코드` 표시를 확인하기 위한 테스트 문구입니다.
-            - **예시 항목 2**: 실제 변경 사항이 아닌 디버그 미리보기 전용 임시 텍스트입니다.
-
-            > 디버그 화면 확인용 예시입니다. 실제 업데이트 시 공식 릴리스 노트가 표시됩니다.
-            """
-        case .zhCN:
-            notes = """
-            ## 模拟更新预览（\(tag)）
-
-            ### 排版测试示例
-            - **示例条目一**：用于检查标题、列表、**加粗**与`行内代码`的排版效果。
-            - **示例条目二**：此处仅为本地生成的调试占位文字，不代表实际版本的更新内容。
-
-            > 仅供调试预览使用；实际检测到新版本时，此处会展示正式的发行说明。
-            """
-        }
+        let localizedNotes = ReleaseNotesLocalizer.simulatedLocalizedNotes(tag: tag)
+        let fallback = localizedNotes[language.acceptLanguage] ?? localizedNotes[AppLanguage.enUS.acceptLanguage] ?? ""
         return ReleaseUpdateInfo(
             tagName: tag,
             version: nextVersion,
             htmlURL: latestReleaseWebURL,
-            releaseNotes: notes,
+            releaseNotes: fallback,
+            localizedReleaseNotes: localizedNotes,
             publishedAt: publishedAt,
             hasUpdate: true
         )

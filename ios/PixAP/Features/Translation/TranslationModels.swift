@@ -200,6 +200,8 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
     let isEnabled: Bool
     let translateComments: Bool
     let translateImages: Bool
+    let autoTranslateImagesOnSwipe: Bool
+    let imagePrefetchPages: Int
     let novelAdvancedTranslationEnabled: Bool
     let novelMemoryRetentionDays: Int
     let baseURL: String
@@ -216,6 +218,8 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         isEnabled: Bool,
         translateComments: Bool,
         translateImages: Bool = false,
+        autoTranslateImagesOnSwipe: Bool = false,
+        imagePrefetchPages: Int = 0,
         novelAdvancedTranslationEnabled: Bool,
         novelMemoryRetentionDays: Int,
         baseURL: String,
@@ -230,6 +234,8 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
         self.isEnabled = isEnabled
         self.translateComments = translateComments
         self.translateImages = translateImages
+        self.autoTranslateImagesOnSwipe = autoTranslateImagesOnSwipe
+        self.imagePrefetchPages = min(max(imagePrefetchPages, 0), 5)
         self.novelAdvancedTranslationEnabled = novelAdvancedTranslationEnabled
         self.novelMemoryRetentionDays = novelMemoryRetentionDays
         self.baseURL = baseURL
@@ -289,6 +295,8 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
             isEnabled: isEnabled,
             translateComments: translateComments,
             translateImages: translateImages,
+            autoTranslateImagesOnSwipe: autoTranslateImagesOnSwipe,
+            imagePrefetchPages: imagePrefetchPages,
             novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
             novelMemoryRetentionDays: novelMemoryRetentionDays,
             baseURL: baseURL,
@@ -420,30 +428,235 @@ enum ImageTextScale: String, Equatable, Sendable {
 }
 
 /// Pixel-exact text region anchor detected on-device via Apple Vision (`RecognizeDocumentsRequest`),
-/// sent alongside the image so the VLM produces zero-drift grounding and clean multi-lobe splitting.
+/// sent alongside the image so the VLM produces zero-drift grounding, clean multi-lobe splitting,
+/// and true rotated-box geometry for tilted signs, banners, and SFX.
 struct ImageTextAnchor: Identifiable, Equatable, Sendable {
     let id: Int
     /// Normalized UIKit bounding box (origin top-left, 0...1).
+    /// When `abs(angleDeg) >= 6`, represents the unrotated tight oriented box centered at `(midX, midY)`.
     let normalizedRect: CGRect
     let ocrText: String
     let isVertical: Bool
+    /// Clockwise rotation angle in degrees (`0` for upright text; typically `-55...55` when tilted).
+    let angleDeg: Double
+
+    init(
+        id: Int,
+        normalizedRect: CGRect,
+        ocrText: String,
+        isVertical: Bool,
+        angleDeg: Double = 0
+    ) {
+        self.id = id
+        self.normalizedRect = normalizedRect
+        self.ocrText = ocrText
+        self.isVertical = isVertical
+        self.angleDeg = angleDeg
+    }
+
+    /// Axis-aligned bounding box enclosing the (possibly rotated) anchor in normalized `0...1` coordinates.
+    func axisAlignedRect(aspectRatio: CGFloat = 1.0) -> CGRect {
+        guard abs(angleDeg) >= 1.0 else { return normalizedRect }
+        let rad = CGFloat(angleDeg * .pi / 180.0)
+        let cosA = abs(cos(rad))
+        let sinA = abs(sin(rad))
+        let wPx = normalizedRect.width * max(aspectRatio, 0.1)
+        let hPx = normalizedRect.height
+        let aabbW = (wPx * cosA + hPx * sinA) / max(aspectRatio, 0.1)
+        let aabbH = wPx * sinA + hPx * cosA
+        return CGRect(
+            x: max(0, normalizedRect.midX - aabbW * 0.5),
+            y: max(0, normalizedRect.midY - aabbH * 0.5),
+            width: min(1.0, aabbW),
+            height: min(1.0, aabbH)
+        )
+    }
 }
 
 /// Structured comic/image translation region returned by VLM (or R-18 on-device fallback).
 struct ImageTranslationBlock: Identifiable, Equatable, Sendable {
     let id: Int
     /// Normalized UIKit bounding box (origin top-left, 0...1).
+    /// When `abs(angleDeg) >= 6`, represents the unrotated tight oriented box centered at `(midX, midY)`.
     let normalizedRect: CGRect
     let translatedText: String
     let originalText: String
     let direction: ImageTextDirection
     let kind: ImageTextKind
     let scale: ImageTextScale
+    /// Clockwise rotation angle in degrees (`0` for upright text; `-55...55` for tilted banners/signs/SFX).
+    let angleDeg: Double
+
+    init(
+        id: Int,
+        normalizedRect: CGRect,
+        translatedText: String,
+        originalText: String,
+        direction: ImageTextDirection,
+        kind: ImageTextKind,
+        scale: ImageTextScale,
+        angleDeg: Double = 0
+    ) {
+        self.id = id
+        self.normalizedRect = normalizedRect
+        self.translatedText = translatedText
+        self.originalText = originalText
+        self.direction = direction
+        self.kind = kind
+        self.scale = scale
+        self.angleDeg = angleDeg
+    }
 }
 
 struct ImageTranslationResult: Sendable {
     let blocks: [ImageTranslationBlock]
     let usedAppleOfflineFallback: Bool
+}
+
+/// Preset inline emphasis colors emitted by the VLM when specific words inside a single text block
+/// use a distinctly different accent color from the rest of the block (e.g. `我才是你的<red>老婆</red>`).
+enum ComicInlineColor: String, Equatable, Hashable, Sendable {
+    case red
+    case pink
+    case orange
+    case yellow
+    case gold
+    case green
+    case cyan
+    case blue
+    case purple
+    case gray
+    case white
+    case black
+
+    init?(tagName: String) {
+        switch tagName.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "red", "crimson": self = .red
+        case "pink", "rose", "magenta": self = .pink
+        case "orange", "amber": self = .orange
+        case "yellow": self = .yellow
+        case "gold": self = .gold
+        case "green", "lime", "emerald": self = .green
+        case "cyan", "teal", "aqua": self = .cyan
+        case "blue", "sky", "navy": self = .blue
+        case "purple", "violet", "lavender": self = .purple
+        case "gray", "grey", "silver": self = .gray
+        case "white": self = .white
+        case "black": self = .black
+        default: return nil
+        }
+    }
+
+    /// Background-luminance-adaptive high-contrast RGB values so inline colored words stay crisp on both light and dark surfaces.
+    func resolvedRGB(onLightBackground: Bool) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+        if onLightBackground {
+            switch self {
+            case .red: return (0.85, 0.14, 0.20)
+            case .pink: return (0.85, 0.11, 0.38)
+            case .orange: return (0.85, 0.36, 0.00)
+            case .yellow: return (0.72, 0.49, 0.00)
+            case .gold: return (0.68, 0.48, 0.04)
+            case .green: return (0.11, 0.54, 0.24)
+            case .cyan: return (0.00, 0.49, 0.57)
+            case .blue: return (0.08, 0.40, 0.75)
+            case .purple: return (0.48, 0.12, 0.64)
+            case .gray: return (0.40, 0.42, 0.46)
+            case .white: return (0.20, 0.22, 0.26)
+            case .black: return (0.07, 0.07, 0.08)
+            }
+        } else {
+            switch self {
+            case .red: return (1.00, 0.34, 0.34)
+            case .pink: return (1.00, 0.44, 0.68)
+            case .orange: return (1.00, 0.64, 0.20)
+            case .yellow: return (1.00, 0.88, 0.28)
+            case .gold: return (1.00, 0.82, 0.35)
+            case .green: return (0.34, 0.90, 0.48)
+            case .cyan: return (0.28, 0.92, 1.00)
+            case .blue: return (0.42, 0.74, 1.00)
+            case .purple: return (0.82, 0.60, 1.00)
+            case .gray: return (0.74, 0.77, 0.82)
+            case .white: return (0.98, 0.98, 0.99)
+            case .black: return (0.92, 0.92, 0.94)
+            }
+        }
+    }
+}
+
+struct ComicTextSegment: Equatable, Sendable {
+    let text: String
+    let color: ComicInlineColor?
+}
+
+/// Fault-tolerant parser for lightweight inline color tags (`我才是你的<red>老婆</red>`).
+/// Unknown or malformed angle-bracket tags are stripped safely rather than leaking raw markup into rendered bubbles.
+enum ComicColorMarkupParser {
+    private static let knownTagPattern = try? NSRegularExpression(
+        pattern: #"</?([a-zA-Z]{2,12})\s*>"#,
+        options: []
+    )
+
+    static func parse(_ raw: String) -> (plainText: String, segments: [ComicTextSegment]) {
+        guard raw.contains("<"), let regex = knownTagPattern else {
+            return (raw, [ComicTextSegment(text: raw, color: nil)])
+        }
+
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, options: [], range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else {
+            return (raw, [ComicTextSegment(text: raw, color: nil)])
+        }
+
+        var segments: [ComicTextSegment] = []
+        var plain = ""
+        var colorStack: [ComicInlineColor] = []
+        var cursor = 0
+
+        for match in matches {
+            let fullRange = match.range
+            let nameRange = match.range(at: 1)
+            let tagName = ns.substring(with: nameRange)
+            guard let color = ComicInlineColor(tagName: tagName) else {
+                // Leave non-color angle brackets (e.g. `<3`, `<<<`) untouched as literal text!
+                continue
+            }
+
+            if fullRange.location > cursor {
+                let chunk = ns.substring(with: NSRange(location: cursor, length: fullRange.location - cursor))
+                if !chunk.isEmpty {
+                    segments.append(ComicTextSegment(text: chunk, color: colorStack.last))
+                    plain.append(chunk)
+                }
+            }
+
+            let token = ns.substring(with: fullRange)
+            if token.hasPrefix("</") {
+                if let idx = colorStack.lastIndex(of: color) {
+                    colorStack.remove(at: idx)
+                }
+            } else {
+                colorStack.append(color)
+            }
+            cursor = fullRange.location + fullRange.length
+        }
+
+        if cursor < ns.length {
+            let tail = ns.substring(with: NSRange(location: cursor, length: ns.length - cursor))
+            if !tail.isEmpty {
+                segments.append(ComicTextSegment(text: tail, color: colorStack.last))
+                plain.append(tail)
+            }
+        }
+
+        if segments.isEmpty {
+            return (raw, [ComicTextSegment(text: raw, color: nil)])
+        }
+        return (plain, segments)
+    }
+
+    static func stripTags(_ raw: String) -> String {
+        parse(raw).plainText
+    }
 }
 
 /// Notifications posted whenever translation availability, settings, or language changes.

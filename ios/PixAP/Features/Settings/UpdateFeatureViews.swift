@@ -533,7 +533,7 @@ struct MoreUpdateBannerCard: View {
                     )
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(l10n("update_detected", "检查到更新"))
+                    Text(l10n("update_detected", "发现新版本"))
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -649,7 +649,7 @@ struct UpdateDetailSheetView: View {
     }
 
     private var resolvedReleaseNotes: String {
-        let trimmed = info.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = info.resolvedReleaseNotes(for: language)
         if !trimmed.isEmpty {
             return trimmed
         }

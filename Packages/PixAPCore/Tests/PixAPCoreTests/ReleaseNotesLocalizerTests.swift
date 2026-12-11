@@ -1,0 +1,332 @@
+import Foundation
+import XCTest
+@testable import PixAPCore
+
+final class ReleaseNotesLocalizerTests: XCTestCase {
+    func testNormalizeLanguageKeysAndFallbackOrder() {
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("en"), "en-US")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("en_US"), "en-US")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("English (en-US)"), "en-US")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("zh_Hans"), "zh-CN")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("简体中文"), "zh-CN")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("zh-Hant"), "zh-TW")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("繁體中文（zh-TW）"), "zh-TW")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("ja_JP"), "ja")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("日本語"), "ja")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("ko_KR"), "ko")
+        XCTAssertEqual(ReleaseNotesLocalizer.normalizeLanguageKey("한국어"), "ko")
+        XCTAssertNil(ReleaseNotesLocalizer.normalizeLanguageKey("fr-FR"))
+        XCTAssertNil(ReleaseNotesLocalizer.normalizeLanguageKey("What's New"))
+    }
+
+    func testWorkerInlineLocalizedBodiesAndFallbackChain() throws {
+        let payload = """
+        {
+          "tag_name": "v2.6.0",
+          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.0",
+          "body": "Default fallback notes",
+          "published_at": "2026-12-11T01:00:00Z",
+          "localized_bodies": {
+            "en": "## What's New\\n- English item",
+            "zh_CN": "## 更新内容\\n- 简体中文条目",
+            "ja": "## 新機能\\n- 日本語項目"
+          }
+        }
+        """
+
+        let info = try UpdateClient.parseReleasePayload(Data(payload.utf8), currentVersion: "2.5.0")
+        XCTAssertTrue(info.hasUpdate)
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .enUS), "## What's New\n- English item")
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .zhCN), "## 更新内容\n- 简体中文条目")
+        // zhTW falls back to zhCN before enUS when zh-TW is omitted.
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .zhTW), "## 更新内容\n- 简体中文条目")
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .ja), "## 新機能\n- 日本語項目")
+        // ko falls back to enUS when ko is omitted.
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .ko), "## What's New\n- English item")
+
+        // Nested {"notes": {...}} schema is also supported.
+        let nestedJSON = Data(#"{"notes":{"zh-TW":"繁中說明","ko":"한국어 안내"}}"#.utf8)
+        let parsedNested = ReleaseNotesLocalizer.parseLocalizedJSON(nestedJSON)
+        XCTAssertEqual(parsedNested["zh-TW"], "繁中說明")
+        XCTAssertEqual(parsedNested["ko"], "한국어 안내")
+
+        // Legacy encoded ReleaseUpdateInfo without `localizedReleaseNotes` decodes cleanly.
+        let legacyEncoded = Data("""
+        {
+          "tagName": "v2.5.0",
+          "version": "2.5.0",
+          "htmlURL": "https://github.com/Duke486/PixAP/releases/tag/v2.5.0",
+          "releaseNotes": "Legacy body",
+          "hasUpdate": true
+        }
+        """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(ReleaseUpdateInfo.self, from: legacyEncoded)
+        XCTAssertTrue(decodedLegacy.localizedReleaseNotes.isEmpty)
+        XCTAssertEqual(decodedLegacy.resolvedReleaseNotes(for: .zhCN), "Legacy body")
+    }
+
+    func testMarkdownMultilingualSectionsAndSingleLanguageGuardrail() {
+        let multiLangMarkdown = """
+        ## English
+        - Improved update dialog.
+
+        ```bash
+        # 日本語
+        echo "not a heading"
+        ```
+
+        ---
+
+        ## 简体中文
+        - 优化检查更新弹窗。
+
+        ---
+
+        ## 日本語
+        - アップデート画面を改善しました。
+        """
+
+        let sections = ReleaseNotesLocalizer.extractLocalizedSections(fromMarkdown: multiLangMarkdown)
+        XCTAssertEqual(sections.count, 3)
+        XCTAssertTrue(sections["en-US"]?.contains("Improved update dialog.") == true)
+        XCTAssertTrue(sections["en-US"]?.contains("# 日本語") == true)
+        XCTAssertEqual(sections["zh-CN"], "- 优化检查更新弹窗。")
+        XCTAssertEqual(sections["ja"], "- アップデート画面を改善しました。")
+
+        let info = ReleaseUpdateInfo(
+            tagName: "v2.6.0",
+            version: "2.6.0",
+            htmlURL: UpdateClient.latestReleaseWebURL,
+            releaseNotes: multiLangMarkdown,
+            hasUpdate: true
+        )
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .zhCN), "- 优化检查更新弹窗。")
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .zhTW), "- 优化检查更新弹窗。")
+        XCTAssertEqual(info.resolvedReleaseNotes(for: .ja), "- アップデート画面を改善しました。")
+        XCTAssertTrue(info.resolvedReleaseNotes(for: .ko).contains("Improved update dialog."))
+
+        // Single-language document with only one language heading must NOT be truncated.
+        let singleLang = """
+        ## Overview
+        General release summary.
+
+        ## English
+        Only one language heading exists here.
+        """
+        XCTAssertTrue(ReleaseNotesLocalizer.extractLocalizedSections(fromMarkdown: singleLang).isEmpty)
+        XCTAssertEqual(
+            ReleaseNotesLocalizer.resolve(language: .zhCN, localizedNotes: [:], fallbackBody: singleLang),
+            singleLang.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    func testAssetURLSanitization() {
+        XCTAssertNotNil(
+            ReleaseNotesLocalizer.sanitizeAssetDownloadURL(
+                "https://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json"
+            )
+        )
+        XCTAssertNil(
+            ReleaseNotesLocalizer.sanitizeAssetDownloadURL(
+                "http://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json"
+            )
+        )
+        XCTAssertNil(
+            ReleaseNotesLocalizer.sanitizeAssetDownloadURL(
+                "https://evil.example.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json"
+            )
+        )
+        XCTAssertNil(
+            ReleaseNotesLocalizer.sanitizeAssetDownloadURL(
+                "https://github.com/Duke486/PixAP/releases/download/../evil/release-notes.json"
+            )
+        )
+        XCTAssertNil(
+            ReleaseNotesLocalizer.sanitizeAssetDownloadURL(
+                "https://github.com/other/repo/releases/download/v1.0.0/release-notes.json"
+            )
+        )
+    }
+
+    func testGitHubAPIAndAtomLocalizedAssetEnrichment() async throws {
+        final class MockLocalizedUpdateProtocol: URLProtocol {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            nonisolated(unsafe) static var mode: String = "api_with_asset"
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+
+                func respond(status: Int, contentType: String, body: String) {
+                    let resp = HTTPURLResponse(
+                        url: url,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": contentType]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+
+                if url.absoluteString == UpdateClient.latestReleaseAPI.absoluteString {
+                    if Self.mode == "atom_fallback" || Self.mode == "atom_html_sections" {
+                        respond(status: 403, contentType: "application/json", body: #"{"message":"rate limit"}"#)
+                        return
+                    }
+                    respond(
+                        status: 200,
+                        contentType: "application/json",
+                        body: """
+                        {
+                          "tag_name": "v2.6.0",
+                          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.0",
+                          "body": "Fallback English Body",
+                          "assets": [
+                            {
+                              "name": "PixAP-iOS.ipa",
+                              "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.6.0/PixAP-iOS.ipa"
+                            },
+                            {
+                              "name": "release-notes.json",
+                              "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json"
+                            }
+                          ]
+                        }
+                        """
+                    )
+                    return
+                }
+
+                if url.absoluteString == UpdateClient.releasesAtomURL.absoluteString {
+                    let htmlContent = Self.mode == "atom_html_sections"
+                        ? "&lt;h2&gt;English&lt;/h2&gt;&lt;p&gt;Atom EN&lt;/p&gt;&lt;h2&gt;简体中文&lt;/h2&gt;&lt;p&gt;Atom 简中&lt;/p&gt;"
+                        : "&lt;p&gt;Atom plain body&lt;/p&gt;"
+                    respond(
+                        status: 200,
+                        contentType: "application/atom+xml",
+                        body: """
+                        <?xml version="1.0" encoding="UTF-8"?>
+                        <feed xmlns="http://www.w3.org/2005/Atom">
+                          <entry>
+                            <id>tag:github.com,2008:Repository/12345/v2.6.0</id>
+                            <updated>2026-12-11T01:00:00Z</updated>
+                            <link rel="alternate" type="text/html" href="https://github.com/Duke486/PixAP/releases/tag/v2.6.0"/>
+                            <title>v2.6.0</title>
+                            <content type="html">\(htmlContent)</content>
+                          </entry>
+                        </feed>
+                        """
+                    )
+                    return
+                }
+
+                if url.absoluteString == "https://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json" {
+                    if Self.mode == "atom_html_sections" {
+                        respond(status: 404, contentType: "text/plain", body: "Not Found")
+                        return
+                    }
+                    respond(
+                        status: 200,
+                        contentType: "application/json",
+                        body: #"{"en-US":"Asset EN","zh-CN":"附件简中","zh-TW":"附件繁中","ja":"アセット日本語","ko":"에셋 한국어"}"#
+                    )
+                    return
+                }
+
+                respond(status: 404, contentType: "text/plain", body: "Not Found")
+            }
+
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockLocalizedUpdateProtocol.self]
+        let session = URLSession(configuration: config)
+
+        // 1) GitHub API with update available -> fetches release-notes.json asset.
+        MockLocalizedUpdateProtocol.requestedURLs = []
+        MockLocalizedUpdateProtocol.mode = "api_with_asset"
+        let apiOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.5.0",
+            allowAnonymousCounting: false,
+            session: session
+        )
+        XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .zhCN), "附件简中")
+        XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .zhTW), "附件繁中")
+        XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .ja), "アセット日本語")
+        XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .ko), "에셋 한국어")
+        XCTAssertEqual(apiOutcome.info.resolvedReleaseNotes(for: .enUS), "Asset EN")
+        XCTAssertEqual(MockLocalizedUpdateProtocol.requestedURLs.count, 2)
+
+        // 2) GitHub API when already up-to-date -> skips extra release-notes.json request.
+        MockLocalizedUpdateProtocol.requestedURLs = []
+        let upToDateOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.6.0",
+            allowAnonymousCounting: false,
+            session: session
+        )
+        XCTAssertFalse(upToDateOutcome.info.hasUpdate)
+        XCTAssertEqual(MockLocalizedUpdateProtocol.requestedURLs, [UpdateClient.latestReleaseAPI.absoluteString])
+
+        // 3) Atom fallback with plain body -> probes release-notes.json asset and enriches.
+        MockLocalizedUpdateProtocol.requestedURLs = []
+        MockLocalizedUpdateProtocol.mode = "atom_fallback"
+        let atomOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.5.0",
+            allowAnonymousCounting: false,
+            session: session
+        )
+        XCTAssertEqual(atomOutcome.info.resolvedReleaseNotes(for: .zhCN), "附件简中")
+        XCTAssertEqual(MockLocalizedUpdateProtocol.requestedURLs, [
+            UpdateClient.latestReleaseAPI.absoluteString,
+            UpdateClient.releasesAtomURL.absoluteString,
+            "https://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json",
+        ])
+
+        // 4) Atom fallback whose HTML has bilingual headings and no release-notes.json (404) -> cleanly resolves bilingual HTML sections.
+        MockLocalizedUpdateProtocol.requestedURLs = []
+        MockLocalizedUpdateProtocol.mode = "atom_html_sections"
+        let atomSectionOutcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.5.0",
+            allowAnonymousCounting: false,
+            session: session
+        )
+        XCTAssertEqual(atomSectionOutcome.info.resolvedReleaseNotes(for: .zhCN), "Atom 简中")
+        XCTAssertEqual(atomSectionOutcome.info.resolvedReleaseNotes(for: .enUS), "Atom EN")
+        XCTAssertEqual(atomSectionOutcome.info.resolvedReleaseNotes(for: .ja), "Atom EN")
+        XCTAssertEqual(MockLocalizedUpdateProtocol.requestedURLs, [
+            UpdateClient.latestReleaseAPI.absoluteString,
+            UpdateClient.releasesAtomURL.absoluteString,
+            "https://github.com/Duke486/PixAP/releases/download/v2.6.0/release-notes.json",
+        ])
+
+        // 5) Bilingual body (zh-CN + en-US) combined with partial localized_bodies (ja only) merges seamlessly.
+        let bilingualBody = "## 简体中文\n- 简中更新\n\n## English\n- English update"
+        let mergedInfo = ReleaseUpdateInfo(
+            tagName: "v2.6.0",
+            version: "2.6.0",
+            htmlURL: UpdateClient.latestReleaseWebURL,
+            releaseNotes: bilingualBody,
+            localizedReleaseNotes: ["ja": "- 日本語アップデート"],
+            hasUpdate: true
+        )
+        XCTAssertEqual(mergedInfo.resolvedReleaseNotes(for: .zhCN), "- 简中更新")
+        XCTAssertEqual(mergedInfo.resolvedReleaseNotes(for: .enUS), "- English update")
+        XCTAssertEqual(mergedInfo.resolvedReleaseNotes(for: .ja), "- 日本語アップデート")
+        XCTAssertEqual(mergedInfo.resolvedReleaseNotes(for: .ko), "- English update")
+        XCTAssertEqual(mergedInfo.resolvedReleaseNotes(for: .zhTW), "- 简中更新")
+    }
+
+    func testSimulatedReleaseSupportsInstantLanguageSwitching() {
+        let simulated = UpdateClient.simulatedRelease(currentVersion: "2.5.0", language: .zhCN)
+        XCTAssertTrue(simulated.resolvedReleaseNotes(for: .zhCN).contains("模拟更新预览"))
+        XCTAssertTrue(simulated.resolvedReleaseNotes(for: .zhTW).contains("模擬更新預覽"))
+        XCTAssertTrue(simulated.resolvedReleaseNotes(for: .enUS).contains("Simulated Update Preview"))
+        XCTAssertTrue(simulated.resolvedReleaseNotes(for: .ja).contains("テスト用アップデート表示"))
+        XCTAssertTrue(simulated.resolvedReleaseNotes(for: .ko).contains("모의 업데이트 미리보기"))
+    }
+}

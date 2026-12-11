@@ -18,11 +18,11 @@ struct ShieldSettingsView: View {
     private func widgetNsfwPolicyLabel(_ policy: WidgetNsfwPolicy) -> String {
         switch policy {
         case .never:
-            return model.l10n("widget_nsfw_policy_never", fallback: "永不显示 NSFW（推荐）")
+            return model.l10n("widget_nsfw_policy_never", fallback: "不显示 R-18")
         case .allowR18:
             return model.l10n("widget_nsfw_policy_allow_r18", fallback: "允许 R-18")
         case .allowR18G:
-            return model.l10n("widget_nsfw_policy_allow_r18g", fallback: "允许 R-18 怪诞")
+            return model.l10n("widget_nsfw_policy_allow_r18g", fallback: "允许 R-18G")
         }
     }
 
@@ -149,7 +149,7 @@ struct ShieldSettingsView: View {
                 } label: {
                     HStack {
                         SettingsRowLabel(
-                            title: model.l10n("restricted_mode_settings", fallback: "限制模式（安全模式）"),
+                            title: model.l10n("restricted_mode_settings", fallback: "限制模式"),
                             symbol: "shield.lefthalf.filled"
                         )
                         Spacer()

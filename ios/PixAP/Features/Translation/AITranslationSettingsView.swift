@@ -95,7 +95,7 @@ struct AITranslationSettingsView: View {
             if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
                 return l10n(
                     "translation_engine_summary_custom_with_offline",
-                    fallback: "当前：自定义 AI，支持离线回退"
+                    fallback: "当前：AI 翻译 + 离线翻译备用"
                 )
             }
             return l10n("translation_engine_summary_custom", fallback: "当前：自定义 AI")
@@ -399,7 +399,7 @@ struct AITranslationSettingsView: View {
                                         Text(
                                             l10n(
                                                 "translation_translate_images_subtitle",
-                                                fallback: "实验性功能，大图右上角菜单可用"
+                                                fallback: "大图右上角菜单可用"
                                             )
                                         )
                                         .font(.caption)
@@ -415,20 +415,26 @@ struct AITranslationSettingsView: View {
                             if isTestingVision || visionTestMessage != nil {
                                 HStack(alignment: .center, spacing: 8) {
                                     if isTestingVision {
-                                        ProgressView()
-                                            .controlSize(.mini)
-                                        Text(l10n("translation_vision_checking", fallback: "正在检测图片支持…"))
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
+                                        Label {
+                                            Text(l10n("translation_vision_checking", fallback: "正在检测图片支持…"))
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                        } icon: {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                        }
                                         Spacer(minLength: 0)
                                     } else if let visionTestMessage {
-                                        Image(systemName: visionTestSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                            .font(.footnote)
-                                            .foregroundStyle(visionTestSucceeded ? .green : .orange)
-                                        Text(visionTestMessage)
-                                            .font(.footnote)
-                                            .foregroundStyle(visionTestSucceeded ? Color.secondary : Color.orange)
-                                            .fixedSize(horizontal: false, vertical: true)
+                                        Label {
+                                            Text(visionTestMessage)
+                                                .font(.footnote)
+                                                .foregroundStyle(visionTestSucceeded ? Color.secondary : Color.orange)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        } icon: {
+                                            Image(systemName: visionTestSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                                .font(.footnote)
+                                                .foregroundStyle(visionTestSucceeded ? .green : .orange)
+                                        }
                                         Spacer(minLength: 8)
                                         Button(l10n("translation_retest_vision", fallback: "重新检测")) {
                                             runVisionSupportCheck(enableOnSuccess: true)
@@ -439,6 +445,68 @@ struct AITranslationSettingsView: View {
                                         .accessibilityIdentifier("ai-translation-retest-vision-button")
                                     }
                                 }
+                            }
+
+                            // 用户决策：开启「翻译图片」后在其内部无横向分割线内联两个无图标子项：
+                            // 「自动图片翻译」开关与「预先翻译页数」（无 / 1~5）下拉菜单，文字左侧与带图标设置项严格对齐，且后者依赖前者开启（未开启时置灰禁用）。
+                            if settings.translateImages {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Toggle(isOn: $settings.autoTranslateImagesOnSwipe) {
+                                        Label {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(l10n("translation_auto_translate_images", fallback: "自动图片翻译"))
+                                                Text(
+                                                    l10n(
+                                                        "translation_auto_translate_images_subtitle",
+                                                        fallback: "翻译图片后，左右翻页时自动翻译"
+                                                    )
+                                                )
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            }
+                                        } icon: {
+                                            Image(systemName: "text.viewfinder")
+                                                .hidden()
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                    .accessibilityIdentifier("ai-translation-auto-images-toggle")
+
+                                    HStack(alignment: .center, spacing: 12) {
+                                        Label {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(l10n("translation_image_prefetch_pages", fallback: "预先翻译页数"))
+                                                Text(
+                                                    l10n(
+                                                        "translation_image_prefetch_pages_subtitle",
+                                                        fallback: "增加 Token 消耗"
+                                                    )
+                                                )
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            }
+                                        } icon: {
+                                            Image(systemName: "text.viewfinder")
+                                                .hidden()
+                                                .accessibilityHidden(true)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Picker("", selection: $settings.imagePrefetchPages) {
+                                            Text(l10n("translation_image_prefetch_none", fallback: "无")).tag(0)
+                                            ForEach(1...TranslationSettingsStore.maxImagePrefetchPages, id: \.self) { count in
+                                                Text("\(count)").tag(count)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+                                        .labelsHidden()
+                                        .tint(.secondary)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .accessibilityIdentifier("ai-translation-image-prefetch-picker")
+                                    }
+                                    .disabled(!settings.autoTranslateImagesOnSwipe)
+                                    .opacity(settings.autoTranslateImagesOnSwipe ? 1.0 : 0.45)
+                                }
+                                .padding(.top, 4)
                             }
                         }
                         .listRowBackground(Color.pixapCardBackground)
@@ -626,7 +694,7 @@ struct AITranslationSettingsView: View {
                 guard let pairID else { return }
                 let liveStatus = settings.applePairStatuses[pairID] ?? .unknown
                 if liveStatus == .installed {
-                    let msg = l10n("translation_pack_installed_success", fallback: "离线语言包已安装完成，可立即离线翻译")
+                    let msg = l10n("translation_pack_installed_success", fallback: "离线语言包安装完成，可供使用")
                     settings.finishApplePackRequest(
                         pairID: pairID,
                         installed: true,
@@ -648,7 +716,7 @@ struct AITranslationSettingsView: View {
                             installed: false,
                             feedbackMessage: l10n(
                                 "translation_pack_download_cancelled_hint",
-                                fallback: "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
+                                fallback: "未完成下载，如已在后台继续，稍后刷新状态即可。"
                             ),
                             isError: false
                         )
@@ -683,7 +751,7 @@ struct AITranslationSettingsView: View {
                         installed: false,
                         feedbackMessage: l10n(
                             "translation_pack_download_cancelled_hint",
-                            fallback: "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
+                            fallback: "未完成下载，如已在后台继续，稍后刷新状态即可。"
                         ),
                         isError: false
                     )
@@ -691,7 +759,7 @@ struct AITranslationSettingsView: View {
             }
         }
         .confirmationDialog(
-            l10n("translation_clear_cache_confirm_title", fallback: "清空所有本地翻译缓存？"),
+            l10n("translation_clear_cache_confirm_title", fallback: "清空翻译缓存？"),
             isPresented: $showClearCacheConfirm,
             titleVisibility: .visible
         ) {
@@ -816,7 +884,7 @@ struct AITranslationSettingsView: View {
             await settings.refreshAppleOfflineAvailability()
             guard !Task.isCancelled, activeDownloadToken == token else { return }
             if settings.applePairStatuses[pair.id] == .installed {
-                let msg = l10n("translation_pack_installed_success", fallback: "离线语言包已安装完成，可立即离线翻译")
+                let msg = l10n("translation_pack_installed_success", fallback: "离线语言包安装完成，可供使用")
                 settings.finishApplePackRequest(
                     pairID: pair.id,
                     installed: true,
@@ -918,7 +986,7 @@ struct AITranslationSettingsView: View {
                     settings.translateImages = false
                     visionTestMessage = l10n(
                         "translation_vision_check_unsupported",
-                        fallback: "当前模型不支持图片输入，无法开启"
+                        fallback: "当前模型不支持图片输入"
                     )
                     PixAPHaptics.notification(.warning)
                 }
@@ -955,7 +1023,7 @@ struct AITranslationSettingsView: View {
         case .contentFiltered(let msg):
             return String(format: l10n("translation_error_content_filtered_format", fallback: "内容被服务拦截：%@"), msg)
         case .visionUnsupported:
-            return l10n("translation_vision_check_unsupported", fallback: "当前模型不支持图片输入，无法开启")
+            return l10n("translation_vision_check_unsupported", fallback: "当前模型不支持图片输入")
         case .transientNetwork(let msg):
             return String(format: l10n("translation_error_network_format", fallback: "网络错误：%@"), msg)
         case .invalidResponse(let msg):
@@ -1036,7 +1104,7 @@ struct AITranslationSettingsView: View {
             UsageStatCard(
                 title: l10n("translation_stat_local_cache", fallback: "本地缓存"),
                 value: formatNumber(usage.localCacheHits),
-                subtitle: l10n("translation_stat_saved_requests", fallback: "免重复请求"),
+                subtitle: l10n("translation_stat_saved_requests", fallback: "直接使用缓存"),
                 symbol: "checkmark.seal.fill",
                 tint: .green
             )

@@ -78,6 +78,98 @@ def _read_ipa_info(ipa_path: Path) -> dict:
         return plistlib.loads(ipa.read(info_path))
 
 
+_LANG_HEADING_ALIASES = {
+    "en": "en-US",
+    "en-us": "en-US",
+    "en-gb": "en-US",
+    "english": "en-US",
+    "zh": "zh-CN",
+    "zh-cn": "zh-CN",
+    "zh-hans": "zh-CN",
+    "zh-sg": "zh-CN",
+    "简体中文": "zh-CN",
+    "中文": "zh-CN",
+    "中文（简体）": "zh-CN",
+    "中文(简体)": "zh-CN",
+    "zh-tw": "zh-TW",
+    "zh-hant": "zh-TW",
+    "zh-hk": "zh-TW",
+    "zh-mo": "zh-TW",
+    "繁體中文": "zh-TW",
+    "繁体中文": "zh-TW",
+    "中文（繁體）": "zh-TW",
+    "中文(繁體)": "zh-TW",
+    "ja": "ja",
+    "ja-jp": "ja",
+    "jp": "ja",
+    "japanese": "ja",
+    "日本語": "ja",
+    "日文": "ja",
+    "ko": "ko",
+    "ko-kr": "ko",
+    "kr": "ko",
+    "korean": "ko",
+    "한국어": "ko",
+    "韩文": "ko",
+    "韓文": "ko",
+}
+
+
+def _normalize_lang_heading(raw: str):
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    base = re.split(r"[（(]", trimmed, maxsplit=1)[0].strip()
+    for candidate in (trimmed, base):
+        key = candidate.strip().lower().replace("_", "-")
+        if key in _LANG_HEADING_ALIASES:
+            return _LANG_HEADING_ALIASES[key]
+    return None
+
+
+def _extract_store_release_notes(body: str) -> str:
+    """Return the English section when a release body uses multi-language headings; otherwise keep body as-is."""
+    if not body:
+        return ""
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    sections: dict[str, list[str]] = {}
+    current_lang = None
+    fence_char = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            ch = stripped[0]
+            fence_char = None if fence_char == ch else (ch if fence_char is None else fence_char)
+            if current_lang is not None:
+                sections[current_lang].append(line)
+            continue
+        if fence_char is None:
+            match = re.match(r"^#{1,2}\s+(.+)$", stripped)
+            if match:
+                lang = _normalize_lang_heading(match.group(1))
+                if lang is not None:
+                    current_lang = lang
+                    sections.setdefault(lang, [])
+                    continue
+        if current_lang is not None:
+            sections[current_lang].append(line)
+
+    cleaned: dict[str, str] = {}
+    for lang, sec_lines in sections.items():
+        while sec_lines and not sec_lines[0].strip():
+            sec_lines.pop(0)
+        while sec_lines and (not sec_lines[-1].strip() or re.fullmatch(r"[-*_ ]{3,}", sec_lines[-1].strip())):
+            sec_lines.pop()
+        text = "\n".join(sec_lines).strip()
+        if text:
+            cleaned[lang] = text
+
+    if len(cleaned) >= 2 and "en-US" in cleaned:
+        return cleaned["en-US"]
+    return body.strip()
+
+
 def _build_version_entry(release: dict, ipa_path: Path) -> tuple[str, dict]:
     asset, = (asset for asset in release["assets"] if asset["name"] == "PixAP-iOS.ipa")
     if ipa_path.stat().st_size != asset["size"]:
@@ -98,7 +190,7 @@ def _build_version_entry(release: dict, ipa_path: Path) -> tuple[str, dict]:
         "date": published_at,
         "versionDate": published_at,
         "minOSVersion": min_os_version,
-        "localizedDescription": release.get("body") or "",
+        "localizedDescription": _extract_store_release_notes(release.get("body") or ""),
         "downloadURL": asset["browser_download_url"],
         "size": asset["size"],
     }

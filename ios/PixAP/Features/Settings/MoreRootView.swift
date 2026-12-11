@@ -436,7 +436,7 @@ final class MoreSettingsModel: ObservableObject {
 
     func presentRestrictedModeSettingsSheet() {
         presenter.presentRestrictedModeSettingsSheet(
-            title: l10n("restricted_mode_settings", fallback: "限制模式（安全模式）"),
+            title: l10n("restricted_mode_settings", fallback: "限制模式"),
             enabledTitle: l10n("restricted_mode_enabled", fallback: "开启限制模式"),
             disabledTitle: l10n("restricted_mode_disabled", fallback: "关闭限制模式"),
             cancelTitle: l10n("cancel"),
@@ -846,7 +846,7 @@ final class MoreSettingsModel: ObservableObject {
                     }
                     NativeHUD.showSuccess(toast)
                     if summary.skippedAppLockDueToUnsupportedDevice {
-                        let alertTitle = self.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）")
+                        let alertTitle = self.l10n("app_lock_title", fallback: "应用锁")
                         let alertMessage = self.importedAppLockSkippedMessage(language: rt.settings.language)
                         let okTitle = self.l10n("ok", fallback: "好")
                         self.runWhenPresentationReady { [weak self] in
@@ -907,7 +907,7 @@ final class MoreSettingsModel: ObservableObject {
         case .everyLaunch:
             return l10n("update_frequency_every_launch", fallback: "每次启动")
         case .sixHours:
-            return l10n("update_frequency_six_hours", fallback: "六小时")
+            return l10n("update_frequency_six_hours", fallback: "每 6 小时")
         case .oneDay:
             return l10n("update_frequency_one_day", fallback: "一天")
         case .oneWeek:
@@ -1467,7 +1467,7 @@ struct MoreMenuListView: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(model.l10n("more_login_subtitle", fallback: "登录 Pixiv 账号以同步收藏与关注"))
+                    Text(model.l10n("more_login_subtitle", fallback: "登录后同步收藏与关注"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

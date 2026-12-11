@@ -708,7 +708,7 @@ struct StatsMonthlyTagEvolutionCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 StatsCardHeader(
                     title: l10n("stats_monthly_tag_shift_title", "每月最爱标签变化"),
-                    subtitle: l10n("stats_monthly_tag_shift_sub", "追踪你的审美偏好随时间演变"),
+                    subtitle: l10n("stats_monthly_tag_shift_sub", "了解你的偏好如何随时间变化"),
                     symbol: "timeline.selection",
                     tint: StatsPalette.ugoira
                 )

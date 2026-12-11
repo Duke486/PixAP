@@ -130,7 +130,7 @@ struct QualitySettingsView: View {
             } message: {
                 Text(model.l10n("custom_host_hint", fallback: "仅输入域名，例如 i.pixiv.re"))
             }
-            .alert(model.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）"), isPresented: $showAppLockUnavailableAlert) {
+            .alert(model.l10n("app_lock_title", fallback: "应用锁"), isPresented: $showAppLockUnavailableAlert) {
                 Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
             } message: {
                 Text(model.l10n("app_lock_unavailable", fallback: "请先在系统设置中启用设备密码或面容 ID"))
@@ -211,7 +211,7 @@ struct QualitySettingsView: View {
                     Text(model.updateFrequencyTitle(freq)).tag(freq)
                 }
             } label: {
-                SettingsRowLabel(title: model.l10n("update_check_frequency", fallback: "检查更新频率"), symbol: "arrow.down.circle")
+                SettingsRowLabel(title: model.l10n("update_check_frequency", fallback: "检查更新"), symbol: "arrow.down.circle")
             }
             .pickerStyle(.menu)
             .settingsRowBackground()
@@ -490,7 +490,7 @@ struct QualitySettingsView: View {
     private func privacySection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("privacy_and_security", fallback: "隐私与安全"))) {
             // 用户决策：开启应用锁前必须校验本机已设密码/面容 ID 以防永久锁死；关闭前必须验证身份防止他人一键关闭。
-            settingsToggle(id: "app_lock", title: model.l10n("app_lock_title", fallback: "应用锁（面容 ID / 密码）"), get: { s.appLockEnabled }, set: handleAppLockToggle)
+            settingsToggle(id: "app_lock", title: model.l10n("app_lock_title", fallback: "应用锁"), get: { s.appLockEnabled }, set: handleAppLockToggle)
                 .disabled(isAuthenticatingAppLockChange)
 
             if s.appLockEnabled {
@@ -521,7 +521,7 @@ struct QualitySettingsView: View {
             // 下方小字提示完全匿名计数并附蓝色问号图标，点击弹出类「安全无虞」匿名隐私说明气泡。
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.l10n("anonymous_user_count_title", fallback: "允许将我计入APP用户量"))
+                    Text(model.l10n("anonymous_user_count_title", fallback: "允许匿名计入用户数"))
                         .foregroundStyle(.primary)
 
                     Button {
@@ -529,7 +529,7 @@ struct QualitySettingsView: View {
                         showAnonymousCountPrivacyTip = true
                     } label: {
                         (
-                            Text(model.l10n("anonymous_user_count_subtitle", fallback: "PixAP完全匿名计数，绝不会上传任何标识数据")).foregroundStyle(.secondary)
+                            Text(model.l10n("anonymous_user_count_subtitle", fallback: "不会上传任何数据")).foregroundStyle(.secondary)
                             + Text(" ")
                             + Text(Image(systemName: "questionmark.circle")).foregroundStyle(.blue)
                         )
@@ -552,7 +552,7 @@ struct QualitySettingsView: View {
                     model.bumpRevision()
                 }))
                 .labelsHidden()
-                .accessibilityLabel(model.l10n("anonymous_user_count_title", fallback: "允许将我计入APP用户量"))
+                .accessibilityLabel(model.l10n("anonymous_user_count_title", fallback: "允许匿名计入用户数"))
                 .accessibilityIdentifier("settings-quality-anonymous_user_count")
             }
             .id("settings-quality-anonymous_user_count-row")

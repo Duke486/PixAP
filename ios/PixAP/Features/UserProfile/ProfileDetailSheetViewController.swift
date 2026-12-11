@@ -200,8 +200,8 @@ final class ProfileDetailSheetViewController: UIViewController {
 
             translateToggleButton.centerYAnchor.constraint(equalTo: bioTitleLabel.centerYAnchor),
             translateToggleButton.trailingAnchor.constraint(equalTo: bioCard.trailingAnchor, constant: -12),
-            translateToggleButton.widthAnchor.constraint(equalToConstant: 30),
-            translateToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            translateToggleButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            translateToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
 
             bioLabel.topAnchor.constraint(equalTo: bioTitleLabel.bottomAnchor, constant: 10),
             bioLabel.leadingAnchor.constraint(equalTo: bioCard.leadingAnchor, constant: 16),

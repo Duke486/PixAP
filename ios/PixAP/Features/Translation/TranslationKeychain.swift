@@ -262,6 +262,8 @@ final class TranslationSettingsStore: ObservableObject {
         static let enabled = "pixap.ai_tr.enabled"
         static let translateComments = "pixap.ai_tr.translate_comments"
         static let translateImages = "pixap.ai_tr.translate_images"
+        static let autoTranslateImagesOnSwipe = "pixap.ai_tr.auto_translate_images_on_swipe"
+        static let imagePrefetchPages = "pixap.ai_tr.image_prefetch_pages"
         static let novelAdvanced = "pixap.ai_tr.novel_advanced"
         static let novelMemoryRetentionDays = "pixap.ai_tr.novel_memory_retention_days"
         static let baseURL = "pixap.ai_tr.base_url"
@@ -272,6 +274,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     static let defaultNovelMemoryRetentionDays = 14
+    static let maxImagePrefetchPages = 5
 
     private let defaults: UserDefaults
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
@@ -308,6 +311,31 @@ final class TranslationSettingsStore: ObservableObject {
         didSet {
             guard oldValue != translateImages else { return }
             writeDefault(translateImages, forKey: Keys.translateImages)
+            broadcastStateChange()
+        }
+    }
+
+    // 用户决策：开启「翻译图片」后在其内部无分割线内联「自动图片翻译」开关与「预先翻译页数」（无 / 1~5）下拉选项，无图标；
+    // 「预先翻译页数」依赖「自动图片翻译」开启（关闭时置灰禁用且不生效）。
+    @Published var autoTranslateImagesOnSwipe: Bool {
+        didSet {
+            guard oldValue != autoTranslateImagesOnSwipe else { return }
+            writeDefault(autoTranslateImagesOnSwipe, forKey: Keys.autoTranslateImagesOnSwipe)
+            broadcastStateChange()
+        }
+    }
+
+    /// Number of upcoming pages to pre-translate in the background (`0` = none, `1...5` = 1–5 pages).
+    /// Only active when both `translateImages` and `autoTranslateImagesOnSwipe` are enabled.
+    @Published var imagePrefetchPages: Int {
+        didSet {
+            let clamped = min(max(imagePrefetchPages, 0), Self.maxImagePrefetchPages)
+            if imagePrefetchPages != clamped {
+                imagePrefetchPages = clamped
+                return
+            }
+            guard oldValue != clamped else { return }
+            writeDefault(clamped, forKey: Keys.imagePrefetchPages)
             broadcastStateChange()
         }
     }
@@ -408,6 +436,8 @@ final class TranslationSettingsStore: ObservableObject {
         }
 
         self.translateImages = defaults.bool(forKey: Keys.translateImages)
+        self.autoTranslateImagesOnSwipe = defaults.bool(forKey: Keys.autoTranslateImagesOnSwipe)
+        self.imagePrefetchPages = min(max(defaults.integer(forKey: Keys.imagePrefetchPages), 0), Self.maxImagePrefetchPages)
 
         self.novelAdvancedTranslationEnabled = defaults.bool(forKey: Keys.novelAdvanced)
         if defaults.object(forKey: Keys.novelMemoryRetentionDays) != nil {
@@ -494,6 +524,8 @@ final class TranslationSettingsStore: ObservableObject {
             isEnabled: isEnabled,
             translateComments: translateComments,
             translateImages: translateImages,
+            autoTranslateImagesOnSwipe: autoTranslateImagesOnSwipe,
+            imagePrefetchPages: imagePrefetchPages,
             novelAdvancedTranslationEnabled: novelAdvancedTranslationEnabled,
             novelMemoryRetentionDays: novelMemoryRetentionDays,
             baseURL: baseURL,
@@ -583,7 +615,7 @@ final class TranslationSettingsStore: ObservableObject {
             applePackFeedbackMessage = PixAPL10n.text(
                 "translation_pack_installed_success",
                 language: PixAPRuntime.shared.settings.language,
-                fallback: "离线语言包已安装完成，可立即离线翻译"
+                fallback: "离线语言包安装完成，可供使用"
             )
         }
 

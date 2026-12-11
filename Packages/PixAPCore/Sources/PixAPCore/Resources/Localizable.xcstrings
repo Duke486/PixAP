@@ -414,31 +414,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP is built natively in pure Swift with no external third-party packages, linking only the built-in system open-source libraries listed above."
+            "value" : "PixAP uses only built-in system components with no third-party libraries."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP 采用纯 Swift 原生构建，未引入外部第三方依赖包，仅链接上述系统内置开源组件。"
+            "value" : "PixAP 仅使用系统内置组件，未引入第三方依赖库。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP 採用純 Swift 原生建置，未引入外部第三方依賴套件，僅連結上述系統內建開源元件。"
+            "value" : "PixAP 僅使用系統內建元件，未引入第三方依賴庫。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP は純 Swift でネイティブ構築されており、外部のサードパーティ依存パッケージは含まず、上記のシステム標準オープンソースライブラリのみをリンクしています。"
+            "value" : "PixAP はシステム内蔵コンポーネントのみを使用し、外部ライブラリを含みません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP은 순수 Swift로 네이티브 구현되어 외부 서드파티 의존 패키지 없이 위 시스템 기본 오픈소스 라이브러리만 링크합니다."
+            "value" : "PixAP은 시스템 내장 구성 요소만 사용하며 서드파티 라이브러리를 포함하지 않습니다."
           }
         }
       }
@@ -618,31 +618,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A Pixiv experience designed for Apple · iPhone / iPad / Mac"
+            "value" : "A Pixiv experience crafted for Apple"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "专为Apple设计的Pixiv体验 · iPhone / iPad / Mac"
+            "value" : "专为 Apple 设计的 Pixiv 体验"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "專為Apple設計的Pixiv體驗 · iPhone / iPad / Mac"
+            "value" : "專為 Apple 設計的 Pixiv 體驗"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Appleのために設計されたPixiv体験 · iPhone / iPad / Mac"
+            "value" : "Apple のために設計された Pixiv 体験"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apple을 위해 디자인된 Pixiv 경험 · iPhone / iPad / Mac"
+            "value" : "Apple을 위해 설계된 Pixiv 경험"
           }
         }
       }
@@ -992,31 +992,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI generated works display settings"
+            "value" : "AI-Generated Works"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI生成作品显示设置"
+            "value" : "AI 生成作品显示"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI 生成作品顯示設定"
+            "value" : "AI 生成作品顯示"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI 生成作品の表示設定"
+            "value" : "AI 生成作品の表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI 생성 작품 표시 설정"
+            "value" : "AI 생성 작품 표시"
           }
         }
       }
@@ -1332,31 +1332,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP counts users completely anonymously and never uploads any identifying data."
+            "value" : "No data is uploaded"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP完全匿名计数，绝不会上传任何标识数据"
+            "value" : "不会上传任何数据"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP 完全匿名計數，絕不會上傳任何識別資料"
+            "value" : "不會上傳任何資料"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAPは完全に匿名で集計し、識別情報は一切送信しません。"
+            "value" : "データは一切送信されません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PixAP은 완전히 익명으로 집계하며, 식별 데이터는 절대 전송하지 않습니다."
+            "value" : "어떤 데이터도 업로드하지 않습니다"
           }
         }
       }
@@ -1366,25 +1366,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Include Me in Anonymous User Count"
+            "value" : "Anonymous User Count"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许将我计入APP用户量"
+            "value" : "允许匿名计入用户数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允許將我計入 APP 使用者數"
+            "value" : "允許匿名計入使用者數"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "匿名ユーザー数カウントを許可"
+            "value" : "匿名ユーザー数集計を許可"
           }
         },
         "ko" : {
@@ -1706,31 +1706,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App Lock (Face ID / Passcode)"
+            "value" : "App Lock"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用锁（面容 ID / 密码）"
+            "value" : "应用锁"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "應用程式鎖（Face ID / 密碼）"
+            "value" : "應用程式鎖定"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アプリロック（Face ID / パスコード）"
+            "value" : "アプリロック"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱 잠금 (Face ID / 암호)"
+            "value" : "앱 잠금"
           }
         }
       }
@@ -3684,7 +3684,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已复制到剪切板"
+            "value" : "已复制到剪贴板"
           }
         },
         "zh-Hant" : {
@@ -3696,13 +3696,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コピーしました"
+            "value" : "クリップボードにコピーしました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "클립보드에 복사"
+            "value" : "클립보드에 복사되었습니다"
           }
         }
       }
@@ -4519,6 +4519,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "임시로 풍부한 가상 통계 데이터 사용"
+          }
+        }
+      }
+    },
+    "debug_pretend_unknown_ds_vision_once" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretend DS Vision Support Unknown Next Test"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次测试假装不知道DS支持图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次測試假裝不知道DS支援圖片"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回テスト時にDSの画像対応を未確認として扱う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 테스트에서 DS 이미지 지원 여부를 모르는 것으로 처리"
+          }
+        }
+      }
+    },
+    "debug_pretend_unknown_ds_vision_once_done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Armed: next DS image translation check will run a live vision probe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生效，下次开启或检测 DS 图片翻译将强制实测"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生效，下次開啟或偵測 DS 圖片翻譯將強制實測"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定済み：次回のDS画像対応確認で実際に検証します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "적용됨: 다음 DS 이미지 번역 확인 시 실제 검증을 수행합니다"
           }
         }
       }
@@ -5412,31 +5480,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Artwork card image quality"
+            "value" : "Feed Preview"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "作品卡片浏览画质"
+            "value" : "列表预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "作品卡片瀏覽畫質"
+            "value" : "列表預覽"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "作品カードの画質"
+            "value" : "一覧プレビュー"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "작품 카드 이미지 품질"
+            "value" : "목록 미리보기"
           }
         }
       }
@@ -7010,31 +7078,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skip confirmation when saving on details page"
+            "value" : "Save on Detail Without Confirmation"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插画作品页保存时跳过确认"
+            "value" : "详情页保存无需确认"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插畫作品頁儲存時跳過確認"
+            "value" : "詳情頁儲存無需確認"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "詳細ページで保存するときの確認をスキップする"
+            "value" : "詳細ページの確認なしで保存"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "작품 상세에서 저장 시 확인 건너뛰기"
+            "value" : "상세 페이지 확인 없이 저장"
           }
         }
       }
@@ -7146,31 +7214,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Image quality (Details page)"
+            "value" : "Illustration Detail"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插画详情页画质"
+            "value" : "插画详情"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插畫內容頁圖像品質"
+            "value" : "插畫詳情"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "イラスト詳細ページ時の画質"
+            "value" : "イラスト詳細"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "상세 페이지에서의 화질"
+            "value" : "일러스트 상세"
           }
         }
       }
@@ -7384,31 +7452,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter regexp"
+            "value" : "Enter tag name"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "输入标签名或正则表达式"
+            "value" : "输入标签名"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "輸入標籤名或正則表達式"
+            "value" : "輸入標籤名稱"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タグ名または正規表現を入力"
+            "value" : "タグ名を入力"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "태그 이름 또는 정규식을 입력하세요"
+            "value" : "태그 이름 입력"
           }
         }
       }
@@ -7792,19 +7860,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Full-screen viewing"
+            "value" : "Full-Screen View"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "全屏查看"
+            "value" : "大图查看"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "全螢幕檢視"
+            "value" : "大圖檢視"
           }
         },
         "ja" : {
@@ -8645,31 +8713,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This will clear account info and return to Login page."
+            "value" : "Clears local sign-in info and returns to the login screen."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这将清除此 app 的登录的账户信息并回到登录页"
+            "value" : "将清除本机登录信息并返回登录页"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這將清除此應用程式已登入的帳戶之資料並返回登入頁面"
+            "value" : "將清除本機登入資訊並返回登入頁"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このアプリに記録されたアカウント情報が消去され、ログインページに戻ります"
+            "value" : "端末のログイン情報を消去し、ログイン画面に戻ります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다음에 다시 만나요!"
+            "value" : "기기 로그인 정보를 지우고 로그인 화면으로 돌아갑니다."
           }
         }
       }
@@ -8747,31 +8815,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Manga quality (Details page)"
+            "value" : "Manga Detail"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "漫画详情页画质"
+            "value" : "漫画详情"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "漫畫內容頁圖像品質"
+            "value" : "漫畫詳情"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "マンガ詳細ページ時の画質"
+            "value" : "マンガ詳細"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "자세히 보기 페이지에서의 화질"
+            "value" : "만화 상세"
           }
         }
       }
@@ -9291,31 +9359,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Max download task running count"
+            "value" : "Max Concurrent Downloads"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最大同时下载任务数量"
+            "value" : "最大同时下载数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最大同時下載工作數"
+            "value" : "最大同時下載數"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同時ダウンロード数"
+            "value" : "最大同時ダウンロード数"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "최대 다운로드 작업 개수"
+            "value" : "최대 동시 다운로드 수"
           }
         }
       }
@@ -9767,31 +9835,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in to Pixiv to sync bookmarks and following"
+            "value" : "Sign in to sync bookmarks and follows"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登录 Pixiv 账号以同步收藏与关注"
+            "value" : "登录后同步收藏与关注"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登入 Pixiv 帳號以同步收藏與追蹤"
+            "value" : "登入後同步收藏與關注"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pixiv にログインしてブックマークやフォローを同期"
+            "value" : "ログインしてブックマークやフォローを同期"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pixiv에 로그인하여 북마크와 팔로우를 동기화하세요"
+            "value" : "로그인하여 북마크와 팔로우 동기화"
           }
         }
       }
@@ -13851,31 +13919,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap an animation to switch to paged mode"
+            "value" : "Tap to switch and preview page turns"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "轻点任意动效切换翻页"
+            "value" : "轻点切换并预览翻页效果"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "輕點任一動效切換翻頁"
+            "value" : "輕點切換並預覽翻頁效果"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "効果を選ぶとページ送りに切り替わります"
+            "value" : "タップしてページめくり効果を切替・プレビュー"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "효과를 탭하면 페이지 넘김 모드로 전환됩니다"
+            "value" : "탭하여 페이지 넘김 효과 전환 및 미리보기"
           }
         }
       }
@@ -17858,6 +17926,74 @@
         }
       }
     },
+    "ocr_content_filtered" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked by model policy. Install an offline language pack as fallback."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒绝翻译此图片，可安装系统离线语言包兜底"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模型拒絕翻譯此圖片，可安裝系統離線語言套件備援"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "モデルにより拒否されました。オフライン言語パックをインストールすると代替翻訳できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모델이 번역을 거부했습니다. 오프라인 언어 팩을 설치하면 대체 번역이 가능합니다."
+          }
+        }
+      }
+    },
+    "ocr_fallback_offline" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched to on-device offline translation…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切换本地离线翻译…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已切換本機離線翻譯…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフライン翻訳に切り替えました…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 번역으로 전환했습니다…"
+          }
+        }
+      }
+    },
     "ocr_hide_translation" : {
       "localizations" : {
         "en" : {
@@ -17888,6 +18024,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이미지 번역 숨기기"
+          }
+        }
+      }
+    },
+    "ocr_model_vision_unsupported" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current model does not support image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型不支持图片输入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型不支援圖片輸入"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のモデルは画像入力に対応していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원하지 않습니다"
           }
         }
       }
@@ -17926,6 +18096,40 @@
         }
       }
     },
+    "ocr_translate_failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image translation failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图片翻译失败"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "圖片翻譯失敗"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像の翻訳に失敗しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역에 실패했습니다"
+          }
+        }
+      }
+    },
     "ocr_translate_image" : {
       "localizations" : {
         "en" : {
@@ -17956,6 +18160,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이미지 텍스트 번역"
+          }
+        }
+      }
+    },
+    "ocr_translating_image" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translating image…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在翻译图片…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在翻譯圖片…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像を翻訳中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역 중…"
           }
         }
       }
@@ -18169,31 +18407,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applied immediately to the interface and translation preferences"
+            "value" : "Applies immediately to the interface and translation"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择后将立即应用于界面与翻译策略"
+            "value" : "选择后将立即应用于界面与翻译"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選擇後將立即套用於介面與翻譯策略"
+            "value" : "選擇後將立即套用於介面與翻譯"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選択すると表示言語と翻訳設定にすぐ反映されます"
+            "value" : "選択すると UI と翻訳にすぐ反映されます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "선택 즉시 인터페이스와 번역 설정에 적용됩니다"
+            "value" : "선택 시 인터페이스와 번역에 즉시 적용됩니다"
           }
         }
       }
@@ -19291,31 +19529,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Portrait artwork layout"
+            "value" : "Portrait Detail Layout"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "竖屏状态作品布局"
+            "value" : "竖屏作品详情布局"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直向狀態作品版面"
+            "value" : "直向作品詳情佈局"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "縦画面の作品レイアウト"
+            "value" : "縦画面の作品詳細レイアウト"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "세로 화면 작품 레이아웃"
+            "value" : "세로 작품 상세 레이아웃"
           }
         }
       }
@@ -19433,13 +19671,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上下滑动来浏览作品与详情"
+            "value" : "上下滑动浏览作品与详情"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上下滑動來瀏覽作品與詳情"
+            "value" : "上下滑動瀏覽作品與詳情"
           }
         },
         "ja" : {
@@ -21467,31 +21705,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restricted Mode (Safe Mode)"
+            "value" : "Restricted Mode"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "限制模式（安全模式）"
+            "value" : "限制模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "限制模式（安全模式）"
+            "value" : "限制模式"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "制限モード（セーフモード）"
+            "value" : "制限モード"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "제한 모드 (세이프 모드)"
+            "value" : "제한 모드"
           }
         }
       }
@@ -25343,25 +25581,25 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seed color"
+            "value" : "Accent Color"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "种子颜色"
+            "value" : "主题色"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "種子顏色"
+            "value" : "主題色"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "テーマ カラー"
+            "value" : "テーマカラー"
           }
         },
         "ko" : {
@@ -25411,31 +25649,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select Language"
+            "value" : "Language"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "语言选择"
+            "value" : "语言"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選取語言"
+            "value" : "語言"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "言語を選択してください"
+            "value" : "言語"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "언어를 선택해주세요"
+            "value" : "언어"
           }
         }
       }
@@ -25683,31 +25921,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show feed AI badge"
+            "value" : "Show AI Badge in Feed"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示列表中的AI生成标记"
+            "value" : "列表显示 AI 标记"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "顯示動態清單中的AI生成標記"
+            "value" : "列表顯示 AI 標記"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI バッジを表示"
+            "value" : "一覧に AI バッジを表示"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "목록에 AI 생성 배지 표시"
+            "value" : "목록에 AI 배지 표시"
           }
         }
       }
@@ -27519,31 +27757,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "How your favorite tags evolved over time"
+            "value" : "See how your tastes evolve over time"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "追踪你的审美偏好随时间演变"
+            "value" : "了解你的偏好如何随时间变化"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "追蹤你的審美偏好隨時間演變"
+            "value" : "了解你的偏好如何隨時間變化"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "月ごとの好みの移り変わり"
+            "value" : "好みの移り変わりを確認"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "시간에 따른 취향 변화 추적"
+            "value" : "시간에 따른 취향 변화를 확인해 보세요"
           }
         }
       }
@@ -29735,31 +29973,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Browse artworks or read novels normally to see your trends, active hours, and evolving favorite tags here."
+            "value" : "Browse artworks or novels to see your trends and preferences here."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正常浏览作品或阅读小说后，这里将自动呈现你的趋势、活跃时段与偏好变化。"
+            "value" : "浏览作品或小说后，这里会自动展示你的浏览趋势与偏好。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正常瀏覽作品或閱讀小說後，這裡將自動呈現你的趨勢、活躍時段與偏好變化。"
+            "value" : "瀏覽作品或小說後，這裡會自動展示你的瀏覽趨勢與偏好。"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "作品や小説を閲覧すると、推移や時間帯、好みの変化がここに表示されます。"
+            "value" : "作品や小説を閲覧すると、傾向や好みがここに自動表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "작품이나 소설을 둘러보면 추이, 활동 시간대, 취향 변화가 여기에 자동으로 표시됩니다."
+            "value" : "작품이나 소설을 둘러보면 이곳에 탐색 추세와 취향이 자동으로 표시됩니다."
           }
         }
       }
@@ -30172,6 +30410,76 @@
         }
       }
     },
+    "translation_auto_translate_images" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-Translate Images"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像の自動翻訳"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 이미지 번역"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动图片翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動圖片翻譯"
+          }
+        }
+      }
+    },
+    "translation_auto_translate_images_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically translate pages when swiping after translating an image"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像翻訳後、左右のページ切替時に自動翻訳"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 번역 후 좌우로 페이지를 넘길 때 자동 번역"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻译图片后，左右翻页时自动翻译"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻譯圖片後，左右翻頁時自動翻譯"
+          }
+        }
+      }
+    },
     "translation_cache_and_stats_section" : {
       "localizations" : {
         "en" : {
@@ -30381,31 +30689,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Clear all local translation cache?"
+            "value" : "Clear translation cache?"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清空所有本地翻译缓存？"
+            "value" : "清空翻译缓存？"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "清除所有本機翻譯快取？"
+            "value" : "清空翻譯快取？"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ローカルの翻訳キャッシュをすべて消去しますか？"
+            "value" : "翻訳キャッシュを消去しますか？"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "모든 로컬 번역 캐시를 지울까요?"
+            "value" : "번역 캐시를 비울까요?"
           }
         }
       }
@@ -30755,31 +31063,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Active: Custom AI with offline fallback"
+            "value" : "Active: AI Translation + Offline Backup"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当前：自定义 AI，支持离线回退"
+            "value" : "当前：AI 翻译 + 离线翻译备用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目前：自訂 AI，支援離線回退"
+            "value" : "目前：AI 翻譯 + 離線翻譯備用"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "現在：カスタム AI、オフライン切替対応"
+            "value" : "現在：AI 翻訳 + オフライン翻訳予備"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현재: 사용자 지정 AI, 오프라인 전환 지원"
+            "value" : "현재: AI 번역 + 오프라인 번역 예비"
           }
         }
       }
@@ -30920,6 +31228,40 @@
         }
       }
     },
+    "translation_error_invalid_key_short" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid API key"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 密钥无效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 金鑰無效"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API キーが無効です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 키가 유효하지 않습니다"
+          }
+        }
+      }
+    },
     "translation_error_invalid_response_format" : {
       "localizations" : {
         "en" : {
@@ -31052,6 +31394,111 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "키 숨기기"
+          }
+        }
+      }
+    },
+    "translation_image_prefetch_none" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "なし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無"
+          }
+        }
+      }
+    },
+    "translation_image_prefetch_pages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre-translate Pages"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "事前翻訳ページ数"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리 번역할 페이지 수"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预先翻译页数"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預先翻譯頁數"
+          }
+        }
+      }
+    },
+    "translation_image_prefetch_pages_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Increases token usage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トークン消費が増加します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "토큰 소비가 증가합니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增加 Token 消耗"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增加 Token 消耗"
           }
         }
       }
@@ -31539,31 +31986,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Not finished yet. If downloading in the background, tap Recheck later."
+            "value" : "Download incomplete. If it continues in the background, refresh status later."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロード未完了です。バックグラウンドで進行中の場合は後ほど再確認してください。"
+            "value" : "ダウンロードは未完了です。バックグラウンドで進行中の場合は後で状態を更新してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드가 완료되지 않았습니다. 백그라운드에서 진행 중이면 잠시 후 다시 확인하세요."
+            "value" : "다운로드가 완료되지 않았습니다. 백그라운드에서 계속 진행 중이면 잠시 후 상태를 새로고침하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未完成下载；若已在后台进行，稍后点「重新检测语言包」即可。"
+            "value" : "未完成下载，如已在后台继续，稍后刷新状态即可。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未完成下載；若已在背景進行，稍後點「重新偵測語言套件」即可。"
+            "value" : "未完成下載，如已在背景繼續，稍後重新整理狀態即可。"
           }
         }
       }
@@ -31678,7 +32125,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Offline language pack installed and ready to use."
+            "value" : "Offline language pack installed and ready to use"
           }
         },
         "ja" : {
@@ -31690,19 +32137,19 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "오프라인 언어 팩이 설치되어 바로 사용할 수 있습니다"
+            "value" : "오프라인 언어 팩 설치가 완료되어 사용할 수 있습니다"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "离线语言包已安装完成，可立即离线翻译"
+            "value" : "离线语言包安装完成，可供使用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "離線語言套件已安裝完成，可立即離線翻譯"
+            "value" : "離線語言包安裝完成，可供使用"
           }
         }
       }
@@ -31977,6 +32424,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "영구"
+          }
+        }
+      }
+    },
+    "translation_retest_vision" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recheck"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新检测"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新偵測"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再確認"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 확인"
           }
         }
       }
@@ -32258,31 +32739,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saved requests"
+            "value" : "Served from cache"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免重复请求"
+            "value" : "直接使用缓存"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免重複請求"
+            "value" : "直接使用快取"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重複リクエスト削減"
+            "value" : "キャッシュを直接使用"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "중복 요청 절감"
+            "value" : "캐시 직접 사용"
           }
         }
       }
@@ -32458,6 +32939,108 @@
         }
       }
     },
+    "translation_test_success_simple_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms"
+          }
+        }
+      }
+    },
+    "translation_test_success_text_only_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms · Text Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms · 仅支持文本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms · 僅支援文字"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms · テキストのみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms · 텍스트만 지원"
+          }
+        }
+      }
+    },
+    "translation_test_success_vision_format" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected · %d ms · Vision Ready"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接成功 · %d ms · 支持图片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線成功 · %d ms · 支援圖片"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続成功 · %d ms · 画像対応"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 성공 · %d ms · 이미지 지원"
+          }
+        }
+      }
+    },
     "translation_title" : {
       "localizations" : {
         "en" : {
@@ -32567,31 +33150,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Experimental, available in the full-screen image menu"
+            "value" : "Available in the full-screen image menu"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "実験的機能、全画面画像ビューアの右上メニューから使用"
+            "value" : "全画面画像ビューアの右上メニューから使用"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "실험적 기능, 전체 화면 이미지 우측 상단 메뉴에서 사용"
+            "value" : "전체 화면 이미지 우측 상단 메뉴에서 사용"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "实验性功能，大图右上角菜单可用"
+            "value" : "大图右上角菜单可用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "實驗性功能，大圖右上角選單可用"
+            "value" : "大圖右上角選單可用"
           }
         }
       }
@@ -32626,6 +33209,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "사용량 통계"
+          }
+        }
+      }
+    },
+    "translation_vision_check_passed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model supports image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型支持图片输入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型支援圖片輸入"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このモデルは画像入力に対応しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원합니다"
+          }
+        }
+      }
+    },
+    "translation_vision_check_unsupported" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current model does not support image input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前模型不支持图片输入"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前模型不支援圖片輸入"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のモデルは画像入力に対応していません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 모델은 이미지 입력을 지원하지 않습니다"
+          }
+        }
+      }
+    },
+    "translation_vision_checking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking image support…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检测图片支持…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在偵測圖片支援…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像対応を確認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 지원 확인 중…"
           }
         }
       }
@@ -32941,31 +33626,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Update Check Frequency"
+            "value" : "Check for Updates"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检查更新频率"
+            "value" : "检查更新"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "檢查更新頻率"
+            "value" : "檢查更新"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アップデート確認頻度"
+            "value" : "アップデート確認"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "업데이트 확인 주기"
+            "value" : "업데이트 확인"
           }
         }
       }
@@ -33049,25 +33734,25 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "检查到更新"
+            "value" : "发现新版本"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "檢查到更新"
+            "value" : "發現新版本"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アップデートがあります"
+            "value" : "新しいバージョンがあります"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "업데이트가 있습니다"
+            "value" : "새 버전 발견"
           }
         }
       }
@@ -33219,13 +33904,13 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "六小时"
+            "value" : "每 6 小时"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "六小時"
+            "value" : "每 6 小時"
           }
         },
         "ja" : {
@@ -33765,19 +34450,19 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许 R-18 怪诞"
+            "value" : "允许 R-18G"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允許 R-18 怪誕"
+            "value" : "允許 R-18G"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "R-18Gを許可"
+            "value" : "R-18G を許可"
           }
         },
         "ko" : {
@@ -33794,31 +34479,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Never show NSFW (Recommended)"
+            "value" : "Hide R-18"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "永不显示 NSFW（推荐）"
+            "value" : "不显示 R-18"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "永不顯示 NSFW（推薦）"
+            "value" : "不顯示 R-18"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NSFWを表示しない（推奨）"
+            "value" : "R-18 を表示しない"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NSFW 표시 안 함 (권장)"
+            "value" : "R-18 표시 안 함"
           }
         }
       }
@@ -33854,516 +34539,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "홈 화면 위젯"
-          }
-        }
-      }
-    },
-    "translation_vision_check_passed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This model supports image input"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前模型支持图片输入"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前模型支援圖片輸入"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このモデルは画像入力に対応しています"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "현재 모델은 이미지 입력을 지원합니다"
-          }
-        }
-      }
-    },
-    "translation_vision_check_unsupported" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This model does not support image input"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前模型不支持图片输入，无法开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前模型不支援圖片輸入，無法開啟"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このモデルは画像入力に非対応のため有効化できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "현재 모델은 이미지 입력을 지원하지 않아 켤 수 없습니다"
-          }
-        }
-      }
-    },
-    "translation_test_success_vision_format" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected · %d ms · Vision Ready"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接成功 · %d ms · 支持图片"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線成功 · %d ms · 支援圖片"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続成功 · %d ms · 画像対応"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "연결 성공 · %d ms · 이미지 지원"
-          }
-        }
-      }
-    },
-    "translation_test_success_text_only_format" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected · %d ms · Text Only"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接成功 · %d ms · 仅支持文本"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線成功 · %d ms · 僅支援文字"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続成功 · %d ms · テキストのみ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "연결 성공 · %d ms · 텍스트만 지원"
-          }
-        }
-      }
-    },
-    "translation_test_success_simple_format" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected · %d ms"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接成功 · %d ms"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線成功 · %d ms"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続成功 · %d ms"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "연결 성공 · %d ms"
-          }
-        }
-      }
-    },
-    "translation_error_invalid_key_short" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invalid API key"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API 密钥无效"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API 金鑰無效"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API キーが無効です"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API 키가 유효하지 않습니다"
-          }
-        }
-      }
-    },
-    "debug_pretend_unknown_ds_vision_once" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pretend DS Vision Support Unknown Next Test"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次测试假装不知道DS支持图片"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下次測試假裝不知道DS支援圖片"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次回テスト時にDSの画像対応を未確認として扱う"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다음 테스트에서 DS 이미지 지원 여부를 모르는 것으로 처리"
-          }
-        }
-      }
-    },
-    "debug_pretend_unknown_ds_vision_once_done" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Armed: next DS image translation check will run a live vision probe"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已生效，下次开启或检测 DS 图片翻译将强制实测"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已生效，下次開啟或偵測 DS 圖片翻譯將強制實測"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "設定済み：次回のDS画像対応確認で実際に検証します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "적용됨: 다음 DS 이미지 번역 확인 시 실제 검증을 수행합니다"
-          }
-        }
-      }
-    },
-    "ocr_translating_image" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Translating image…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在翻译图片…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在翻譯圖片…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像を翻訳中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 번역 중…"
-          }
-        }
-      }
-    },
-    "ocr_fallback_offline" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switched to on-device offline translation…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已切换本地离线翻译…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已切換本機離線翻譯…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オフライン翻訳に切り替えました…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "오프라인 번역으로 전환했습니다…"
-          }
-        }
-      }
-    },
-    "ocr_content_filtered" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Blocked by model policy. Install an offline language pack as fallback."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型拒绝翻译此图片，可安装系统离线语言包兜底"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "模型拒絕翻譯此圖片，可安裝系統離線語言套件備援"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "モデルにより拒否されました。オフライン言語パックをインストールすると代替翻訳できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "모델이 번역을 거부했습니다. 오프라인 언어 팩을 설치하면 대체 번역이 가능합니다."
-          }
-        }
-      }
-    },
-    "ocr_model_vision_unsupported" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Current model does not support image input"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前模型不支持图片输入"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "目前模型不支援圖片輸入"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "現在のモデルは画像入力に対応していません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "현재 모델은 이미지 입력을 지원하지 않습니다"
-          }
-        }
-      }
-    },
-    "ocr_translate_failed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Image translation failed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图片翻译失败"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖片翻譯失敗"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像の翻訳に失敗しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 번역에 실패했습니다"
-          }
-        }
-      }
-    },
-    "translation_vision_checking" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Checking image support…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在检测图片支持…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在偵測圖片支援…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像対応を確認中…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 지원 확인 중…"
-          }
-        }
-      }
-    },
-    "translation_retest_vision" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recheck"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新检测"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新偵測"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再確認"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다시 확인"
           }
         }
       }

@@ -780,7 +780,7 @@ struct StatsRootView: View {
                 Text(l10n("stats_waiting_title", "已开启本地统计"))
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.primary)
-                Text(l10n("stats_waiting_subtitle", "正常浏览作品或阅读小说后，这里将自动呈现你的趋势、活跃时段与偏好变化。"))
+                Text(l10n("stats_waiting_subtitle", "浏览作品或小说后，这里会自动展示你的浏览趋势与偏好。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

@@ -415,7 +415,7 @@ struct NovelReaderAppearanceControls: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         if !isPagedMode {
-                            Text(novelSettingsL10n("novel_page_turn_tap_hint", fallback: "轻点任意动效切换翻页"))
+                            Text(novelSettingsL10n("novel_page_turn_tap_hint", fallback: "轻点切换并预览翻页效果"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.tertiary)
                         }

@@ -197,9 +197,9 @@ private final class NovelCurlPageViewController: UIPageViewController {
     }
 }
 
-/// Coordinates prose long-press action popovers with surrounding page-turn / chrome-toggle tap zones
+/// Coordinates single-paragraph long-press context menus with surrounding page-turn / chrome-toggle tap zones
 /// so releasing a long-press never triggers an accidental page turn or toolbar toggle.
-// 用户决策：小说段落长按采用原位悬浮气泡菜单，严禁使用会触发整页缩小预览的 `.contextMenu`。
+// 用户决策：小说段落长按采用单段级原生上下文菜单，严禁触发整页缩小预览，且释放手势不得误触发翻页或工具栏切换。
 @MainActor
 enum NovelProseMenuCoordinator {
     private static var lastLongPressTimestamp: CFAbsoluteTime = 0

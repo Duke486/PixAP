@@ -381,6 +381,7 @@ final class UserProfileViewController: UIViewController,
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.selfSizingInvalidation = .disabled
         collectionView.dataSource = self
         collectionView.delegate = self
 
@@ -445,7 +446,8 @@ final class UserProfileViewController: UIViewController,
     }
 
     private func updateStatusViewsPosition() {
-        guard isViewLoaded, view.bounds.height > 0 else { return }
+        guard isViewLoaded, view.bounds.height > 0,
+              !contentEmptyLabel.isHidden || contentLoadingIndicator.isAnimating || !contentErrorStack.isHidden else { return }
         let isBookmarks = primaryTab == PrimaryTab.bookmarks.rawValue
         let headerBottom = currentHeaderHeight - collectionView.contentOffset.y
         let minY = view.safeAreaInsets.top + 60
@@ -1075,7 +1077,6 @@ final class UserProfileViewController: UIViewController,
                 self.isLoadingMoreBookmarks = false
             }
             self.updateBookmarkFloatingBarContent()
-            self.triggerBioTranslationIfNeeded()
             self.activeDetailSheet?.updateProfile(
                 self.profile,
                 translatedBio: self.translatedBio,
@@ -1085,6 +1086,7 @@ final class UserProfileViewController: UIViewController,
             self.waterfallLayout.defaultColumns = max(1, decoded.config.columns)
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
+            self.triggerBioTranslationIfNeeded()
             self.activePager?.updateItems(self.activeArtworks)
             self.updateContentStatusViews()
         }
@@ -1340,6 +1342,8 @@ final class UserProfileViewController: UIViewController,
         let emptyMeow = PixAPL10n.text("profile_empty_section_meow", language: lang, fallback: "这里什么也没有喵")
         let isPullRefreshing = refreshControl.isRefreshing
 
+        defer { updateStatusViewsPosition() }
+
         let isLoadingEmpty: Bool
         let isLoaded: Bool
         let isEmpty: Bool
@@ -1418,7 +1422,7 @@ final class UserProfileViewController: UIViewController,
                 self.bioTranslationCompleted = true
                 self.bioTranslationHandle = nil
             }
-            self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+            self.reconfigureVisibleHeaderCell()
             self.activeDetailSheet?.updateProfile(
                 self.profile,
                 translatedBio: translated,
@@ -1448,7 +1452,7 @@ final class UserProfileViewController: UIViewController,
                     showingOriginal: self.showingOriginalBio,
                     animated: true
                 )
-                self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+                self.reconfigureVisibleHeaderCell()
             },
             onTapFollowing: { [weak self] in
                 guard let self else { return }
@@ -1565,7 +1569,7 @@ final class UserProfileViewController: UIViewController,
         let nextFollowed = isPrivate ? true : !previousFollowed
         profile = profile.withFollowed(nextFollowed)
         PixAPHaptics.selection()
-        collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+        reconfigureVisibleHeaderCell()
         let uid = userId
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1576,7 +1580,7 @@ final class UserProfileViewController: UIViewController,
             )
             if !ok {
                 self.profile = self.profile.withFollowed(previousFollowed)
-                self.collectionView.reloadSections(IndexSet(integer: Section.header.rawValue))
+                self.reconfigureVisibleHeaderCell()
                 let lang = PixAPRuntime.shared.settings.language
                 NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
             }
@@ -1721,6 +1725,17 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
+    private func configureHeaderCell(_ cell: ProfileHeaderCell) {
+        let bio = (!showingOriginalBio && TranslationService.shared.isFeatureAvailable && (translatedBio?.isEmpty == false)) ? (translatedBio ?? profile.comment) : profile.comment
+        cell.configure(profile: profile, bioPreviewText: bio, primaryTab: primaryTab, onSelectPrimary: { [weak self] in self?.switchPrimaryTab(to: $0) }, onToggleFollow: { [weak self] in self?.toggleFollow() }, onTapFollowing: { [weak self] in self?.openFollowingList() }, onTapDetail: { [weak self] in self?.presentProfileDetailSheet() })
+    }
+
+    private func reconfigureVisibleHeaderCell() {
+        if let cell = collectionView.cellForItem(at: IndexPath(item: 0, section: Section.header.rawValue)) as? ProfileHeaderCell {
+            configureHeaderCell(cell)
+        }
+    }
+
     // MARK: - UICollectionViewDataSource & Delegate
 
     func numberOfSections(in collectionView: UICollectionView) -> Int {
@@ -1751,31 +1766,7 @@ final class UserProfileViewController: UIViewController,
                 withReuseIdentifier: ProfileHeaderCell.reuseIdentifier,
                 for: indexPath
             ) as! ProfileHeaderCell
-            let effectiveBioPreview: String = {
-                if !showingOriginalBio,
-                   TranslationService.shared.isFeatureAvailable,
-                   let tr = translatedBio, !tr.isEmpty {
-                    return tr
-                }
-                return profile.comment
-            }()
-            cell.configure(
-                profile: profile,
-                bioPreviewText: effectiveBioPreview,
-                primaryTab: primaryTab,
-                onSelectPrimary: { [weak self] idx in
-                    self?.switchPrimaryTab(to: idx)
-                },
-                onToggleFollow: { [weak self] in
-                    self?.toggleFollow()
-                },
-                onTapFollowing: { [weak self] in
-                    self?.openFollowingList()
-                },
-                onTapDetail: { [weak self] in
-                    self?.presentProfileDetailSheet()
-                }
-            )
+            configureHeaderCell(cell)
             return cell
 
         case .content:

@@ -646,7 +646,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         guard !apiKey.isEmpty else {
             throw TranslationClientError.unauthorized(statusCode: 401, message: "未配置 API 密钥")
         }
-        guard let prepared = Self.compressImageForVLM(image) else {
+        guard let prepared = Self.compressImageForVLM(image, anchors: anchors) else {
             throw TranslationClientError.invalidConfiguration("图片编码失败")
         }
 
@@ -669,41 +669,44 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         var contextLines: [String] = []
 
         if hasAnchors {
+            let includeTinyHints = min(prepared.width, prepared.height) < 520
             systemPrompt = """
-            You are a precision manga, comic, poster, and Japanese infographic translator & typesetter.
-            You are given the full image AND a list of on-device pixel-accurate OCR text anchors (each anchor has an id, exact bounding box in 0..1000, direction, and draft OCR text).
+            You are a precision manga, comic, poster, and infographic translator & typesetter.
+            The input image is annotated with numbered visual mark boxes ([1], [2], [3], ...) placed around pre-detected text regions (Set-of-Mark).
 
-            YOUR GOAL: Output strict JSON blocks so local typesetting cleanly replaces 100% of the readable text with ZERO exposed source text, ZERO merged bubble lobes, and ZERO text cramming.
+            YOUR GOAL: Visually read the real text inside each numbered mark box directly from the image pixels (and spot any unboxed text/SFX that has NO colored box around it), then output strict JSON blocks for clean local typesetting.
 
-            CRITICAL RULES:
-            1. ACCOUNT FOR EVERY READABLE ANCHOR (PIXEL-EXACT GROUNDING):
-               - Every readable anchor ID in the list MUST be assigned to exactly ONE output block (skip ONLY artist signatures, @handles, watermarks, URLs, or meaningless noise).
-               - Never leave a readable lobe or small bubble's anchor unassigned, and never reuse the same anchor ID twice.
-               - Visually read the image at each anchor's box to fix any OCR typos, broken words, or missing punctuation.
-            2. STRICT GROUPING VS SPLITTING RULES:
-               - ONLY merge 2+ anchors ("anchors": [id1, id2, ...]) when they are immediately adjacent columns/lines of ONE single continuous paragraph inside the EXACT SAME single bubble lobe, single callout card, or single heading+body card (very small gap, same background, no pinched bubble neck, no blank visual divider).
-               - NEVER merge anchors across TWO lobes of a connected/peanut/figure-8 speech bubble (joined by a pinched waist) — output ONE separate block per lobe containing ONLY that lobe's anchors and ONLY that lobe's translation!
-               - NEVER merge two distinct text clusters separated by a clear blank gap inside a wide bubble — output separate blocks!
-               - NEVER merge separate poster lines or separate callout boxes into one giant block unless they truly form one single wrapped paragraph inside the same card.
-               - When "anchors" is non-empty, the client automatically computes the pixel-accurate union box from those anchors.
-            3. CATCH MISSED STYLIZED TEXT / SFX:
-               - Visually scan the entire image for any readable text NOT covered by any anchor (such as stylized colored SFX, curved titles, or hand-drawn words).
-               - Add an extra block with "anchors": [] and "box": [x1, y1, x2, y2] in 0..1000. Use the nearby anchor boxes above as an exact coordinate ruler so your box tightly covers the actual ink!
-            4. SPACE-MATCHED NATURAL TRANSLATION (NO CRAMMING):
-               - Translate into natural, lively, idiomatic \(targetName).
-               - Match translation length strictly to the physical space of that block's anchor(s). Keep tiny bubbles, short labels, and badges punchy and concise — NEVER put a long explanation or text from another bubble into a small box!
-               - Preserve line breaks (\\n) when a card/box explicitly stacks structured lines (e.g. title + body, or key-value profile lines).
+            GENERAL RULES:
+            0. SKIP WATERMARKS, SIGNATURES & METADATA (HIGHEST PRIORITY):
+               - NEVER translate watermarks, tiled preview stamps, repost prohibitions, artist signatures, @handles, social/user IDs, dates, or URLs — EVEN IF a numbered mark box appears on one! Simply OMIT that mark ID.
+               - If the image has ONLY watermarks/signatures/handles and no real dialogue or captions, output {"blocks":[]}.
+            1. READ PIXELS DIRECTLY USING MARK IDs (ZERO DUPLICATES):
+               - Read every character, stylized sound effect, symbol, and punctuation directly from the image pixels inside each numbered box.
+               - Assign each real mark ID to at most ONE block via "anchors": [id1, ...]. NEVER emit an extra overlapping "anchors": [] block over an area already covered by a numbered box!
+               - If small ruby/furigana marks sit beside main text inside the same speech bubble, include their mark IDs in that bubble's "anchors" list so they are cleanly erased, and translate the sentence only once without repeating the gloss.
+            2. GROUPING VS SPLITTING BY VISUAL CONTAINER:
+               - ONE SINGLE UNPINCHED BUBBLE / BOX -> ONE BLOCK: If multiple numbered boxes sit inside the EXACT SAME single unpinched oval/rounded speech bubble or single narration box (even with uneven/ragged line breaks or a mid-bubble pause), MERGE all of those mark IDs into ONE block!
+               - PINCHED MULTI-LOBE BUBBLES -> ONE BLOCK PER LOBE: If a connected figure-8/peanut/multi-lobe speech bubble has distinct chambers separated by a pinched waist, output ONE separate block per chamber!
+               - SEPARATE BUBBLES / CARDS / OVERLAPPING SFX -> SEPARATE BLOCKS: Keep distinct adjacent bubbles, stacked captions, nameplates vs dialogue boxes, and SFX overlapping bubble edges as SEPARATE blocks.
+               - PARTIALLY BOXED BUBBLE: If a speech bubble clearly contains an adjacent unboxed column/line right next to a numbered box inside the same bubble border, include BOTH "anchors": [...] AND an expanded "box": [x1,y1,x2,y2] (0..1000) covering ALL text inside that bubble!
+            3. SPOT UNBOXED TEXT / STYLIZED SFX:
+               - Scan the entire image — especially around speech bubble edges and busy artwork — for any readable text or bold colored/stroked SFX that has NO colored mark box around it.
+               - Add a separate block with "anchors": [] and a tight "box": [x1, y1, x2, y2] in 0..1000 (plus optional integer "angle" in -55..55 degrees if tilted).
+            4. NATURAL SPACE-MATCHED TRANSLATION & INLINE COLOR EMPHASIS:
+               - Translate into natural, lively, idiomatic \(targetName) matching each region's physical space.
+               - Do NOT insert manual line breaks (\\n) inside continuous vertical speech bubbles; only use \\n for structured multi-row cards, key-value labels, or distinct subtitle lines.
+               - INLINE COLOR EMPHASIS: Only when a single block is mostly one color but highlights specific words/phrases in a distinctly different accent color, wrap ONLY those highlighted words with a preset tag: <red>, <blue>, <pink>, <orange>, <yellow>, <green>, <purple>, <cyan>, <gold>, or <gray> (e.g. 我才是你的<red>老婆</red>). Never use tags when the entire block is uniform in color.
             5. METADATA:
                - \(directionRule)
-               - "kind": "bubble" (speech/thought bubble or solid narration box), "caption" (title bar, callout card, badge, poster info strip), or "sfx" (floating stylized SFX or unboxed text directly over artwork/photo).
-               - "scale": "small", "normal", or "large" matching relative lettering size.
+               - "kind": "bubble" (speech/thought bubble or solid narration box), "caption" (title bar, callout card, badge, sign, UI strip), or "sfx" (floating/overlapping stylized sound effects or unboxed marginalia over artwork).
+               - "scale": "small", "normal", or "large".
             6. OUTPUT STRICT JSON ONLY (no markdown, no explanation):
-            {"blocks":[{"anchors":[1,2],"original":"verified source","text":"\(targetName) translation","direction":"vertical","kind":"bubble","scale":"normal"}]}
+            {"blocks":[{"anchors":[1,2],"original":"visually read source","text":"\(targetName) translation","direction":"vertical","kind":"bubble","scale":"normal"}]}
             If there is no translatable text, output {"blocks":[]}.
             """
 
             contextLines.append(
-                "Translate all readable text in this image into \(targetName) using the pixel-accurate anchors below (and add any missed stylized text/SFX with anchors:[] and exact box)."
+                "Visually read the text inside each numbered mark box ([1], [2], ...) on the image and translate all real text into \(targetName). Skip any marks on watermarks/signatures, expand with \"box\" if a bubble has an adjacent unboxed column, and add any completely unboxed SFX/text with anchors:[]."
             )
             contextLines.append("Image dimensions: \(Int(prepared.width))x\(Int(prepared.height)).")
             if let title = context.artworkTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
@@ -712,46 +715,52 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             if !context.knownTags.isEmpty {
                 contextLines.append("Tags: \(context.knownTags.prefix(6).joined(separator: ", "))")
             }
-            contextLines.append("Pre-detected anchors (0..1000 coords):")
-            for anchor in anchors.prefix(48) {
-                let x1 = Int((anchor.normalizedRect.minX * 1000).rounded())
-                let y1 = Int((anchor.normalizedRect.minY * 1000).rounded())
-                let x2 = Int((anchor.normalizedRect.maxX * 1000).rounded())
-                let y2 = Int((anchor.normalizedRect.maxY * 1000).rounded())
+            let aspectRatio = prepared.width / max(1, prepared.height)
+            contextLines.append("Mark list (0..1000 coords):")
+            for anchor in anchors.prefix(64) {
+                let aabb = anchor.axisAlignedRect(aspectRatio: aspectRatio)
+                let x1 = Int((aabb.minX * 1000).rounded())
+                let y1 = Int((aabb.minY * 1000).rounded())
+                let x2 = Int((aabb.maxX * 1000).rounded())
+                let y2 = Int((aabb.maxY * 1000).rounded())
                 let dirTag = anchor.isVertical ? "V" : "H"
-                let cleanOCR = anchor.ocrText
-                    .replacingOccurrences(of: "\"", with: "'")
-                    .replacingOccurrences(of: "\n", with: " ")
-                contextLines.append("  #\(anchor.id): dir=\(dirTag) box=[\(x1), \(y1), \(x2), \(y2)] ocr=\"\(cleanOCR)\"")
+                let angTag = abs(anchor.angleDeg) >= 6.0 ? " ang=\(Int(anchor.angleDeg.rounded()))°" : ""
+                if includeTinyHints {
+                    let cleanOCR = anchor.ocrText
+                        .replacingOccurrences(of: "\"", with: "'")
+                        .replacingOccurrences(of: "\n", with: " ")
+                    contextLines.append("  [\(anchor.id)]: dir=\(dirTag)\(angTag) box=[\(x1), \(y1), \(x2), \(y2)] hint=\"\(cleanOCR)\"")
+                } else {
+                    contextLines.append("  [\(anchor.id)]: dir=\(dirTag)\(angTag) box=[\(x1), \(y1), \(x2), \(y2)]")
+                }
             }
         } else {
             systemPrompt = """
             You are a precision manga, comic, poster, and Japanese infographic translator & typesetter.
-            Locate EVERY visually distinct text region so local typesetting covers 100% of the source text with ZERO exposed source text and ZERO text cramming.
+            Locate EVERY visually distinct real text region so local typesetting covers 100% of the source text with ZERO exposed source text, ZERO translated watermarks, and ZERO text cramming.
 
             STRICT RULES:
-            1. ONE BLOCK PER VISUAL TEXT REGION (NEVER MERGE ACROSS LOBES OR GAPS):
-               - Connected / figure-8 / peanut / multi-lobe speech bubbles (two or more lobes joined by a pinched waist) MUST be split into SEPARATE blocks — ONE block per lobe! Put ONLY the text inside that lobe in that block.
-               - If a wide bubble or panel has two distinct text clusters separated by a clear blank gap, output TWO separate blocks.
-               - Only combine adjacent columns/lines that form ONE continuous tightly-spaced paragraph inside a single lobe or card.
+            0. HARD SKIP WATERMARKS & SIGNATURES:
+               - NEVER translate watermarks, tiled preview stamps (SAMPLE, 見本, DO NOT REPOST, 無断転載禁止, 転載禁止), artist signatures, @handles, Pixiv IDs, dates, or URLs. If no real translatable text exists, output {"blocks":[]}.
+            1. SINGLE BUBBLE UNIFICATION VS MULTI-LOBE SPLITTING:
+               - ONE single unpinched oval/box containing ragged or uneven-length wrapped text groups MUST be ONE unified block.
+               - Connected / figure-8 / peanut / multi-lobe speech bubbles (joined by a pinched waist), distinct adjacent bubbles/cards, and SFX overlapping bubble edges MUST be split into SEPARATE blocks!
             2. ACCURATE FULL-EXTENT BOUNDING BOXES:
-               - "box": [x1, y1, x2, y2] in integers 0..1000 ([0,0]=top-left, [1000,1000]=bottom-right).
-               - Cover ALL characters and punctuation of that cluster plus slight safety margin inside the bubble so ZERO source ink peeks out.
-               - NEVER assign long multi-sentence text to a small box.
-            3. SPACE-MATCHED NATURAL TRANSLATION:
-               - Translate into natural, lively, idiomatic \(targetName) matching the visual space of that box (especially punchy & concise for tiny bubbles/labels).
-            4. SKIP NOISE:
-               - Skip artist signatures, @handles, watermarks, URLs.
-            5. METADATA:
+               - "box": [x1, y1, x2, y2] in integers 0..1000 ([0,0]=top-left, [1000,1000]=bottom-right), plus optional integer "angle" in -55..55 degrees when text is clearly tilted.
+               - Cover ALL characters and punctuation of that region so ZERO source ink peeks out. Never cram long text into a small box.
+            3. SPACE-MATCHED NATURAL TRANSLATION & INLINE COLOR EMPHASIS:
+               - Translate into natural, lively, idiomatic \(targetName) matching the visual space of that box. Do NOT insert manual \\n inside continuous vertical manga speech bubbles.
+               - Only when a single block is mostly one color but highlights specific words/phrases in a distinctly different accent color, wrap ONLY those highlighted words with a preset tag (<red>, <blue>, <pink>, <orange>, <yellow>, <green>, <purple>, <cyan>, <gold>, <gray>, e.g. 我才是你的<red>老婆</red>). Never use tags on uniform single-color text.
+            4. METADATA:
                - \(directionRule)
                - "kind": "bubble" (dialogue/thought/narration with solid background), "caption" (title bar, callout card, badge, info strip), or "sfx" (floating stylized SFX or unboxed text directly over artwork).
                - "scale": "small", "normal", or "large".
-            6. OUTPUT STRICT JSON ONLY (emit "original" and "box" before "text"):
+            5. OUTPUT STRICT JSON ONLY (emit "original" and "box" before "text"):
             {"blocks":[{"original":"source text in this single region","box":[x1,y1,x2,y2],"text":"\(targetName) translation","direction":"vertical","kind":"bubble","scale":"normal"}]}
             If there is no translatable text, output {"blocks":[]}.
             """
 
-            contextLines.append("Detect every distinct text region (splitting connected peanut bubble lobes into separate blocks), bound each region accurately in 0..1000, and translate into \(targetName).")
+            contextLines.append("Detect every distinct real text region (unifying ragged lines inside one single bubble, splitting pinched peanut bubble lobes and overlapping SFX into separate blocks, skipping all watermarks/signatures), bound each region accurately in 0..1000, and translate into \(targetName).")
             if let title = context.artworkTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                 contextLines.append("Artwork title: \(title)")
             }
@@ -934,9 +943,13 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         return image.jpegData(compressionQuality: 0.85)
     }
 
-    /// Scales and compresses an artwork image to keep VLM payload fast & lightweight (~150–380 KB)
-    /// while preserving crisp comic text legibility and exact aspect ratio.
-    private static func compressImageForVLM(_ image: UIImage) -> (data: Data, width: CGFloat, height: CGFloat)? {
+    /// Scales and compresses an artwork image to keep VLM payload fast & lightweight (~150–380 KB),
+    /// optionally drawing non-occluding Set-of-Mark (SoM) numbered outlines onto the temporary VLM copy
+    /// so the model grounds every anchor visually from pixels with zero OCR-text hallucination poisoning.
+    private static func compressImageForVLM(
+        _ image: UIImage,
+        anchors: [ImageTextAnchor] = []
+    ) -> (data: Data, width: CGFloat, height: CGFloat)? {
         let srcW = image.size.width * image.scale
         let srcH = image.size.height * image.scale
         guard srcW > 4, srcH > 4, srcW.isFinite, srcH.isFinite else { return nil }
@@ -946,14 +959,85 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         let ratio = min(1.0, maxSide / max(srcW, srcH))
         let targetW = max(1, (srcW * ratio).rounded())
         let targetH = max(1, (srcH * ratio).rounded())
+        let aspectRatio = targetW / max(1, targetH)
+
+        let somPalette: [UIColor] = [
+            UIColor(red: 0.00, green: 0.68, blue: 0.96, alpha: 1.0),
+            UIColor(red: 0.92, green: 0.16, blue: 0.48, alpha: 1.0),
+            UIColor(red: 0.08, green: 0.72, blue: 0.36, alpha: 1.0),
+            UIColor(red: 0.96, green: 0.48, blue: 0.05, alpha: 1.0),
+            UIColor(red: 0.56, green: 0.24, blue: 0.92, alpha: 1.0),
+        ]
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
-        let resized = UIGraphicsImageRenderer(size: CGSize(width: targetW, height: targetH), format: format).image { ctx in
+        let resized = UIGraphicsImageRenderer(size: CGSize(width: targetW, height: targetH), format: format).image { rendererCtx in
+            let cg = rendererCtx.cgContext
             UIColor.white.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            rendererCtx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
             image.draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+
+            guard !anchors.isEmpty else { return }
+            for anchor in anchors.prefix(64) {
+                let col = somPalette[max(0, anchor.id - 1) % somPalette.count]
+                let r = anchor.normalizedRect
+                let uiRect = CGRect(
+                    x: r.minX * targetW,
+                    y: r.minY * targetH,
+                    width: r.width * targetW,
+                    height: r.height * targetH
+                )
+                let isTilted = abs(anchor.angleDeg) >= 6.0
+
+                cg.saveGState()
+                cg.translateBy(x: uiRect.midX, y: uiRect.midY)
+                if isTilted {
+                    cg.rotate(by: CGFloat(anchor.angleDeg * .pi / 180.0))
+                }
+                let loc = CGRect(
+                    x: -uiRect.width * 0.5 - 2,
+                    y: -uiRect.height * 0.5 - 2,
+                    width: uiRect.width + 4,
+                    height: uiRect.height + 4
+                )
+                cg.setStrokeColor(UIColor.white.withAlphaComponent(0.9).cgColor)
+                cg.setLineWidth(3.4)
+                cg.stroke(loc)
+                cg.setStrokeColor(col.withAlphaComponent(0.92).cgColor)
+                cg.setLineWidth(1.8)
+                cg.stroke(loc)
+                cg.restoreGState()
+
+                // Compact corner number badge placed outside top-left edge so glyphs remain unobstructed
+                let aabb = anchor.axisAlignedRect(aspectRatio: aspectRatio)
+                let badgeH: CGFloat = max(17, min(22, targetW * 0.022))
+                let labelStr = "\(anchor.id)" as NSString
+                let badgeW: CGFloat = max(badgeH, badgeH * 0.72 * CGFloat(labelStr.length) + 6)
+                let bx = min(max(2, aabb.minX * targetW - 2), targetW - badgeW - 2)
+                let by = max(2, aabb.minY * targetH - badgeH + 2)
+                let badgeRect = CGRect(x: bx, y: by, width: badgeW, height: badgeH)
+
+                let pill = UIBezierPath(roundedRect: badgeRect, cornerRadius: 4)
+                col.setFill()
+                pill.fill()
+                UIColor.white.setStroke()
+                pill.lineWidth = 1.2
+                pill.stroke()
+
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: badgeH * 0.68, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                ]
+                let textSize = labelStr.size(withAttributes: attrs)
+                labelStr.draw(
+                    at: CGPoint(
+                        x: badgeRect.midX - textSize.width * 0.5,
+                        y: badgeRect.midY - textSize.height * 0.5
+                    ),
+                    withAttributes: attrs
+                )
+            }
         }
 
         let maxBytes = 380 * 1024
@@ -994,18 +1078,99 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
         }
 
         let anchorsByID: [Int: ImageTextAnchor] = Dictionary(uniqueKeysWithValues: anchors.map { ($0.id, $0) })
+        let aspectRatio = max(0.1, imageWidth / max(1, imageHeight))
         var usedAnchorIDs = Set<Int>()
-        var result: [ImageTranslationBlock] = []
-        result.reserveCapacity(min(rawBlocks.count, 40))
+        var anchoredResult: [(block: ImageTranslationBlock, aabb: CGRect)] = []
+        var unanchoredEntries: [(entry: [String: Any], translated: String, original: String)] = []
 
-        for entry in rawBlocks.prefix(40) {
+        func parseOptionalBox(from entry: [String: Any]) -> CGRect? {
+            guard let rawBox = (entry["box"] as? [Any]) ?? (entry["bbox"] as? [Any]) ?? (entry["bbox_2d"] as? [Any]),
+                  rawBox.count == 4 else { return nil }
+            let nums: [CGFloat] = rawBox.compactMap { v -> CGFloat? in
+                if let d = v as? Double { return CGFloat(d) }
+                if let i = v as? Int { return CGFloat(i) }
+                if let s = v as? String, let d = Double(s) { return CGFloat(d) }
+                return nil
+            }
+            guard nums.count == 4 else { return nil }
+            let maxVal = nums.max() ?? 0
+            let nx1: CGFloat
+            let ny1: CGFloat
+            let nx2: CGFloat
+            let ny2: CGFloat
+            if maxVal <= 1.05 {
+                nx1 = nums[0]; ny1 = nums[1]; nx2 = nums[2]; ny2 = nums[3]
+            } else if maxVal <= 1005 {
+                nx1 = nums[0] / 1000.0; ny1 = nums[1] / 1000.0; nx2 = nums[2] / 1000.0; ny2 = nums[3] / 1000.0
+            } else {
+                let w = max(imageWidth, 1)
+                let h = max(imageHeight, 1)
+                nx1 = nums[0] / w; ny1 = nums[1] / h; nx2 = nums[2] / w; ny2 = nums[3] / h
+            }
+            let left = min(max(0, min(nx1, nx2)), 0.99)
+            let right = min(max(left + 0.015, max(nx1, nx2)), 1.0)
+            let top = min(max(0, min(ny1, ny2)), 0.99)
+            let bottom = min(max(top + 0.015, max(ny1, ny2)), 1.0)
+            return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+
+        func parseOptionalAngle(from entry: [String: Any]) -> Double {
+            let raw = entry["angle"] ?? entry["angleDeg"] ?? entry["rotation"]
+            let deg: Double
+            if let d = raw as? Double { deg = d }
+            else if let i = raw as? Int { deg = Double(i) }
+            else if let s = raw as? String, let d = Double(s.replacingOccurrences(of: "°", with: "").trimmingCharacters(in: .whitespaces)) { deg = d }
+            else { return 0 }
+            let clamped = min(55.0, max(-55.0, deg))
+            return abs(clamped) >= 6.0 ? clamped : 0
+        }
+
+        func buildBlock(
+            id: Int,
+            rect: CGRect,
+            angleDeg: Double,
+            translated: String,
+            original: String,
+            entry: [String: Any]
+        ) -> ImageTranslationBlock? {
+            guard rect.width >= 0.015, rect.height >= 0.015, !(rect.width > 0.92 && rect.height > 0.92) else {
+                return nil
+            }
+            let rawDir = (entry["direction"] as? String ?? entry["orientation"] as? String ?? "").lowercased()
+            let direction: ImageTextDirection
+            if !allowVertical {
+                direction = .horizontal
+            } else if rawDir == "vertical" || rawDir == "v" {
+                direction = .vertical
+            } else if rawDir == "horizontal" || rawDir == "h" {
+                direction = .horizontal
+            } else {
+                direction = (rect.height > rect.width * 1.15) ? .vertical : .horizontal
+            }
+            let rawKind = (entry["kind"] as? String ?? entry["type"] as? String ?? "").lowercased()
+            let kind = ImageTextKind(rawValue: rawKind) ?? .bubble
+            let rawScale = (entry["scale"] as? String ?? entry["size"] as? String ?? "").lowercased()
+            let scale = ImageTextScale(rawValue: rawScale) ?? .normal
+            return ImageTranslationBlock(
+                id: id,
+                normalizedRect: rect,
+                translatedText: translated,
+                originalText: original.isEmpty ? translated : original,
+                direction: direction,
+                kind: kind,
+                scale: scale,
+                angleDeg: angleDeg
+            )
+        }
+
+        // Pass 1: Process all anchor-backed blocks first so pixel-accurate Vision grounding takes precedence.
+        for entry in rawBlocks.prefix(48) {
             let translated = (entry["text"] as? String ?? entry["translated"] as? String ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !translated.isEmpty else { continue }
             let original = (entry["original"] as? String ?? entry["source"] as? String ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
-            var resolvedRect: CGRect?
             if !anchorsByID.isEmpty, let rawAnchorIDs = entry["anchors"] as? [Any], !rawAnchorIDs.isEmpty {
                 let ids: [Int] = rawAnchorIDs.compactMap { v in
                     if let i = v as? Int { return i }
@@ -1019,90 +1184,145 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
                 }
                 if !matched.isEmpty {
                     matched.forEach { usedAnchorIDs.insert($0.id) }
-                    var union = matched[0].normalizedRect
-                    for anc in matched.dropFirst() {
-                        union = union.union(anc.normalizedRect)
+                    let resolvedRect: CGRect
+                    let resolvedAngle: Double
+                    let aabbForOverlap: CGRect
+
+                    let consistentTiltAngle: Double? = {
+                        let tilted = matched.filter { abs($0.angleDeg) >= 6.0 }
+                        guard !tilted.isEmpty else { return nil }
+                        let mean = tilted.map(\.angleDeg).reduce(0, +) / Double(tilted.count)
+                        // Allow merging multiple anchors along the same tilted line/banner if every tilted piece agrees within 10 deg
+                        guard tilted.allSatisfy({ abs($0.angleDeg - mean) <= 10.0 }) else { return nil }
+                        return mean
+                    }()
+
+                    if let meanAngle = consistentTiltAngle, abs(meanAngle) >= 6.0 {
+                        // Compute tight unified rotated OBB across all matched anchors along the shared baseline!
+                        let rad = CGFloat(meanAngle * .pi / 180.0)
+                        let cosA = cos(rad)
+                        let sinA = sin(rad)
+                        var minU = CGFloat.greatestFiniteMagnitude
+                        var maxU = -CGFloat.greatestFiniteMagnitude
+                        var minV = CGFloat.greatestFiniteMagnitude
+                        var maxV = -CGFloat.greatestFiniteMagnitude
+
+                        for anc in matched {
+                            let r = anc.normalizedRect
+                            let aRad = CGFloat(anc.angleDeg * .pi / 180.0)
+                            let aCos = cos(aRad)
+                            let aSin = sin(aRad)
+                            let cx = r.midX * aspectRatio
+                            let cy = r.midY
+                            let hw = r.width * 0.5 * aspectRatio
+                            let hh = r.height * 0.5
+                            let localCorners = [
+                                CGPoint(x: -hw, y: -hh), CGPoint(x: hw, y: -hh),
+                                CGPoint(x: hw, y: hh), CGPoint(x: -hw, y: hh),
+                            ]
+                            for lc in localCorners {
+                                let gx = cx + lc.x * aCos - lc.y * aSin
+                                let gy = cy + lc.x * aSin + lc.y * aCos
+                                let u = gx * cosA + gy * sinA
+                                let v = -gx * sinA + gy * cosA
+                                minU = min(minU, u)
+                                maxU = max(maxU, u)
+                                minV = min(minV, v)
+                                maxV = max(maxV, v)
+                            }
+                        }
+                        let obbW = (maxU - minU) / aspectRatio
+                        let obbH = maxV - minV
+                        let midU = (minU + maxU) * 0.5
+                        let midV = (minV + maxV) * 0.5
+                        let centerX = (midU * cosA - midV * sinA) / aspectRatio
+                        let centerY = midU * sinA + midV * cosA
+                        let padX = max(0.010, min(0.024, obbW * 0.08))
+                        let padY = max(0.006, min(0.018, obbH * 0.12))
+                        let w = min(0.95, obbW + padX * 2)
+                        let h = min(0.95, obbH + padY * 2)
+                        resolvedRect = CGRect(
+                            x: max(0.0, centerX - w * 0.5),
+                            y: max(0.0, centerY - h * 0.5),
+                            width: w,
+                            height: h
+                        )
+                        resolvedAngle = meanAngle
+                        let dummy = ImageTextAnchor(id: 0, normalizedRect: resolvedRect, ocrText: "", isVertical: false, angleDeg: meanAngle)
+                        aabbForOverlap = dummy.axisAlignedRect(aspectRatio: aspectRatio)
+                    } else {
+                        var union = matched[0].axisAlignedRect(aspectRatio: aspectRatio)
+                        for anc in matched.dropFirst() {
+                            union = union.union(anc.axisAlignedRect(aspectRatio: aspectRatio))
+                        }
+                        // Allow safe VLM box expansion when Vision missed an adjacent faint/handwritten column in the same bubble.
+                        if let vlmBox = parseOptionalBox(from: entry) {
+                            let expandedAnchor = union.insetBy(dx: -0.045, dy: -0.025)
+                            let unionArea = max(1e-6, union.width * union.height)
+                            let vlmArea = vlmBox.width * vlmBox.height
+                            if expandedAnchor.intersects(vlmBox), vlmArea <= unionArea * 2.6, vlmArea < 0.35 {
+                                union = union.union(vlmBox)
+                            }
+                        }
+                        let padX = max(0.010, min(0.024, union.width * 0.08))
+                        let padY = max(0.006, min(0.020, union.height * 0.06))
+                        let left = max(0.0, union.minX - padX)
+                        let top = max(0.0, union.minY - padY)
+                        let right = min(1.0, union.maxX + padX)
+                        let bottom = min(1.0, union.maxY + padY)
+                        resolvedRect = CGRect(x: left, y: top, width: max(0.015, right - left), height: max(0.015, bottom - top))
+                        resolvedAngle = 0
+                        aabbForOverlap = resolvedRect
                     }
-                    // Gentle padding around tight OCR ink bounds so full glyphs & corner strokes are cleanly erased.
-                    let padX = max(0.010, min(0.024, union.width * 0.08))
-                    let padY = max(0.006, min(0.020, union.height * 0.06))
-                    let left = max(0.0, union.minX - padX)
-                    let top = max(0.0, union.minY - padY)
-                    let right = min(1.0, union.maxX + padX)
-                    let bottom = min(1.0, union.maxY + padY)
-                    resolvedRect = CGRect(x: left, y: top, width: max(0.015, right - left), height: max(0.015, bottom - top))
+
+                    if let block = buildBlock(
+                        id: anchoredResult.count,
+                        rect: resolvedRect,
+                        angleDeg: resolvedAngle,
+                        translated: translated,
+                        original: original,
+                        entry: entry
+                    ) {
+                        anchoredResult.append((block, aabbForOverlap))
+                    }
+                    continue
                 }
             }
-
-            if resolvedRect == nil {
-                guard let rawBox = (entry["box"] as? [Any]) ?? (entry["bbox"] as? [Any]) ?? (entry["bbox_2d"] as? [Any]),
-                      rawBox.count == 4 else { continue }
-                let nums: [CGFloat] = rawBox.compactMap { v -> CGFloat? in
-                    if let d = v as? Double { return CGFloat(d) }
-                    if let i = v as? Int { return CGFloat(i) }
-                    if let s = v as? String, let d = Double(s) { return CGFloat(d) }
-                    return nil
-                }
-                guard nums.count == 4 else { continue }
-
-                let maxVal = nums.max() ?? 0
-                let nx1: CGFloat
-                let ny1: CGFloat
-                let nx2: CGFloat
-                let ny2: CGFloat
-                if maxVal <= 1.05 {
-                    nx1 = nums[0]; ny1 = nums[1]; nx2 = nums[2]; ny2 = nums[3]
-                } else if maxVal <= 1005 {
-                    nx1 = nums[0] / 1000.0; ny1 = nums[1] / 1000.0; nx2 = nums[2] / 1000.0; ny2 = nums[3] / 1000.0
-                } else {
-                    let w = max(imageWidth, 1)
-                    let h = max(imageHeight, 1)
-                    nx1 = nums[0] / w; ny1 = nums[1] / h; nx2 = nums[2] / w; ny2 = nums[3] / h
-                }
-
-                let left = min(max(0, min(nx1, nx2)), 0.99)
-                let right = min(max(left + 0.015, max(nx1, nx2)), 1.0)
-                let top = min(max(0, min(ny1, ny2)), 0.99)
-                let bottom = min(max(top + 0.015, max(ny1, ny2)), 1.0)
-                resolvedRect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-            }
-
-            guard let rect = resolvedRect,
-                  rect.width >= 0.015, rect.height >= 0.015, !(rect.width > 0.92 && rect.height > 0.92) else {
-                continue
-            }
-
-            let rawDir = (entry["direction"] as? String ?? entry["orientation"] as? String ?? "").lowercased()
-            let direction: ImageTextDirection
-            if !allowVertical {
-                direction = .horizontal
-            } else if rawDir == "vertical" || rawDir == "v" {
-                direction = .vertical
-            } else if rawDir == "horizontal" || rawDir == "h" {
-                direction = .horizontal
-            } else {
-                direction = (rect.height > rect.width * 1.15) ? .vertical : .horizontal
-            }
-
-            let rawKind = (entry["kind"] as? String ?? entry["type"] as? String ?? "").lowercased()
-            let kind = ImageTextKind(rawValue: rawKind) ?? .bubble
-
-            let rawScale = (entry["scale"] as? String ?? entry["size"] as? String ?? "").lowercased()
-            let scale = ImageTextScale(rawValue: rawScale) ?? .normal
-
-            result.append(
-                ImageTranslationBlock(
-                    id: result.count,
-                    normalizedRect: rect,
-                    translatedText: translated,
-                    originalText: original.isEmpty ? translated : original,
-                    direction: direction,
-                    kind: kind,
-                    scale: scale
-                )
-            )
+            unanchoredEntries.append((entry, translated, original))
         }
-        return result
+
+        // Pass 2: Process truly unanchored stylized SFX/titles, deduplicating any box that overlaps an anchor-backed block.
+        var finalBlocks: [ImageTranslationBlock] = anchoredResult.map(\.block)
+        var placedAABBs: [CGRect] = anchoredResult.map(\.aabb)
+
+        for item in unanchoredEntries {
+            guard let rect = parseOptionalBox(from: item.entry) else { continue }
+            let area = max(1e-6, rect.width * rect.height)
+            let isDuplicate = placedAABBs.contains { existing in
+                let inter = rect.intersection(existing)
+                guard !inter.isNull, inter.width > 0, inter.height > 0 else { return false }
+                let interArea = inter.width * inter.height
+                let exArea = max(1e-6, existing.width * existing.height)
+                let iou = interArea / (area + exArea - interArea)
+                let minRatio = interArea / min(area, exArea)
+                return iou >= 0.25 || minRatio >= 0.45
+            }
+            guard !isDuplicate else { continue }
+
+            let angleDeg = parseOptionalAngle(from: item.entry)
+            if let block = buildBlock(
+                id: finalBlocks.count,
+                rect: rect,
+                angleDeg: angleDeg,
+                translated: item.translated,
+                original: item.original,
+                entry: item.entry
+            ) {
+                finalBlocks.append(block)
+                placedAABBs.append(rect)
+            }
+        }
+        return finalBlocks
     }
 
     private static func shouldFallbackToAppleNative(for error: TranslationClientError) -> Bool {

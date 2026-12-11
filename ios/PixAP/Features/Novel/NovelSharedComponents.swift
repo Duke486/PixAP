@@ -583,6 +583,17 @@ enum NovelCoreTextEngine {
     }
 }
 
+/// Context menu handler for single-paragraph long-press inside `NovelCoreTextDrawView`.
+/// Uses CoreText line/paragraph hit-testing and `UITargetedPreview` so only the touched paragraph
+/// lifts and shrinks — never the entire page slice.
+// 用户决策：小说翻页正文长按采用 UIKit `UIContextMenuInteraction` + CoreText 逐段命中与单段 `UITargetedPreview`，保留原生阻尼与液态玻璃菜单，严禁触发整页缩小或展示整页预览。
+struct NovelCoreTextParagraphMenuHandler {
+    let backgroundColor: () -> UIColor
+    let interfaceStyle: UIUserInterfaceStyle
+    let makeMenu: (_ paragraphText: String) -> UIMenu?
+    let onInteractionTriggered: () -> Void
+}
+
 /// Lightweight, 120 FPS CoreText `CTFrameDraw` SwiftUI wrapper whose rendered glyphs and line breaks are
 /// 100% pixel-identical to `NovelCoreTextEngine` pagination — never inserts `...` ellipsis truncation
 /// and never clips half-lines vertically.
@@ -592,13 +603,15 @@ struct NovelCoreTextSliceView: UIViewRepresentable {
     let preferredWidth: CGFloat
     let premeasuredHeight: CGFloat
     var onTapLink: ((URL) -> Void)? = nil
+    var paragraphMenuHandler: NovelCoreTextParagraphMenuHandler? = nil
 
     func makeUIView(context: Context) -> NovelCoreTextDrawView {
         let view = NovelCoreTextDrawView()
         view.configure(
             contentKey: contentKey,
             attributedText: attributedText,
-            onTapLink: onTapLink
+            onTapLink: onTapLink,
+            paragraphMenuHandler: paragraphMenuHandler
         )
         return view
     }
@@ -607,7 +620,8 @@ struct NovelCoreTextSliceView: UIViewRepresentable {
         uiView.configure(
             contentKey: contentKey,
             attributedText: attributedText,
-            onTapLink: onTapLink
+            onTapLink: onTapLink,
+            paragraphMenuHandler: paragraphMenuHandler
         )
     }
 
@@ -633,15 +647,93 @@ struct NovelCoreTextSliceView: UIViewRepresentable {
     }
 }
 
-final class NovelCoreTextDrawView: UIView {
+/// Compact CoreText card rendering solely the long-pressed paragraph for `UITargetedPreview`
+/// lift, highlight, and dismiss animations without shrinking surrounding page content.
+private final class NovelCoreTextParagraphPreviewCard: UIView {
+    private let attributedText: NSAttributedString
+    private let horizontalPadding: CGFloat
+    private let verticalPadding: CGFloat
+    private let isVerticallyTruncated: Bool
+    private let fadeOverlay = CAGradientLayer()
+
+    init(
+        attributedText: NSAttributedString,
+        textWidth: CGFloat,
+        displayHeight: CGFloat,
+        horizontalPadding: CGFloat = 12,
+        verticalPadding: CGFloat = 10,
+        backgroundColor: UIColor,
+        interfaceStyle: UIUserInterfaceStyle,
+        isVerticallyTruncated: Bool
+    ) {
+        self.attributedText = attributedText
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.isVerticallyTruncated = isVerticallyTruncated
+        let frameSize = CGSize(
+            width: ceil(textWidth + horizontalPadding * 2),
+            height: ceil(displayHeight + verticalPadding * 2)
+        )
+        super.init(frame: CGRect(origin: .zero, size: frameSize))
+        self.backgroundColor = backgroundColor
+        self.isOpaque = true
+        self.overrideUserInterfaceStyle = interfaceStyle
+        self.layer.cornerRadius = 14
+        self.layer.cornerCurve = .continuous
+        self.clipsToBounds = true
+
+        if isVerticallyTruncated {
+            let resolvedBG = backgroundColor.resolvedColor(with: UITraitCollection(userInterfaceStyle: interfaceStyle))
+            fadeOverlay.colors = [resolvedBG.withAlphaComponent(0).cgColor, resolvedBG.cgColor]
+            fadeOverlay.locations = [0.0, 1.0]
+            fadeOverlay.frame = CGRect(x: 0, y: max(0, frameSize.height - 34), width: frameSize.width, height: 34)
+            layer.addSublayer(fadeOverlay)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext(), attributedText.length > 0 else { return }
+        let drawW = max(1, bounds.width - horizontalPadding * 2)
+        let drawH = max(1, bounds.height - verticalPadding * 2)
+        let fs = CTFramesetterCreateWithAttributedString(attributedText)
+        let path = CGPath(
+            rect: CGRect(x: horizontalPadding, y: verticalPadding - 4, width: drawW, height: drawH + 4),
+            transform: nil
+        )
+        let ctFrame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: 1, y: -1)
+        CTFrameDraw(ctFrame, ctx)
+        ctx.restoreGState()
+    }
+}
+
+final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate {
+    private struct ParagraphHit {
+        let text: String
+        let attributed: NSAttributedString
+        let rect: CGRect
+        let touchPoint: CGPoint
+    }
+
     private var contentKey: String = ""
     private var attributedText: NSAttributedString = NSAttributedString()
     private var onTapLink: ((URL) -> Void)?
+    private var paragraphMenuHandler: NovelCoreTextParagraphMenuHandler?
     private var hasLinks: Bool = false
     private var cachedStyle: UIUserInterfaceStyle?
     private var cachedFramesetter: CTFramesetter?
     private var cachedResolvedAttributed: NSAttributedString?
     private var linkTapRecognizer: UITapGestureRecognizer?
+    private var contextMenuInteraction: UIContextMenuInteraction?
+    private var activeMenuHit: ParagraphHit?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -681,9 +773,11 @@ final class NovelCoreTextDrawView: UIView {
     func configure(
         contentKey: String,
         attributedText: NSAttributedString,
-        onTapLink: ((URL) -> Void)?
+        onTapLink: ((URL) -> Void)?,
+        paragraphMenuHandler: NovelCoreTextParagraphMenuHandler? = nil
     ) {
         self.onTapLink = onTapLink
+        self.paragraphMenuHandler = paragraphMenuHandler
         if self.contentKey != contentKey {
             self.contentKey = contentKey
             self.attributedText = attributedText
@@ -706,14 +800,25 @@ final class NovelCoreTextDrawView: UIView {
             }
         }
 
-        let shouldEnable = hasLinks && onTapLink != nil
+        let needsLinks = hasLinks && onTapLink != nil
+        let needsMenu = paragraphMenuHandler != nil
+        let shouldEnable = needsLinks || needsMenu
         if isUserInteractionEnabled != shouldEnable {
             isUserInteractionEnabled = shouldEnable
         }
-        if shouldEnable && linkTapRecognizer == nil {
+        if needsLinks && linkTapRecognizer == nil {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleLinkTap(_:)))
+            tap.delegate = self
             addGestureRecognizer(tap)
             linkTapRecognizer = tap
+        }
+        if needsMenu && contextMenuInteraction == nil {
+            let interaction = UIContextMenuInteraction(delegate: self)
+            addInteraction(interaction)
+            contextMenuInteraction = interaction
+        } else if !needsMenu, let existing = contextMenuInteraction {
+            removeInteraction(existing)
+            contextMenuInteraction = nil
         }
     }
 
@@ -759,8 +864,210 @@ final class NovelCoreTextDrawView: UIView {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard hasLinks, onTapLink != nil, bounds.contains(point) else { return false }
+        guard bounds.contains(point) else { return false }
+        if paragraphMenuHandler != nil {
+            return true
+        }
+        guard hasLinks, onTapLink != nil else { return false }
         return linkURL(at: point) != nil
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === linkTapRecognizer {
+            guard hasLinks, onTapLink != nil else { return false }
+            return linkURL(at: gestureRecognizer.location(in: self)) != nil
+        }
+        return true
+    }
+
+    private func paragraphHitTest(at point: CGPoint) -> ParagraphHit? {
+        guard let frame = makeDrawFrame(in: bounds.size),
+              let resolved = cachedResolvedAttributed,
+              resolved.length > 0,
+              let lines = CTFrameGetLines(frame) as? [CTLine],
+              !lines.isEmpty else {
+            return nil
+        }
+        var origins = Array(repeating: CGPoint.zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
+
+        struct LineMetrics {
+            let range: NSRange
+            let top: CGFloat
+            let bottom: CGFloat
+        }
+
+        let ns = resolved.string as NSString
+        var metrics: [LineMetrics] = []
+        metrics.reserveCapacity(lines.count)
+        for idx in 0..<lines.count {
+            let line = lines[idx]
+            let cfRange = CTLineGetStringRange(line)
+            guard cfRange.length > 0 else { continue }
+            let baselineY = origins[idx].y - 4
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let top = bounds.height - (baselineY + ascent)
+            let bottom = bounds.height - (baselineY - descent)
+            metrics.append(LineMetrics(
+                range: NSRange(location: cfRange.location, length: cfRange.length),
+                top: top,
+                bottom: bottom
+            ))
+        }
+        guard !metrics.isEmpty else { return nil }
+
+        // Prefer the line directly under `point.y`, otherwise pick the closest non-empty line within 32pt.
+        var matchedLine: LineMetrics?
+        var bestDistance: CGFloat = .greatestFiniteMagnitude
+        for item in metrics {
+            let snippet = ns.substring(with: item.range).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !snippet.isEmpty else { continue }
+            if point.y >= (item.top - 4) && point.y <= (item.bottom + 4) {
+                matchedLine = item
+                bestDistance = 0
+                break
+            }
+            let dist = point.y < item.top ? (item.top - point.y) : (point.y - item.bottom)
+            if dist < bestDistance {
+                bestDistance = dist
+                matchedLine = item
+            }
+        }
+        guard let hitLine = matchedLine, bestDistance <= 32 else { return nil }
+
+        let safeLoc = min(max(0, hitLine.range.location), max(0, ns.length - 1))
+        var paraRange = ns.paragraphRange(for: NSRange(location: safeLoc, length: 0))
+        while paraRange.length > 0 {
+            let tail = ns.character(at: paraRange.location + paraRange.length - 1)
+            if tail == 0x0A || tail == 0x0D {
+                paraRange.length -= 1
+            } else {
+                break
+            }
+        }
+        guard paraRange.length > 0 else { return nil }
+        let paraText = ns.substring(with: paraRange).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !paraText.isEmpty else { return nil }
+
+        let paraEnd = paraRange.location + paraRange.length
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = CGFloat.leastNormalMagnitude
+        for item in metrics {
+            let lineStart = item.range.location
+            let lineEnd = item.range.location + item.range.length
+            if lineEnd > paraRange.location && lineStart < paraEnd {
+                minY = min(minY, item.top)
+                maxY = max(maxY, item.bottom)
+            }
+        }
+        guard minY.isFinite && maxY.isFinite && maxY > minY else { return nil }
+
+        let paraRect = CGRect(
+            x: 0,
+            y: max(0, floor(minY)),
+            width: bounds.width,
+            height: max(18, ceil(maxY - minY))
+        )
+        let paraAttributed = resolved.attributedSubstring(from: paraRange)
+        return ParagraphHit(text: paraText, attributed: paraAttributed, rect: paraRect, touchPoint: point)
+    }
+
+    private func makeParagraphTargetedPreview(for hit: ParagraphHit) -> UITargetedPreview? {
+        guard window != nil, let handler = paragraphMenuHandler else { return nil }
+        let maxDisplayHeight: CGFloat = 240
+        let measuredH = NovelCoreTextEngine.measureHeight(attributed: hit.attributed, width: bounds.width)
+        let naturalHeight = max(hit.rect.height, measuredH)
+        let isTruncated = naturalHeight > maxDisplayHeight
+        let displayHeight = min(naturalHeight, maxDisplayHeight)
+
+        let bgColor = handler.backgroundColor()
+        let card = NovelCoreTextParagraphPreviewCard(
+            attributedText: hit.attributed,
+            textWidth: bounds.width,
+            displayHeight: displayHeight,
+            horizontalPadding: 12,
+            verticalPadding: 10,
+            backgroundColor: bgColor,
+            interfaceStyle: handler.interfaceStyle,
+            isVerticallyTruncated: isTruncated
+        )
+
+        let targetCenterY: CGFloat
+        if isTruncated {
+            let halfH = displayHeight * 0.5
+            targetCenterY = min(max(hit.touchPoint.y, hit.rect.minY + halfH), hit.rect.maxY - halfH)
+        } else {
+            targetCenterY = hit.rect.midY
+        }
+
+        let params = UIPreviewParameters()
+        params.backgroundColor = bgColor
+        params.visiblePath = UIBezierPath(roundedRect: card.bounds, cornerRadius: 14)
+        let target = UIPreviewTarget(
+            container: self,
+            center: CGPoint(x: bounds.midX, y: targetCenterY)
+        )
+        return UITargetedPreview(view: card, parameters: params, target: target)
+    }
+
+    // MARK: UIContextMenuInteractionDelegate
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let handler = paragraphMenuHandler,
+              let hit = paragraphHitTest(at: location),
+              let menu = handler.makeMenu(hit.text) else {
+            return nil
+        }
+        activeMenuHit = hit
+        handler.onInteractionTriggered()
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            menu
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        guard let hit = activeMenuHit else { return nil }
+        return makeParagraphTargetedPreview(for: hit)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        guard let hit = activeMenuHit else { return nil }
+        return makeParagraphTargetedPreview(for: hit)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        paragraphMenuHandler?.onInteractionTriggered()
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        paragraphMenuHandler?.onInteractionTriggered()
+        if let animator {
+            animator.addCompletion { [weak self] in
+                self?.activeMenuHit = nil
+            }
+        } else {
+            activeMenuHit = nil
+        }
     }
 
     private func linkAttribute(at utf16Index: Int) -> URL? {

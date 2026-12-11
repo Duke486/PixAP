@@ -321,6 +321,10 @@ final class ProfileHeaderCell: UICollectionViewCell {
         bannerImageView.contentMode = .scaleAspectFill
         bannerImageView.clipsToBounds = true
         bannerImageView.backgroundColor = .clear
+        bannerImageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        bannerImageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        bannerImageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        bannerImageView.setContentHuggingPriority(.defaultLow, for: .vertical)
         bannerPlaceholder.addSubview(bannerImageView)
 
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -342,6 +346,8 @@ final class ProfileHeaderCell: UICollectionViewCell {
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = .label
         nameLabel.numberOfLines = 1
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         centeredColumn.addSubview(nameLabel)
 
         idLabel.font = .preferredFont(forTextStyle: .caption1)
@@ -366,6 +372,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
         worksCountLabel.adjustsFontForContentSizeCategory = true
         worksCountLabel.textColor = .secondaryLabel
         worksCountLabel.lineBreakMode = .byTruncatingTail
+        worksCountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         statsStack.axis = .horizontal
         statsStack.alignment = .center
@@ -377,6 +384,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
         centeredColumn.addSubview(statsStack)
 
         bioDetailButton.translatesAutoresizingMaskIntoConstraints = false
+        bioDetailButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         bioDetailButton.addTarget(self, action: #selector(tapDetail), for: .touchUpInside)
         centeredColumn.addSubview(bioDetailButton)
 
@@ -391,13 +399,16 @@ final class ProfileHeaderCell: UICollectionViewCell {
         primaryControl.addTarget(self, action: #selector(changedPrimary), for: .valueChanged)
         centeredColumn.addSubview(primaryControl)
 
+        // Keep centeredColumn strictly bounded to contentView.width (required) and <= 720pt on iPad;
+        // priority 999 ensures banner images / long bios can never expand centeredColumn past the screen width.
         let stretchWidth = centeredColumn.widthAnchor.constraint(equalTo: contentView.widthAnchor)
-        stretchWidth.priority = .defaultHigh
+        stretchWidth.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
             centeredColumn.topAnchor.constraint(equalTo: contentView.topAnchor),
             centeredColumn.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             centeredColumn.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            centeredColumn.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor),
             centeredColumn.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
             stretchWidth,
 
@@ -443,6 +454,14 @@ final class ProfileHeaderCell: UICollectionViewCell {
             primaryControl.widthAnchor.constraint(lessThanOrEqualTo: centeredColumn.widthAnchor),
             primaryControl.heightAnchor.constraint(equalToConstant: 38),
         ])
+    }
+
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        // WaterfallLayout supplies the exact deterministic frame for ProfileHeaderCell; bypass UIKit
+        // auto self-sizing so banner images or bio updates never mutate cell width or invalidate layout mid-scroll.
+        layoutAttributes
     }
 
     func setSelectedPrimaryTab(_ index: Int, animated: Bool) {

@@ -11,7 +11,9 @@ const GITHUB_REPO = "Duke486/PixAP";
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const GITHUB_ATOM_URL = `https://github.com/${GITHUB_REPO}/releases.atom`;
 const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
-const CACHE_KEY = "latest_release_v1";
+const RELEASE_NOTES_ASSET_NAME = "release-notes.json";
+const MAX_LOCALIZED_NOTES_BYTES = 128 * 1024;
+const CACHE_KEY = "latest_release_v2";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
 const UPSTREAM_TIMEOUT_MS = 4000;
 const REFRESH_FAILURE_BACKOFF_SECONDS = 30;
@@ -314,12 +316,18 @@ async function refreshReleaseCache(env) {
 
   if (!releaseObj || !releaseObj.tag_name) return null;
 
-  const payload = JSON.stringify({
+  const localizedBodies = await fetchLocalizedReleaseNotes(releaseObj);
+  const payloadObj = {
     tag_name: releaseObj.tag_name,
     html_url: releaseObj.html_url || GITHUB_WEB_LATEST,
     body: releaseObj.body || "",
     published_at: releaseObj.published_at || null,
-  });
+  };
+  if (localizedBodies && Object.keys(localizedBodies).length > 0) {
+    payloadObj.localized_bodies = localizedBodies;
+  }
+
+  const payload = JSON.stringify(payloadObj);
   const etag = await computePayloadETag(releaseObj.tag_name, payload);
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -385,12 +393,144 @@ async function fetchFromGitHubAPI(env) {
     const data = await resp.json();
     if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
     if (data.prerelease || data.draft) return null;
+    const localizedNotesUrl = findLocalizedNotesAssetURL(data.assets);
     return {
       tag_name: data.tag_name.trim(),
       html_url: data.html_url || GITHUB_WEB_LATEST,
       body: typeof data.body === "string" ? data.body : "",
       published_at: data.published_at || data.created_at || null,
+      has_assets_list: Array.isArray(data.assets),
+      localized_notes_url: localizedNotesUrl,
     };
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedReleaseAssetURL(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("\\")) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.hostname.toLowerCase() !== "github.com") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.includes(".") || segments.includes("..")) return false;
+    return parsed.pathname.toLowerCase().startsWith(`/${GITHUB_REPO.toLowerCase()}/releases/download/`);
+  } catch {
+    return false;
+  }
+}
+
+function findLocalizedNotesAssetURL(assets) {
+  if (!Array.isArray(assets)) return null;
+  for (const asset of assets) {
+    if (!asset || typeof asset.name !== "string") continue;
+    if (asset.name.trim().toLowerCase() !== RELEASE_NOTES_ASSET_NAME) continue;
+    if (isAllowedReleaseAssetURL(asset.browser_download_url)) {
+      return asset.browser_download_url.trim();
+    }
+  }
+  return null;
+}
+
+function normalizeLanguageKey(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().toLowerCase().replace(/_/g, "-");
+  if (!cleaned) return null;
+  switch (cleaned) {
+    case "en":
+    case "en-us":
+    case "en-gb":
+    case "english":
+      return "en-US";
+    case "zh":
+    case "zh-cn":
+    case "zh-hans":
+    case "zh-sg":
+    case "简体中文":
+    case "中文":
+    case "中文（简体）":
+    case "中文(简体)":
+      return "zh-CN";
+    case "zh-tw":
+    case "zh-hant":
+    case "zh-hk":
+    case "zh-mo":
+    case "繁體中文":
+    case "繁体中文":
+    case "中文（繁體）":
+    case "中文(繁體)":
+      return "zh-TW";
+    case "ja":
+    case "ja-jp":
+    case "jp":
+    case "japanese":
+    case "日本語":
+    case "日文":
+      return "ja";
+    case "ko":
+    case "ko-kr":
+    case "kr":
+    case "korean":
+    case "한국어":
+    case "韩文":
+    case "韓文":
+      return "ko";
+    default:
+      return null;
+  }
+}
+
+function parseLocalizedNotesJSON(rawObj) {
+  if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return null;
+  const source =
+    rawObj.localized_bodies && typeof rawObj.localized_bodies === "object" && !Array.isArray(rawObj.localized_bodies)
+      ? rawObj.localized_bodies
+      : rawObj.notes && typeof rawObj.notes === "object" && !Array.isArray(rawObj.notes)
+        ? rawObj.notes
+        : rawObj;
+  const normalized = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value !== "string") continue;
+    const langKey = normalizeLanguageKey(key);
+    const trimmed = value.trim();
+    if (langKey && trimmed) {
+      normalized[langKey] = trimmed;
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+async function fetchLocalizedReleaseNotes(releaseObj) {
+  // If GitHub API returned an explicit assets list without release-notes.json, skip extra 404 probe.
+  if (releaseObj.has_assets_list && !releaseObj.localized_notes_url) {
+    return null;
+  }
+  const candidateURL =
+    releaseObj.localized_notes_url ||
+    `https://github.com/${GITHUB_REPO}/releases/download/${encodeURIComponent(releaseObj.tag_name)}/${RELEASE_NOTES_ASSET_NAME}`;
+  if (!isAllowedReleaseAssetURL(candidateURL)) return null;
+
+  try {
+    const resp = await fetch(candidateURL, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "PixAP-Update-Mirror",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    if (!resp.ok) return null;
+    const contentLength = Number(resp.headers.get("content-length") || "0");
+    if (contentLength > MAX_LOCALIZED_NOTES_BYTES) return null;
+    const text = await resp.text();
+    if (!text || text.length > MAX_LOCALIZED_NOTES_BYTES) return null;
+    const parsed = JSON.parse(text);
+    return parseLocalizedNotesJSON(parsed);
   } catch {
     return null;
   }

@@ -348,11 +348,11 @@ final class CommentTableCell: UITableViewCell {
             headerStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
             headerStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
             headerStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
 
-            translateToggleButton.widthAnchor.constraint(equalToConstant: 24),
-            translateToggleButton.heightAnchor.constraint(equalToConstant: 24),
-            replyButton.heightAnchor.constraint(equalToConstant: 24),
+            translateToggleButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            translateToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
+            replyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
 
             bodyStack.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),

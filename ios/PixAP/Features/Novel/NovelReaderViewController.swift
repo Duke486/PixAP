@@ -7495,36 +7495,85 @@ private struct NovelProseBlockRow: View, Equatable {
         color: Color,
         uiColor: UIColor,
         extraLineSpacing: CGFloat,
-        keyTag: String
+        keyTag: String,
+        attachParagraphMenu: Bool = false,
+        isTranslatedBlock: Bool = false
     ) -> some View {
         let paraGap = CGFloat(min(max(paragraphSpacing, 0), 28))
         if isJustifiedText {
-            let fingerprint = NovelTypography.stableTextFingerprint(formatted)
-            let key = "\(novelId)|\(blockID)|\(keyTag)|\(Int(size * 10))|\(Int(lineSpacing * 100))|\(Int(extraLineSpacing * 10))|\(Int(paraGap * 10))|\(fontFamily)|\(bold ? 1 : 0)|j|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
-            let attr = NovelTypography.buildPlainAttributedProse(
-                text: formatted,
-                fontSize: size,
-                lineSpacing: lineSpacing,
-                extraLineSpacingOverride: extraLineSpacing,
-                paragraphSpacing: paraGap,
-                fontFamily: fontFamily,
-                bold: bold,
-                justified: true,
-                textColor: uiColor
-            )
-            NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+            let lines = formatted.components(separatedBy: "\n")
+            if attachParagraphMenu && lines.count > 1 {
+                VStack(alignment: .leading, spacing: paraGap) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
+                        if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(" ")
+                                .font(NovelTypography.swiftUIFont(size: size, family: fontFamily, bold: bold))
+                                .lineSpacing(extraLineSpacing)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityHidden(true)
+                        } else {
+                            let fingerprint = NovelTypography.stableTextFingerprint(line)
+                            let key = "\(novelId)|\(blockID)|\(keyTag)-p\(idx)|\(Int(size * 10))|\(Int(lineSpacing * 100))|\(Int(extraLineSpacing * 10))|\(Int(paraGap * 10))|\(fontFamily)|\(bold ? 1 : 0)|j|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
+                            let attr = NovelTypography.buildPlainAttributedProse(
+                                text: line,
+                                fontSize: size,
+                                lineSpacing: lineSpacing,
+                                extraLineSpacingOverride: extraLineSpacing,
+                                paragraphSpacing: 0,
+                                fontFamily: fontFamily,
+                                bold: bold,
+                                justified: true,
+                                textColor: uiColor
+                            )
+                            NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                                .contentShape(Rectangle())
+                                .modifier(paragraphActionMenu(for: line, isTranslated: isTranslatedBlock))
+                        }
+                    }
+                }
+            } else {
+                let fingerprint = NovelTypography.stableTextFingerprint(formatted)
+                let key = "\(novelId)|\(blockID)|\(keyTag)|\(Int(size * 10))|\(Int(lineSpacing * 100))|\(Int(extraLineSpacing * 10))|\(Int(paraGap * 10))|\(fontFamily)|\(bold ? 1 : 0)|j|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
+                let attr = NovelTypography.buildPlainAttributedProse(
+                    text: formatted,
+                    fontSize: size,
+                    lineSpacing: lineSpacing,
+                    extraLineSpacingOverride: extraLineSpacing,
+                    paragraphSpacing: paraGap,
+                    fontFamily: fontFamily,
+                    bold: bold,
+                    justified: true,
+                    textColor: uiColor
+                )
+                if attachParagraphMenu {
+                    NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                        .contentShape(Rectangle())
+                        .modifier(paragraphActionMenu(for: formatted, isTranslated: isTranslatedBlock))
+                } else {
+                    NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                }
+            }
         } else {
             let font = NovelTypography.swiftUIFont(size: size, family: fontFamily, bold: bold)
             let lines = formatted.components(separatedBy: "\n")
             if lines.count > 1 {
                 VStack(alignment: .leading, spacing: paraGap) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        if line.isEmpty {
+                        if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text(" ")
                                 .font(font)
                                 .lineSpacing(extraLineSpacing)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityHidden(true)
+                        } else if attachParagraphMenu {
+                            Text(line)
+                                .font(font)
+                                .foregroundStyle(color)
+                                .lineSpacing(extraLineSpacing)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .modifier(paragraphActionMenu(for: line, isTranslated: isTranslatedBlock))
                         } else {
                             Text(line)
                                 .font(font)
@@ -7535,6 +7584,15 @@ private struct NovelProseBlockRow: View, Equatable {
                         }
                     }
                 }
+            } else if attachParagraphMenu {
+                Text(formatted)
+                    .font(font)
+                    .foregroundStyle(color)
+                    .lineSpacing(extraLineSpacing)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .modifier(paragraphActionMenu(for: formatted, isTranslated: isTranslatedBlock))
             } else {
                 Text(formatted)
                     .font(font)
@@ -7543,6 +7601,50 @@ private struct NovelProseBlockRow: View, Equatable {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    private func paragraphActionMenu(
+        for paragraphDisplayText: String,
+        isTranslated: Bool
+    ) -> NovelProseActionMenuModifier {
+        let cleanParagraph = NovelTypography.formatProse(paragraphDisplayText, firstLineIndent: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if isTranslated, let translatedBlock = trimmedTranslation {
+            let matchedOrig = NovelProseMenuBuilder.matchedOriginalParagraph(
+                forTouchedTranslated: cleanParagraph,
+                translatedBlock: translatedBlock,
+                originalBlock: plainText
+            )
+            let origCopy = matchedOrig ?? plainText
+            let bilingualCopy = cleanParagraph == origCopy ? cleanParagraph : "\(cleanParagraph)\n\(origCopy)"
+            return NovelProseActionMenuModifier(
+                excerptText: cleanParagraph,
+                secondaryExcerptText: nil,
+                originalText: origCopy,
+                translatedText: cleanParagraph,
+                bilingualCopyText: bilingualCopy,
+                theme: theme,
+                fontFamily: fontFamily,
+                fontSize: fontSize,
+                canRetranslate: canRetranslate,
+                isRetranslating: isRetranslating,
+                onRetranslate: onRetranslate
+            )
+        } else {
+            return NovelProseActionMenuModifier(
+                excerptText: cleanParagraph,
+                secondaryExcerptText: nil,
+                originalText: cleanParagraph,
+                translatedText: nil,
+                bilingualCopyText: nil,
+                theme: theme,
+                fontFamily: fontFamily,
+                fontSize: fontSize,
+                canRetranslate: canRetranslate,
+                isRetranslating: isRetranslating,
+                onRetranslate: onRetranslate
+            )
         }
     }
 
@@ -7560,6 +7662,13 @@ private struct NovelProseBlockRow: View, Equatable {
                 // 用户决策：双语对照采用逐段交错排版（每段译文紧跟对应原文），避免长块译文把原文顶出屏幕。
                 VStack(alignment: .leading, spacing: max(8, paraGap + 2)) {
                     ForEach(Array(pairs.enumerated()), id: \.offset) { idx, pair in
+                        let pairTranslatedClean = NovelTypography.formatProse(pair.translated, firstLineIndent: false)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let pairOriginalClean = NovelTypography.formatProse(pair.original, firstLineIndent: false)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        let pairBilingualCopy = pairTranslatedClean == pairOriginalClean
+                            ? pairTranslatedClean
+                            : "\(pairTranslatedClean)\n\(pairOriginalClean)"
                         VStack(alignment: .leading, spacing: 5) {
                             renderPlainProse(
                                 NovelTypography.formatProse(pair.translated, firstLineIndent: firstLineIndent),
@@ -7614,6 +7723,22 @@ private struct NovelProseBlockRow: View, Equatable {
                                 }
                             }
                         }
+                        .contentShape(Rectangle())
+                        .modifier(
+                            NovelProseActionMenuModifier(
+                                excerptText: pairTranslatedClean.isEmpty ? pairOriginalClean : pairTranslatedClean,
+                                secondaryExcerptText: (pairOriginalClean.isEmpty || pairOriginalClean == pairTranslatedClean) ? nil : pairOriginalClean,
+                                originalText: pairOriginalClean.isEmpty ? plainText : pairOriginalClean,
+                                translatedText: pairTranslatedClean.isEmpty ? nil : pairTranslatedClean,
+                                bilingualCopyText: pairBilingualCopy,
+                                theme: theme,
+                                fontFamily: fontFamily,
+                                fontSize: fontSize,
+                                canRetranslate: canRetranslate,
+                                isRetranslating: isRetranslating,
+                                onRetranslate: onRetranslate
+                            )
+                        )
                     }
                 }
             } else {
@@ -7624,7 +7749,9 @@ private struct NovelProseBlockRow: View, Equatable {
                     color: theme.primaryTextColor,
                     uiColor: theme.primaryUITextColor,
                     extraLineSpacing: extraLineSpacing,
-                    keyTag: "tr"
+                    keyTag: "tr",
+                    attachParagraphMenu: true,
+                    isTranslatedBlock: true
                 )
             }
         } else if !hasRichInlineSegments {
@@ -7635,25 +7762,55 @@ private struct NovelProseBlockRow: View, Equatable {
                 color: theme.primaryTextColor,
                 uiColor: theme.primaryUITextColor,
                 extraLineSpacing: extraLineSpacing,
-                keyTag: "pl"
+                keyTag: "pl",
+                attachParagraphMenu: true,
+                isTranslatedBlock: false
             )
         } else {
-            let attr = NovelTypography.buildAttributedProse(
-                segments: segments,
-                fontSize: fontSize,
-                lineSpacing: lineSpacing,
-                paragraphSpacing: paraGap,
-                fontFamily: fontFamily,
-                bold: isBoldText,
-                firstLineIndent: firstLineIndent,
-                justified: isJustifiedText,
-                textColor: theme.primaryUITextColor,
-                secondaryColor: theme.secondaryUITextColor,
-                translatedOverride: nil
-            )
-            let fingerprint = NovelTypography.stableTextFingerprint(attr.string)
-            let key = "\(novelId)|\(blockID)|rich|\(Int(fontSize * 10))|\(Int(lineSpacing * 100))|\(Int(paraGap * 10))|\(fontFamily)|\(isBoldText ? 1 : 0)|\(isJustifiedText ? 1 : 0)|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
-            NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+            let richParas = Self.splitSegmentsIntoParagraphs(segments)
+            if richParas.count > 1 {
+                VStack(alignment: .leading, spacing: paraGap) {
+                    ForEach(Array(richParas.enumerated()), id: \.offset) { idx, item in
+                        let attr = NovelTypography.buildAttributedProse(
+                            segments: item.segments,
+                            fontSize: fontSize,
+                            lineSpacing: lineSpacing,
+                            paragraphSpacing: 0,
+                            fontFamily: fontFamily,
+                            bold: isBoldText,
+                            firstLineIndent: firstLineIndent,
+                            justified: isJustifiedText,
+                            textColor: theme.primaryUITextColor,
+                            secondaryColor: theme.secondaryUITextColor,
+                            translatedOverride: nil
+                        )
+                        let fingerprint = NovelTypography.stableTextFingerprint(attr.string)
+                        let key = "\(novelId)|\(blockID)|rich-\(idx)|\(Int(fontSize * 10))|\(Int(lineSpacing * 100))|\(Int(paraGap * 10))|\(fontFamily)|\(isBoldText ? 1 : 0)|\(isJustifiedText ? 1 : 0)|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
+                        NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                            .contentShape(Rectangle())
+                            .modifier(paragraphActionMenu(for: item.plain, isTranslated: false))
+                    }
+                }
+            } else {
+                let attr = NovelTypography.buildAttributedProse(
+                    segments: segments,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacing,
+                    paragraphSpacing: paraGap,
+                    fontFamily: fontFamily,
+                    bold: isBoldText,
+                    firstLineIndent: firstLineIndent,
+                    justified: isJustifiedText,
+                    textColor: theme.primaryUITextColor,
+                    secondaryColor: theme.secondaryUITextColor,
+                    translatedOverride: nil
+                )
+                let fingerprint = NovelTypography.stableTextFingerprint(attr.string)
+                let key = "\(novelId)|\(blockID)|rich|\(Int(fontSize * 10))|\(Int(lineSpacing * 100))|\(Int(paraGap * 10))|\(fontFamily)|\(isBoldText ? 1 : 0)|\(isJustifiedText ? 1 : 0)|\(firstLineIndent ? 1 : 0)|\(fontRevision)|\(theme.rawValue)|\(fingerprint)"
+                NovelTextKit2View(contentKey: key, attributedText: attr, onTapLink: onTapLink)
+                    .contentShape(Rectangle())
+                    .modifier(paragraphActionMenu(for: plainText, isTranslated: false))
+            }
         }
     }
 
@@ -7674,30 +7831,124 @@ private struct NovelProseBlockRow: View, Equatable {
             proseContent
                 .opacity(isRetranslating ? 0.72 : 1.0)
         }
-        .contentShape(Rectangle())
-        .modifier(
-            NovelProseActionMenuModifier(
-                excerptText: trimmedTranslation ?? plainText,
-                originalText: plainText,
-                translatedText: trimmedTranslation,
-                bilingualCopyText: trimmedTranslation.map { formattedBilingualCopy(translated: $0) },
-                theme: theme,
-                fontFamily: fontFamily,
-                fontSize: fontSize,
-                canRetranslate: canRetranslate,
-                isRetranslating: isRetranslating,
-                onRetranslate: onRetranslate
-            )
-        )
     }
 }
 
-/// Native iOS `.contextMenu` with a compact themed paragraph excerpt preview.
+/// Shared paragraph-matching and native `UIMenu` builder for CoreText & SwiftUI paragraph context menus.
+@MainActor
+private enum NovelProseMenuBuilder {
+    private static func normalizedForMatch(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{3000}", with: "")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func matchedOriginalParagraph(
+        forTouchedTranslated touched: String,
+        translatedBlock: String,
+        originalBlock: String
+    ) -> String? {
+        let needle = normalizedForMatch(touched)
+        guard !needle.isEmpty else { return nil }
+        let pairs = NovelProseBlockRow.bilingualPairs(translated: translatedBlock, original: originalBlock)
+        guard !pairs.isEmpty else { return nil }
+        if let exact = pairs.first(where: { normalizedForMatch($0.translated) == needle }) {
+            return exact.original
+        }
+        if let containing = pairs.first(where: {
+            let candidate = normalizedForMatch($0.translated)
+            return !candidate.isEmpty && (candidate.contains(needle) || needle.contains(candidate))
+        }) {
+            return containing.original
+        }
+        return nil
+    }
+
+    static func makeUIMenu(
+        touchedParagraph: String,
+        originalBlockText: String,
+        translatedBlockText: String?,
+        canRetranslate: Bool,
+        isRetranslating: Bool,
+        onRetranslate: @escaping () -> Void
+    ) -> UIMenu {
+        let cleanTouched = NovelTypography.formatProse(touchedParagraph, firstLineIndent: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var copyActions: [UIAction] = []
+
+        if let translatedBlock = translatedBlockText, !translatedBlock.isEmpty {
+            let matchedOrig = matchedOriginalParagraph(
+                forTouchedTranslated: cleanTouched,
+                translatedBlock: translatedBlock,
+                originalBlock: originalBlockText
+            )
+            let origForCopy = NovelTypography.formatProse(matchedOrig ?? originalBlockText, firstLineIndent: false)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            copyActions.append(UIAction(
+                title: novelReaderL10n("novel_copy_translation", fallback: "复制译文"),
+                image: UIImage(systemName: "doc.on.doc")
+            ) { _ in
+                UIPasteboard.general.string = cleanTouched
+                PixAPHaptics.selection()
+                NativeHUD.showSuccess(novelReaderL10n("novel_copied_translation", fallback: "已复制译文"))
+            })
+
+            let bilingualCopy = cleanTouched == origForCopy ? cleanTouched : "\(cleanTouched)\n\(origForCopy)"
+            copyActions.append(UIAction(
+                title: novelReaderL10n("novel_copy_bilingual", fallback: "复制双语对照"),
+                image: UIImage(systemName: "rectangle.split.1x2")
+            ) { _ in
+                UIPasteboard.general.string = bilingualCopy
+                PixAPHaptics.selection()
+                NativeHUD.showSuccess(novelReaderL10n("novel_copied_bilingual", fallback: "已复制双语对照"))
+            })
+
+            copyActions.append(UIAction(
+                title: novelReaderL10n("novel_copy_original", fallback: "复制原文"),
+                image: UIImage(systemName: "doc.plaintext")
+            ) { _ in
+                UIPasteboard.general.string = origForCopy
+                PixAPHaptics.selection()
+                NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
+            })
+        } else {
+            copyActions.append(UIAction(
+                title: novelReaderL10n("novel_copy_original", fallback: "复制原文"),
+                image: UIImage(systemName: "doc.plaintext")
+            ) { _ in
+                UIPasteboard.general.string = cleanTouched
+                PixAPHaptics.selection()
+                NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
+            })
+        }
+
+        var children: [UIMenuElement] = copyActions
+        if canRetranslate {
+            let retranslateAction = UIAction(
+                title: novelReaderL10n(
+                    isRetranslating ? "novel_retranslating_short" : "novel_retranslate_block",
+                    fallback: isRetranslating ? "正在重新翻译…" : "重新翻译此段"
+                ),
+                image: UIImage(systemName: "arrow.clockwise"),
+                attributes: isRetranslating ? [.disabled] : []
+            ) { _ in
+                onRetranslate()
+            }
+            children.append(UIMenu(options: .displayInline, children: [retranslateAction]))
+        }
+        return UIMenu(children: children)
+    }
+}
+
+/// Native iOS `.contextMenu` attached at single-paragraph granularity with a compact themed excerpt preview.
 /// Preserves Apple's fluid spring lift, backdrop blur, and Liquid Glass menu morph animation
-/// while preventing full-page shrinkage when long-pressing tall paragraphs in paged mode.
-// 用户决策：小说段落长按恢复原生 `.contextMenu` 优雅阻尼与玻璃展开动画，并通过紧凑段落预览卡避免翻页模式下整页缩小。
+/// while ensuring only the touched paragraph shrinks and previews — never an entire page or multi-paragraph chunk.
+// 用户决策：小说段落长按必须按单个自然段触发原生 `.contextMenu`（单段缩小 + 单段预览卡），严禁对整页或整块多段正文触发缩小预览。
 private struct NovelProseActionMenuModifier: ViewModifier {
     let excerptText: String
+    let secondaryExcerptText: String?
     let originalText: String
     let translatedText: String?
     let bilingualCopyText: String?
@@ -7718,11 +7969,21 @@ private struct NovelProseActionMenuModifier: ViewModifier {
         }
     }
 
-    private var previewExcerpt: String {
-        let formatted = NovelTypography.formatProse(excerptText, firstLineIndent: false)
+    private func clampedExcerpt(_ raw: String, limit: Int) -> String {
+        let formatted = NovelTypography.formatProse(raw, firstLineIndent: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if formatted.count <= 220 { return formatted }
-        return String(formatted.prefix(220)) + "…"
+        if formatted.count <= limit { return formatted }
+        return String(formatted.prefix(limit)) + "…"
+    }
+
+    private var previewExcerpt: String {
+        clampedExcerpt(excerptText, limit: secondaryExcerptText == nil ? 220 : 140)
+    }
+
+    private var secondaryPreviewExcerpt: String? {
+        guard let secondary = secondaryExcerptText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !secondary.isEmpty else { return nil }
+        return clampedExcerpt(secondary, limit: 120)
     }
 
     func body(content: Content) -> some View {
@@ -7731,6 +7992,7 @@ private struct NovelProseActionMenuModifier: ViewModifier {
             .contextMenu {
                 if let translated = translatedText {
                     Button {
+                        NovelProseMenuCoordinator.markLongPressTriggered()
                         UIPasteboard.general.string = NovelTypography.formatProse(translated, firstLineIndent: false)
                         PixAPHaptics.selection()
                         NativeHUD.showSuccess(novelReaderL10n("novel_copied_translation", fallback: "已复制译文"))
@@ -7740,6 +8002,7 @@ private struct NovelProseActionMenuModifier: ViewModifier {
 
                     if let bilingual = bilingualCopyText {
                         Button {
+                            NovelProseMenuCoordinator.markLongPressTriggered()
                             UIPasteboard.general.string = bilingual
                             PixAPHaptics.selection()
                             NativeHUD.showSuccess(novelReaderL10n("novel_copied_bilingual", fallback: "已复制双语对照"))
@@ -7750,6 +8013,7 @@ private struct NovelProseActionMenuModifier: ViewModifier {
                 }
 
                 Button {
+                    NovelProseMenuCoordinator.markLongPressTriggered()
                     UIPasteboard.general.string = NovelTypography.formatProse(originalText, firstLineIndent: false)
                     PixAPHaptics.selection()
                     NativeHUD.showSuccess(novelReaderL10n("novel_copied_original", fallback: "已复制原文"))
@@ -7760,6 +8024,7 @@ private struct NovelProseActionMenuModifier: ViewModifier {
                 if canRetranslate {
                     Divider()
                     Button {
+                        NovelProseMenuCoordinator.markLongPressTriggered()
                         onRetranslate()
                     } label: {
                         Label(
@@ -7773,13 +8038,29 @@ private struct NovelProseActionMenuModifier: ViewModifier {
                     .disabled(isRetranslating)
                 }
             } preview: {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(previewExcerpt)
                         .font(NovelTypography.swiftUIFont(size: min(max(fontSize, 14.5), 18.0), family: fontFamily, bold: false))
                         .foregroundStyle(theme.primaryTextColor)
                         .lineSpacing(5)
-                        .lineLimit(6)
+                        .lineLimit(secondaryPreviewExcerpt == nil ? 6 : 4)
                         .multilineTextAlignment(.leading)
+
+                    if let secondary = secondaryPreviewExcerpt {
+                        Text(secondary)
+                            .font(NovelTypography.swiftUIFont(size: min(max(fontSize - 2.0, 12.5), 15.5), family: fontFamily, bold: false))
+                            .foregroundStyle(theme.secondaryTextColor)
+                            .lineSpacing(4)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                    .fill(theme.secondaryTextColor.opacity(0.28))
+                                    .frame(width: 2)
+                                    .padding(.vertical, 2)
+                            }
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 15)
@@ -8855,13 +9136,40 @@ private struct NovelPagedProseSliceRow: View, Equatable {
         return cleanTrans == cleanOrig ? cleanTrans : "\(cleanTrans)\n\(cleanOrig)"
     }
 
+    private func makeSingleParagraphMenuHandler() -> NovelCoreTextParagraphMenuHandler {
+        let currentTheme = theme
+        let origBlock = originalBlockText
+        let transBlock = trimmedTranslation
+        let allowRetranslate = canRetranslate
+        let retranslating = isRetranslating
+        let retranslateAction = onRetranslate
+        return NovelCoreTextParagraphMenuHandler(
+            backgroundColor: { currentTheme.backgroundUIColor },
+            interfaceStyle: currentTheme.uiUserInterfaceStyle,
+            makeMenu: { paragraphText in
+                NovelProseMenuBuilder.makeUIMenu(
+                    touchedParagraph: paragraphText,
+                    originalBlockText: origBlock,
+                    translatedBlockText: transBlock,
+                    canRetranslate: allowRetranslate,
+                    isRetranslating: retranslating,
+                    onRetranslate: retranslateAction
+                )
+            },
+            onInteractionTriggered: {
+                NovelProseMenuCoordinator.markLongPressTriggered()
+            }
+        )
+    }
+
     @ViewBuilder
     private func renderCoreTextSlice(
         attributed: NSAttributedString,
         width: CGFloat,
         height: CGFloat,
         keyTag: String,
-        allowLinks: Bool
+        allowLinks: Bool,
+        paragraphMenuHandler: NovelCoreTextParagraphMenuHandler? = nil
     ) -> some View {
         let safeW = max(60, floor(width))
         let safeH = height > 0 ? height : NovelCoreTextEngine.measureHeight(attributed: attributed, width: safeW)
@@ -8872,7 +9180,8 @@ private struct NovelPagedProseSliceRow: View, Equatable {
             attributedText: attributed,
             preferredWidth: safeW,
             premeasuredHeight: safeH,
-            onTapLink: allowLinks ? onTapLink : nil
+            onTapLink: allowLinks ? onTapLink : nil,
+            paragraphMenuHandler: paragraphMenuHandler
         )
         .frame(width: safeW, height: max(1, safeH), alignment: .topLeading)
     }
@@ -8888,6 +9197,17 @@ private struct NovelPagedProseSliceRow: View, Equatable {
             let origWidth = max(60, usableWidth - 10)
             VStack(alignment: .leading, spacing: max(8, paraGap + 2)) {
                 ForEach(pairs) { pair in
+                    let pairTransClean = NovelTypography.formatProse(pair.translated, firstLineIndent: false)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let pairOrigClean = NovelTypography.formatProse(pair.original, firstLineIndent: false)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let pairBilingualCopy: String? = {
+                        guard !pairTransClean.isEmpty else { return nil }
+                        if pairOrigClean.isEmpty || pairTransClean == pairOrigClean {
+                            return pairTransClean
+                        }
+                        return "\(pairTransClean)\n\(pairOrigClean)"
+                    }()
                     VStack(alignment: .leading, spacing: 5) {
                         if !pair.translated.isEmpty {
                             let tAttr = pair.translatedAttributed ?? NovelTypography.buildPlainAttributedProse(
@@ -8937,6 +9257,22 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                             }
                         }
                     }
+                    .contentShape(Rectangle())
+                    .modifier(
+                        NovelProseActionMenuModifier(
+                            excerptText: pairTransClean.isEmpty ? pairOrigClean : pairTransClean,
+                            secondaryExcerptText: (pairOrigClean.isEmpty || pairOrigClean == pairTransClean) ? nil : pairOrigClean,
+                            originalText: pairOrigClean.isEmpty ? originalBlockText : pairOrigClean,
+                            translatedText: pairTransClean.isEmpty ? nil : pairTransClean,
+                            bilingualCopyText: pairBilingualCopy,
+                            theme: theme,
+                            fontFamily: fontFamily,
+                            fontSize: fontSize,
+                            canRetranslate: canRetranslate,
+                            isRetranslating: isRetranslating,
+                            onRetranslate: onRetranslate
+                        )
+                    )
                 }
             }
         } else if let attributedSlice {
@@ -8945,7 +9281,8 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                 width: usableWidth,
                 height: measuredHeight,
                 keyTag: "ct",
-                allowLinks: true
+                allowLinks: true,
+                paragraphMenuHandler: makeSingleParagraphMenuHandler()
             )
         } else {
             let fallbackAttr = NovelTypography.buildPlainAttributedProse(
@@ -8964,7 +9301,8 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                 width: usableWidth,
                 height: measuredHeight,
                 keyTag: "pl",
-                allowLinks: false
+                allowLinks: false,
+                paragraphMenuHandler: makeSingleParagraphMenuHandler()
             )
         }
     }
@@ -8988,20 +9326,5 @@ private struct NovelPagedProseSliceRow: View, Equatable {
                     .allowsHitTesting(false)
                 }
             }
-            .contentShape(Rectangle())
-            .modifier(
-                NovelProseActionMenuModifier(
-                    excerptText: displayText.isEmpty ? (trimmedTranslation ?? originalBlockText) : displayText,
-                    originalText: originalBlockText,
-                    translatedText: trimmedTranslation,
-                    bilingualCopyText: trimmedTranslation.map { formattedBilingualCopy(translated: $0) },
-                    theme: theme,
-                    fontFamily: fontFamily,
-                    fontSize: fontSize,
-                    canRetranslate: canRetranslate,
-                    isRetranslating: isRetranslating,
-                    onRetranslate: onRetranslate
-                )
-            )
     }
 }

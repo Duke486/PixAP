@@ -299,14 +299,17 @@ enum TranslationRevealAnimator {
 
     static func updateToggleButton(_ button: UIButton, showingOriginal: Bool) {
         var config = UIButton.Configuration.plain()
+        config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         let symConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+        config.preferredSymbolConfigurationForImage = symConfig
         let symbolName = "translate"
         let fallbackName = "character.book.closed"
         config.image = UIImage(systemName: symbolName, withConfiguration: symConfig)
             ?? UIImage(systemName: fallbackName, withConfiguration: symConfig)
         config.baseForegroundColor = showingOriginal ? .tintColor : .tertiaryLabel
         button.configuration = config
+        button.imageView?.contentMode = .scaleAspectFit
         button.accessibilityValue = showingOriginal ? "原文" : "译文"
     }
 

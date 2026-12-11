@@ -191,7 +191,7 @@ struct AboutSettingsView: View {
                         // 用户决策：打开关于界面立即检查更新，在版本处显示「已是最新 / 有新版本」，有新版本点击直接打开更新详情弹窗。
                         versionStatusControl(status: status)
 
-                        Text(model.l10n("about_tagline", fallback: "专为Apple设计的Pixiv体验 · iPhone / iPad / Mac"))
+                        Text(model.l10n("about_tagline", fallback: "专为 Apple 设计的 Pixiv 体验"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)

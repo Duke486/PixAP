@@ -101,7 +101,7 @@ struct OpenSourceLicensesView: View {
                 Text(
                     model.l10n(
                         "about_licenses_zero_third_party_footer",
-                        fallback: "PixAP 采用纯 Swift 原生构建，未引入外部第三方依赖包，仅链接上述系统内置开源组件。"
+                        fallback: "PixAP 仅使用系统内置组件，未引入第三方依赖库。"
                     )
                 )
             }
