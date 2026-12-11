@@ -107,32 +107,30 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-02-artwork-detail.jpg" alt="Artwork Detail and Comments" width="100%" />
 </p>
 
-- **Color-Matched Details**: Cards and tags softly adapt to the artwork's palette, with priority loading for the page you're looking at.
-- **Smooth Fullscreen Viewing**: Double-tap to zoom in stages (fill screen → close-up → fit), see real download progress, watch Ugoira animations automatically with a scrubber, and switch on right-swipe paging for manga.
-- **Full Comments**: Read threaded replies, official stickers, and automatic translations in a clean translucent sheet.
+- Artwork pages adapt softly to each illustration's colors, with multi-stage double-tap zoom, Ugoira scrubbing, and optional right-swipe paging for manga.
+- Translucent glass comments support translation, official stickers, and threaded replies.
 
 ---
 
-### Search, Filters & Reverse Image Search
+### Search, Rankings & Reverse Image Search
 
 <p align="center">
-  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Search and Filters" width="100%" />
+  <img src="docs/posters/v2-03-search-discovery.jpg" alt="Search and Rankings" width="100%" />
 </p>
 
-- **Effortless Filtering**: Switch between Illustrations, Manga, Novels, and Artists right inside the search bar, and filter by AI status (All / Human-Only / AI-Only), popularity, or date range.
-- **Live Suggestions & Direct Links**: Get instant tag suggestions as you type, re-tap the Search tab to jump straight into the search box, or paste any Pixiv / Pixivision link to open that page directly.
-- **Three Reverse Search Engines**: Search from Photos, Camera, Clipboard, or by long-pressing any artwork using **SauceNAO**, **Ascii2D**, or **Trace.moe**.
+- Search Illustrations, Manga, Novels, and Artists with AI and popularity filters, or paste any Pixiv link to jump straight in.
+- Built-in reverse image search with **SauceNAO**, **Ascii2D**, and **Trace.moe** from Photos, Camera, or any artwork.
 
 ---
 
-### Spotlights & Rankings
+### Spotlights & Interviews
 
 <p align="center">
   <img src="docs/posters/v2-04-spotlight-editorial.jpg" alt="Pixivision Spotlights and Interviews" width="100%" />
 </p>
 
-- **Magazine-Style Spotlights**: Read Pixivision features and artist interviews in a clean native layout with built-in translation and one-tap links to every featured artwork.
-- **Customizable Rankings**: Pick your favorite ranking categories and browse past dates with the calendar picker.
+- Browse Pixivision features and artist interviews in a clean native layout with translation and direct artwork links.
+- Customize your ranking categories and revisit past dates with the calendar picker.
 
 ---
 
@@ -142,21 +140,23 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-05-novel-reader.jpg" alt="Novel Reader" width="100%" />
 </p>
 
-- **Comfortable Reading, Your Way**: Choose from 3D page curl, cover, slide, or fade transitions, with single/two-column layouts, 5 paper themes, official fonts, and spacing controls.
-- **Built for Long Series**: Read with side-by-side bilingual text, search inside chapters, save multiple bookmarks, and move seamlessly into the next episode.
-- **Live Settings Preview**: Preview typography, theme, and page-turn changes live right inside Preferences.
+- Two-column layout, paper themes, fonts, and page-turn animations including 3D curl, all previewed live in settings.
+- Side-by-side bilingual reading, in-text search, bookmarks, and seamless chapter continuation.
 
 ---
 
 ### Offline & AI Translation
 
 <p align="center">
+  <img src="docs/posters/v2-10-comic-translation.jpg" alt="Comic and Image AI Translation" width="100%" />
+</p>
+
+<p align="center">
   <img src="docs/posters/v2-06-translation.jpg" alt="Offline and Custom AI Translation" width="100%" />
 </p>
 
-- **Works Out of the Box**: Download Apple's system offline language packs once to translate captions, tags, comments, and novels on-device at zero cost.
-- **Optional Custom AI**: Connect your own compatible AI model (API keys stay in your device Keychain) with optional novel context memory—and automatic fallback to offline translation if anything fails.
-- **Comic & Image Translation (Experimental)**: With a vision-capable custom AI model, translate manga speech bubbles, posters, and Japanese infographics from the full-screen viewer menu with automatic local bubble cleanup, vertical/horizontal typesetting, and tap-to-peek original artwork.
+- Translate captions, tags, comments, and novels for free with Apple offline language packs, or connect your own AI model.
+- Translate comic bubbles and Japanese images directly in the viewer with automatic typesetting and tap-to-peek original artwork.
 
 ---
 
@@ -166,8 +166,8 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-07-quickview-artist.jpg" alt="QuickView and Artist Profile" width="100%" />
 </p>
 
-- **One-Tap Public / Private Switch**: Switch between public and private bookmarks or follows in a single tap, with instant cached startup.
-- **Clean Artist Profiles**: Followed artists show three-artwork preview cards; profiles unify Illustrations, Manga, Novels, and Bookmarks alongside a full Bio & Links sheet.
+- Switch between public and private bookmarks, feeds, and follows in one tap, with instant cached startup.
+- Followed artists show three-artwork preview cards, and profiles unify Illustrations, Manga, Novels, and Bookmarks.
 
 ---
 
@@ -177,20 +177,30 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
   <img src="docs/posters/v2-08-content-privacy.jpg" alt="Content Filtering and Privacy" width="100%" />
 </p>
 
-- **Browse Comfortably Anywhere**: Independently choose to show, starfield-blur, replace, or hide **R-18**, **R-18G**, **Spoiler**, and **AI-Generated** works, plus a separate sensitive-content policy for Home Screen Widgets.
-- **Mutes & App Lock**: Mute tags, novel keywords, artists, artworks, or comments, sync your official Pixiv mute list, and protect the app with Face ID / Passcode and an App Switcher privacy mask.
+- Independently blur, replace, or hide R-18, spoiler, and AI works, with separate controls for Home Screen Widgets.
+- Mute tags, keywords, artists, and artworks, and lock the app with Face ID and a background privacy mask.
 
 ---
 
-### More, Local Stats & Backups
+### Local Browsing Statistics
+
+<p align="center">
+  <img src="docs/posters/v2-11-local-stats.jpg" alt="Local Browsing Statistics" width="100%" />
+</p>
+
+- Off by default; when enabled, everything stays strictly on your device and locks behind Face ID whenever data exists.
+- Explore weekly, monthly, and yearly trends, favorite tags, and top artists, and export shareable posters.
+
+---
+
+### More & Preferences
 
 <p align="center">
   <img src="docs/posters/v2-09-more-preferences.jpg" alt="More Page and Preferences" width="100%" />
 </p>
 
-- **Tailored for Every Screen**: Quick cards for Manga and Novels at the top of *More*, fine-grained launch-tab selection (down to specific Home feeds or QuickView tabs), native split view on iPad, and optional landscape browsing on iPhone.
-- **Private On-Device Statistics**: Off by default; when enabled, tracks your trends, peak hours, favorite tags, and top artists purely on your device (never uploaded, protected by Face ID), complete with Replay stories and shareable posters.
-- **Easy Updates & Backups**: Check for updates in-app with localized release notes (browse the latest 5 versions directly from About or update details), configure your image disk cache limit, and back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
+- Quick cards for Manga and Novels at the top, native iPad split settings, customizable launch pages, and 5 UI languages.
+- Built-in update checks alongside one-tap backup and restore for your settings, mutes, history, and stats.
 
 ---
 
