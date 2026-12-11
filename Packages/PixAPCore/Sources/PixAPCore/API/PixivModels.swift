@@ -455,9 +455,7 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
     }
 
     public func isHiddenByMute(store: MuteStore, banAIEnabled: Bool, allowAI: Bool = false, accountEmail: String? = nil) -> Bool {
-        if let email = accountEmail?.lowercased(), email.contains("pxezfeedback@outlook.com"), sanityLevel > 4 {
-            return true
-        }
+        _ = accountEmail
         return store.isMuted(
             illustId: id,
             userId: user.id,

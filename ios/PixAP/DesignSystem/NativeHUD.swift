@@ -195,7 +195,7 @@ final class NativeErrorStateView: UIView {
         titleLabel.text = PixAPL10n.text("loading_failed_retry_message", language: lang, fallback: "加载失败")
         let detail = (message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? message!
-            : PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接或代理设置后重试")
+            : PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接后重试")
         messageLabel.text = detail
         var cfg = retryButton.configuration ?? UIButton.Configuration.filled()
         cfg.title = PixAPL10n.text("retry", language: lang, fallback: "重试")

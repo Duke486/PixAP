@@ -10345,31 +10345,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Please check your network or proxy settings and try again."
+            "value" : "Please check your network connection and try again."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请检查网络连接或代理设置后重试"
+            "value" : "请检查网络连接后重试"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請檢查網路連線或代理設定後重試"
+            "value" : "請檢查網路連線後重試"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ネットワークまたはプロキシ設定を確認して再試行してください"
+            "value" : "ネットワーク接続を確認して再試行してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "네트워크 또는 프록시 설정을 확인한 후 다시 시도하세요"
+            "value" : "네트워크 연결을 확인한 후 다시 시도하세요"
           }
         }
       }
@@ -25207,31 +25207,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Est. Popular (Free)"
+            "value" : "Estimated Popularity"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "热度估算（免会员）"
+            "value" : "热度估算"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "熱度估算（免會員）"
+            "value" : "熱度估算"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "推定人気順（無料）"
+            "value" : "推定人気順"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "추정 인기순 (무료)"
+            "value" : "추정 인기순"
           }
         }
       }
@@ -25513,31 +25513,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Popular Preview (Free)"
+            "value" : "Popular Preview"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "热门预览（非会员）"
+            "value" : "热门预览"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "熱門預覽（非會員）"
+            "value" : "熱門預覽"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "人気プレビュー（無料）"
+            "value" : "人気プレビュー"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "인기 미리보기 (무료)"
+            "value" : "인기 미리보기"
           }
         }
       }

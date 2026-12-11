@@ -388,7 +388,7 @@ final class TranslationSettingsStore: ObservableObject {
         }
     }
 
-    // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+    // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
     @Published var appleNativeFallbackEnabled: Bool {
         didSet {
             guard oldValue != appleNativeFallbackEnabled else { return }

@@ -444,7 +444,7 @@ public actor AuthSessionManager {
         )
     }
 
-    // 用户决策：遇到非 JSON 的 HTTP 403 时，在错误提示中附带当前网络模式与响应 Server 信息，便于区分代理节点风控与直连异常。
+    // 用户决策：遇到非 JSON 的 HTTP 403 时，在错误提示中附带当前网络模式与响应 Server 信息，便于区分网络环境与服务端异常。
     public static func formatOAuthFailureMessage(
         statusCode: Int,
         data: Data,

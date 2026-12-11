@@ -1083,7 +1083,7 @@ final class SearchResultViewController: UIViewController,
             return UIMenu(title: menuTitle, children: actions)
         }
         actions.append(UIAction(
-            title: PixAPL10n.text("search_sort_estimated_menu", language: lang, fallback: "热度估算（免会员）"),
+            title: PixAPL10n.text("search_sort_estimated_menu", language: lang, fallback: "热度估算"),
             state: (!filterState.popularPreview && filterState.sort == "estimated") ? .on : .off
         ) { [weak self] _ in
             self?.applyQuickFilter { $0.sort = "estimated"; $0.popularPreview = false }
@@ -1091,7 +1091,7 @@ final class SearchResultViewController: UIViewController,
         actions.append(UIAction(
             title: isPremium
                 ? PixAPL10n.text("search_sort_popular_menu", language: lang, fallback: "按热度排序")
-                : PixAPL10n.text("search_sort_popular_preview_menu", language: lang, fallback: "热门预览（非会员）"),
+                : PixAPL10n.text("search_sort_popular_preview_menu", language: lang, fallback: "热门预览"),
             state: (filterState.popularPreview || filterState.sort == "popular_desc") ? .on : .off
         ) { [weak self] _ in
             guard let self else { return }

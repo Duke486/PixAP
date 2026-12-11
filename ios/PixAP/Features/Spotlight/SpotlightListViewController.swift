@@ -161,7 +161,7 @@ final class SpotlightListViewController: UIViewController,
             self.refreshControl.endRefreshing()
             guard let snapshot else {
                 let lang = PixAPRuntime.shared.settings.language
-                let msg = PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接或代理设置后重试")
+                let msg = PixAPL10n.text("network_error_hint", language: lang, fallback: "请检查网络连接后重试")
                 if self.articles.isEmpty {
                     self.updateStatusViews(errorMessage: msg)
                 } else {

@@ -1355,7 +1355,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     // 用户决策：图片翻译采用单次 VLM 端到端翻译与定位 + 客户端局部像素擦除和 CoreText 竖/横排嵌字；
-    // R-18 漫画触发自定义 AI 内容审查时，自动降级为端侧 Vision 识别 + Apple 离线无审查翻译并用同一嵌字引擎渲染；
+    // 远程 AI 翻译受限或失败时，自动降级为端侧 Vision 识别 + Apple 系统离线翻译并用同一嵌字引擎渲染；
     // 开启「自动图片翻译」后，首次手动翻译触发连续翻页自动翻译，且仅在当前页完成后按序后台预翻译后续 1~5 页。
     private func startOCRTranslationForCurrentPage(userInitiated: Bool) {
         guard !isUgoira, let pageController = currentPageController else { return }

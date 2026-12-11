@@ -241,7 +241,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             )
         }
 
-        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
         if config.usesAppleNativeOnly {
             let translated = await AppleNativeTranslationEngine.shared.translateBatch(
                 items: items,
@@ -394,7 +394,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
             }
         }
 
-        // Mode B: Seamless uncensored Apple on-device fallback for any refused items
+        // Mode B: Seamless Apple on-device offline fallback for any unavailable/refused items
         var appleFallbackIDs: Set<Int> = []
         if !streamedRefused.isEmpty && config.appleNativeFallbackEnabled {
             let refusedItems = items.filter { streamedRefused.contains($0.id) }
@@ -429,7 +429,7 @@ final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
     ) async throws -> (content: String, usage: TranslationUsageMetrics, usedAppleOffline: Bool) {
         let excerpt = Self.extractNovelExcerpt(from: userPrompt)
 
-        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+        // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
         if config.usesAppleNativeOnly {
             if let local = await AppleNativeTranslationEngine.shared.translateText(excerpt, targetLanguage: config.targetLanguage) {
                 onDelta(local)
@@ -2100,8 +2100,8 @@ enum DemoMockTranslator {
     }
 }
 
-// MARK: - Apple Native On-Device Translation Framework (Zero-Key Offline + Uncensored AI Fallback)
-// 用户决策：接入 Apple 原生端侧 Translation 框架作为无 AI 时的离线默认源，以及 AI 触发敏感审查/失败时的无审查自动兜底回退。
+// MARK: - Apple Native On-Device Translation Framework (Offline Default + Local Fallback)
+// 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
 
 struct AppleTranslationPair: Identifiable, Hashable, Sendable {
     let sourceCode: String
