@@ -1,5 +1,124 @@
 import Foundation
 
+// MARK: - Release History Entry
+
+public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
+    public let tagName: String
+    public let version: String
+    public let htmlURL: String
+    public let releaseNotes: String
+    public let localizedReleaseNotes: [String: String]
+    public let publishedAt: Date?
+
+    public var id: String { tagName }
+
+    public init(
+        tagName: String,
+        version: String,
+        htmlURL: String,
+        releaseNotes: String,
+        localizedReleaseNotes: [String: String] = [:],
+        publishedAt: Date? = nil
+    ) {
+        self.tagName = tagName
+        self.version = version
+        self.htmlURL = htmlURL
+        self.releaseNotes = releaseNotes
+        self.localizedReleaseNotes = localizedReleaseNotes
+        self.publishedAt = publishedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, publishedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tagName = try c.decode(String.self, forKey: .tagName)
+        version = try c.decode(String.self, forKey: .version)
+        htmlURL = try c.decode(String.self, forKey: .htmlURL)
+        releaseNotes = try c.decode(String.self, forKey: .releaseNotes)
+        localizedReleaseNotes = try c.decodeIfPresent([String: String].self, forKey: .localizedReleaseNotes) ?? [:]
+        publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
+    }
+
+    public func resolvedReleaseNotes(for language: AppLanguage) -> String {
+        ReleaseNotesLocalizer.resolve(
+            language: language,
+            localizedNotes: localizedReleaseNotes,
+            fallbackBody: releaseNotes
+        )
+    }
+
+    func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseHistoryEntry {
+        guard !extra.isEmpty else { return self }
+        var merged = localizedReleaseNotes
+        for (k, v) in extra where !v.isEmpty {
+            merged[k] = v
+        }
+        return ReleaseHistoryEntry(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: releaseNotes,
+            localizedReleaseNotes: merged,
+            publishedAt: publishedAt
+        )
+    }
+}
+
+// MARK: - ReleaseUpdateInfo Extensions
+
+public extension ReleaseUpdateInfo {
+    var asHistoryEntry: ReleaseHistoryEntry {
+        ReleaseHistoryEntry(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: releaseNotes,
+            localizedReleaseNotes: localizedReleaseNotes,
+            publishedAt: publishedAt
+        )
+    }
+
+    // 用户决策：根据客户端当前语言优先展示对应语言的更新日志，缺失时按语言回退链降级至默认 Release 正文。
+    func resolvedReleaseNotes(for language: AppLanguage) -> String {
+        ReleaseNotesLocalizer.resolve(
+            language: language,
+            localizedNotes: localizedReleaseNotes,
+            fallbackBody: releaseNotes
+        )
+    }
+
+    // 用户决策：更新详情页在当前版本日志下方展示最近 5 个版本的更新日志；关于页更新日志直接展示最近 5 个版本。
+    func recentHistoryReleases(excludingLatest: Bool = true, limit: Int = ReleaseNotesLocalizer.defaultRecentLimit) -> [ReleaseHistoryEntry] {
+        let base = recentReleases.isEmpty ? [asHistoryEntry] : recentReleases
+        let filtered = excludingLatest ? base.filter { $0.tagName != tagName } : base
+        return Array(filtered.prefix(max(0, limit)))
+    }
+
+    internal func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseUpdateInfo {
+        guard !extra.isEmpty else { return self }
+        var merged = localizedReleaseNotes
+        for (k, v) in extra where !v.isEmpty {
+            merged[k] = v
+        }
+        let updatedRecent = recentReleases.map { entry in
+            entry.tagName == tagName ? entry.mergingLocalizedReleaseNotes(extra) : entry
+        }
+        return ReleaseUpdateInfo(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: releaseNotes,
+            localizedReleaseNotes: merged,
+            recentReleases: updatedRecent,
+            publishedAt: publishedAt,
+            hasUpdate: hasUpdate
+        )
+    }
+}
+
 // MARK: - Multilingual Release Notes Resolver
 
 // 用户决策：检查更新支持按客户端语言展示对应语言的更新日志；优先读取 Worker 内联的 `localized_bodies` 或 Release 附件 `release-notes.json`，
@@ -7,6 +126,8 @@ import Foundation
 public enum ReleaseNotesLocalizer {
     public static let assetFileName = "release-notes.json"
     public static let maxAssetBytes = 128 * 1024
+    public static let defaultRecentLimit = 5
+    public static let releasesListAPI = URL(string: "https://api.github.com/repos/Duke486/PixAP/releases?per_page=15")!
     private static let repoPrefixLowercased = "/duke486/pixap/releases/download/"
 
     /// Normalizes common BCP-47 tags and localized section headings into PixAP's 5 canonical `acceptLanguage` keys.
@@ -278,6 +399,242 @@ public enum ReleaseNotesLocalizer {
         }
         let fetched = await fetchLocalizedNotes(from: assetURL, session: session)
         return info.mergingLocalizedReleaseNotes(fetched)
+    }
+
+    static func parseRecentReleasesArray(_ rawList: Any?, limit: Int = 6) -> [ReleaseHistoryEntry] {
+        guard let list = rawList as? [[String: Any]] else { return [] }
+        var entries: [ReleaseHistoryEntry] = []
+        var seenTags = Set<String>()
+        for item in list {
+            guard let rawTag = item["tag_name"] as? String else { continue }
+            let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.isEmpty else { continue }
+            if (item["draft"] as? Bool) == true || (item["prerelease"] as? Bool) == true || UpdateClient.isPrereleaseTag(tag) {
+                continue
+            }
+            guard seenTags.insert(tag).inserted else { continue }
+            let htmlURL = UpdateClient.sanitizeReleaseURL(item["html_url"] as? String)
+            let body = (item["body"] as? String) ?? ""
+            let localized = (item["localized_bodies"] as? [String: Any]).map(parseLocalizedJSONDictionary) ?? [:]
+            let publishedRaw = (item["published_at"] as? String) ?? (item["created_at"] as? String)
+            let publishedAt = publishedRaw.flatMap(UpdateClient.parseISO8601Date(_:))
+            let cleanVersion = tag.hasPrefix("v") || tag.hasPrefix("V") ? String(tag.dropFirst()) : tag
+            entries.append(
+                ReleaseHistoryEntry(
+                    tagName: tag,
+                    version: cleanVersion,
+                    htmlURL: htmlURL,
+                    releaseNotes: body,
+                    localizedReleaseNotes: localized,
+                    publishedAt: publishedAt
+                )
+            )
+            if entries.count >= max(1, limit) { break }
+        }
+        return entries
+    }
+
+    public static func parseGitHubReleasesList(_ data: Data, limit: Int = 6) throws -> [ReleaseHistoryEntry] {
+        let obj = try JSONSerialization.jsonObject(with: data)
+        guard let array = obj as? [[String: Any]] else {
+            throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub releases list payload")
+        }
+        return parseRecentReleasesArray(array, limit: limit)
+    }
+
+    /// Fetches up to `limit` recent stable releases (with localized release notes) for the
+    /// About Changelog view and Update Detail history section. Never sends `?f=` active counting flags.
+    public static func fetchRecentReleases(
+        allowAnonymousEndpoint: Bool = true,
+        anonymousEndpointOverride: URL? = nil,
+        limit: Int = defaultRecentLimit,
+        session: URLSession = .shared
+    ) async throws -> [ReleaseHistoryEntry] {
+        let targetCount = max(1, limit)
+        var lastError: Error?
+
+        if allowAnonymousEndpoint, let endpoint = anonymousEndpointOverride ?? UpdateClient.anonymousUpdateEndpoint {
+            do {
+                let req = UpdateClient.buildAnonymousUpdateRequest(endpoint: endpoint, pendingPeriod: [], etag: nil)
+                let (data, response) = try await session.data(for: req)
+                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let recent = parseRecentReleasesArray(json["recent_releases"], limit: targetCount)
+                    if !recent.isEmpty {
+                        return recent
+                    }
+                    if let single = try? UpdateClient.parseReleasePayload(data, currentVersion: "0.0.0") {
+                        return [single.asHistoryEntry]
+                    }
+                }
+            } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+                lastError = error
+            }
+        }
+
+        // Fallback 1: GitHub Releases List API (enriches any release that carries `release-notes.json`).
+        do {
+            var req = URLRequest(url: releasesListAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+            req.httpShouldHandleCookies = false
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub releases list HTTP status")
+            }
+            let rawArray = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+            let entries = try parseGitHubReleasesList(data, limit: targetCount)
+            if !entries.isEmpty {
+                var assetURLByTag: [String: URL] = [:]
+                for item in rawArray {
+                    if let rawTag = item["tag_name"] as? String,
+                       let url = releaseNotesAssetURL(fromGitHubReleaseJSON: item) {
+                        assetURLByTag[rawTag.trimmingCharacters(in: .whitespacesAndNewlines)] = url
+                    }
+                }
+                return await enrichHistoryEntries(entries, assetURLByTag: assetURLByTag, probeDefaultAsset: false, session: session)
+            }
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+            lastError = error
+        }
+
+        // Fallback 2: GitHub releases.atom feed.
+        do {
+            var req = URLRequest(url: UpdateClient.releasesAtomURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+            req.httpShouldHandleCookies = false
+            req.setValue("application/atom+xml, application/xml, text/xml;q=0.9", forHTTPHeaderField: "Accept")
+            req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub Atom feed HTTP status")
+            }
+            let info = try UpdateClient.parseAtomFeed(data, currentVersion: "0.0.0")
+            let entries = Array(info.recentReleases.prefix(targetCount))
+            if !entries.isEmpty {
+                return await enrichHistoryEntries(entries, assetURLByTag: [:], probeDefaultAsset: true, session: session)
+            }
+            return [info.asHistoryEntry]
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+            throw lastError ?? error
+        }
+    }
+
+    private static func enrichHistoryEntries(
+        _ entries: [ReleaseHistoryEntry],
+        assetURLByTag: [String: URL],
+        probeDefaultAsset: Bool,
+        session: URLSession
+    ) async -> [ReleaseHistoryEntry] {
+        await withTaskGroup(of: (Int, ReleaseHistoryEntry).self) { group in
+            for (idx, entry) in entries.enumerated() {
+                group.addTask {
+                    guard entry.localizedReleaseNotes.isEmpty else { return (idx, entry) }
+                    let url = assetURLByTag[entry.tagName]
+                        ?? (probeDefaultAsset ? defaultAssetURL(forTag: entry.tagName) : nil)
+                    guard let url else { return (idx, entry) }
+                    let fetched = await fetchLocalizedNotes(from: url, session: session)
+                    return (idx, entry.mergingLocalizedReleaseNotes(fetched))
+                }
+            }
+            var ordered = entries
+            for await (idx, updated) in group {
+                ordered[idx] = updated
+            }
+            return ordered
+        }
+    }
+
+    /// Deterministic 5-version sample changelog for DemoMode & Debug Menu preview.
+    public static func simulatedRecentReleases(
+        latestVersion: String,
+        latestDate: Date = Date(),
+        count: Int = 6
+    ) -> [ReleaseHistoryEntry] {
+        let parts = latestVersion.split(separator: ".").compactMap { Int($0) }
+        let major = parts.indices.contains(0) ? parts[0] : 2
+        let minor = parts.indices.contains(1) ? parts[1] : 5
+        let patch = parts.indices.contains(2) ? parts[2] : 0
+
+        let templates: [(zhCN: String, zhTW: String, enUS: String, ja: String, ko: String)] = [
+            (
+                zhCN: "- 支持按客户端语言展示多语言更新日志。\n- 关于页新增「更新日志」，随时回顾近期版本变更。",
+                zhTW: "- 支援依用戶端語言顯示多語言更新日誌。\n- 關於頁新增「更新日誌」，隨時回顧近期版本變更。",
+                enUS: "- Added localized release notes matching your app language.\n- Added a Changelog entry in About to browse recent releases anytime.",
+                ja: "- アプリ言語に応じた多言語リリースノート表示に対応しました。\n- 「このアプリについて」に更新履歴を追加しました。",
+                ko: "- 앱 언어에 맞춘 다국어 업데이트 기록 표시를 지원합니다.\n- 정보 화면에 업데이트 기록 항목을 추가했습니다."
+            ),
+            (
+                zhCN: "- 优化画师主页滚动布局与头像封面自适应约束。\n- 改进评论区翻译切换按钮的图标留白。",
+                zhTW: "- 最佳化畫師主頁捲動版面與頭像封面自適應約束。\n- 改進評論區翻譯切換按鈕的圖示留白。",
+                enUS: "- Improved artist profile scrolling stability and responsive header sizing.\n- Refined translate toggle spacing in artwork comments.",
+                ja: "- 作者プロフィールのスクロール安定性とヘッダー幅制御を改善しました。\n- コメント欄の翻訳切替アイコン余白を調整しました。",
+                ko: "- 작가 프로필 스크롤 안정성과 헤더 반응형 레이아웃을 개선했습니다.\n- 댓글 번역 전환 아이콘 여백을 다듬었습니다."
+            ),
+            (
+                zhCN: "- 新增精细冷启动页面设置，支持直达首页或速览指定分栏。\n- 优化离线翻译包下载进度提示与错误恢复。",
+                zhTW: "- 新增精細冷啟動頁面設定，支援直達首頁或速覽指定分欄。\n- 最佳化離線翻譯包下載進度提示與錯誤恢復。",
+                enUS: "- Added fine-grained launch tab selection across Home and QuickView.\n- Improved offline translation pack download progress and retry recovery.",
+                ja: "- 起動時に開くホームやクイックビューのタブを細かく指定できるようになりました。\n- オフライン翻訳パックの進捗表示を改善しました。",
+                ko: "- 실행 시 열 홈 및 퀵뷰 하위 탭을 세밀하게 지정할 수 있습니다.\n- 오프라인 번역 팩 다운로드 진행 표시를 개선했습니다."
+            ),
+            (
+                zhCN: "- 精简网络连接模式，移除已失效的兼容直连选项。\n- 改进 SideStore / AltStore 更新引导体验。",
+                zhTW: "- 精簡網路連線模式，移除已失效的相容直連選項。\n- 改進 SideStore / AltStore 更新引導體驗。",
+                enUS: "- Streamlined network connection modes and removed deprecated legacy routes.\n- Improved one-tap update handoff for SideStore and AltStore.",
+                ja: "- ネットワーク接続モードを整理し、非推奨ルートを削除しました。\n- SideStore / AltStore への更新連携を改善しました。",
+                ko: "- 네트워크 연결 모드를 간소화하고 구식 경로를 제거했습니다.\n- SideStore / AltStore 업데이트 연동을 개선했습니다."
+            ),
+            (
+                zhCN: "- 新增纯本地浏览统计与年度回忆海报工坊。\n- 完善完整设置与数据备份导出及导入适配。",
+                zhTW: "- 新增純本地瀏覽統計與年度回憶海報工坊。\n- 完善完整設定與資料備份匯出及匯入適配。",
+                enUS: "- Added 100% local browsing stats and shareable recap posters.\n- Enhanced full settings and local data backup export/import.",
+                ja: "- 完全ローカルの閲覧統計とリキャップポスター作成機能を追加しました。\n- 設定とローカルデータの一括バックアップ機能を強化しました。",
+                ko: "- 100% 기기 내 열람 통계와 공유용 리캡 포스터 기능을 추가했습니다.\n- 설정 및 로컬 데이터 통합 백업/복원을 강화했습니다."
+            ),
+        ]
+
+        var results: [ReleaseHistoryEntry] = []
+        let total = max(1, count)
+        for i in 0..<total {
+            let v: String
+            if i == 0 {
+                v = latestVersion
+            } else if patch >= i {
+                v = "\(major).\(minor).\(patch - i)"
+            } else {
+                let backMinor = max(0, minor - (i - patch))
+                v = "\(major).\(backMinor).0"
+            }
+            let tag = "v\(v)"
+            let date = Calendar.current.date(byAdding: .day, value: -(i * 9), to: latestDate) ?? latestDate
+            let localized: [String: String]
+            if i == 0 {
+                localized = simulatedLocalizedNotes(tag: tag)
+            } else {
+                let tpl = templates[(i - 1) % templates.count]
+                localized = [
+                    AppLanguage.zhCN.acceptLanguage: tpl.zhCN,
+                    AppLanguage.zhTW.acceptLanguage: tpl.zhTW,
+                    AppLanguage.enUS.acceptLanguage: tpl.enUS,
+                    AppLanguage.ja.acceptLanguage: tpl.ja,
+                    AppLanguage.ko.acceptLanguage: tpl.ko,
+                ]
+            }
+            results.append(
+                ReleaseHistoryEntry(
+                    tagName: tag,
+                    version: v,
+                    htmlURL: UpdateClient.latestReleaseWebURL,
+                    releaseNotes: localized[AppLanguage.enUS.acceptLanguage] ?? "",
+                    localizedReleaseNotes: localized,
+                    publishedAt: date
+                )
+            )
+        }
+        return results
     }
 
     /// Deterministic multi-language preview notes for Debug Menu simulation and DemoMode UI verification.

@@ -10,7 +10,7 @@
 
 ## 端点
 
-- `GET /latest.json`：返回与 GitHub Releases 兼容的最新版元数据 JSON（边缘 + D1 5 分钟缓存，自动降级至 Atom 与网页通道；若对应 Release 附带了 `release-notes.json`，会自动内联为 `localized_bodies` 供客户端按本地语言展示，无需客户端上传语言偏好）；可选 `?f=d|w|m` 异步累加对应 UTC 周期计数，或 `?debug=1` 仅累加独立的调试测试计数（不影响真实 DAU/WAU/MAU）。
+- `GET /latest.json`：返回与 GitHub Releases 兼容的最新版元数据 JSON（边缘 + D1 5 分钟缓存，自动降级至 Atom 与网页通道；自动汇总最近最多 6 个稳定版写入 `recent_releases`，并抓取各版本附带的 `release-notes.json` 内联为 `localized_bodies`，供客户端按本地语言一次展示当前与近期 5 个版本更新日志，无需上传语言偏好）；可选 `?f=d|w|m` 异步累加对应 UTC 周期计数，或 `?debug=1` 仅累加独立的调试测试计数（不影响真实 DAU/WAU/MAU）。
 - `GET /stats`：需携带 `Authorization: Bearer <STATS_TOKEN>` 或 `?token=<STATS_TOKEN>`（附 `&format=html` 可在浏览器中直接查看图表，含 DAU / WAU / MAU 及独立「调试测试次数」）。
 
 ## 部署命令

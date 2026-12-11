@@ -130,6 +130,7 @@ struct AboutSettingsView: View {
     @State private var brandIconTapCount = 0
     @State private var lastBrandIconTapAt: Date = .distantPast
     @State private var showDebugMenu = false
+    @State private var showChangelogSheet = false
     @State private var debugMenuDismissGuardDuration: TimeInterval = 1.0
     @State private var pendingDebugAction: AboutDebugPendingAction?
 
@@ -207,6 +208,16 @@ struct AboutSettingsView: View {
                 // 用户决策：更多、偏好设置、关于等界面中，凡是会打开浏览器的行与按钮一律使用右上角开口外链矢量图标 PixAPExternalLinkIcon，而非 >。
                 aboutActionRow(id: "repo", title: "GitHub · Duke486/PixAP", symbol: "chevron.left.forwardslash.chevron.right", isExternalLink: true) {
                     model.openRepo()
+                }
+
+                // 用户决策：关于页提供「更新日志」入口，点开即可查看最近 5 个版本的多语言更新日志。
+                aboutActionRow(
+                    id: "changelog",
+                    title: model.l10n("about_release_notes", fallback: "更新日志"),
+                    symbol: "list.bullet.rectangle"
+                ) {
+                    model.triggerHaptic()
+                    showChangelogSheet = true
                 }
 
                 // 用户决策：关于页「开放源代码许可」提供独立原生两段式列表页（项目许可 + 系统开源组件），支持离线阅读与复制完整许可正文。
@@ -326,6 +337,16 @@ struct AboutSettingsView: View {
             )
             .preferredColorScheme(model.preferredColorScheme)
             .presentationDetents([.fraction(0.72), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showChangelogSheet) {
+            ReleaseChangelogSheetView(
+                model: model,
+                updateManager: updateManager,
+                onClose: { showChangelogSheet = false }
+            )
+            .preferredColorScheme(model.preferredColorScheme)
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .settingsSubpageStyle(
@@ -546,5 +567,259 @@ private struct CreditAvatarView: View {
         }
         .frame(width: 40, height: 40)
         .clipShape(Circle())
+    }
+}
+
+// MARK: - Recent Releases Loader & Changelog Views
+
+extension UpdateManager {
+    /// Returns up to 5 recent releases for the About "Release Notes" sheet.
+    var activeChangelogEntries: [ReleaseHistoryEntry] {
+        if debugSimulateUpdate || PixAPRuntime.shared.isDemoMode {
+            let baseVersion = debugSimulateUpdate ? simulatedReleaseInfo.version : currentVersion
+            return Array(
+                ReleaseNotesLocalizer.simulatedRecentReleases(
+                    latestVersion: baseVersion,
+                    latestDate: Date(),
+                    count: ReleaseNotesLocalizer.defaultRecentLimit
+                ).prefix(ReleaseNotesLocalizer.defaultRecentLimit)
+            )
+        }
+        if !recentReleases.isEmpty {
+            return Array(recentReleases.prefix(ReleaseNotesLocalizer.defaultRecentLimit))
+        }
+        if let latest = latestRelease {
+            return latest.recentHistoryReleases(excludingLatest: false, limit: ReleaseNotesLocalizer.defaultRecentLimit)
+        }
+        return []
+    }
+
+    func loadRecentReleasesIfNeeded(force: Bool = false) {
+        if debugSimulateUpdate || PixAPRuntime.shared.isDemoMode {
+            return
+        }
+        if !force && recentReleases.count >= 2 {
+            return
+        }
+        guard !isLoadingRecentReleases else { return }
+
+        isLoadingRecentReleases = true
+        recentReleasesLoadFailed = false
+        let allowAnonymous = PixAPRuntime.shared.settings.anonymousUsageCountingEnabled
+        recentReleasesTask?.cancel()
+        recentReleasesTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isLoadingRecentReleases = false
+                self.recentReleasesTask = nil
+            }
+            do {
+                let fetched = try await ReleaseNotesLocalizer.fetchRecentReleases(
+                    allowAnonymousEndpoint: allowAnonymous,
+                    limit: 6
+                )
+                guard !Task.isCancelled else { return }
+                if !fetched.isEmpty {
+                    self.recentReleases = fetched
+                    self.recentReleasesLoadFailed = false
+                } else if self.recentReleases.isEmpty {
+                    self.recentReleasesLoadFailed = true
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if self.recentReleases.isEmpty {
+                    self.recentReleasesLoadFailed = true
+                }
+            }
+        }
+    }
+}
+
+/// Inline divider + "以下为近期的版本更新：" section rendered inside `UpdateDetailSheetView`
+/// immediately below the latest version's release notes.
+// 用户决策：更新日志当前版本内容下方显示分割线与「以下为近期的版本更新：」，随后列出最近 5 个版本的多语言更新日志。
+struct RecentReleasesDividerSection: View {
+    let entries: [ReleaseHistoryEntry]
+    let language: AppLanguage
+    let l10n: (String, String?) -> String
+
+    private func formattedDate(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: language.localeIdentifier)
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Divider()
+                .padding(.top, 4)
+
+            Text(l10n("update_recent_versions_header", "以下为近期的版本更新："))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 {
+                    Divider()
+                        .opacity(0.45)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(entry.tagName)
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+
+                        if let dateText = formattedDate(entry.publishedAt) {
+                            Text(dateText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+
+                    let bodyText = entry.resolvedReleaseNotes(for: language)
+                    if !bodyText.isEmpty {
+                        SimpleMarkdownView(markdown: bodyText)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Dedicated sheet opened from About → "更新日志" showing the recent 5 versions' localized release notes.
+struct ReleaseChangelogSheetView: View {
+    @ObservedObject var model: MoreSettingsModel
+    @ObservedObject var updateManager: UpdateManager
+    let onClose: () -> Void
+
+    private var language: AppLanguage {
+        model.settings.language
+    }
+
+    private var entries: [ReleaseHistoryEntry] {
+        updateManager.activeChangelogEntries
+    }
+
+    private func formattedDate(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: language.localeIdentifier)
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+
+    var body: some View {
+        let _ = model.settingsRevision
+        let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+
+        NavigationStack {
+            Group {
+                if entries.isEmpty && updateManager.isLoadingRecentReleases {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text(model.l10n("changelog_loading", fallback: "加载中…"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if entries.isEmpty && updateManager.recentReleasesLoadFailed {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text(model.l10n("changelog_load_failed", fallback: "无法加载更新日志"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            model.triggerHaptic()
+                            updateManager.loadRecentReleasesIfNeeded(force: true)
+                        } label: {
+                            Text(model.l10n("retry", fallback: "重试"))
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(24)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(entries) { entry in
+                                let isCurrent = entry.version == updateManager.currentVersion
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(alignment: .center, spacing: 8) {
+                                        Text(entry.tagName)
+                                            .font(.subheadline.weight(.bold).monospacedDigit())
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+
+                                        if isCurrent {
+                                            Text(model.l10n("changelog_current_version_badge", fallback: "当前版本"))
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 3)
+                                                .background(Color.primary.opacity(0.07), in: Capsule())
+                                        }
+
+                                        Spacer(minLength: 8)
+
+                                        if let dateText = formattedDate(entry.publishedAt) {
+                                            Text(dateText)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+
+                                    let bodyText = entry.resolvedReleaseNotes(for: language)
+                                    if !bodyText.isEmpty {
+                                        SimpleMarkdownView(markdown: bodyText)
+                                    }
+                                }
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.pixapCardBackground, in: cardShape)
+                                .overlay(
+                                    cardShape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                        .padding(.bottom, 24)
+                    }
+                }
+            }
+            .background(Color.pixapGroupedBackground.ignoresSafeArea())
+            .navigationTitle(model.l10n("about_release_notes", fallback: "更新日志"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(model.preferredColorScheme, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(model.l10n("close", fallback: "关闭")) {
+                        onClose()
+                    }
+                }
+            }
+            .task {
+                updateManager.loadRecentReleasesIfNeeded()
+            }
+        }
+        .accessibilityIdentifier("settings-about-changelog-sheet")
     }
 }

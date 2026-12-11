@@ -9,11 +9,13 @@
 
 const GITHUB_REPO = "Duke486/PixAP";
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const GITHUB_API_RELEASES = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=15`;
 const GITHUB_ATOM_URL = `https://github.com/${GITHUB_REPO}/releases.atom`;
 const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const RELEASE_NOTES_ASSET_NAME = "release-notes.json";
 const MAX_LOCALIZED_NOTES_BYTES = 128 * 1024;
-const CACHE_KEY = "latest_release_v2";
+const MAX_RECENT_RELEASES = 6; // Latest + up to 5 prior stable releases
+const CACHE_KEY = "latest_release_v3";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
 const UPSTREAM_TIMEOUT_MS = 4000;
 const REFRESH_FAILURE_BACKOFF_SECONDS = 30;
@@ -309,26 +311,47 @@ async function refreshReleaseCacheSingleFlight(env) {
 }
 
 async function refreshReleaseCache(env) {
-  const releaseObj =
-    (await fetchFromGitHubAPI(env)) ||
-    (await fetchFromGitHubAtom()) ||
-    (await fetchFromGitHubWebJSON());
+  let releases =
+    (await fetchRecentFromGitHubAPI(env)) ||
+    (await fetchRecentFromGitHubAtom());
 
-  if (!releaseObj || !releaseObj.tag_name) return null;
-
-  const localizedBodies = await fetchLocalizedReleaseNotes(releaseObj);
-  const payloadObj = {
-    tag_name: releaseObj.tag_name,
-    html_url: releaseObj.html_url || GITHUB_WEB_LATEST,
-    body: releaseObj.body || "",
-    published_at: releaseObj.published_at || null,
-  };
-  if (localizedBodies && Object.keys(localizedBodies).length > 0) {
-    payloadObj.localized_bodies = localizedBodies;
+  if (!releases || releases.length === 0) {
+    const single = (await fetchFromGitHubAPI(env)) || (await fetchFromGitHubWebJSON());
+    releases = single ? [single] : [];
   }
 
+  if (!releases.length || !releases[0].tag_name) return null;
+
+  const enrichedReleases = await Promise.all(
+    releases.slice(0, MAX_RECENT_RELEASES).map(async (rel) => {
+      const localizedBodies = await fetchLocalizedReleaseNotes(rel);
+      const item = {
+        tag_name: rel.tag_name,
+        html_url: rel.html_url || GITHUB_WEB_LATEST,
+        body: rel.body || "",
+        published_at: rel.published_at || null,
+      };
+      if (localizedBodies && Object.keys(localizedBodies).length > 0) {
+        item.localized_bodies = localizedBodies;
+      }
+      return item;
+    })
+  );
+
+  const latest = enrichedReleases[0];
+  const payloadObj = {
+    tag_name: latest.tag_name,
+    html_url: latest.html_url,
+    body: latest.body,
+    published_at: latest.published_at,
+  };
+  if (latest.localized_bodies) {
+    payloadObj.localized_bodies = latest.localized_bodies;
+  }
+  payloadObj.recent_releases = enrichedReleases;
+
   const payload = JSON.stringify(payloadObj);
-  const etag = await computePayloadETag(releaseObj.tag_name, payload);
+  const etag = await computePayloadETag(latest.tag_name, payload);
   const nowSec = Math.floor(Date.now() / 1000);
 
   memoryReleaseCache = { payload, etag, fetchedAt: nowSec };
@@ -374,6 +397,43 @@ function isPrereleaseTag(tag) {
     if (suffix.length > 0) return true;
   }
   return /(?:^|[-_.])(alpha|beta|rc|pre|preview|dev|nightly|canary)(?:[-_.\d]|$)/i.test(withoutBuild);
+}
+
+async function fetchRecentFromGitHubAPI(env) {
+  try {
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "PixAP-Update-Mirror",
+    };
+    if (env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+    }
+    const resp = await fetch(GITHUB_API_RELEASES, {
+      headers,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    if (!resp.ok) return null;
+    const list = await resp.json();
+    if (!Array.isArray(list)) return null;
+    const stable = [];
+    for (const data of list) {
+      if (!data || typeof data.tag_name !== "string") continue;
+      const tag = data.tag_name.trim();
+      if (!tag || data.prerelease || data.draft || isPrereleaseTag(tag)) continue;
+      stable.push({
+        tag_name: tag,
+        html_url: data.html_url || GITHUB_WEB_LATEST,
+        body: typeof data.body === "string" ? data.body : "",
+        published_at: data.published_at || data.created_at || null,
+        has_assets_list: Array.isArray(data.assets),
+        localized_notes_url: findLocalizedNotesAssetURL(data.assets),
+      });
+      if (stable.length >= MAX_RECENT_RELEASES) break;
+    }
+    return stable.length > 0 ? stable : null;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchFromGitHubAPI(env) {
@@ -536,7 +596,7 @@ async function fetchLocalizedReleaseNotes(releaseObj) {
   }
 }
 
-async function fetchFromGitHubAtom() {
+async function fetchRecentFromGitHubAtom() {
   try {
     const resp = await fetch(GITHUB_ATOM_URL, {
       headers: {
@@ -547,6 +607,7 @@ async function fetchFromGitHubAtom() {
     });
     if (!resp.ok) return null;
     const xml = await resp.text();
+    const stable = [];
     for (const entryMatch of xml.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
       const entry = entryMatch[1];
       const hrefMatch = entry.match(/<link[^>]+href="([^"]+)"/i);
@@ -566,14 +627,15 @@ async function fetchFromGitHubAtom() {
       const rawHtml = contentMatch ? decodeXMLEntities(contentMatch[1]) : "";
       const plainBody = htmlToMarkdownLite(rawHtml);
 
-      return {
+      stable.push({
         tag_name: tag,
         html_url: href.startsWith("http") ? href : `https://github.com${href}`,
         body: plainBody,
         published_at: updatedMatch ? updatedMatch[1].trim() : null,
-      };
+      });
+      if (stable.length >= MAX_RECENT_RELEASES) break;
     }
-    return null;
+    return stable.length > 0 ? stable : null;
   } catch {
     return null;
   }

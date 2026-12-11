@@ -94,6 +94,10 @@ final class UpdateManager: ObservableObject {
     @Published private(set) var aboutStatus: AboutUpdateStatus = .idle
     @Published var detailSheetInfo: ReleaseUpdateInfo?
     @Published private(set) var isBannerDismissedForSession = false
+    @Published var recentReleases: [ReleaseHistoryEntry] = []
+    @Published var isLoadingRecentReleases = false
+    @Published var recentReleasesLoadFailed = false
+    var recentReleasesTask: Task<Void, Never>?
 
     // Debug simulation state (ephemeral, never mutates real `ignoreUpdateVersion`).
     @Published private(set) var debugSimulateUpdate = false
@@ -290,6 +294,7 @@ final class UpdateManager: ObservableObject {
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
                 self.latestRelease = info
+                if !info.recentReleases.isEmpty { self.recentReleases = info.recentReleases }
                 self.aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
                 if info.hasUpdate && self.settings.ignoreUpdateVersion != info.version {
                     self.isBannerDismissedForSession = false
@@ -373,6 +378,7 @@ final class UpdateManager: ObservableObject {
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
                 self.settings.lastUpdateCheckAt = Date()
                 self.latestRelease = info
+                if !info.recentReleases.isEmpty { self.recentReleases = info.recentReleases }
                 self.aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
             } catch {
                 guard self.activeCheckGeneration == generation, !Task.isCancelled else { return }
@@ -496,6 +502,8 @@ final class UpdateManager: ObservableObject {
         aboutStatus = .idle
         pendingDownloadURL = nil
         detailSheetInfo = nil
+        recentReleasesTask?.cancel(); recentReleasesTask = nil
+        recentReleases = []; isLoadingRecentReleases = false; recentReleasesLoadFailed = false
         isBannerDismissedForSession = false
         debugSimulateUpdate = false
         debugBannerDismissed = false
@@ -634,29 +642,27 @@ struct UpdateDetailSheetView: View {
     let onCopySourceURL: () -> Void
     let onClose: () -> Void
     var preferredColorScheme: ColorScheme? = nil
+    @ObservedObject private var updateManager = UpdateManager.shared
 
     private var formattedReleaseDate: String? {
         guard let date = info.publishedAt else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: language.localeIdentifier)
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        let dateStr = formatter.string(from: date)
-        return String(
-            format: l10n("update_release_date_format", "发布日期：%@"),
-            dateStr
-        )
+        formatter.dateStyle = .medium; formatter.timeStyle = .none
+        return String(format: l10n("update_release_date_format", "发布日期：%@"), formatter.string(from: date))
     }
 
     private var resolvedReleaseNotes: String {
         let trimmed = info.resolvedReleaseNotes(for: language)
-        if !trimmed.isEmpty {
-            return trimmed
-        }
-        return String(
-            format: l10n("update_available_message_format", "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"),
-            info.tagName
-        )
+        return trimmed.isEmpty
+            ? String(format: l10n("update_available_message_format", "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"), info.tagName)
+            : trimmed
+    }
+
+    private var recentHistoryEntries: [ReleaseHistoryEntry] {
+        let direct = info.recentHistoryReleases(excludingLatest: true, limit: 5)
+        if !direct.isEmpty { return direct }
+        return Array(updateManager.recentReleases.filter { $0.tagName != info.tagName }.prefix(5))
     }
 
     var body: some View {
@@ -671,17 +677,18 @@ struct UpdateDetailSheetView: View {
                 .padding(.bottom, 24)
             }
             .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomActionBar
-            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomActionBar }
             .navigationTitle(l10n("update_details_title", "更新详情"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(preferredColorScheme, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(l10n("close", "关闭")) {
-                        onClose()
-                    }
+                    Button(l10n("close", "关闭")) { onClose() }
+                }
+            }
+            .task {
+                if recentHistoryEntries.isEmpty {
+                    updateManager.loadRecentReleasesIfNeeded()
                 }
             }
         }
@@ -691,45 +698,26 @@ struct UpdateDetailSheetView: View {
     private var heroHeader: some View {
         HStack(spacing: 14) {
             Image("PixAPBrandIcon")
-                .resizable()
-                .interpolation(.high)
-                .scaledToFill()
+                .resizable().interpolation(.high).scaledToFill()
                 .frame(width: 58, height: 58)
                 .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    Text("PixAP")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-
+                    Text("PixAP").font(.title3.weight(.bold)).foregroundStyle(.primary)
                     Text(info.tagName)
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
                 }
-
                 if let dateText = formattedReleaseDate {
-                    Text(dateText)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    Text(dateText).font(.footnote).foregroundStyle(.secondary)
                 }
-
-                Text(
-                    String(
-                        format: l10n("update_current_version_format", "当前版本 %@"),
-                        "v\(currentVersion)"
-                    )
-                )
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                Text(String(format: l10n("update_current_version_format", "当前版本 %@"), "v\(currentVersion)"))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
             }
 
             Spacer(minLength: 0)
@@ -746,13 +734,16 @@ struct UpdateDetailSheetView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
 
-            SimpleMarkdownView(markdown: resolvedReleaseNotes)
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.pixapCardBackground, in: shape)
-                .overlay(
-                    shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
-                )
+            VStack(alignment: .leading, spacing: 14) {
+                SimpleMarkdownView(markdown: resolvedReleaseNotes)
+                if !recentHistoryEntries.isEmpty {
+                    RecentReleasesDividerSection(entries: recentHistoryEntries, language: language, l10n: l10n)
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.pixapCardBackground, in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75))
         }
     }
 

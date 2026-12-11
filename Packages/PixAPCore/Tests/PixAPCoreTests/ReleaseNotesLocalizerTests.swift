@@ -328,5 +328,132 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         XCTAssertTrue(simulated.resolvedReleaseNotes(for: .enUS).contains("Simulated Update Preview"))
         XCTAssertTrue(simulated.resolvedReleaseNotes(for: .ja).contains("テスト用アップデート表示"))
         XCTAssertTrue(simulated.resolvedReleaseNotes(for: .ko).contains("모의 업데이트 미리보기"))
+
+        let historyBelowLatest = simulated.recentHistoryReleases(excludingLatest: true, limit: 5)
+        XCTAssertEqual(historyBelowLatest.count, 5)
+        XCTAssertFalse(historyBelowLatest.contains(where: { $0.tagName == simulated.tagName }))
+        XCTAssertFalse(historyBelowLatest[0].resolvedReleaseNotes(for: .ja).isEmpty)
+        XCTAssertFalse(historyBelowLatest[0].resolvedReleaseNotes(for: .ko).isEmpty)
+
+        let aboutChangelog = simulated.recentHistoryReleases(excludingLatest: false, limit: 5)
+        XCTAssertEqual(aboutChangelog.count, 5)
+        XCTAssertEqual(aboutChangelog.first?.tagName, simulated.tagName)
+    }
+
+    func testRecentReleasesParsingAndMultiChannelFetch() async throws {
+        // 1) Worker payload containing `recent_releases` (latest + 5 prior stable versions)
+        let workerPayload = """
+        {
+          "tag_name": "v2.7.0",
+          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.7.0",
+          "body": "Latest body",
+          "localized_bodies": {"zh-CN": "最新简中", "en-US": "Latest EN"},
+          "recent_releases": [
+            {"tag_name": "v2.7.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.7.0", "body": "Latest body", "localized_bodies": {"zh-CN": "最新简中", "en-US": "Latest EN"}},
+            {"tag_name": "v2.6.0-beta.1", "prerelease": true, "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.0-beta.1", "body": "Beta"},
+            {"tag_name": "v2.6.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.0", "body": "## 简体中文\\n- 2.6简中\\n\\n## English\\n- 2.6 EN"},
+            {"tag_name": "v2.5.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.5.0", "body": "2.5 body"},
+            {"tag_name": "v2.4.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.4.0", "body": "2.4 body"},
+            {"tag_name": "v2.3.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.3.0", "body": "2.3 body"},
+            {"tag_name": "v2.2.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.2.0", "body": "2.2 body"}
+          ]
+        }
+        """
+        let parsed = try UpdateClient.parseReleasePayload(Data(workerPayload.utf8), currentVersion: "2.5.0")
+        XCTAssertEqual(parsed.recentReleases.map(\.tagName), ["v2.7.0", "v2.6.0", "v2.5.0", "v2.4.0", "v2.3.0", "v2.2.0"])
+        let belowLatest = parsed.recentHistoryReleases(excludingLatest: true, limit: 5)
+        XCTAssertEqual(belowLatest.map(\.tagName), ["v2.6.0", "v2.5.0", "v2.4.0", "v2.3.0", "v2.2.0"])
+        XCTAssertEqual(belowLatest[0].resolvedReleaseNotes(for: .zhCN), "- 2.6简中")
+        XCTAssertEqual(belowLatest[0].resolvedReleaseNotes(for: .enUS), "- 2.6 EN")
+
+        // 2) `fetchRecentReleases` falls back cleanly from GitHub Releases list API to Atom and never appends `?f=`
+        final class MockRecentReleasesProtocol: URLProtocol {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            nonisolated(unsafe) static var failAPI = false
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+                func respond(_ status: Int, _ contentType: String, _ body: String) {
+                    let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": contentType])!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+
+                if url.absoluteString == ReleaseNotesLocalizer.releasesListAPI.absoluteString {
+                    if Self.failAPI {
+                        respond(403, "application/json", #"{"message":"rate limited"}"#)
+                        return
+                    }
+                    respond(200, "application/json", """
+                    [
+                      {"tag_name": "v2.7.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.7.0", "body": "2.7", "assets": [{"name": "release-notes.json", "browser_download_url": "https://github.com/Duke486/PixAP/releases/download/v2.7.0/release-notes.json"}]},
+                      {"tag_name": "v2.6.9-rc.1", "prerelease": true, "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.9-rc.1", "body": "RC"},
+                      {"tag_name": "v2.6.0", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.6.0", "body": "## 简体中文\\n- 旧版简中\\n\\n## English\\n- Old EN", "assets": []}
+                    ]
+                    """)
+                    return
+                }
+                if url.absoluteString == "https://github.com/Duke486/PixAP/releases/download/v2.7.0/release-notes.json" {
+                    respond(200, "application/json", #"{"zh-CN":"2.7 附件简中","en-US":"2.7 Asset EN"}"#)
+                    return
+                }
+                if url.absoluteString == UpdateClient.releasesAtomURL.absoluteString {
+                    respond(200, "application/atom+xml", """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <feed xmlns="http://www.w3.org/2005/Atom">
+                      <entry>
+                        <id>tag:github.com,2008:Repository/1/v2.7.0</id>
+                        <updated>2026-12-11T01:00:00Z</updated>
+                        <link rel="alternate" href="https://github.com/Duke486/PixAP/releases/tag/v2.7.0"/>
+                        <title>v2.7.0</title>
+                        <content type="html">&lt;p&gt;Atom 2.7&lt;/p&gt;</content>
+                      </entry>
+                      <entry>
+                        <id>tag:github.com,2008:Repository/1/v2.6.0</id>
+                        <updated>2026-12-01T01:00:00Z</updated>
+                        <link rel="alternate" href="https://github.com/Duke486/PixAP/releases/tag/v2.6.0"/>
+                        <title>v2.6.0</title>
+                        <content type="html">&lt;p&gt;Atom 2.6&lt;/p&gt;</content>
+                      </entry>
+                    </feed>
+                    """)
+                    return
+                }
+                respond(404, "text/plain", "Not Found")
+            }
+
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockRecentReleasesProtocol.self]
+        let session = URLSession(configuration: config)
+
+        MockRecentReleasesProtocol.requestedURLs = []
+        MockRecentReleasesProtocol.failAPI = false
+        let fromAPI = try await ReleaseNotesLocalizer.fetchRecentReleases(
+            allowAnonymousEndpoint: false,
+            limit: 5,
+            session: session
+        )
+        XCTAssertEqual(fromAPI.map(\.tagName), ["v2.7.0", "v2.6.0"])
+        XCTAssertEqual(fromAPI[0].resolvedReleaseNotes(for: .zhCN), "2.7 附件简中")
+        XCTAssertEqual(fromAPI[1].resolvedReleaseNotes(for: .zhCN), "- 旧版简中")
+
+        MockRecentReleasesProtocol.requestedURLs = []
+        MockRecentReleasesProtocol.failAPI = true
+        let fromAtom = try await ReleaseNotesLocalizer.fetchRecentReleases(
+            allowAnonymousEndpoint: false,
+            limit: 5,
+            session: session
+        )
+        XCTAssertEqual(fromAtom.map(\.tagName), ["v2.7.0", "v2.6.0"])
+        XCTAssertEqual(fromAtom[0].resolvedReleaseNotes(for: .zhCN), "2.7 附件简中")
+        XCTAssertEqual(fromAtom[1].resolvedReleaseNotes(for: .enUS), "Atom 2.6")
     }
 }

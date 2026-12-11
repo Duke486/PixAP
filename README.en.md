@@ -190,7 +190,7 @@ Built natively in Swift for Apple devices, PixAP focuses on making everyday brow
 
 - **Tailored for Every Screen**: Quick cards for Manga and Novels at the top of *More*, fine-grained launch-tab selection (down to specific Home feeds or QuickView tabs), native split view on iPad, and optional landscape browsing on iPhone.
 - **Private On-Device Statistics**: Off by default; when enabled, tracks your trends, peak hours, favorite tags, and top artists purely on your device (never uploaded, protected by Face ID), complete with Replay stories and shareable posters.
-- **Easy Updates & Backups**: Check for updates in-app, configure your image disk cache limit, and back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
+- **Easy Updates & Backups**: Check for updates in-app with localized release notes (browse the latest 5 versions directly from About or update details), configure your image disk cache limit, and back up and restore your settings, mutes, history, and stats in one place, with full support for 5 languages.
 
 ---
 

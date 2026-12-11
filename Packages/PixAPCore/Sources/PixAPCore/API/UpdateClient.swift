@@ -8,6 +8,7 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
     public let htmlURL: String
     public let releaseNotes: String
     public let localizedReleaseNotes: [String: String]
+    public let recentReleases: [ReleaseHistoryEntry]
     public let publishedAt: Date?
     public let hasUpdate: Bool
 
@@ -19,6 +20,7 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         htmlURL: String,
         releaseNotes: String,
         localizedReleaseNotes: [String: String] = [:],
+        recentReleases: [ReleaseHistoryEntry] = [],
         publishedAt: Date? = nil,
         hasUpdate: Bool
     ) {
@@ -27,12 +29,13 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         self.htmlURL = htmlURL
         self.releaseNotes = releaseNotes
         self.localizedReleaseNotes = localizedReleaseNotes
+        self.recentReleases = recentReleases
         self.publishedAt = publishedAt
         self.hasUpdate = hasUpdate
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, publishedAt, hasUpdate
+        case tagName, version, htmlURL, releaseNotes, localizedReleaseNotes, recentReleases, publishedAt, hasUpdate
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,34 +45,9 @@ public struct ReleaseUpdateInfo: Codable, Equatable, Sendable, Identifiable {
         htmlURL = try c.decode(String.self, forKey: .htmlURL)
         releaseNotes = try c.decode(String.self, forKey: .releaseNotes)
         localizedReleaseNotes = try c.decodeIfPresent([String: String].self, forKey: .localizedReleaseNotes) ?? [:]
+        recentReleases = try c.decodeIfPresent([ReleaseHistoryEntry].self, forKey: .recentReleases) ?? []
         publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
         hasUpdate = try c.decode(Bool.self, forKey: .hasUpdate)
-    }
-
-    // 用户决策：根据客户端当前语言优先展示对应语言的更新日志，缺失时按语言回退链降级至默认 Release 正文。
-    public func resolvedReleaseNotes(for language: AppLanguage) -> String {
-        ReleaseNotesLocalizer.resolve(
-            language: language,
-            localizedNotes: localizedReleaseNotes,
-            fallbackBody: releaseNotes
-        )
-    }
-
-    func mergingLocalizedReleaseNotes(_ extra: [String: String]) -> ReleaseUpdateInfo {
-        guard !extra.isEmpty else { return self }
-        var merged = localizedReleaseNotes
-        for (k, v) in extra where !v.isEmpty {
-            merged[k] = v
-        }
-        return ReleaseUpdateInfo(
-            tagName: tagName,
-            version: version,
-            htmlURL: htmlURL,
-            releaseNotes: releaseNotes,
-            localizedReleaseNotes: merged,
-            publishedAt: publishedAt,
-            hasUpdate: hasUpdate
-        )
     }
 }
 
@@ -553,6 +531,7 @@ public enum UpdateClient {
         let notes = (json["body"] as? String) ?? ""
         let localizedNotes = (json["localized_bodies"] as? [String: Any])
             .map(ReleaseNotesLocalizer.parseLocalizedJSONDictionary) ?? [:]
+        let recent = ReleaseNotesLocalizer.parseRecentReleasesArray(json["recent_releases"], limit: 6)
         let publishedRaw = (json["published_at"] as? String) ?? (json["created_at"] as? String)
         let publishedAt = publishedRaw.flatMap(parseISO8601Date(_:))
         let cleanRemote = stripLeadingV(tag)
@@ -563,6 +542,7 @@ public enum UpdateClient {
             htmlURL: htmlUrl,
             releaseNotes: notes,
             localizedReleaseNotes: localizedNotes,
+            recentReleases: recent,
             publishedAt: publishedAt,
             hasUpdate: hasUpdate
         )
@@ -580,57 +560,48 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid or empty GitHub releases Atom feed")
         }
 
-        var selected: (entry: AtomReleaseFeedParser.Entry, rawTag: String)?
+        var recentEntries: [ReleaseHistoryEntry] = []
+        var seenTags = Set<String>()
         for entry in delegate.entries {
             let resolvedTag = extractTag(fromReleaseURLString: entry.linkHref)
                 ?? extractTag(fromAtomID: entry.id)
                 ?? extractTag(fromReleaseTitle: entry.title)
             guard let rawTag = resolvedTag?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawTag.isEmpty else {
+                  !rawTag.isEmpty, !isPrereleaseTag(rawTag), seenTags.insert(rawTag).inserted else {
                 continue
             }
-            if isPrereleaseTag(rawTag) {
-                continue
-            }
-            selected = (entry, rawTag)
-            break
+            let rawHTMLURL: String = {
+                let trimmed = entry.linkHref.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") { return trimmed }
+                if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") { return "https://github.com\(trimmed)" }
+                let encodedTag = rawTag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawTag
+                return "https://github.com/Duke486/PixAP/releases/tag/\(encodedTag)"
+            }()
+            let rawContent = entry.content
+            let notes = (entry.contentType == "html" || (rawContent.contains("<") && rawContent.contains(">")))
+                ? convertHTMLToMarkdown(rawContent)
+                : rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+            recentEntries.append(ReleaseHistoryEntry(
+                tagName: rawTag,
+                version: stripLeadingV(rawTag),
+                htmlURL: sanitizeReleaseURL(rawHTMLURL),
+                releaseNotes: notes,
+                publishedAt: parseISO8601Date(entry.updated)
+            ))
+            if recentEntries.count >= 6 { break }
         }
 
-        guard let (entry, rawTag) = selected else {
+        guard let first = recentEntries.first else {
             throw PixAPTransportError.malformedHTTPResponse("No stable release entry found in GitHub Atom feed")
         }
-
-        let rawHTMLURL: String = {
-            let trimmed = entry.linkHref.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") {
-                return trimmed
-            }
-            if trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") {
-                return "https://github.com\(trimmed)"
-            }
-            let encodedTag = rawTag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawTag
-            return "https://github.com/Duke486/PixAP/releases/tag/\(encodedTag)"
-        }()
-        let htmlURL = sanitizeReleaseURL(rawHTMLURL)
-
-        let publishedAt = parseISO8601Date(entry.updated)
-        let rawContent = entry.content
-        let notes: String
-        if entry.contentType == "html" || (rawContent.contains("<") && rawContent.contains(">")) {
-            notes = convertHTMLToMarkdown(rawContent)
-        } else {
-            notes = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        let cleanRemote = stripLeadingV(rawTag)
-        let hasUpdate = shouldOfferUpdate(remote: cleanRemote, current: currentVersion)
         return ReleaseUpdateInfo(
-            tagName: rawTag,
-            version: cleanRemote,
-            htmlURL: htmlURL,
-            releaseNotes: notes,
-            publishedAt: publishedAt,
-            hasUpdate: hasUpdate
+            tagName: first.tagName,
+            version: first.version,
+            htmlURL: first.htmlURL,
+            releaseNotes: first.releaseNotes,
+            recentReleases: recentEntries,
+            publishedAt: first.publishedAt,
+            hasUpdate: shouldOfferUpdate(remote: first.version, current: currentVersion)
         )
     }
 
@@ -1061,12 +1032,14 @@ public enum UpdateClient {
         let tag = "v\(nextVersion)"
         let localizedNotes = ReleaseNotesLocalizer.simulatedLocalizedNotes(tag: tag)
         let fallback = localizedNotes[language.acceptLanguage] ?? localizedNotes[AppLanguage.enUS.acceptLanguage] ?? ""
+        let recent = ReleaseNotesLocalizer.simulatedRecentReleases(latestVersion: nextVersion, latestDate: publishedAt, count: 6)
         return ReleaseUpdateInfo(
             tagName: tag,
             version: nextVersion,
             htmlURL: latestReleaseWebURL,
             releaseNotes: fallback,
             localizedReleaseNotes: localizedNotes,
+            recentReleases: recent,
             publishedAt: publishedAt,
             hasUpdate: true
         )
