@@ -102,3 +102,6 @@ msic
 /lib/src/generated/
 # Local iOS toolchain paths
 /ios/Flutter/LocalToolchain.xcconfig
+
+# Local agent instructions (kept private on local machine)
+/AGENTS.md
