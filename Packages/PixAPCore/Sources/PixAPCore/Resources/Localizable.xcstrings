@@ -4256,31 +4256,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enter domain only, e.g. i.pixiv.re"
+            "value" : "Enter domain only, e.g. cdn.example.com"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅输入域名，例如 i.pixiv.re"
+            "value" : "仅输入域名，例如 cdn.example.com"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "僅輸入網域，例如 i.pixiv.re"
+            "value" : "僅輸入網域，例如 cdn.example.com"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ドメインのみを入力してください（例：i.pixiv.re）"
+            "value" : "ドメインのみを入力してください（例：cdn.example.com）"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "도메인만 입력해 주세요 (예: i.pixiv.re)"
+            "value" : "도메인만 입력해 주세요 (예: cdn.example.com)"
           }
         }
       }
@@ -4290,31 +4290,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Please enter a valid domain, e.g. i.pixiv.re"
+            "value" : "Please enter a valid domain, e.g. cdn.example.com"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请输入有效的域名，例如 i.pixiv.re"
+            "value" : "请输入有效的域名，例如 cdn.example.com"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請輸入有效的網域，例如 i.pixiv.re"
+            "value" : "請輸入有效的網域，例如 cdn.example.com"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有効なドメインを入力してください（例：i.pixiv.re）"
+            "value" : "有効なドメインを入力してください（例：cdn.example.com）"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "유효한 도메인을 입력해 주세요 (예: i.pixiv.re)"
+            "value" : "유효한 도메인을 입력해 주세요 (예: cdn.example.com)"
           }
         }
       }
@@ -10379,31 +10379,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proxy-free Connection (ECH)"
+            "value" : "Compatibility Mode"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免代理连接（ECH）"
+            "value" : "兼容模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免代理連線（ECH）"
+            "value" : "相容模式"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プロキシ不要接続（ECH）"
+            "value" : "互換モード"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "프록시 없는 연결 (ECH)"
+            "value" : "호환 모드"
           }
         }
       }
@@ -10447,31 +10447,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Direct Connection"
+            "value" : "Standard Mode"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接连接"
+            "value" : "普通模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接連線"
+            "value" : "普通模式"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接接続"
+            "value" : "通常モード"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "직접 연결"
+            "value" : "일반 모드"
           }
         }
       }
@@ -18645,31 +18645,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proxy-free Connection (ECH)"
+            "value" : "Compatibility Mode"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免代理连接（ECH）"
+            "value" : "兼容模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "免代理連線（ECH）"
+            "value" : "相容模式"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プロキシ不要接続（ECH）"
+            "value" : "互換モード"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "프록시 없는 연결 (ECH)"
+            "value" : "호환 모드"
           }
         }
       }
@@ -18713,31 +18713,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Direct Connection"
+            "value" : "Standard Mode"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接连接"
+            "value" : "普通模式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接連線"
+            "value" : "普通模式"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接接続"
+            "value" : "通常モード"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "직접 연결"
+            "value" : "일반 모드"
           }
         }
       }

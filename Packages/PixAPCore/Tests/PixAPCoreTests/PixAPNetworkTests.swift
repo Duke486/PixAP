@@ -26,19 +26,19 @@ final class PixAPNetworkTests: XCTestCase {
         let stat = URL(string: "https://s.pximg.net/common/images/no_profile.png")!
 
         // Standard mode NEVER rewrites
-        XCTAssertEqual(PixivImageSource.resolve(orig, pictureSource: "i.pixiv.re", networkMode: .standard), orig)
+        XCTAssertEqual(PixivImageSource.resolve(orig, pictureSource: "cdn.example.com", networkMode: .standard), orig)
 
         // ECH rewrites i.pximg.net only
         XCTAssertEqual(
-            PixivImageSource.resolve(orig, pictureSource: "i.pixiv.re", networkMode: .ech).absoluteString,
-            "https://i.pixiv.re/img-master/img/2026/01/01/12345_p0.jpg"
+            PixivImageSource.resolve(orig, pictureSource: "cdn.example.com", networkMode: .ech).absoluteString,
+            "https://cdn.example.com/img-master/img/2026/01/01/12345_p0.jpg"
         )
         XCTAssertEqual(
             PixivImageSource.resolve(orig, pictureSource: "https://cdn.example.com:8443/pixiv", networkMode: .ech).absoluteString,
             "https://cdn.example.com:8443/pixiv/img-master/img/2026/01/01/12345_p0.jpg"
         )
         // s.pximg.net is NEVER rewritten
-        XCTAssertEqual(PixivImageSource.resolve(stat, pictureSource: "i.pixiv.re", networkMode: .ech), stat)
+        XCTAssertEqual(PixivImageSource.resolve(stat, pictureSource: "cdn.example.com", networkMode: .ech), stat)
 
         // Legacy API/OAuth direct IPs must stay removed; image hosts remain for ECH direct fallback
         XCTAssertNil(PixivHosts.defaultCompatibleIPs[PixivHosts.appApi])

@@ -140,18 +140,18 @@ final class NativeOOBEModel: ObservableObject {
         }
     }
 
-    // 用户决策：OOBE 保留网络连接方式页并收敛为「直接连接（推荐）」与「免代理连接（ECH）（实验性功能）」两档，默认选中直接连接。
+    // 用户决策：OOBE 保留网络连接方式页并收敛为「普通模式（推荐）」与「兼容模式（实验性功能）」两档，默认选中普通模式。
     var networkOptions: [NetworkOption] {
         [
             .init(
                 code: NetworkMode.standard.rawValue,
-                title: l10n("oobe_network_standard_title", fallback: "直接连接"),
+                title: l10n("oobe_network_standard_title", fallback: "普通模式"),
                 detail: l10n("oobe_network_standard_detail", fallback: "推荐"),
                 symbol: "network"
             ),
             .init(
                 code: NetworkMode.ech.rawValue,
-                title: l10n("oobe_network_ech_title", fallback: "免代理连接（ECH）"),
+                title: l10n("oobe_network_ech_title", fallback: "兼容模式"),
                 detail: l10n("oobe_network_ech_detail", fallback: "实验性功能"),
                 symbol: "lock.shield"
             ),

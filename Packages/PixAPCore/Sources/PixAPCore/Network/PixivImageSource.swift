@@ -34,9 +34,9 @@ public enum PixivHosts {
 }
 
 public enum PixivImageSource {
-    /// Rewrites `i.pximg.net` URLs to `pictureSource` (e.g. `i.pixiv.re` or custom `host:port/prefix`)
+    /// Rewrites `i.pximg.net` URLs to user-configured `pictureSource` (e.g. `cdn.example.com` or `host:port/prefix`)
     /// when `networkMode.allowsImageSource` is enabled. Non-`i.pximg.net` URLs (including `s.pximg.net`)
-    /// are returned unchanged, matching `lib/er/pixiv_image_source.dart`.
+    /// are returned unchanged.
     public static func resolve(_ urlString: String, pictureSource: String, networkMode: NetworkMode) -> URL? {
         guard let url = URL(string: urlString) else { return nil }
         return resolve(url, pictureSource: pictureSource, networkMode: networkMode)

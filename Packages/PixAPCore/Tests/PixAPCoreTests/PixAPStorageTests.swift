@@ -133,6 +133,18 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(settings.aiFilterRule, .only)
     }
 
+    func testFreshInstallDefaultsR18ToMaskAndR18GToHide() {
+        let freshSuite = "com.duke486.pixap.fresh.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+
+        let settings = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: freshDefaults, isDemoMode: false)
+        XCTAssertEqual(settings.r18FilterRule, .mask)
+        XCTAssertEqual(settings.r18gFilterRule, .hide)
+        XCTAssertEqual(settings.spoilerFilterRule, .show)
+        XCTAssertEqual(settings.aiFilterRule, .show)
+    }
+
     func testMuteStoresRegexAndJsonRoundTrip() throws {
         let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
         let mute = MuteStore(locations: locations)
@@ -546,17 +558,22 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.text("home", language: .ja), "ホーム")
         XCTAssertEqual(PixAPL10n.text("home", language: .ko), "홈")
 
-        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .enUS), "Direct Connection")
-        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhCN), "直接连接")
-        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhTW), "直接連線")
-        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ja), "直接接続")
-        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ko), "직접 연결")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .enUS), "Standard Mode")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhCN), "普通模式")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .zhTW), "普通模式")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ja), "通常モード")
+        XCTAssertEqual(PixAPL10n.text("network_mode_standard", language: .ko), "일반 모드")
 
-        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .enUS), "Proxy-free Connection (ECH)")
-        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhCN), "免代理连接（ECH）")
-        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhTW), "免代理連線（ECH）")
-        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ja), "プロキシ不要接続（ECH）")
-        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ko), "프록시 없는 연결 (ECH)")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .enUS), "Compatibility Mode")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhCN), "兼容模式")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .zhTW), "相容模式")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ja), "互換モード")
+        XCTAssertEqual(PixAPL10n.text("network_mode_ech", language: .ko), "호환 모드")
+
+        XCTAssertEqual(PixAPL10n.text("oobe_network_standard_title", language: .zhCN), "普通模式")
+        XCTAssertEqual(PixAPL10n.text("oobe_network_ech_title", language: .zhCN), "兼容模式")
+        XCTAssertFalse(PixAPL10n.text("custom_host_hint", language: .zhCN).contains("pixiv.re"))
+        XCTAssertTrue(PixAPL10n.text("custom_host_hint", language: .zhCN).contains("cdn.example.com"))
 
         XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .enUS), "Navigate")
         XCTAssertEqual(PixAPL10n.text("menu_navigate", language: .zhCN), "导航")
@@ -2722,12 +2739,12 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(store.r18FilterRule, .mask)
 
         // Custom image host normalization & validation
-        XCTAssertEqual(AppSettingsStore.normalizePictureSource("https://I.Pixiv.Re/"), "i.pixiv.re")
+        XCTAssertEqual(AppSettingsStore.normalizePictureSource("https://CDN.Example.Com/"), "cdn.example.com")
         XCTAssertEqual(AppSettingsStore.normalizePictureSource("  i.pximg.net  "), "i.pximg.net")
         XCTAssertEqual(AppSettingsStore.normalizePictureSource(""), AppSettingsStore.defaultImageHost)
         XCTAssertNil(AppSettingsStore.normalizePictureSource("bad host with spaces"))
-        XCTAssertNil(AppSettingsStore.normalizePictureSource("ftp://i.pixiv.re"))
-        XCTAssertNil(AppSettingsStore.normalizePictureSource("user:pass@i.pixiv.re"))
+        XCTAssertNil(AppSettingsStore.normalizePictureSource("ftp://cdn.example.com"))
+        XCTAssertNil(AppSettingsStore.normalizePictureSource("user:pass@cdn.example.com"))
     }
 
     func testWaveN2NovelKeywordMuteAndImageCacheLimitBackupRoundTrip() throws {

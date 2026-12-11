@@ -522,9 +522,7 @@ public actor DemoCatalog {
         if clampedId % 18 == 0 {
             tags.append(PixivTag(name: "ネタバレ", translatedName: "spoiler"))
         }
-        if forceNsfw {
-            tags.append(PixivTag(name: "R-18", translatedName: "R-18"))
-        }
+        // 用户决策：演示模式下绝不向作品注入 "R-18" 标签文本；星尘遮罩演示仅由无害本地数据的 `xRestrict` 驱动。
 
         let organicSeed = Self.stableSeed("stats-\(clampedId)-\(art.file)")
         let totalBookmarks = 320 + (organicSeed % 18_400)

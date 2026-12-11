@@ -61,7 +61,7 @@ public struct AppSettingsChangeCategory: OptionSet, Sendable {
     }
 }
 
-// 用户决策：Pixiv 登录与 API 已全面迁至 Cloudflare，移除失效的兼容直连（compat），仅保留「直接连接」与实验性「免代理连接（ECH）」。
+// 用户决策：Pixiv 登录与 API 已全面迁至 Cloudflare，移除失效的旧直连，仅保留「普通模式」与实验性「兼容模式」。
 public enum NetworkMode: String, Codable, CaseIterable, Sendable {
     case standard = "standard"
     case ech = "ech"
@@ -218,7 +218,7 @@ public struct SearchFilterPreferences: Equatable, Sendable {
 public final class AppSettingsStore: @unchecked Sendable {
     public static let demoEnabledKey = "flutter.demo_mode_enabled"
     public static let defaultImageHost = "i.pximg.net"
-    public static let mirrorImageHost = "i.pixiv.re"
+    public static let customImageHostPlaceholder = "cdn.example.com"
     public static let defaultSaveFormat = "{illust_id}_p{part}"
     public static let defaultSeedColorARGB: Int = 0xFF42A5F5
     public static let imageCacheLimitPresetsMB: [Int] = [256, 512, 1024, 2048]
@@ -334,7 +334,7 @@ public final class AppSettingsStore: @unchecked Sendable {
     private func runMigrationsIfNeeded() {
         lock.withLock {
             // 1) Network mode migration from legacy `network_mode` / `disable_bypass_sni` / removed `compat`
-            // 用户决策：老版本持久化为 compat 的用户升级后自动切换为 standard（直接连接），并将 OAuth 与 API 网络模式统一为同一配置。
+            // 用户决策：老版本持久化为 compat 的用户升级后自动切换为 standard（普通模式），并将 OAuth 与 API 网络模式统一为同一配置。
             let apiKey = k("network_mode_app_api_pixiv_net")
             let oauthKey = k("network_mode_oauth_secure_pixiv_net")
             let existingAPI = defaults.string(forKey: apiKey)
@@ -386,6 +386,9 @@ public final class AppSettingsStore: @unchecked Sendable {
 
             // 3) Seed independent R-18 / R-18G rules once from legacy `nsfw_display_mode` / `h_is_not_allow`
             // so subsequent edits to `r18FilterRule` (which still mirror `nsfw_display_mode`) never alter `r18gFilterRule`.
+            // 用户决策：全新安装默认 r18FilterRule = .mask、r18gFilterRule = .hide；老用户已有配置或旧键迁移不受影响。
+            let hasLegacyNsfwSetting = defaults.string(forKey: k("nsfw_display_mode")) != nil
+                || defaults.object(forKey: k("h_is_not_allow")) != nil
             if defaults.string(forKey: k("filter_rule_r18")) == nil
                 || defaults.string(forKey: k("filter_rule_r18g")) == nil {
                 let legacyRule: ContentFilterRule
@@ -398,7 +401,8 @@ public final class AppSettingsStore: @unchecked Sendable {
                     defaults.set(legacyRule.rawValue, forKey: k("filter_rule_r18"))
                 }
                 if defaults.string(forKey: k("filter_rule_r18g")) == nil {
-                    defaults.set(legacyRule.rawValue, forKey: k("filter_rule_r18g"))
+                    let initialR18G: ContentFilterRule = hasLegacyNsfwSetting ? legacyRule : .hide
+                    defaults.set(initialR18G.rawValue, forKey: k("filter_rule_r18g"))
                 }
             }
         }
@@ -931,7 +935,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                    let rule = ContentFilterRule(rawValue: raw) {
                     return rule
                 }
-                return .mask
+                return .hide
             }
         }
         set {
@@ -1025,7 +1029,7 @@ public final class AppSettingsStore: @unchecked Sendable {
            let rule = ContentFilterRule(rawValue: raw) {
             return rule
         }
-        return .mask
+        return .hide
     }
 
     private func spoilerFilterRuleUnlocked() -> ContentFilterRule {
@@ -2161,7 +2165,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.rawPictureSource = try c.decodeIfPresent(String.self, forKey: .rawPictureSource) ?? AppSettingsStore.defaultImageHost
             self.nsfwAppSwitcherMask = try c.decodeIfPresent(Bool.self, forKey: .nsfwAppSwitcherMask) ?? false
             self.r18FilterRule = try c.decodeIfPresent(String.self, forKey: .r18FilterRule) ?? ContentFilterRule.mask.rawValue
-            self.r18gFilterRule = try c.decodeIfPresent(String.self, forKey: .r18gFilterRule) ?? ContentFilterRule.mask.rawValue
+            self.r18gFilterRule = try c.decodeIfPresent(String.self, forKey: .r18gFilterRule) ?? ContentFilterRule.hide.rawValue
             self.spoilerFilterRule = try c.decodeIfPresent(String.self, forKey: .spoilerFilterRule) ?? ContentFilterRule.show.rawValue
             self.aiFilterRule = try c.decodeIfPresent(String.self, forKey: .aiFilterRule) ?? ContentFilterRule.show.rawValue
             self.appLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .appLockEnabled) ?? false

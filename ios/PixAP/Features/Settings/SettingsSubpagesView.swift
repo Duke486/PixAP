@@ -114,7 +114,7 @@ struct QualitySettingsView: View {
                 otherSection(s: s)
             }
             .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
-                TextField(AppSettingsStore.mirrorImageHost, text: $customHostInput)
+                TextField(AppSettingsStore.customImageHostPlaceholder, text: $customHostInput)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                 Button(model.l10n("ok")) {
@@ -123,12 +123,12 @@ struct QualitySettingsView: View {
                     if let sanitized = Self.sanitizeCustomImageHost(raw) {
                         model.setPictureSource(sanitized)
                     } else {
-                        NativeHUD.showError(model.l10n("custom_host_invalid", fallback: "请输入有效的域名，例如 i.pixiv.re"))
+                        NativeHUD.showError(model.l10n("custom_host_invalid", fallback: "请输入有效的域名，例如 cdn.example.com"))
                     }
                 }
                 Button(model.l10n("cancel"), role: .cancel) {}
             } message: {
-                Text(model.l10n("custom_host_hint", fallback: "仅输入域名，例如 i.pixiv.re"))
+                Text(model.l10n("custom_host_hint", fallback: "仅输入域名，例如 cdn.example.com"))
             }
             .alert(model.l10n("app_lock_title", fallback: "应用锁"), isPresented: $showAppLockUnavailableAlert) {
                 Button(model.l10n("ok", fallback: "好"), role: .cancel) {}
@@ -156,17 +156,17 @@ struct QualitySettingsView: View {
     @ViewBuilder
     private func generalSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("general", fallback: "通用"))) {
-            // 用户决策：网络设置不再单独起二级页，直接在「偏好设置 → 通用」通过下拉菜单在「直接连接（推荐）」与「免代理连接（ECH）（实验性功能）」之间切换；
-            // 选中 ECH 时同区展开图片站点下拉选择（支持默认、i.pixiv.re 与自定义域名）。
+            // 用户决策：网络设置不再单独起二级页，直接在「偏好设置 → 通用」通过下拉菜单在「普通模式（推荐）」与「兼容模式（实验性功能）」之间切换；
+            // 选中兼容模式时同区展开图片站点下拉选择（仅内置官方默认与用户自定义域名，不预设第三方镜像域名）。
             Picker(selection: Binding(get: { s.networkMode }, set: { model.triggerHaptic(); model.setNetworkMode($0) })) {
                 VStack {
-                    Text(model.l10n("network_mode_standard", fallback: "直接连接"))
+                    Text(model.l10n("network_mode_standard", fallback: "普通模式"))
                     Text(model.l10n("network_mode_standard_subtitle", fallback: "推荐"))
                 }
                 .tag(NetworkMode.standard)
 
                 VStack {
-                    Text(model.l10n("network_mode_ech", fallback: "免代理连接（ECH）"))
+                    Text(model.l10n("network_mode_ech", fallback: "兼容模式"))
                     Text(model.l10n("network_mode_ech_subtitle", fallback: "实验性功能"))
                 }
                 .tag(NetworkMode.ech)
@@ -222,16 +222,15 @@ struct QualitySettingsView: View {
     private func imageSiteMenuRow(s: AppSettingsStore) -> some View {
         let picSource = s.rawPictureSource
         let isDefaultHost = picSource == AppSettingsStore.defaultImageHost
-        let isMirrorHost = picSource == AppSettingsStore.mirrorImageHost
-        let isCustomHost = !isDefaultHost && !isMirrorHost
+        let isCustomHost = !isDefaultHost
         let defaultHostTitle = "\(model.l10n("default_title")) (\(AppSettingsStore.defaultImageHost))"
         let customHostTitle = isCustomHost ? "\(model.l10n("custom_host")) (\(picSource))" : model.l10n("custom_host")
-        let currentHostTitle = isDefaultHost ? defaultHostTitle : (isMirrorHost ? AppSettingsStore.mirrorImageHost : customHostTitle)
+        let currentHostTitle = isDefaultHost ? defaultHostTitle : customHostTitle
 
         // 使用内联 Menu 替代 Picker(.menu)，避免已选中自定义域名时因 tag 不变导致再次点击无法弹出编辑框。
+        // 用户决策：不内置任何第三方反代/镜像域名预设，仅保留官方默认与纯用户自定义域名（老用户已有自定义域名自动归入自定义项继续生效）。
         return Menu {
             hostMenuButton(title: defaultHostTitle, selected: isDefaultHost) { model.setPictureSource(AppSettingsStore.defaultImageHost) }
-            hostMenuButton(title: AppSettingsStore.mirrorImageHost, selected: isMirrorHost) { model.setPictureSource(AppSettingsStore.mirrorImageHost) }
             hostMenuButton(title: customHostTitle, selected: isCustomHost) {
                 customHostInput = isCustomHost ? picSource : ""
                 showCustomHostPrompt = true

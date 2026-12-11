@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Pure Swift disk-backed image pipeline directly powered by `PixivNetworkEngine`
-/// (supports `standard` / `compat` SNI-less direct IP / custom mirror `PixivImageSource` / DemoMode bundle assets
+/// (supports `standard` / `compat` transport / custom `PixivImageSource` / DemoMode bundle assets
 /// with ZERO `FlutterMethodChannel` round-trips).
 public actor PixAPImagePipeline {
     private typealias ProgressHandler = @Sendable (Int64, Int64?) -> Void

@@ -1413,8 +1413,6 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             || lower.hasSuffix(".pximg.net")
             || lower == "pixiv.net"
             || lower.hasSuffix(".pixiv.net")
-            || lower == "pixiv.cat"
-            || lower.hasSuffix(".pixiv.cat")
     }
 
     /// Network hygiene: never bypass `PixAPRuntime.shared.imagePipeline` (ECH image

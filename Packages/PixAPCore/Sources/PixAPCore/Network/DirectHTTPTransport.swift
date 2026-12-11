@@ -155,7 +155,7 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         let verifyQueue = DispatchQueue(label: "com.duke486.pixap.compat.verify", qos: .userInitiated)
         sec_protocol_options_set_verify_block(secOptions, { _, trustRef, complete in
             guard let expectedHost = verifyHostname else {
-                // Compat SNI-less direct bypass (`verifyCertificates: false`)
+                // Compat transport direct TLS connection (`verifyHostname == nil`)
                 complete(true)
                 return
             }
@@ -1343,7 +1343,7 @@ private final class StreamingSessionDispatcher: NSObject, URLSessionDataDelegate
 
 // MARK: - Unified Network Engine (`standard` + `compat` + dual-engine `ech`/`http3` with Keep-Alive Pool)
 
-// 用户决策：免代理模式对外保持极简两档（直接连接 / 免代理连接），对内自动协同 TLS 1.3 ECH 与 UDP 443 HTTP/3 (QUIC) 双引擎并覆盖图床直连，不向用户暴露复杂节点或协议开关。
+// 用户决策：网络设置对外保持极简两档（普通模式 / 兼容模式），对内自动协同 TLS 1.3 ECH 与 UDP 443 HTTP/3 (QUIC) 双引擎，不向用户暴露复杂节点或协议开关。
 public actor PixivNetworkEngine {
     private struct PoolKey: Hashable {
         let mode: String
