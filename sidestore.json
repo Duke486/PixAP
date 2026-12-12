@@ -103,15 +103,25 @@
           "NSFaceIDUsageDescription": "Protect your app, browsing history, and local statistics with Face ID."
         }
       },
-      "version": "2.3.7",
-      "buildVersion": "569",
-      "date": "2026-12-11T02:49:16Z",
-      "versionDate": "2026-12-11T02:49:16Z",
+      "version": "2.3.8",
+      "buildVersion": "570",
+      "date": "2026-12-12T13:28:30Z",
+      "versionDate": "2026-12-12T13:28:30Z",
       "minOSVersion": "26.0",
-      "versionDescription": "> **SideStore / AltStore / Feather / appdb Source**\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n### What's New\n\n- **Image Translation (Full Release)**: Graduating from experimental to full release with sharper text grounding and cleaner typesetting, rotated text and inline accent colors, and tap-to-peek original comparison. Added **Auto-Translate on Swipe** and configurable **1–5 Page Prefetch** in AI Translation settings for effortless multi-page manga reading, plus automatic on-device offline fallback for specific artworks.\n- **Localized Release Notes & History**: Release notes now automatically adapt to your in-app language (English, Simplified/Traditional Chinese, Japanese, Korean) with instant switching. Added a **Release Notes** entry in *About* and a recent 5-version history section inside the update details sheet.\n- **Single-Paragraph Menu in Novel Reader**: Long-press any paragraph to open a native context menu without accidentally triggering page turns or toggling reader controls.\n- **Widgets & UI Polish**: Fixed Home Screen widget scrim legibility in Clear/Tinted modes and capped archival image memory across sizes; stabilized artist profile header sizing on iPhone/iPad, smoothed comment translation animations, and tightened settings copy.\n\n### Also Included from v2.3.6\n\nIn case you missed v2.3.6, this release also includes:\n\n- **Faster Launch & Search**: Choose the exact Home feed or QuickView tab for *Open on Launch*, and tap the Search tab again while on Search to summon the keyboard.\n- **Reliable Downloads**: Fixed stuck downloads for novel fonts and offline translation packs with live progress and background continuation.\n- **More Controls**: Added widget content filtering, novel keyword muting, and configurable image disk cache limits.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
-      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.7/PixAP-iOS.ipa",
-      "size": 15831948,
+      "versionDescription": "> **SideStore / AltStore / Feather / appdb Source**\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n### What's New\n\n- **Swipe-to-Switch & Edge Return**: Swipe smoothly through artworks from any list with automatic tail loading; right-edge swipe-back now works seamlessly alongside swipe-to-switch with instant interactive zoom-back from both edges.\n- **Smoother Photo Viewer Paging**: Improved horizontal paging responsiveness whether zoomed in or at 1x, preserving silky panning inertia while making boundary page turns effortless and resetting zoom on page changes.\n- **Reliability & Polish**: Hardened preference migration across upgrades, sped up the multi-page quick-jump guide, and streamlined settings and UI copy.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
+      "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.8/PixAP-iOS.ipa",
+      "size": 15834757,
       "versions": [
+        {
+          "version": "2.3.8",
+          "buildVersion": "570",
+          "date": "2026-12-12T13:28:30Z",
+          "versionDate": "2026-12-12T13:28:30Z",
+          "minOSVersion": "26.0",
+          "localizedDescription": "> **SideStore / AltStore / Feather / appdb Source**\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n### What's New\n\n- **Swipe-to-Switch & Edge Return**: Swipe smoothly through artworks from any list with automatic tail loading; right-edge swipe-back now works seamlessly alongside swipe-to-switch with instant interactive zoom-back from both edges.\n- **Smoother Photo Viewer Paging**: Improved horizontal paging responsiveness whether zoomed in or at 1x, preserving silky panning inertia while making boundary page turns effortless and resetting zoom on page changes.\n- **Reliability & Polish**: Hardened preference migration across upgrades, sped up the multi-page quick-jump guide, and streamlined settings and UI copy.\n\n### Installation\n\n`PixAP-iOS.ipa` works on iPhone and iPad (requires iOS / iPadOS 26.0+). Sign and sideload with your preferred tool, and verify with `PixAP-iOS.sha256`.",
+          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.8/PixAP-iOS.ipa",
+          "size": 15834757
+        },
         {
           "version": "2.3.7",
           "buildVersion": "569",
@@ -151,26 +161,16 @@
           "localizedDescription": "> **SideStore / AltStore / Feather / appdb 订阅源**\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n## 更新内容 / What's New\n\n- **支持 iOS / iPadOS / macOS 26+**：最低系统要求降至 26.0，iOS 26 设备可直接安装使用。\n- **软件源规范升级**：补全 AltStore 2.0 与 SideStore 源元信息、权限说明及 iPhone / iPad 独立截图。\n- **界面与多语言修复**：修复小说内嵌插画卡片圆角贴合问题，修正英文界面下搜索排序、排行榜分类、小说页码与插画卡文案。\n- **演示模式更新**：翻新演示模式的画师、作品、评论与小说双语数据。\n\n## 安装\n\n`PixAP-iOS.ipa` 适用于 iPhone 和 iPad，需 iOS / iPadOS 26.0 及以上，签名后安装；可用 `PixAP-iOS.sha256` 校验文件。",
           "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.4/PixAP-iOS.ipa",
           "size": 13942050
-        },
-        {
-          "version": "2.3.3",
-          "buildVersion": "565",
-          "date": "2026-12-06T12:46:37Z",
-          "versionDate": "2026-12-06T12:46:37Z",
-          "minOSVersion": "27.0",
-          "localizedDescription": "> **现已支持 SideStore 订阅更新！**\n> 在 SideStore / AltStore / Feather 中前往 **浏览 → 源 → +**，添加永久订阅源即可持续接收正式版更新并支持回退历史版本：\n> `https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/sidestore/sidestore.json`\n\n## 更新内容\n\n- **网络连接更简单**：移除已失效的旧连接方式，仅保留「普通模式（推荐）」与「兼容模式（实验性功能）」，在「偏好设置」中可直接下拉切换。\n- **更新更省心**：检测到新版本时，如已安装 SideStore / AltStore / Feather 可一键跳转更新，也支持一键复制订阅源地址。\n- **连接体验优化**：提升兼容模式与账号登录的稳定性。\n\n## 安装\n\n`PixAP-iOS.ipa` 适用于 iPhone 和 iPad（需 iOS / iPadOS 27 及以上），签名后即可安装；可用 `PixAP-iOS.sha256` 校验文件。",
-          "downloadURL": "https://github.com/Duke486/PixAP/releases/download/v2.3.3/PixAP-iOS.ipa",
-          "size": 11315503
         }
       ]
     }
   ],
   "news": [
     {
-      "title": "PixAP 2.3.7",
-      "identifier": "pixap-release-2.3.7-569",
-      "caption": "PixAP 2.3.7 is out.",
-      "date": "2026-12-11T02:49:16Z",
+      "title": "PixAP 2.3.8",
+      "identifier": "pixap-release-2.3.8-570",
+      "caption": "PixAP 2.3.8 is out.",
+      "date": "2026-12-12T13:28:30Z",
       "tintColor": "#42A5F5",
       "imageURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/v2-01-hero-home.jpg",
       "notify": false,
