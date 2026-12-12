@@ -581,8 +581,8 @@ public enum ReleaseNotesLocalizer {
                 ko: "- 실행 시 열 홈 및 퀵뷰 하위 탭을 세밀하게 지정할 수 있습니다.\n- 오프라인 번역 팩 다운로드 진행 표시를 개선했습니다."
             ),
             (
-                zhCN: "- 精简网络连接模式，移除已失效的兼容直连选项。\n- 改进 SideStore / AltStore 更新引导体验。",
-                zhTW: "- 精簡網路連線模式，移除已失效的相容直連選項。\n- 改進 SideStore / AltStore 更新引導體驗。",
+                zhCN: "- 精简网络连接模式，移除已失效的旧版连接选项。\n- 改进 SideStore / AltStore 更新引导体验。",
+                zhTW: "- 精簡網路連線模式，移除已失效的舊版連線選項。\n- 改進 SideStore / AltStore 更新引導體驗。",
                 enUS: "- Streamlined network connection modes and removed deprecated legacy routes.\n- Improved one-tap update handoff for SideStore and AltStore.",
                 ja: "- ネットワーク接続モードを整理し、非推奨ルートを削除しました。\n- SideStore / AltStore への更新連携を改善しました。",
                 ko: "- 네트워크 연결 모드를 간소화하고 구식 경로를 제거했습니다.\n- SideStore / AltStore 업데이트 연동을 개선했습니다."

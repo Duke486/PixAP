@@ -2,7 +2,7 @@ import PixAPCore
 import SwiftUI
 import UIKit
 
-// MARK: - Immersive Full-Screen Replay Story (Apple Music Replay Style)
+// MARK: - Immersive Full-Screen Story Recap
 
 struct StatsReplayStoryView: View {
     let snapshot: StatsSnapshot
@@ -109,14 +109,23 @@ struct StatsReplayStoryView: View {
         }
         .preferredColorScheme(.dark)
         .gesture(
+            // 用户决策：统计全屏回忆保持 Stories 风格（下滑或右上角关闭退出），但在第 0 页向右滑直接退出避免死区。
             DragGesture(minimumDistance: 36)
                 .onEnded { val in
-                    if val.translation.width < -44 {
-                        stepPage(1)
-                    } else if val.translation.width > 44 {
-                        stepPage(-1)
-                    } else if val.translation.height > 110 {
+                    let dx = val.translation.width
+                    let dy = val.translation.height
+                    if abs(dy) > abs(dx) && dy > 110 {
                         onDismiss()
+                    } else if abs(dx) >= abs(dy) {
+                        if dx < -44 {
+                            stepPage(1)
+                        } else if dx > 44 {
+                            if currentPage == 0 {
+                                onDismiss()
+                            } else {
+                                stepPage(-1)
+                            }
+                        }
                     }
                 }
         )
@@ -204,7 +213,7 @@ struct StatsReplayStoryView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.subheadline.weight(.semibold))
-                Text("PixAP Replay")
+                Text(l10n("stats_recap_brand_badge", "PixAP Recap"))
                     .font(.subheadline.weight(.semibold))
                     .tracking(0.6)
             }

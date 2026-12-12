@@ -906,14 +906,19 @@ final class PixAPAPITests: XCTestCase {
     }
 
     func testTinkerWidgetAndPximgAndParenthesesLinkParsing() {
-        // 1) Tinker widget & custom-scheme web-host deep links (`pixez://...`)
+        // 1) Widget (`pixap://`) & search-input custom-scheme deep links (`pixez://`, `pixiv://`)
+        XCTAssertEqual(PixivLinkParser.parse("pixap://pixiv.net/artworks/123456"), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse(url: URL(string: "pixap://pixiv.net/artworks/123456")!), .artwork(id: 123456))
+        XCTAssertEqual(PixivLinkParser.parse("pixap://www.pixiv.net/users/42"), .user(id: 42))
         XCTAssertEqual(PixivLinkParser.parse("pixez://pixiv.net/artworks/123456"), .artwork(id: 123456))
         XCTAssertEqual(PixivLinkParser.parse(url: URL(string: "pixez://pixiv.net/artworks/123456")!), .artwork(id: 123456))
         XCTAssertEqual(PixivLinkParser.parse("pixez://www.pixiv.net/users/42"), .user(id: 42))
+        XCTAssertEqual(PixivLinkParser.parse("pixiv://illusts/123456"), .artwork(id: 123456))
         XCTAssertEqual(
             PixivLinkParser.parse("pixez://pixivision.net/zh/a/9876"),
             .spotlight(articleId: 9876, rawURL: "https://pixivision.net/zh/a/9876")
         )
+        XCTAssertNil(PixivLinkParser.parse("pixap://evil.example.com/artworks/123456"))
         XCTAssertNil(PixivLinkParser.parse("pixez://evil.example.com/artworks/123456"))
 
         // 2) `i.pximg.net` direct image CDN links

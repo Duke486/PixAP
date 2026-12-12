@@ -18,7 +18,17 @@ import Vision
 final class ArtworkZoomViewController: UIViewController,
     UIPageViewControllerDataSource,
     UIPageViewControllerDelegate,
-    UIGestureRecognizerDelegate {
+    UIGestureRecognizerDelegate,
+    PixAPEdgeSwipeBackControlling {
+
+    // 用户决策：大图查看器多图常规模式支持屏幕左边缘右滑返回（画面中间右滑仍翻上一页）；
+    // 漫画向右翻页模式未到末页时保持正常翻页；放大态画面中间保持拖动看图与到边翻页，但明确从屏幕边缘滑动可返回。
+    var allowsEdgeSwipeBack: Bool {
+        if isMangaRTL && pages.count > 1 && currentIndex < pages.count - 1 {
+            return false
+        }
+        return !ugoiraIsScrubbing
+    }
 
     struct Callbacks {
         let onSavePage: (_ pageIndex: Int) -> Void
@@ -63,6 +73,7 @@ final class ArtworkZoomViewController: UIViewController,
 
     private let pageVC: UIPageViewController
     private var pullDownPan: UIPanGestureRecognizer?
+    private var leftEdgePan: UIScreenEdgePanGestureRecognizer?
     private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
     private var settingsObserver: NSObjectProtocol?
     private var translationObserver: NSObjectProtocol?
@@ -165,7 +176,7 @@ final class ArtworkZoomViewController: UIViewController,
         return options
     }
 
-    private func isInteractiveDismissBlocked(at locationInView: CGPoint) -> Bool {
+    private func isChromeRegionBlocked(at locationInView: CGPoint) -> Bool {
         guard isViewLoaded else { return false }
         if topBar.alpha > 0.05 && topBar.frame.insetBy(dx: -8, dy: -8).contains(locationInView) {
             return true
@@ -177,6 +188,13 @@ final class ArtworkZoomViewController: UIViewController,
             return true
         }
         if ugoiraIsScrubbing {
+            return true
+        }
+        return false
+    }
+
+    private func isInteractiveDismissBlocked(at locationInView: CGPoint) -> Bool {
+        if isChromeRegionBlocked(at: locationInView) {
             return true
         }
         guard let currentPage = currentPageController, currentPage.isAtMinimumZoom else {
@@ -278,15 +296,27 @@ final class ArtworkZoomViewController: UIViewController,
         if let initial = makePageController(at: currentIndex) {
             pageVC.setViewControllers([initial], direction: .forward, animated: false)
         }
+        for subview in pageVC.view.subviews {
+            if let sv = subview as? UIScrollView {
+                // Prevent `_UIQueuingScrollView` from rubber-banding past boundary pages
+                // and competing with `.zoom`'s native left-edge swipe-back.
+                sv.bounces = false
+            }
+        }
 
         buildTopBar()
         buildMangaTipPill()
         buildBottomBar()
         buildUgoiraScrubberBar()
-        // When opened without UIKit `.zoom` transition, install fallback pull-down dismiss
-        // so it never competes with `.zoom`'s native interactive dismiss gesture.
+        // When opened without UIKit `.zoom` transition, use the shared parallax edge-swipe dismiss
+        // and fallback pull-down dismiss; when opened with `.zoom`, install `leftEdgePan` for
+        // non-first regular pages and zoomed-in states where `pageVC` or the zoom scroll view
+        // would otherwise consume a screen-edge swipe.
         if preferredTransition == nil {
+            enableModalEdgeSwipeBack()
             installPullDownDismissGesture()
+        } else {
+            installLeftEdgeDismissGesture()
         }
         installRightEdgeDismissGesture()
         updatePageIndicator()
@@ -354,31 +384,73 @@ final class ArtworkZoomViewController: UIViewController,
         pullDownPan = downPan
     }
 
+    private func installLeftEdgeDismissGesture() {
+        let leftEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+        leftEdge.edges = .left
+        leftEdge.delegate = self
+        view.addGestureRecognizer(leftEdge)
+        leftEdgePan = leftEdge
+    }
+
     private func installRightEdgeDismissGesture() {
-        let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleRightEdgePan(_:)))
+        let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
         rightEdge.edges = .right
         rightEdge.delegate = self
         rightEdge.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
         view.addGestureRecognizer(rightEdge)
         rightEdgePan = rightEdge
+    }
 
-        for subview in pageVC.view.subviews {
-            if let sv = subview as? UIScrollView {
-                sv.panGestureRecognizer.require(toFail: rightEdge)
-            }
+    // 用户决策：
+    // - 常规多图第 2~N 页：左边缘右滑返回，画面中间右滑仍翻上一页；
+    // - 漫画向右翻页模式未到末页：保持左边缘正常向右翻下一页；
+    // - 放大态：画面中间拖动看图及到边继续翻页，但明确从屏幕边缘触发滑动时允许返回。
+    private func shouldActivateLeftEdgeDismiss() -> Bool {
+        guard preferredTransition != nil,
+              presentedViewController == nil,
+              transitionCoordinator == nil,
+              !ugoiraIsScrubbing else {
+            return false
         }
+        if isMangaRTL && pages.count > 1 && currentIndex < pages.count - 1 {
+            return false
+        }
+        let hasPreviousRegularPage = !isMangaRTL && pages.count > 1 && currentIndex > 0
+        let isZoomed = currentPageController?.isAtMinimumZoom == false
+        return hasPreviousRegularPage || isZoomed
+    }
+
+    private func shouldActivateRightEdgeDismiss() -> Bool {
+        PixAPRuntime.shared.settings.artworkRightEdgeBack
+            && presentedViewController == nil
+            && transitionCoordinator == nil
+            && !ugoiraIsScrubbing
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === rightEdgePan {
-            guard PixAPRuntime.shared.settings.artworkRightEdgeBack else { return false }
-            guard presentedViewController == nil, transitionCoordinator == nil, !ugoiraIsScrubbing else {
+        if gestureRecognizer === leftEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
+            guard shouldActivateLeftEdgeDismiss(),
+                  !isChromeRegionBlocked(at: pan.location(in: view)) else {
                 return false
             }
-            if let currentPage = currentPageController, currentPage.isZoomedIn {
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : tr.x
+            let dy = useVel ? vel.y : tr.y
+            return dx > 0 && dx >= abs(dy) * 0.8
+        }
+        if gestureRecognizer === rightEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
+            guard shouldActivateRightEdgeDismiss(),
+                  !isChromeRegionBlocked(at: pan.location(in: view)) else {
                 return false
             }
-            return true
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : tr.x
+            let dy = useVel ? vel.y : tr.y
+            return dx < 0 && abs(dx) >= abs(dy) * 0.8
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
             let loc = pan.location(in: view)
@@ -392,6 +464,33 @@ final class ArtworkZoomViewController: UIViewController,
             return dy > 0 && abs(dy) > abs(dx) * 1.15
         }
         return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard otherGestureRecognizer !== gestureRecognizer else { return false }
+        if gestureRecognizer === leftEdgePan {
+            guard shouldActivateLeftEdgeDismiss() else { return false }
+            return otherGestureRecognizer is UIPanGestureRecognizer
+                && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+                && otherGestureRecognizer !== pullDownPan
+        }
+        if gestureRecognizer === rightEdgePan {
+            guard shouldActivateRightEdgeDismiss() else { return false }
+            return otherGestureRecognizer is UIPanGestureRecognizer
+                && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+                && otherGestureRecognizer !== pullDownPan
+        }
+        return false
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
     }
 
     @objc private func handlePullDownPan(_ pan: UIPanGestureRecognizer) {
@@ -457,10 +556,11 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
-    @objc private func handleRightEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
+    @objc private func handleEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let isLeft = pan.edges == .left
         let translation = pan.translation(in: view)
         let velocity = pan.velocity(in: view)
-        let dx = min(0, translation.x)
+        let dx = isLeft ? max(0, translation.x) : min(0, translation.x)
         let absDx = abs(dx)
         let progress = min(1, absDx / max(200, view.bounds.width * 0.5))
 
@@ -481,10 +581,12 @@ final class ArtworkZoomViewController: UIViewController,
             view.backgroundColor = UIColor.black.withAlphaComponent(max(0, 1 - progress * 1.1))
 
         case .ended, .cancelled, .failed:
-            let shouldDismiss = pan.state == .ended && (absDx > view.bounds.width * 0.28 || velocity.x < -650)
+            let fast = isLeft ? velocity.x > 650 : velocity.x < -650
+            let shouldDismiss = pan.state == .ended && (absDx > view.bounds.width * 0.28 || fast)
             if shouldDismiss {
+                let targetX = isLeft ? view.bounds.width : -view.bounds.width
                 UIView.animate(springDuration: 0.26, bounce: 0.0) {
-                    self.pageVC.view.transform = CGAffineTransform(translationX: -self.view.bounds.width, y: 0)
+                    self.pageVC.view.transform = CGAffineTransform(translationX: targetX, y: 0)
                     self.pageVC.view.alpha = 0.2
                     self.topBar.alpha = 0
                     self.bottomBar.alpha = 0
@@ -1619,7 +1721,7 @@ final class ArtworkZoomViewController: UIViewController,
             let msg: String
             switch err {
             case .contentFiltered:
-                msg = l10n("ocr_content_filtered", fallback: "模型拒绝翻译此图片，可安装系统离线语言包兜底")
+                msg = l10n("ocr_content_filtered", fallback: "模型拒绝翻译此图片，可安装系统离线语言包继续翻译")
             case .visionUnsupported:
                 msg = l10n("ocr_model_vision_unsupported", fallback: "当前模型不支持图片输入")
             case .unauthorized(_, let detail):

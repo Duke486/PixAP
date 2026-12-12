@@ -61,7 +61,7 @@ public struct AppSettingsChangeCategory: OptionSet, Sendable {
     }
 }
 
-// 用户决策：Pixiv 登录与 API 已全面迁至 Cloudflare，移除失效的旧直连，仅保留「普通模式」与实验性「兼容模式」。
+// 用户决策：移除已失效的旧版连接模式，仅保留「普通模式」与实验性「兼容模式」。
 public enum NetworkMode: String, Codable, CaseIterable, Sendable {
     case standard = "standard"
     case ech = "ech"
@@ -78,8 +78,8 @@ public enum NsfwDisplayMode: String, Codable, CaseIterable, Sendable {
     case show = "show"
 }
 
-/// 4-dimension content display / filtering rule inspired by Pixiv-SwiftUI while
-/// preserving PixAP's native `NsfwStarMaskView` (`mask` starry blur & `replace` placeholder).
+/// 4-dimension content display / filtering rule pairing standard show/hide/only modes
+/// with PixAP's native `NsfwStarMaskView` (`mask` starry blur & `replace` placeholder).
 public enum ContentFilterRule: String, Codable, CaseIterable, Sendable {
     case show = "show"
     case mask = "mask"

@@ -523,7 +523,7 @@ struct StatsRootView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "sparkles")
                                 .font(.caption2.weight(.bold))
-                            Text("PixAP Replay")
+                            Text(l10n("stats_recap_brand_badge", "PixAP Recap"))
                                 .font(.caption2.weight(.bold))
                                 .tracking(0.5)
                         }

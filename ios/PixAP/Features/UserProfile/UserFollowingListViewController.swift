@@ -72,15 +72,23 @@ final class UserFollowingListViewController: UIViewController,
         buildCollectionView()
         buildStatusViews()
         buildTopBar()
-        navigationController?.enableSystemEdgeSwipeBack()
+        if let nav = navigationController {
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
         applyLayoutMetrics()
         fetch(reset: true)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setNavigationBarHidden(true, animated: false)
-        navigationController?.enableSystemEdgeSwipeBack()
+        if let nav = navigationController {
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -362,7 +370,10 @@ final class UserFollowingListViewController: UIViewController,
         let artist = users[indexPath.item]
         cell.configure(with: artist, nsfwMode: config.effectiveNsfwMode)
         cell.onTapArtist = { [weak self] in
-            self?.openArtistProfile(artist)
+            guard let self,
+                  self.navigationController?.isPerformingEdgeSwipeBack != true,
+                  !self.isPerformingEdgeSwipeBack else { return }
+            self.openArtistProfile(artist)
         }
         cell.onToggleFollow = { [weak self] in
             self?.toggleFollowArtist(userId: artist.id, forcePrivate: false)
@@ -371,7 +382,10 @@ final class UserFollowingListViewController: UIViewController,
             self?.toggleFollowArtist(userId: artist.id, forcePrivate: true)
         }
         cell.onTapArtwork = { [weak self] artIndex, _ in
-            self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
+            guard let self,
+                  self.navigationController?.isPerformingEdgeSwipeBack != true,
+                  !self.isPerformingEdgeSwipeBack else { return }
+            self.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
         }
         return cell
     }

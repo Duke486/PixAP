@@ -251,7 +251,7 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
 
 ## 출처 및 라이선스
 
-PixAP은 [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)(제작자 [Perol_Notsfsssf](https://github.com/Notsfsssf), 분기 커밋 [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6))에서 포크되어 초기 git 히스토리를 유지하고 있으며, 현재는 기존 Dart/Flutter 코드를 모두 제거하고 [Duke486](https://github.com/Duke486)이 순수 Swift로 전면 네이티브 재구축해 유지보수하고 있습니다. Apple, pixiv 및 업스트림 프로젝트와는 공식적 관련이 없으며 [GNU GPL v3](LICENSE)로 공개됩니다.
+PixAP은 [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)(제작자 [Perol_Notsfsssf](https://github.com/Notsfsssf), 분기 커밋 [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6))에서 포크되어 초기 git 히스토리를 유지하고 있습니다. 2026년 기존 Dart/Flutter 코드를 모두 제거하고 [Duke486](https://github.com/Duke486)이 순수 Swift로 전면 네이티브 재구축해 유지보수하고 있습니다(Copyright © 2026 Duke486). Apple, pixiv 및 업스트림 프로젝트와는 공식적 관련이 없으며 [GNU GPL v3](LICENSE)로 공개됩니다.
 
 ### 감사
 

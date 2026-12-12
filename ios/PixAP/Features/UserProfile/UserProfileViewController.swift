@@ -754,10 +754,11 @@ final class UserProfileViewController: UIViewController,
         NSLayoutConstraint.activate([
             bookmarkFloatingBar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             bookmarkFloatingBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -14),
-            bookmarkFloatingBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
-            bookmarkFloatingBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+            bookmarkFloatingBar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 28),
+            bookmarkFloatingBar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -28),
             bookmarkRestrictControl.heightAnchor.constraint(equalToConstant: 38),
             bookmarkTagButton.heightAnchor.constraint(equalToConstant: 38),
+            bookmarkTagButton.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
         ])
 
         updateBookmarkFloatingBarContent()
@@ -784,6 +785,7 @@ final class UserProfileViewController: UIViewController,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
         )
         cfg.title = selectedBookmarkTag ?? PixAPL10n.text("tag", language: lang, fallback: "标签")
+        cfg.titleLineBreakMode = .byTruncatingTail
         cfg.imagePadding = 5
         cfg.baseForegroundColor = active ? .white : .label
         if active { cfg.baseBackgroundColor = view.tintColor }

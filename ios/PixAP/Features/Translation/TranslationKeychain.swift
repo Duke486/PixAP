@@ -7,7 +7,8 @@ import UIKit
 /// Stores the user's BYOK DeepSeek / OpenAI-compatible API key securely in the iOS Keychain.
 /// Never logs or persists the secret into `UserDefaults`.
 enum TranslationKeychain {
-    private static let service = "com.duke486.pixez.ai_translation"
+    private static let service = "com.duke486.pixap.ai_translation"
+    private static let legacyService = "com.duke486.pixez.ai_translation"
     private static let account = "deepseek_api_key"
 
     @discardableResult
@@ -29,6 +30,7 @@ enum TranslationKeychain {
         // 用户决策：API 密钥写入优先执行 SecItemUpdate 原子更新，仅在 errSecItemNotFound 时回退 SecItemAdd，避免先删后写失败造成旧密钥丢失。
         let updateStatus = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
         if updateStatus == errSecSuccess {
+            deleteFromService(legacyService)
             return true
         }
         guard updateStatus == errSecItemNotFound else {
@@ -39,18 +41,33 @@ enum TranslationKeychain {
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let addStatus = SecItemAdd(attributes as CFDictionary, nil)
         if addStatus == errSecSuccess {
+            deleteFromService(legacyService)
             return true
         }
         if addStatus == errSecDuplicateItem {
-            return SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary) == errSecSuccess
+            let ok = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary) == errSecSuccess
+            if ok { deleteFromService(legacyService) }
+            return ok
         }
         return false
     }
 
     static func loadAPIKey() -> String {
+        if let current = readAPIKey(fromService: service), !current.isEmpty {
+            return current
+        }
+        // One-time transparent migration from legacy Keychain service name so existing users never lose their API key.
+        if let legacy = readAPIKey(fromService: legacyService), !legacy.isEmpty {
+            _ = save(apiKey: legacy)
+            return legacy
+        }
+        return ""
+    }
+
+    private static func readAPIKey(fromService targetService: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: targetService,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
@@ -60,20 +77,27 @@ enum TranslationKeychain {
         guard status == errSecSuccess,
               let data = item as? Data,
               let key = String(data: data, encoding: .utf8) else {
-            return ""
+            return nil
         }
         return key
     }
 
     @discardableResult
-    static func deleteAPIKey() -> Bool {
+    private static func deleteFromService(_ targetService: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: targetService,
             kSecAttrAccount as String: account,
         ]
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    @discardableResult
+    static func deleteAPIKey() -> Bool {
+        let okNew = deleteFromService(service)
+        let okLegacy = deleteFromService(legacyService)
+        return okNew && okLegacy
     }
 
     static var hasAPIKey: Bool {
@@ -89,7 +113,8 @@ enum TranslationKeychain {
 final class TranslationUsageTracker: ObservableObject {
     static let shared = TranslationUsageTracker()
 
-    private static let dedicatedSuiteName = "com.duke486.pixez.ai_translation_usage"
+    private static let dedicatedSuiteName = "com.duke486.pixap.ai_translation_usage"
+    private static let legacySuiteName = "com.duke486.pixez.ai_translation_usage"
     private static let persistThrottleNs: UInt64 = 3_000_000_000
 
     private enum Keys {
@@ -99,6 +124,7 @@ final class TranslationUsageTracker: ObservableObject {
         static let apiRequests = "pixap.ai_tr.usage.api_requests"
         static let localCacheHits = "pixap.ai_tr.usage.local_cache_hits"
         static let migratedFromStandard = "pixap.ai_tr.usage.migrated_suite_v1"
+        static let migratedFromLegacySuite = "pixap.ai_tr.usage.migrated_suite_v2"
     }
 
     private let defaults: UserDefaults
@@ -118,23 +144,30 @@ final class TranslationUsageTracker: ObservableObject {
             ?? .standard
         self.defaults = resolvedDefaults
 
-        // One-time migration from legacy `UserDefaults.standard` into the dedicated usage suite.
+        // One-time migration from legacy usage suite or `UserDefaults.standard` into the dedicated usage suite.
         if resolvedDefaults !== UserDefaults.standard,
-           !resolvedDefaults.bool(forKey: Keys.migratedFromStandard) {
-            let std = UserDefaults.standard
-            let legacyPrompt = std.integer(forKey: Keys.promptTokens)
-            let legacyCacheHit = std.integer(forKey: Keys.cacheHitTokens)
-            let legacyCompletion = std.integer(forKey: Keys.completionTokens)
-            let legacyRequests = std.integer(forKey: Keys.apiRequests)
-            let legacyLocalHits = std.integer(forKey: Keys.localCacheHits)
-            if legacyPrompt > 0 || legacyCacheHit > 0 || legacyCompletion > 0 || legacyRequests > 0 || legacyLocalHits > 0 {
-                resolvedDefaults.set(legacyPrompt, forKey: Keys.promptTokens)
-                resolvedDefaults.set(legacyCacheHit, forKey: Keys.cacheHitTokens)
-                resolvedDefaults.set(legacyCompletion, forKey: Keys.completionTokens)
-                resolvedDefaults.set(legacyRequests, forKey: Keys.apiRequests)
-                resolvedDefaults.set(legacyLocalHits, forKey: Keys.localCacheHits)
+           !resolvedDefaults.bool(forKey: Keys.migratedFromLegacySuite) {
+            let sources: [UserDefaults] = [
+                UserDefaults(suiteName: Self.legacySuiteName),
+                UserDefaults.standard,
+            ].compactMap { $0 }
+            for source in sources {
+                let legacyPrompt = source.integer(forKey: Keys.promptTokens)
+                let legacyCacheHit = source.integer(forKey: Keys.cacheHitTokens)
+                let legacyCompletion = source.integer(forKey: Keys.completionTokens)
+                let legacyRequests = source.integer(forKey: Keys.apiRequests)
+                let legacyLocalHits = source.integer(forKey: Keys.localCacheHits)
+                if legacyPrompt > 0 || legacyCacheHit > 0 || legacyCompletion > 0 || legacyRequests > 0 || legacyLocalHits > 0 {
+                    resolvedDefaults.set(legacyPrompt, forKey: Keys.promptTokens)
+                    resolvedDefaults.set(legacyCacheHit, forKey: Keys.cacheHitTokens)
+                    resolvedDefaults.set(legacyCompletion, forKey: Keys.completionTokens)
+                    resolvedDefaults.set(legacyRequests, forKey: Keys.apiRequests)
+                    resolvedDefaults.set(legacyLocalHits, forKey: Keys.localCacheHits)
+                    break
+                }
             }
             resolvedDefaults.set(true, forKey: Keys.migratedFromStandard)
+            resolvedDefaults.set(true, forKey: Keys.migratedFromLegacySuite)
         }
 
         self.promptTokens = resolvedDefaults.integer(forKey: Keys.promptTokens)

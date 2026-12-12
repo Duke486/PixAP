@@ -10,7 +10,12 @@ import UIKit
 final class ArtworkPagerViewController: UIViewController,
     UIPageViewControllerDataSource,
     UIPageViewControllerDelegate,
-    UIGestureRecognizerDelegate {
+    UIGestureRecognizerDelegate,
+    PixAPEdgeSwipeBackControlling {
+
+    var allowsEdgeSwipeBack: Bool {
+        activeDetailController?.isShowingMultiPageJumpGuide != true
+    }
 
     private var items: [ArtworkCardItem]
     private var currentIndex: Int
@@ -120,16 +125,17 @@ final class ArtworkPagerViewController: UIViewController,
 
         // Always install screen-edge interactive dismiss gestures:
         // - Right-edge dismiss (governed by `artworkRightEdgeBack`).
-        // - Left-edge dismiss: always active when opened without `.zoom`, and when opened with `.zoom`
-        //   activates specifically when `swipeChangeArtwork` + `currentIndex > 0` would otherwise let
-        //   `UIPageViewController` swallow a left-edge back swipe into previous-artwork paging.
+        // - Left-edge dismiss: when opened without `.zoom`, delegate to the shared parallax
+        //   `enableModalEdgeSwipeBack()` transition so dismissing reveals the live underlying screen
+        //   rather than a black window backdrop; when opened with `.zoom`, install `leftEdgePan`
+        //   for `swipeChangeArtwork && currentIndex > 0` where `UIPageViewController` would
+        //   otherwise consume a left-edge back swipe into previous-artwork paging.
         installRightEdgeDismissGesture()
-        installLeftEdgeDismissGesture()
-
-        // When opened without UIKit `.zoom` transition (e.g. from QuickView / Deep Links),
-        // also install native interactive pull-down dismiss.
         if preferredTransition == nil {
+            enableModalEdgeSwipeBack()
             installFallbackPullDownDismissGesture()
+        } else {
+            installLeftEdgeDismissGesture()
         }
 
         syncGestureSettings()
@@ -289,13 +295,11 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private func shouldActivateLeftEdgeDismiss() -> Bool {
-        guard presentedViewController == nil,
+        guard preferredTransition != nil,
+              presentedViewController == nil,
               transitionCoordinator == nil,
               activeDetailController?.isShowingMultiPageJumpGuide != true else { return false }
-        if preferredTransition != nil {
-            return PixAPRuntime.shared.settings.swipeChangeArtwork && items.count > 1 && currentIndex > 0
-        }
-        return true
+        return PixAPRuntime.shared.settings.swipeChangeArtwork && items.count > 1 && currentIndex > 0
     }
 
     private func shouldActivateRightEdgeDismiss() -> Bool {
@@ -306,11 +310,23 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === rightEdgePan {
-            return shouldActivateRightEdgeDismiss()
+        if gestureRecognizer === rightEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
+            guard shouldActivateRightEdgeDismiss() else { return false }
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : tr.x
+            let dy = useVel ? vel.y : tr.y
+            return dx < 0 && abs(dx) >= abs(dy) * 0.8
         }
-        if gestureRecognizer === leftEdgePan {
-            return shouldActivateLeftEdgeDismiss()
+        if gestureRecognizer === leftEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
+            guard shouldActivateLeftEdgeDismiss() else { return false }
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : tr.x
+            let dy = useVel ? vel.y : tr.y
+            return dx > 0 && dx >= abs(dy) * 0.8
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
             guard let detail = activeDetailController,

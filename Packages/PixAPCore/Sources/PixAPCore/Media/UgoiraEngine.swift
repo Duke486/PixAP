@@ -394,7 +394,7 @@ public actor UgoiraEngine {
         }.value
     }
 
-    public func exportGIFToPhotos(illustId: Int, albumName: String = "pxez") async throws -> URL {
+    public func exportGIFToPhotos(illustId: Int, albumName: String = "PixAP") async throws -> URL {
         let gifURL = try await renderGIFFile(illustId: illustId)
         defer {
             try? FileManager.default.removeItem(at: gifURL)

@@ -277,7 +277,7 @@ final class SpotlightListViewController: UIViewController,
         let article = articles[indexPath.item]
         let reader = SpotlightArticleViewController(spotlight: article)
         reader.modalPresentationStyle = .fullScreen
-        let options = UIViewController.Transition.ZoomOptions()
+        let options = reader.makeZoomOptions()
         reader.preferredTransition = .zoom(options: options) { [weak collectionView] _ in
             (collectionView?.cellForItem(at: indexPath) as? SpotlightListCardCell)?.transitionImageView
         }

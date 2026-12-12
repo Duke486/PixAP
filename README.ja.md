@@ -62,7 +62,7 @@
 
 ## PixAP の魅力
 
-Swift で一から作り上げた Apple 専用アプリ。毎日の作品チェックや読書を、軽快で気持ちいい体験にすることを目指しています。
+Swift でネイティブ実装された Apple 専用アプリ。毎日の作品チェックや読書を、軽快で気持ちいい体験にすることを目指しています。
 
 <table>
   <tr>
@@ -251,7 +251,7 @@ xcodebuild -workspace ios/PixAP.xcworkspace -scheme PixAPMac \
 
 ## クレジットとライセンス
 
-PixAP は [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)（作者 [Perol_Notsfsssf](https://github.com/Notsfsssf)、分岐コミット [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）からのフォークとして始まり初期の git 履歴を保持していますが、現在は Dart/Flutter コードをすべて取り除き、[Duke486](https://github.com/Duke486) が純 Swift で全面的にネイティブ実装・保守しています。Apple・pixiv および上流プロジェクトとは非公式であり、[GNU GPL v3](LICENSE) ライセンスで公開されています。
+PixAP は [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter)（作者 [Perol_Notsfsssf](https://github.com/Notsfsssf)、分岐コミット [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)）からのフォークとして始まり初期の git 履歴を保持しています。2026 年に Dart/Flutter コードをすべて取り除き、[Duke486](https://github.com/Duke486) が純 Swift で全面的にネイティブ再構築・保守しています（Copyright © 2026 Duke486）。Apple・pixiv および上流プロジェクトとは非公式であり、[GNU GPL v3](LICENSE) ライセンスで公開されています。
 
 ### 謝辞
 

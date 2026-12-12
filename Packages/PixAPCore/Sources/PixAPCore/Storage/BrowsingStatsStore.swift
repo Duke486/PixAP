@@ -1108,10 +1108,10 @@ public final class BrowsingStatsStore: @unchecked Sendable {
 
         // Seasonal harmless theme progression across 12 months so Monthly Top Tag Shift tells a vivid story.
         let seasonalThemes: [(primary: StatsTagInput, secondary: StatsTagInput)] = [
-            (StatsTagInput(name: "雪ミク", translatedName: "Snow Miku"), StatsTagInput(name: "星空", translatedName: "starry sky")),
+            (StatsTagInput(name: "冬", translatedName: "winter"), StatsTagInput(name: "星空", translatedName: "starry sky")),
             (StatsTagInput(name: "ファンタジー", translatedName: "fantasy"), StatsTagInput(name: "水彩", translatedName: "watercolor")),
             (StatsTagInput(name: "桜", translatedName: "cherry blossoms"), StatsTagInput(name: "風景", translatedName: "scenery")),
-            (StatsTagInput(name: "青空", translatedName: "blue sky"), StatsTagInput(name: "初音ミク", translatedName: "Hatsune Miku")),
+            (StatsTagInput(name: "青空", translatedName: "blue sky"), StatsTagInput(name: "透明感", translatedName: "transparency")),
             (StatsTagInput(name: "オリジナル", translatedName: "original"), StatsTagInput(name: "女の子", translatedName: "girl")),
             (StatsTagInput(name: "紫陽花", translatedName: "hydrangea"), StatsTagInput(name: "浴衣", translatedName: "yukata")),
             (StatsTagInput(name: "海辺", translatedName: "seaside"), StatsTagInput(name: "セーラー服", translatedName: "sailor uniform")),
@@ -1125,7 +1125,7 @@ public final class BrowsingStatsStore: @unchecked Sendable {
         let supportingTags: [StatsTagInput] = [
             StatsTagInput(name: "オリジナル", translatedName: "original"),
             StatsTagInput(name: "風景", translatedName: "scenery"),
-            StatsTagInput(name: "初音ミク", translatedName: "Hatsune Miku"),
+            StatsTagInput(name: "音楽", translatedName: "music"),
             StatsTagInput(name: "女の子", translatedName: "girl"),
             StatsTagInput(name: "夕焼け", translatedName: "sunset"),
             StatsTagInput(name: "水彩", translatedName: "watercolor"),

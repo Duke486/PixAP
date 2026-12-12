@@ -9,7 +9,7 @@ enum NovelPageTurnTiming {
     /// Tap-triggered Cover / Slide curve: brisk peel-off with velvety zero-overshoot settle (240ms, no long spring tail).
     static let tapSlideCurve: Animation = .timingCurve(0.20, 0.94, 0.32, 1.0, duration: 0.24)
 
-    /// Tap-triggered asymmetric Fade curve (200ms, Apple Books Fast Fade feel).
+    /// Tap-triggered asymmetric Fade curve (200ms fast cross-dissolve).
     static let tapFadeCurve: Animation = .timingCurve(0.25, 0.10, 0.25, 1.0, duration: 0.20)
 
     /// Velocity-preserving commit curve after interactive horizontal drag release.
@@ -75,7 +75,7 @@ enum NovelPageTurnTiming {
     }
 }
 
-// MARK: - Asymmetric Cross-Dissolve Modifier (Apple Books Fast Fade)
+// MARK: - Asymmetric Cross-Dissolve Modifier (Fast Fade)
 
 /// Evaluates an asymmetric two-phase cross-dissolve on every animation frame so outgoing text clears
 /// swiftly before incoming text reaches full ink density — avoiding muddy overlapping double-text.
@@ -186,13 +186,28 @@ private final class NovelCurlPageViewController: UIPageViewController {
     }
 
     func configureEdgeSwipeBackCoexistence() {
-        guard isViewLoaded,
-              let popGR = navigationController?.interactivePopGestureRecognizer else { return }
-        for gr in gestureRecognizers where gr is UIPanGestureRecognizer && gr !== popGR {
-            gr.require(toFail: popGR)
+        guard isViewLoaded else { return }
+        var edgeRecognizers: [UIGestureRecognizer] = []
+        if let popGR = navigationController?.interactivePopGestureRecognizer {
+            edgeRecognizers.append(popGR)
         }
-        for gr in (view.gestureRecognizers ?? []) where gr is UIPanGestureRecognizer && gr !== popGR {
-            gr.require(toFail: popGR)
+        var cursor: UIView? = view.superview
+        while let ancestor = cursor {
+            for gr in ancestor.gestureRecognizers ?? [] where gr is UIScreenEdgePanGestureRecognizer {
+                if !edgeRecognizers.contains(where: { $0 === gr }) {
+                    edgeRecognizers.append(gr)
+                }
+            }
+            cursor = ancestor.superview
+        }
+        guard !edgeRecognizers.isEmpty else { return }
+        let localPans = (gestureRecognizers + (view.gestureRecognizers ?? [])).filter { gr in
+            gr is UIPanGestureRecognizer && !(gr is UIScreenEdgePanGestureRecognizer)
+        }
+        for pan in localPans {
+            for edgeGR in edgeRecognizers where pan !== edgeGR {
+                pan.require(toFail: edgeGR)
+            }
         }
     }
 }
@@ -313,7 +328,7 @@ private final class NovelCurlSlotHostController<Content: View>: UIHostingControl
     }
 }
 
-/// Authentic Apple Books-style 3D paper-curl container backed by UIKit's hardware-accelerated
+/// 3D paper-curl container backed by UIKit's hardware-accelerated
 /// `UIPageViewController(transitionStyle: .pageCurl)`.
 /// Supports single-page curl (`spineLocation: .min`) and iPad/Mac landscape open-book spread curl
 /// (`spineLocation: .mid`, `isDoubleSided: true`), with full-bleed opaque page backing,
@@ -966,6 +981,100 @@ struct NovelPageCurlView<PageContent: View>: UIViewControllerRepresentable {
             } else if currentStart >= maxStart && ((dx < -68 && vx <= 120) || (vx < -420 && dx < -16)) {
                 parent.onBoundaryTurn?(1)
             }
+        }
+    }
+}
+
+/// UIKit-backed horizontal page-turn pan gesture for SwiftUI paged novel stages & previews.
+///
+/// Unlike SwiftUI's `DragGesture` (whose private recognizer is not a `UIPanGestureRecognizer` and
+/// therefore bypasses `PixAPEdgeSwipeBackCoordinator.shouldBeRequiredToFailBy`), this native
+/// `UIPanGestureRecognizer` rejects touches inside the physical left screen edge (`window.x < 28`)
+/// at `shouldReceive(touch:)` and explicitly yields to every `UIScreenEdgePanGestureRecognizer`.
+struct NovelHorizontalPagePanGesture: UIGestureRecognizerRepresentable {
+    var leftEdgeExclusionWidth: CGFloat = 28
+    var horizontalBias: CGFloat = 1.15
+    let onChanged: (_ dx: CGFloat, _ dy: CGFloat) -> Void
+    let onEnded: (_ dx: CGFloat, _ velocityX: CGFloat) -> Void
+    let onCancelled: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var leftEdgeExclusionWidth: CGFloat
+        var horizontalBias: CGFloat
+
+        init(leftEdgeExclusionWidth: CGFloat, horizontalBias: CGFloat) {
+            self.leftEdgeExclusionWidth = leftEdgeExclusionWidth
+            self.horizontalBias = horizontalBias
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let window = touch.window else { return true }
+            return touch.location(in: window).x >= leftEdgeExclusionWidth
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view else {
+                return false
+            }
+            if let window = view.window, pan.location(in: window).x < leftEdgeExclusionWidth {
+                return false
+            }
+            let vel = pan.velocity(in: view)
+            let tr = pan.translation(in: view)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : tr.x
+            let dy = useVel ? vel.y : tr.y
+            return abs(dx) > abs(dy) * horizontalBias
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer is UIScreenEdgePanGestureRecognizer
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(
+            leftEdgeExclusionWidth: leftEdgeExclusionWidth,
+            horizontalBias: horizontalBias
+        )
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.leftEdgeExclusionWidth = leftEdgeExclusionWidth
+        context.coordinator.horizontalBias = horizontalBias
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let view = recognizer.view
+        let translation = recognizer.translation(in: view)
+        let velocity = recognizer.velocity(in: view)
+        switch recognizer.state {
+        case .began, .changed:
+            onChanged(translation.x, translation.y)
+        case .ended:
+            onEnded(translation.x, velocity.x)
+        case .cancelled, .failed:
+            onCancelled()
+        default:
+            break
         }
     }
 }

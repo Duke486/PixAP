@@ -90,7 +90,7 @@ public enum FilenameFormatter {
 }
 
 /// Pure Swift concurrent download queue backed by `task1.db` (`DownloadTaskStore`)
-/// and native Photos saving (`pxez` / `pxez_sanity` albums), fixing `DocumentPlugin`'s
+/// and native Photos saving (`PixAP` / `PixAP_sanity` albums), fixing `DocumentPlugin`'s
 /// `/` path staging bug and awaiting actual Photos commit completion.
 public actor DownloadManager {
     public let taskStore: DownloadTaskStore
@@ -399,7 +399,7 @@ public actor DownloadManager {
                 try await custom(data, record.fileName, record.sanityLevel ?? 2)
             } else {
                 let album = (record.fileName.hasPrefix("sanity/") || (settings.overSanityLevelFolder && (record.sanityLevel ?? 0) > 2))
-                    ? "pxez_sanity" : "pxez"
+                    ? "PixAP_sanity" : "PixAP"
                 try await PhotosAlbumSaver.saveImageData(data, fileName: record.fileName, albumName: album)
             }
 

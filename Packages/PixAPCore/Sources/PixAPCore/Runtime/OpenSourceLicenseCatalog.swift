@@ -4,12 +4,21 @@ import Foundation
 // 用户决策：关于页提供独立原生「开放源代码许可」页面，完整展示本项目、上游基线与系统底层开源库许可正文。
 public enum OpenSourceLicenseCatalog {
     public static func gplV3FullText() -> String {
+        let noticeHeader = """
+        PixAP — Copyright (C) 2026 Duke486
+        Derived from PixEz Flutter (Copyright (C) Perol_Notsfsssf, baseline f11be4dd).
+        Modified and rebuilt in Swift for Apple platforms in 2026.
+        This program comes with ABSOLUTELY NO WARRANTY; for details see below.
+
+        ------------------------------------------------------------------------
+
+        """
         if let url = Bundle.module.url(forResource: "LICENSE", withExtension: "txt"),
            let text = try? String(contentsOf: url, encoding: .utf8),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return text
+            return noticeHeader + text
         }
-        return """
+        return noticeHeader + """
         GNU GENERAL PUBLIC LICENSE
         Version 3, 29 June 2007
 

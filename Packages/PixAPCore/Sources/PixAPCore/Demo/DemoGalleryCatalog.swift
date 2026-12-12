@@ -76,11 +76,11 @@ public enum DemoGalleryCatalog {
 
     public static let artworks: [DemoGalleryItem] = [
         DemoGalleryItem(
-            file: "art-01.jpg", width: 687, height: 1024,
+            file: "art-01.jpg", width: 686, height: 1024,
             title: "青空のバルコニー",
-            tags: ["初音ミク", "青空", "VOCALOID", "透明感"],
+            tags: ["オリジナル", "青空", "ショートヘア", "透明感"],
             fallbackIndex: 0, kind: .artwork, authorId: 1,
-            caption: "初夏の澄んだ青空と風になびくツインテールを意識して描きました✨ ブクマ・いいねいつも励みになります！"
+            caption: "初夏の澄んだ青空と風になびくショートヘアを意識して描きました✨ ブクマ・いいねいつも励みになります！"
         ),
         DemoGalleryItem(
             file: "art-02.jpg", width: 765, height: 1024,
@@ -98,24 +98,24 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-04.jpg", width: 960, height: 960,
-            title: "Pop☆Miku!",
-            tags: ["初音ミク", "VOCALOID", "ポップ"],
+            title: "Pop☆Spark!",
+            tags: ["オリジナル", "ポップ", "女の子", "音楽"],
             fallbackIndex: 3, kind: .artwork, authorId: 4,
-            caption: "元気いっぱいポップな配色でミクちゃんを描きました🎵 ハーフトーンのドット背景が楽しかったです！"
+            caption: "元気いっぱいポップな配色でオリジナル少女を描きました🎵 ハーフトーンのドット背景が楽しかったです！"
         ),
         DemoGalleryItem(
-            file: "art-05.jpg", width: 1024, height: 765,
-            title: "SNOW MIKU 2026",
-            tags: ["雪ミク", "初音ミク", "冬", "透明感"],
+            file: "art-05.jpg", width: 1024, height: 764,
+            title: "白銀の雪精霊",
+            tags: ["オリジナル", "冬", "雪", "透明感"],
             fallbackIndex: 4, kind: .artwork, authorId: 4,
-            caption: "2026年の雪ミク記念イラスト❄️ 雪の結晶と淡い氷色のグラデーションにこだわりました。"
+            caption: "冬の夜空に舞うオリジナル雪精霊イラスト❄️ 雪の結晶と淡い氷色のグラデーションにこだわりました。"
         ),
         DemoGalleryItem(
             file: "art-06.jpg", width: 768, height: 1024,
-            title: "夕映えの旅エルフ",
-            tags: ["ファンタジー", "エルフ", "夕焼け", "透明感"],
+            title: "夕映えの星地図師",
+            tags: ["ファンタジー", "オリジナル", "夕焼け", "透明感"],
             fallbackIndex: 5, kind: .artwork, authorId: 3,
-            caption: "茜色の夕空と黄金の逆光に包まれる旅のエルフ少女✨ 透明感のあるアニメ塗りを目指しました。"
+            caption: "茜色の夕空と黄金の逆光に包まれる旅の星地図師✨ 優しい水彩アニメ塗りを目指しました。"
         ),
         DemoGalleryItem(
             file: "art-07.jpg", width: 768, height: 1024,
@@ -127,7 +127,7 @@ public enum DemoGalleryCatalog {
         DemoGalleryItem(
             file: "art-08.jpg", width: 1200, height: 670,
             title: "夏の歩道橋",
-            tags: ["初音ミク", "VOCALOID", "夏", "青空"],
+            tags: ["オリジナル", "セーラー服", "夏", "青空"],
             fallbackIndex: 7, kind: .artwork, authorId: 1,
             caption: "線路の上の歩道橋で少し立ち止まって。夏の強い日差しと爽やかな空気感を詰め込みました。"
         ),
@@ -238,10 +238,10 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-24.jpg", width: 960, height: 960,
-            title: "ミント☆ステージ",
-            tags: ["初音ミク", "VOCALOID", "ポップ", "ツインテール"],
+            title: "ベレー帽のステージガール",
+            tags: ["オリジナル", "ポップ", "女の子", "ファッション"],
             fallbackIndex: 23, kind: .artwork, authorId: 4,
-            caption: "ピンク背景×ミントツインテールのパキッと映えるステージ衣装イラスト🎤"
+            caption: "ピンク背景×ネイビーベレー帽のパキッと映えるステージ衣装イラスト🎤"
         ),
         DemoGalleryItem(
             file: "art-25.jpg", width: 1024, height: 768,
@@ -322,10 +322,10 @@ public enum DemoGalleryCatalog {
         ),
         DemoGalleryItem(
             file: "art-36.jpg", width: 960, height: 960,
-            title: "BLUE FREQUENCY // EP",
-            tags: ["初音ミク", "VOCALOID", "音楽", "ポップ"],
+            title: "CORAL SIGNAL // EP",
+            tags: ["オリジナル", "音楽", "ポップ", "女の子"],
             fallbackIndex: 3, kind: .artwork, authorId: 4,
-            caption: "ボカロオリジナルミニアルバムのジャケット風イラスト🎤 シアン×マゼンタの爽快なグラフィック構成です！"
+            caption: "オリジナルミニアルバムのジャケット風イラスト🎤 コバルトブルー×コーラルピンクの爽快なグラフィック構成です！"
         ),
         DemoGalleryItem(
             file: "art-37.jpg", width: 960, height: 960,
@@ -480,7 +480,7 @@ public enum DemoGalleryCatalog {
         DemoGalleryItem(file: "banner-01.jpg", width: 1200, height: 675, title: "雪夜の朱橋", tags: ["和風", "冬", "風景"], fallbackIndex: 28, kind: .banner, authorId: 6),
         DemoGalleryItem(file: "banner-02.jpg", width: 1200, height: 675, title: "海を渡る夏列車", tags: ["青空", "海辺", "風景"], fallbackIndex: 29, kind: .banner, authorId: 1),
         DemoGalleryItem(file: "banner-03.jpg", width: 1200, height: 675, title: "窓辺の喫茶時間", tags: ["喫茶店", "猫", "日常"], fallbackIndex: 30, kind: .banner, authorId: 2),
-        DemoGalleryItem(file: "banner-04.jpg", width: 1200, height: 674, title: "STARLIGHT LIVE STAGE", tags: ["ポップ", "音楽", "VOCALOID"], fallbackIndex: 31, kind: .banner, authorId: 4),
+        DemoGalleryItem(file: "banner-04.jpg", width: 1200, height: 674, title: "STARLIGHT LIVE STAGE", tags: ["ポップ", "音楽", "ライブ"], fallbackIndex: 31, kind: .banner, authorId: 4),
         DemoGalleryItem(file: "banner-05.jpg", width: 1200, height: 675, title: "晴れた日のデジタルデスク", tags: ["創作", "スケッチ", "日常"], fallbackIndex: 30, kind: .banner, authorId: 3),
         DemoGalleryItem(file: "banner-06.jpg", width: 1200, height: 675, title: "銀河と天文台", tags: ["星空", "風景", "夜"], fallbackIndex: 31, kind: .banner, authorId: 8),
         DemoGalleryItem(file: "banner-07.jpg", width: 1200, height: 674, title: "黄昏の高架線", tags: ["風景", "夕焼け", "ノスタルジー"], fallbackIndex: 29, kind: .banner, authorId: 5),

@@ -17,13 +17,6 @@ public enum DemoAssetBundle {
         if let idx = extractIndex(from: reference) {
             return urlForIndex(idx)
         }
-        if reference.hasPrefix("assets/images/") {
-            let filename = URL(fileURLWithPath: reference).deletingPathExtension().lastPathComponent
-            let ext = URL(fileURLWithPath: reference).pathExtension
-            if let url = Bundle.module.url(forResource: filename, withExtension: ext, subdirectory: "Images") {
-                return url
-            }
-        }
         return nil
     }
 
@@ -79,7 +72,7 @@ public actor DemoCatalog {
         "青空と海辺の風景、透明感のある少女イラストを描いています。お仕事のご連絡はプロフィール記載のメールまで。無断転載・AI学習禁止。",
         "オリジナル中心に喫茶店や猫耳、日常のひとコマとショート漫画を描いてます☕️ 作品集はBOOTHにて頒布中。",
         "王道アニメ塗りの女の子や放課後ショート漫画、メカ線画を描いています✏️ Skeb受付中！",
-        "ボカロとポップな音楽イラストを描いています🎵 ライブ衣装や高彩度グラフィック多めです！",
+        "ポップな音楽イラストやオリジナルキャラクターを描いています🎵 ライブ衣装や高彩度グラフィック多めです！",
         "ドット絵・80sレトロセル画・夜の街並みなど、少しノスタルジックな情景を描きます。画集『雨夜のスケッチ』発売中。",
         "和風・浴衣・巫女・現代浮世絵をテーマに描いています🌸 たまに季節の短編小説も投稿してます。",
         "Original character illustrations, Y2K streetwear, and minimal pastel flat studies. Thank you for every bookmark!",
@@ -89,9 +82,9 @@ public actor DemoCatalog {
         "オリジナル": "original",
         "風景": "scenery",
         "女の子": "girl",
-        "初音ミク": "Hatsune Miku",
-        "雪ミク": "Snow Miku",
-        "VOCALOID": "VOCALOID",
+        "ライブ": "live stage",
+        "雪": "snow",
+        "ショートヘア": "short hair",
         "青空": "blue sky",
         "夕焼け": "sunset",
         "海辺": "seaside",
@@ -112,7 +105,7 @@ public actor DemoCatalog {
         "猫": "cat",
         "狐": "fox",
         "魔女": "witch",
-        "エルフ": "elf",
+        "星地図": "star map",
         "巫女": "shrine maiden",
         "ファンタジー": "fantasy",
         "テックウェア": "techwear",
@@ -159,13 +152,13 @@ public actor DemoCatalog {
         "断面図": "cutaway",
     ]
     private static let foreignTags = [
-        "初音ミク", "オリジナル", "青空", "ドット絵", "ポップ", "和風",
+        "オリジナル", "青空", "ドット絵", "ポップ", "和風", "音楽",
         "セーラー服", "喫茶店", "星空", "風景", "テックウェア", "猫耳",
     ]
     private static let themes = [
         "透明感", "ツインテール", "日常", "浴衣", "紅葉", "設定資料", "グッズ", "スイーツ",
-        "アイソメトリック", "メカ", "キャンプ", "雪ミク", "VOCALOID", "落書き", "漫画", "4コマ",
-        "宇宙服", "エルフ", "メイド", "入道雲", "蛍", "夏", "冬", "夕焼け",
+        "アイソメトリック", "メカ", "キャンプ", "雪", "ライブ", "落書き", "漫画", "4コマ",
+        "宇宙服", "ファンタジー", "メイド", "入道雲", "蛍", "夏", "冬", "夕焼け",
     ]
     private static let drawingTools: [[String]] = [
         ["CLIP STUDIO PAINT"],
@@ -311,9 +304,9 @@ public actor DemoCatalog {
         23: "private",
     ]
     private var bookmarkTagsByIllust: [Int: [String]] = [
-        1: ["初音ミク", "青空"],
+        1: ["オリジナル", "青空"],
         3: ["風景", "夕焼け"],
-        5: ["雪ミク", "星空"],
+        5: ["冬", "星空"],
     ]
     private var novelBookmarks: Set<Int> = [101, 103, 105, 108]
     private var novelMarkersById: [Int: Int] = [101: 2]
@@ -821,7 +814,7 @@ public actor DemoCatalog {
     }
 
     public func bookmarkTags() -> [PixivBookmarkTag] {
-        var counts: [String: Int] = ["オリジナル": max(1, bookmarks.count), "風景": 6, "初音ミク": 4, "星空": 3]
+        var counts: [String: Int] = ["オリジナル": max(1, bookmarks.count), "風景": 6, "青空": 4, "星空": 3]
         for tags in bookmarkTagsByIllust.values {
             for t in tags { counts[t, default: 0] += 1 }
         }
@@ -1106,7 +1099,7 @@ public actor DemoCatalog {
             (7, "art-30.jpg", "围炉夜话与星空 - 冬日露营插画特辑 -", "星空と焚き火の冬キャンプ特集", "Starry Winter Campfire Feature"),
             (8, "art-27.jpg", "Y2K 与机能穿搭 - 原创街头服饰特辑 -", "Y2K＆テックウェアファッション特集", "Y2K & Techwear Fashion Feature"),
             (9, "art-15.jpg", "雪夜狐影 - 现代新浮世绘特辑 -", "現代ネオ浮世絵・版画風特集", "Modern Neo-Ukiyo-e Print Feature"),
-            (10, "art-05.jpg", "初音未来与四季光景 - VOCALOID 精选 -", "初音ミクと四季の風景イラスト特集", "Hatsune Miku Through the Seasons"),
+            (10, "art-05.jpg", "雪原与四季光景 - 原创幻想精选 -", "白銀の雪原と四季の幻想イラスト特集", "Winter Spirit & Seasonal Fantasy"),
         ]
         for entry in extraSpotlights {
             let localizedTitle = isEN ? entry.en : (isJA ? entry.ja : entry.zh)
@@ -1460,9 +1453,9 @@ public actor DemoCatalog {
             chapterImage1: "banner-07.jpg", chapterImage2: "banner-08.jpg"
         ),
         DemoNovelSpec(
-            title: "雪ミクと真冬のプラネタリウム",
+            title: "白銀の夜と真冬のプラネタリウム",
             coverFile: "art-05.jpg", authorId: 4, seriesId: 202,
-            tags: ["雪ミク", "冬", "星空", "音楽"],
+            tags: ["オリジナル", "冬", "星空", "音楽"],
             caption: "粉雪が舞う冬の夜、小さなプラネタリウムに響き渡る透明な歌声を描いたウィンターショートストーリー。",
             chapterImage1: "banner-06.jpg", chapterImage2: "art-01.jpg"
         ),

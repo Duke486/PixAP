@@ -228,7 +228,7 @@ struct QualitySettingsView: View {
         let currentHostTitle = isDefaultHost ? defaultHostTitle : customHostTitle
 
         // 使用内联 Menu 替代 Picker(.menu)，避免已选中自定义域名时因 tag 不变导致再次点击无法弹出编辑框。
-        // 用户决策：不内置任何第三方反代/镜像域名预设，仅保留官方默认与纯用户自定义域名（老用户已有自定义域名自动归入自定义项继续生效）。
+        // 用户决策：仅保留官方默认与纯用户自定义域名（老用户已有自定义域名自动归入自定义项继续生效）。
         return Menu {
             hostMenuButton(title: defaultHostTitle, selected: isDefaultHost) { model.setPictureSource(AppSettingsStore.defaultImageHost) }
             hostMenuButton(title: customHostTitle, selected: isCustomHost) {

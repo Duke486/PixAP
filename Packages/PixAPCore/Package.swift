@@ -19,7 +19,6 @@ let package = Package(
             name: "PixAPCore",
             resources: [
                 .copy("Resources/Demo"),
-                .copy("Resources/Images"),
                 .copy("Resources/LICENSE.txt"),
                 .process("Resources/Localizable.xcstrings"),
             ],

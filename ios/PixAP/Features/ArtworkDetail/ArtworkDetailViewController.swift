@@ -2483,6 +2483,7 @@ final class ArtworkDetailViewController: UIViewController,
         )
         let nav = UINavigationController(rootViewController: seriesVC)
         nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack()
         present(nav, animated: true)
     }
 

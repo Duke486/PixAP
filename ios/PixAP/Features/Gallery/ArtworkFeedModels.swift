@@ -402,7 +402,8 @@ enum NativeFeedDiskCache {
         rawValue: "com.duke486.pixap.feedDiskCache.liveContentFilterAllowAI"
     )!
 
-    private static let filePrefixV3 = "pixez_native_feed_v3_"
+    private static let filePrefixV3 = "pixap_native_feed_v3_"
+    private static let legacyFilePrefixV3 = "pixez_native_feed_v3_"
     private static let legacyFilePrefixV2 = "pixez_native_feed_v2_"
 
     /// Serial queue coordinating all disk reads, writes, and removals so an async
@@ -716,9 +717,11 @@ enum NativeFeedDiskCache {
                         let name = url.lastPathComponent
                         let matchesV3 = name.hasPrefix(v3Prefix)
                             && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        let matchesLegacyV3 = name.hasPrefix("\(legacyFilePrefixV3)\(mode)_")
+                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
                         let matchesLegacyV2 = name.hasPrefix(legacyFilePrefixV2)
                             && slotSuffixes.contains(where: { name.hasSuffix($0) })
-                        if matchesV3 || matchesLegacyV2 {
+                        if matchesV3 || matchesLegacyV3 || matchesLegacyV2 {
                             try? fm.removeItem(at: url)
                         }
                     }
@@ -726,8 +729,10 @@ enum NativeFeedDiskCache {
             } else {
                 for slot in slots {
                     let v3URL = dir.appendingPathComponent("\(filePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false)
+                    let legacyV3URL = dir.appendingPathComponent("\(legacyFilePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false)
                     let legacyURL = dir.appendingPathComponent("\(legacyFilePrefixV2)\(mode)_\(slot).json", isDirectory: false)
                     try? fm.removeItem(at: v3URL)
+                    try? fm.removeItem(at: legacyV3URL)
                     try? fm.removeItem(at: legacyURL)
                 }
             }
@@ -740,6 +745,7 @@ enum NativeFeedDiskCache {
         AccountScopeTracker.shared.invalidateCache()
         guard let dir = cachesDirectoryURL() else { return }
         let v3LivePrefix = "\(filePrefixV3)live_"
+        let legacyV3LivePrefix = "\(legacyFilePrefixV3)live_"
         let v2LivePrefix = "\(legacyFilePrefixV2)live_"
 
         ioQueue.async {
@@ -749,7 +755,7 @@ enum NativeFeedDiskCache {
             }
             for url in entries {
                 let name = url.lastPathComponent
-                if name.hasPrefix(v3LivePrefix) || name.hasPrefix(v2LivePrefix) {
+                if name.hasPrefix(v3LivePrefix) || name.hasPrefix(legacyV3LivePrefix) || name.hasPrefix(v2LivePrefix) {
                     try? fm.removeItem(at: url)
                 }
             }
@@ -773,12 +779,13 @@ enum NativeFeedDiskCache {
     private static func removeLegacyUnscopedLiveSnapshots() {
         guard let dir = cachesDirectoryURL() else { return }
         let legacyPrefix = "\(legacyFilePrefixV2)live_"
+        let legacyV3Prefix = legacyFilePrefixV3
         ioQueue.async {
             let fm = FileManager.default
             guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
                 return
             }
-            for url in entries where url.lastPathComponent.hasPrefix(legacyPrefix) {
+            for url in entries where url.lastPathComponent.hasPrefix(legacyPrefix) || url.lastPathComponent.hasPrefix(legacyV3Prefix) {
                 try? fm.removeItem(at: url)
             }
         }
@@ -947,7 +954,7 @@ extension UIImageView {
                 fade.duration = duration
                 fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 fade.isRemovedOnCompletion = true
-                self.layer.add(fade, forKey: "pixez.artworkCrossfade")
+                self.layer.add(fade, forKey: "pixap.artworkCrossfade")
                 self.image = newImage
                 self.alpha = 1
             } else {

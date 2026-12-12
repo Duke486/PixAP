@@ -85,9 +85,8 @@ protocol AsyncByteStream: AnyObject, Sendable {
 
 extension TLS13ECHConnection: AsyncByteStream {}
 
-/// `Network.framework` TLS stream connecting directly to an IPv4/IPv6 literal (no SNI sent!).
-/// Optionally verifies the peer certificate chain against `verifyHostname` (used by Cloudflare DoH)
-/// or skips certificate verification (`compat` mode).
+/// `Network.framework` TLS stream connecting to an IPv4/IPv6 literal while strictly
+/// verifying the peer certificate chain against `verifyHostname` via `SecTrust`.
 final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
     private struct PendingOp<Value>: @unchecked Sendable {
         var continuation: CheckedContinuation<Value, Error>?
@@ -154,13 +153,10 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
 
         let verifyQueue = DispatchQueue(label: "com.duke486.pixap.compat.verify", qos: .userInitiated)
         sec_protocol_options_set_verify_block(secOptions, { _, trustRef, complete in
-            guard let expectedHost = verifyHostname else {
-                // Compat transport direct TLS connection (`verifyHostname == nil`)
-                complete(true)
-                return
-            }
             let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
-            let policy = SecPolicyCreateSSL(true, expectedHost as CFString)
+            let trimmedHost = verifyHostname?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let policyHost: CFString? = (trimmedHost?.isEmpty == false) ? (trimmedHost! as CFString) : nil
+            let policy = SecPolicyCreateSSL(true, policyHost)
             SecTrustSetPolicies(trust, policy)
             SecTrustEvaluateAsyncWithError(trust, verifyQueue) { _, ok, _ in
                 complete(ok)
@@ -1449,7 +1445,7 @@ public actor PixivNetworkEngine {
                 return .ech(innerHost: host, targetIPs: PixivHosts.echCloudflareIPs)
             }
             let ip = await hoster.resolvedIP(for: host)
-            if let ip { return .compat(targetIP: ip, verifyHostname: nil) }
+            if let ip { return .compat(targetIP: ip, verifyHostname: host) }
             return .standard
         }
     }
@@ -1533,7 +1529,7 @@ public actor PixivNetworkEngine {
             return try await sendCompat(
                 request,
                 targetIP: compatIP,
-                verifyHostname: nil,
+                verifyHostname: host,
                 onProgress: onProgress
             )
         }

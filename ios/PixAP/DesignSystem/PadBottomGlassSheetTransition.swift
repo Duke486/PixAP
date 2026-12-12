@@ -218,6 +218,7 @@ final class PadBottomGlassSheetPresentationController: UIPresentationController,
             return false
         }
         return otherGestureRecognizer is UIPanGestureRecognizer
+            && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
     }
 
     @objc private func handleSheetPan(_ pan: UIPanGestureRecognizer) {

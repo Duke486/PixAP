@@ -810,30 +810,32 @@ private struct AlicePreviewParagraph: Identifiable {
     }
 }
 
+/// Original AI-drafted Japanese/Chinese preview excerpt translated directly from the
+/// 1865 public-domain English text of *Alice's Adventures in Wonderland* by Lewis Carroll.
 private enum AlicePreviewContent {
     static let originalTitle = "不思議の国のアリス"
     static let translatedTitle = "爱丽丝梦游仙境"
-    static let originalChapter = "第一章　ウサギの穴をまっさかさま"
-    static let translatedChapter = "第一章　掉进兔子洞"
+    static let originalChapter = "第一章　白兎の巣穴をどこまでも"
+    static let translatedChapter = "第一章　掉进白兔洞"
 
     static let paragraphs: [AlicePreviewParagraph] = [
         AlicePreviewParagraph(
             id: 0,
-            originalRaw: "アリスは、川辺の土手でお姉さんのとなりにすわって、なにもすることがないのにすっかり退屈しはじめていました。一度か二度、お姉さんが読んでいる本をのぞきこんではみたのですが、そこには絵もなければ会話もありません。「絵も会話もない本なんて、なんの役に立つのかしら」とアリスは思いました。",
-            originalPlain: "アリスは、川辺の土手でお姉さんのとなりにすわって、なにもすることがないのにすっかり退屈しはじめていました。一度か二度、お姉さんが読んでいる本をのぞきこんではみたのですが、そこには絵もなければ会話もありません。「絵も会話もない本なんて、なんの役に立つのかしら」とアリスは思いました。",
-            translated: "爱丽丝坐在河岸边，挨着姐姐，实在无事可做，渐渐感到十分无聊。她凑过去偷看了一两眼姐姐正在读的书，可书里既没有插画，也没有对话。“既没有插画又没有对话的书，究竟有什么用呢？”爱丽丝心想。"
+            originalRaw: "川岸の斜面に腰をおろし、姉のそばで手持ち無沙汰にしていたアリスは、そろそろ退屈の極みに達していた。二度ほど姉の手元の書物を横目でのぞいてみたものの、挿絵ひとつ、台詞ひとつ見当たらない。「絵も会話も載っていない本に、いったい何の取り柄があるの？」――アリスは胸の内でつぶやいた。",
+            originalPlain: "川岸の斜面に腰をおろし、姉のそばで手持ち無沙汰にしていたアリスは、そろそろ退屈の極みに達していた。二度ほど姉の手元の書物を横目でのぞいてみたものの、挿絵ひとつ、台詞ひとつ見当たらない。「絵も会話も載っていない本に、いったい何の取り柄があるの？」――アリスは胸の内でつぶやいた。",
+            translated: "爱丽丝坐在河岸斜坡上，挨着姐姐百无聊赖，渐渐觉得无聊透顶。她偷偷瞥了一两眼姐姐捧着的书，可上面既没有插画，也没有对白。“一本既没插画又没对话的书，到底有什么可看的？”爱丽丝在心里嘀咕。"
         ),
         AlicePreviewParagraph(
             id: 1,
-            originalRaw: "ちょうどそのとき、ピンク色の目をした白いウサギが、すぐそばを走りぬけていったのです。それだけなら、別にそれほど[[rb:不思議 > ふしぎ]]なことではありませんでした。けれども、そのウサギがチョッキのポケットから[[rb:懐中時計 > かいちゅうどけい]]を取りだしてちらりと見やり、急ぎ足で駆けだしたとき、アリスは思わず立ちあがりました。",
-            originalPlain: "ちょうどそのとき、ピンク色の目をした白いウサギが、すぐそばを走りぬけていったのです。それだけなら、別にそれほど不思議なことではありませんでした。けれども、そのウサギがチョッキのポケットから懐中時計を取りだしてちらりと見やり、急ぎ足で駆けだしたとき、アリスは思わず立ちあがりました。",
-            translated: "就在这时，一只粉红眼睛的白兔从她身旁飞快地跑了过去。单是这样倒也不算多么稀奇；可当那只兔子竟从背心口袋里掏出一块怀表瞄了一眼，随后迈开步子急匆匆地跑起来时，爱丽丝不由得一下子站起身来。"
+            originalRaw: "ちょうどその折、淡紅色の瞳をした一羽の白兎が、目の前をすれすれに駆け抜けたのである。それ自体にさほど[[rb:奇妙 > きみょう]]なところはなかった。ところが、その白兎がチョッキの内ポケットから[[rb:懐中時計 > かいちゅうどけい]]を抜き出して盤面を確かめ、一段と足を速めた瞬間、アリスは弾かれたように立ち上がった。",
+            originalPlain: "ちょうどその折、淡紅色の瞳をした一羽の白兎が、目の前をすれすれに駆け抜けたのである。それ自体にさほど奇妙なところはなかった。ところが、その白兎がチョッキの内ポケットから懐中時計を抜き出して盤面を確かめ、一段と足を速めた瞬間、アリスは弾かれたように立ち上がった。",
+            translated: "恰在此时，一只淡红眼眸的白兔贴着她身旁飞掠而过。光凭这一点还不算太稀奇；可当这只白兔竟从马甲内袋掏出怀表看了一眼、随即加快脚步奔去时，爱丽丝像被弹簧弹起般猛地站了起来。"
         ),
         AlicePreviewParagraph(
             id: 2,
-            originalRaw: "燃えるような[[rb:好奇心 > こうきしん]]にかられて、アリスはウサギを追って原っぱを横切り、生け垣の下にある大きなウサギの穴へウサギが飛びこむところを、かろうじて目にしました。次の瞬間、アリスもどうやって外へ出るかなんてまるで考えもせず、そのままウサギのあとを追って飛びこんでいました。",
-            originalPlain: "燃えるような好奇心にかられて、アリスはウサギを追って原っぱを横切り、生け垣の下にある大きなウサギの穴へウサギが飛びこむところを、かろうじて目にしました。次の瞬間、アリスもどうやって外へ出るかなんてまるで考えもせず、そのままウサギのあとを追って飛びこんでいました。",
-            translated: "在强烈的好奇心驱使下，爱丽丝追着白兔穿过草地，勉强看见它一头钻进了树篱底下那个大兔子洞。下一瞬间，爱丽丝压根没想过之后该怎么出来，便也跟着它纵身跳了进去。"
+            originalRaw: "抑えきれない[[rb:探求心 > たんきゅうしん]]に背中を押され、アリスは草地を突っ切って後を追い、生け垣の根元にぽっかり口を開けた巣穴へ兎がすべり込む姿をぎりぎり見届けた。次の瞬間、帰り道の算段など頭をよぎりもせず、アリスもまた同じ穴へと身を躍らせていた。",
+            originalPlain: "抑えきれない探求心に背中を押され、アリスは草地を突っ切って後を追い、生け垣の根元にぽっかり口を開けた巣穴へ兎がすべり込む姿をぎりぎり見届けた。次の瞬間、帰り道の算段など頭をよぎりもせず、アリスもまた同じ穴へと身を躍らせていた。",
+            translated: "在按捺不住的好奇心驱使下，爱丽丝穿过草地紧追不舍，勉强看见白兔钻进了树篱根部一个敞开的洞口。下一刻，她压根没顾上盘算怎么回来，便也跟着纵身跳了进去。"
         ),
     ]
 }
@@ -912,7 +914,6 @@ struct NovelReaderSettingsView: View {
     @State private var previewPageIndex: Int = 0
     @State private var previewTurnProgress: CGFloat = 0
     @State private var isDraggingPreview = false
-    @GestureState private var isPreviewDragGestureActive = false
     @State private var inFlightPreviewDirection: Int = 0
     @State private var previewTurnToken: UInt64 = 0
     @State private var curlTurnRequest = NovelCurlTurnRequest()
@@ -2083,19 +2084,15 @@ struct NovelReaderSettingsView: View {
                     }
                 }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .local)
-                    .updating($isPreviewDragGestureActive) { _, state, _ in
-                        state = true
-                    }
-                    .onChanged { value in
+            .gesture(
+                NovelHorizontalPagePanGesture(
+                    leftEdgeExclusionWidth: 28,
+                    horizontalBias: 1.1,
+                    onChanged: { dx, _ in
                         if inFlightPreviewDirection != 0 {
                             flushPreviewInFlight(width: w, totalPages: totalPages)
                         }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
                         if !isDraggingPreview {
-                            guard abs(dx) > abs(dy) * 1.1, abs(dx) > 6 else { return }
                             isDraggingPreview = true
                         }
                         if (dx > 0 && !canPrev) || (dx < 0 && !canNext) {
@@ -2107,12 +2104,10 @@ struct NovelReaderSettingsView: View {
                         } else {
                             previewTurnProgress = max(-1, min(1, dx / w))
                         }
-                    }
-                    .onEnded { value in
+                    },
+                    onEnded: { dx, vx in
                         guard isDraggingPreview else { return }
                         isDraggingPreview = false
-                        let dx = value.translation.width
-                        let vx = value.velocity.width
                         let decision = NovelPageTurnTiming.evaluateDragCommit(
                             dx: dx,
                             velocityX: vx,
@@ -2127,18 +2122,18 @@ struct NovelReaderSettingsView: View {
                                 previewTurnProgress = 0
                             }
                         }
-                    }
-            )
-            .onChange(of: isPreviewDragGestureActive) { _, active in
-                if !active && isDraggingPreview {
-                    isDraggingPreview = false
-                    if inFlightPreviewDirection == 0 && abs(previewTurnProgress) > 0.001 {
-                        withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: previewTurnProgress)) {
-                            previewTurnProgress = 0
+                    },
+                    onCancelled: {
+                        guard isDraggingPreview else { return }
+                        isDraggingPreview = false
+                        if inFlightPreviewDirection == 0 && abs(previewTurnProgress) > 0.001 {
+                            withAnimation(NovelPageTurnTiming.snapBackAnimation(currentProgress: previewTurnProgress)) {
+                                previewTurnProgress = 0
+                            }
                         }
                     }
-                }
-            }
+                )
+            )
         }
     }
 

@@ -71,7 +71,7 @@ actor TranslationScheduler {
         }
     }
 
-    // Tuned for Immersive-Translate-grade instant cascade:
+    // Tuned for low-latency progressive cascade:
     // P1/P2 pack up to 10 short items or 550 chars inside a tight 25ms coalescing window,
     // then stream each line out via SSE the moment it finishes generating.
     static let microBatchWindowNs: UInt64 = 25_000_000

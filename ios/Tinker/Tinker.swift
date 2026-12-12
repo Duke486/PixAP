@@ -3,6 +3,7 @@
 //  Tinker
 //
 //  Created by Perol Notsf on 2024/7/8.
+//  Modified by Duke486 (PixAP), 2026. Licensed under GNU GPL v3.0.
 //
 
 import AppIntents
@@ -381,7 +382,7 @@ private struct TinkerModernEntryView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .widgetURL(URL(string: entry.type == "empty" ? "pixez://pixiv.net" : "pixez://pixiv.net/artworks/\(entry.illustId)"))
+        .widgetURL(URL(string: entry.type == "empty" ? "pixap://pixiv.net" : "pixap://pixiv.net/artworks/\(entry.illustId)"))
         .containerBackground(for: .widget) {
             if !isFullColor || !showsContainerBackground {
                 Color.clear

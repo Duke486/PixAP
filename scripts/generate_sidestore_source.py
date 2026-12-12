@@ -41,7 +41,7 @@ APP_LOCALIZED_DESCRIPTION = (
     "- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n"
     "- Multi-dimensional tag, AI, and bookmark filtering across artworks and novels\n"
     "- CoreText light novel reader with page-turn animations and bilingual reading\n"
-    "- Offline system translation and optional OpenAI-compatible AI translation\n"
+    "- Offline system translation and optional custom AI translation\n"
     "- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n"
     "- Blur/hide content filters, Face ID lock, and local browsing stats\n\n"
     "Requires iOS / iPadOS 26.0+. Free and open source under GNU GPL v3."

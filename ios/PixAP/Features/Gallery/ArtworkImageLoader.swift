@@ -132,7 +132,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     /// prevent thread explosion and QoS priority inversion under rapid scrolling.
     private let decodeOperationQueue: OperationQueue = {
         let q = OperationQueue()
-        q.name = "pixez.image.decode"
+        q.name = "com.duke486.pixap.image.decode"
         q.maxConcurrentOperationCount = 3
         q.qualityOfService = .userInitiated
         return q
@@ -140,20 +140,20 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
     private let blurOperationQueue: OperationQueue = {
         let q = OperationQueue()
-        q.name = "pixez.image.blur"
+        q.name = "com.duke486.pixap.image.blur"
         q.maxConcurrentOperationCount = 2
         q.qualityOfService = .utility
         return q
     }()
 
     /// Fast visual effects (`extractArtworkPalette`, `loadAmbientBackdropGlow`).
-    private let effectQueue = DispatchQueue(label: "pixez.image.effects", qos: .userInitiated)
+    private let effectQueue = DispatchQueue(label: "com.duke486.pixap.image.effects", qos: .userInitiated)
 
     /// Dedicated low-priority queue for `makeBottomEdgeReflection` so edge reflections
     /// never block palette extraction or ambient backdrop generation.
     private let reflectionOperationQueue: OperationQueue = {
         let q = OperationQueue()
-        q.name = "pixez.image.reflection"
+        q.name = "com.duke486.pixap.image.reflection"
         q.maxConcurrentOperationCount = 1
         q.qualityOfService = .utility
         return q

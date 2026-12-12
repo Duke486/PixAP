@@ -770,8 +770,8 @@ extension UIViewController {
 
 // 用户决策：外链图标采用右上角开口圆角方框 + 斜向外射出的箭头（视觉尺度与线宽对齐系统 chevron.right，告别局促的封闭小方框）。
 struct PixAPExternalLinkIcon: View {
-    var size: CGFloat = 13.5
-    var lineWidth: CGFloat = 1.6
+    var size: CGFloat = 13
+    var lineWidth: CGFloat = 1.35
 
     var body: some View {
         PixAPExternalLinkShape()
@@ -789,7 +789,7 @@ struct PixAPExternalLinkIcon: View {
     /// Renders the exact same open-corner external link vector path as a template `UIImage`
     /// for UIKit navigation bar items and buttons.
     @MainActor
-    static func uiImage(size: CGFloat = 20, lineWidth: CGFloat = 1.85) -> UIImage {
+    static func uiImage(size: CGFloat = 19, lineWidth: CGFloat = 1.75) -> UIImage {
         let extraInset = max(0, ceil(lineWidth * 0.5 - size * 0.12))
         let canvas = CGSize(width: size + extraInset * 2, height: size + extraInset * 2)
         let drawRect = CGRect(x: extraInset, y: extraInset, width: size, height: size)
@@ -817,23 +817,24 @@ private struct PixAPExternalLinkShape: Shape {
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             CGPoint(x: ox + x * s, y: oy + y * s)
         }
-        let r = s * 0.17
+        let r = s * 0.16
 
         var path = Path()
-        // Open-top-right rounded square frame
-        path.move(to: pt(0.50, 0.18))
-        path.addArc(tangent1End: pt(0.12, 0.18), tangent2End: pt(0.12, 0.52), radius: r)
-        path.addArc(tangent1End: pt(0.12, 0.88), tangent2End: pt(0.50, 0.88), radius: r)
-        path.addArc(tangent1End: pt(0.82, 0.88), tangent2End: pt(0.82, 0.50), radius: r)
-        path.addLine(to: pt(0.82, 0.50))
+        // Open-top-right rounded square frame (0.12...0.88), collinear with the arrowhead
+        // wings and separated by a generous 0.21s cutout so caps never collide at small sizes.
+        path.move(to: pt(0.42, 0.12))
+        path.addArc(tangent1End: pt(0.12, 0.12), tangent2End: pt(0.12, 0.88), radius: r)
+        path.addArc(tangent1End: pt(0.12, 0.88), tangent2End: pt(0.88, 0.88), radius: r)
+        path.addArc(tangent1End: pt(0.88, 0.88), tangent2End: pt(0.88, 0.58), radius: r)
+        path.addLine(to: pt(0.88, 0.58))
 
-        // Crisp diagonal arrow shooting outward through the open top-right corner
-        path.move(to: pt(0.46, 0.54))
+        // Crisp 45° diagonal arrow shooting outward through the open top-right corner
+        path.move(to: pt(0.45, 0.55))
         path.addLine(to: pt(0.88, 0.12))
 
-        path.move(to: pt(0.58, 0.12))
+        path.move(to: pt(0.63, 0.12))
         path.addLine(to: pt(0.88, 0.12))
-        path.addLine(to: pt(0.88, 0.42))
+        path.addLine(to: pt(0.88, 0.37))
         return path
     }
 }

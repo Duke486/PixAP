@@ -201,7 +201,7 @@ final class HomeFeedViewController: UIViewController,
             self.waterfallLayout.invalidateLayout()
             self.collectionView.reloadData()
         }
-        // 用户决策：存在未完成强制 OOBE 时暂缓冷启首屏请求，待用户选定语言与网络模式（直连/ECH）完成后再发请求。
+        // 用户决策：存在未完成强制 OOBE 时暂缓冷启首屏请求，待用户选定语言与网络连接模式完成后再发请求。
         if SceneDelegate.isAwaitingMandatoryOOBE {
             pendingCoreRefetch = true
         } else {
@@ -1029,7 +1029,7 @@ final class HomeFeedViewController: UIViewController,
                 let reader = SpotlightArticleViewController(spotlight: spotlight)
                 reader.modalPresentationStyle = .fullScreen
                 if let sourceView {
-                    let options = UIViewController.Transition.ZoomOptions()
+                    let options = reader.makeZoomOptions()
                     reader.preferredTransition = .zoom(options: options) { [weak sourceView] _ in
                         sourceView
                     }

@@ -102,7 +102,7 @@ enum DeepLinkRouter {
 
         // 4) Generic `/novel` hub fallback (strictly scoped to `pixiv.net` / `*.pixiv.net`)
         let lowerPath = url.path.lowercased()
-        if (scheme == "https" || scheme == "http" || scheme == "pixiv" || scheme == "pixez"),
+        if (scheme == "https" || scheme == "http" || scheme == "pixap" || scheme == "pixiv" || scheme == "pixez"),
            isPixivHost(host),
            (lowerPath == "/novel" || lowerPath.hasPrefix("/novel/")) {
             PixAPNavigationBus.navigate(.novel(url: raw))

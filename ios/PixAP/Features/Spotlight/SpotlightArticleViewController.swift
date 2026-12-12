@@ -177,7 +177,7 @@ final class SpotlightArticleViewController: UIViewController,
     private let readerLayout = SpotlightReaderLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: readerLayout)
 
-    private let topBar = UIView()
+    private let topBar = PassthroughContainerView()
     private let backButton = UIButton(type: .system)
     private let browserButton = UIButton(type: .system)
 
@@ -221,6 +221,22 @@ final class SpotlightArticleViewController: UIViewController,
     init(spotlight: SpotlightItem) {
         self.spotlight = spotlight
         super.init(nibName: nil, bundle: nil)
+    }
+
+    func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { [weak self] context in
+            guard context.willBegin else { return false }
+            guard let self, self.isViewLoaded else { return true }
+            let isLeftEdgeSwipeBack = context.location.x <= 44
+                && context.velocity.dx > 0
+                && abs(context.velocity.dx) > abs(context.velocity.dy)
+            if isLeftEdgeSwipeBack {
+                return true
+            }
+            return self.collectionView.contentOffset.y <= -self.collectionView.adjustedContentInset.top + 2
+        }
+        return options
     }
 
     @available(*, unavailable)
@@ -583,7 +599,7 @@ final class SpotlightArticleViewController: UIViewController,
 
         // 用户决策：特辑页右上角外部打开按钮统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon，替代 safari 图标。
         browserButton.configurePixAPCircleGlass(
-            image: PixAPExternalLinkIcon.uiImage(size: 18, lineWidth: 1.8),
+            image: PixAPExternalLinkIcon.uiImage(size: 18, lineWidth: 1.75),
             label: PixAPL10n.text("webview_open_external", language: lang, fallback: "在外部打开")
         )
         browserButton.addTarget(self, action: #selector(handleOpenBrowser), for: .touchUpInside)
@@ -1871,7 +1887,7 @@ final class SpotlightArticleViewController: UIViewController,
                 let childItem = entry.asSpotlightItem()
                 let childReader = SpotlightArticleViewController(spotlight: childItem)
                 childReader.modalPresentationStyle = .fullScreen
-                let options = UIViewController.Transition.ZoomOptions()
+                let options = childReader.makeZoomOptions()
                 childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
                     self?.sourceCollectionCoverView(forSpotlightID: childItem.id)
                 }
@@ -1892,7 +1908,7 @@ final class SpotlightArticleViewController: UIViewController,
             let childItem = entry.asSpotlightItem()
             let childReader = SpotlightArticleViewController(spotlight: childItem)
             childReader.modalPresentationStyle = .fullScreen
-            let options = UIViewController.Transition.ZoomOptions()
+            let options = childReader.makeZoomOptions()
             childReader.preferredTransition = .zoom(options: options) { [weak self] _ in
                 self?.sourceCollectionCoverView(forSpotlightID: childItem.id)
             }

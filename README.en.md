@@ -251,7 +251,7 @@ See [.github/workflows/build-ios.yml](.github/workflows/build-ios.yml) for the p
 
 ## Credits & License
 
-PixAP originated as a fork of [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) by [Perol_Notsfsssf](https://github.com/Notsfsssf) (forked from [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)) and preserves its earlier git history; all Dart/Flutter code has since been replaced with a pure-Swift native implementation maintained by [Duke486](https://github.com/Duke486). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is open-sourced under [GNU GPL v3](LICENSE).
+PixAP originated as a fork of [PixEz Flutter](https://github.com/Notsfsssf/pixez-flutter) by [Perol_Notsfsssf](https://github.com/Notsfsssf) (forked from [`f11be4dd`](https://github.com/Notsfsssf/pixez-flutter/commit/f11be4ddf03775175006e4b3ebd70c446961f4e6)) and preserves its earlier git history. Starting in 2026, all Dart/Flutter code was removed and replaced with a pure-Swift native implementation maintained by [Duke486](https://github.com/Duke486) (Copyright © 2026 Duke486). PixAP is not affiliated with Apple, pixiv, or upstream projects, and is open-sourced under [GNU GPL v3](LICENSE).
 
 ### Acknowledgements
 

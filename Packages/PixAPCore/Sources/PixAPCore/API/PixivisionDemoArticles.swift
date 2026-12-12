@@ -359,7 +359,7 @@ extension PixivisionClient {
                 title: "撞色与节拍 - 波普音乐与潮流杂志特辑 -",
                 coverFile: "art-36.jpg",
                 description: "高饱和纯平撞色、日系潮流杂志排版与活力满满的音乐专辑封套插画。",
-                tags: ["ポップ", "音楽", "雑誌風", "VOCALOID"],
+                tags: ["ポップ", "音楽", "雑誌風", "ライブ"],
                 workFiles: ["art-36.jpg", "art-32.jpg", "art-18.jpg", "art-04.jpg", "art-24.jpg", "art-12.jpg"],
                 mangaIds: []
             ),

@@ -1040,7 +1040,7 @@ struct NativeLoginView: View {
                                     Text(model.l10n("login_with_system_browser", fallback: "通过系统浏览器安全登录"))
                                         .fontWeight(.medium)
                                         .multilineTextAlignment(.center)
-                                    PixAPExternalLinkIcon(size: 14, lineWidth: 1.65)
+                                    PixAPExternalLinkIcon(size: 14.5, lineWidth: 1.5)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
@@ -1095,7 +1095,7 @@ struct NativeLoginView: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Text(model.l10n("login_terms_of_service", fallback: "服务条款"))
-                                    PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.5)
+                                    PixAPExternalLinkIcon(size: 11.5, lineWidth: 1.25)
                                 }
                             }
                             .font(.footnote)
@@ -1295,7 +1295,7 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
         )
         // 用户决策：网页视图外部打开按钮统一使用右上角开口外链矢量图标 PixAPExternalLinkIcon，替代 safari 图标。
         let externalOpenItem = UIBarButtonItem(
-            image: PixAPExternalLinkIcon.uiImage(size: 20, lineWidth: 1.85),
+            image: PixAPExternalLinkIcon.uiImage(size: 19, lineWidth: 1.75),
             style: .plain,
             target: self,
             action: #selector(handleOpenExternal)

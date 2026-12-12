@@ -1223,7 +1223,7 @@ public enum PixivLinkParser {
     private static let trailingTrimChars = CharacterSet(charactersIn: ".,;}。，、》〉】」』\"'")
 
     private static let schemeRegex = try? NSRegularExpression(
-        pattern: #"(?:(?:pixiv|pixez)://[^\s<>\"'」】）]+|https?://(?:(?:[a-z0-9-]+\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)|i\.pximg\.net)(?:[/?#][^\s<>\"'」】）]*)?)"#,
+        pattern: #"(?:(?:pixap|pixiv|pixez)://[^\s<>\"'」】）]+|https?://(?:(?:[a-z0-9-]+\.)?(?:pixiv\.net|pixivision\.net|pixiv\.me)|i\.pximg\.net)(?:[/?#][^\s<>\"'」】）]*)?)"#,
         options: [.caseInsensitive]
     )
     private static let bareRegex = try? NSRegularExpression(
@@ -1259,7 +1259,7 @@ public enum PixivLinkParser {
         options: [.caseInsensitive]
     )
 
-    /// Extracts the first Pixiv / Pixivision / `i.pximg.net` / `pixiv://` / `pixez://` URL candidate from raw input
+    /// Extracts the first Pixiv / Pixivision / `i.pximg.net` / `pixap://` / `pixiv://` / `pixez://` URL candidate from raw input
     /// (including share-sheet text such as `"作品名 | 画师 #pixiv https://www.pixiv.net/artworks/123456"`).
     public static func extractCandidateURLString(from input: String) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1268,7 +1268,7 @@ public enum PixivLinkParser {
         let ns = trimmed as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
 
-        // 1) Explicit scheme URLs (`https://...pixiv.net...`, `https://i.pximg.net/...`, `pixiv://...`, `pixez://...`)
+        // 1) Explicit scheme URLs (`https://...pixiv.net...`, `https://i.pximg.net/...`, `pixap://...`, `pixiv://...`, `pixez://...`)
         if let match = firstRange(in: trimmed, range: fullRange, regex: Self.schemeRegex) {
             return cleanExtractedURL(ns.substring(with: match), addHTTPSIfMissing: false)
         }
@@ -1310,9 +1310,9 @@ public enum PixivLinkParser {
             return val
         }
 
-        // 1) Custom URL schemes: `pixiv://...` / `pixez://...`
+        // 1) Custom URL schemes: `pixap://...` / `pixiv://...` / `pixez://...`
         let isCustomWebHost: Bool
-        if scheme == "pixiv" || scheme == "pixez" {
+        if scheme == "pixap" || scheme == "pixiv" || scheme == "pixez" {
             // Leave OAuth PKCE callback (`pixiv://account/login?code=...`) untouched.
             if host == "account" { return nil }
 
@@ -1343,8 +1343,8 @@ public enum PixivLinkParser {
                 break
             }
 
-            // Allow `pixez://pixiv.net/artworks/<id>` (Tinker widget), `pixez://www.pixiv.net/...`,
-            // `pixez://pixivision.net/...`, and `pixez://i.pximg.net/...` to fall through into web path parsing.
+            // Allow `pixap://pixiv.net/artworks/<id>` (widget), `pixez://...`, `pixiv://...`,
+            // `pixap://pixivision.net/...`, and `pixap://i.pximg.net/...` to fall through into web path parsing.
             isCustomWebHost = host == "pixiv.net"
                 || host.hasSuffix(".pixiv.net")
                 || host == "pixivision.net"

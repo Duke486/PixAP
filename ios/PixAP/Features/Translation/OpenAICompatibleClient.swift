@@ -182,8 +182,8 @@ protocol TranslationBackend: Sendable {
     func testConnection(config: TranslationConfigSnapshot) async throws -> TranslationConnectionTestResult
 }
 
-/// High-speed OpenAI-compatible SSE streaming client tuned for instant Immersive-Translate-like
-/// time-to-first-reveal across DeepSeek, Gemini, Qwen, OpenAI, and third-party relays.
+/// High-speed OpenAI-compatible SSE streaming client tuned for rapid progressive
+/// time-to-first-reveal across DeepSeek, Gemini, Qwen, OpenAI, and custom endpoints.
 final class OpenAICompatibleClient: TranslationBackend, @unchecked Sendable {
     static let shared = OpenAICompatibleClient()
 
@@ -1917,7 +1917,11 @@ enum DemoMockTranslator {
         "青空のバルコニー": "青空下的阳台",
         "午後三時のティータイム": "午后三点的茶歇时光",
         "海辺の無人駅・17:30": "海边无人车站 · 17:30",
-        "SNOW MIKU 2026": "雪初音 2026",
+        "白銀の雪精霊": "白银雪精灵",
+        "夕映えの星地図師": "暮色星图师",
+        "ベレー帽のステージガール": "贝雷帽舞台少女",
+        "Pop☆Spark!": "Pop☆Spark!",
+        "CORAL SIGNAL // EP": "CORAL SIGNAL // EP",
         "古い石門と魔導書": "古石门与魔导书",
         "紅葉の石段": "红叶石阶",
         "夏の歩道橋": "夏日过街天桥",

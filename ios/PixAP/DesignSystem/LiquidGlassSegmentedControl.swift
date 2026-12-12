@@ -458,8 +458,43 @@ final class LiquidGlassSegmentedControl: UIControl {
         activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
     }
 
+    private func shouldYieldLeftEdgeToSwipeBack() -> Bool {
+        var responder: UIResponder? = next
+        var depth = 0
+        while let current = responder, depth < 24 {
+            if let vc = current as? UIViewController {
+                if let nav = vc.navigationController {
+                    if nav.viewControllers.count > 1 {
+                        return true
+                    }
+                    if nav.presentingViewController != nil,
+                       nav.modalPresentationStyle == .fullScreen || nav.modalPresentationStyle == .overFullScreen {
+                        return true
+                    }
+                }
+                if vc.presentingViewController != nil,
+                   vc.modalPresentationStyle == .fullScreen || vc.modalPresentationStyle == .overFullScreen {
+                    return true
+                }
+                if vc is UITabBarController {
+                    return false
+                }
+            }
+            responder = current.next
+            depth += 1
+        }
+        return false
+    }
+
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         guard !segmentFrames.isEmpty else { return false }
+        // 用户决策：在支持左边缘右滑返回的页面中，物理左边缘（window.x < 22pt）让行给系统返回手势，
+        // 避免在边缘容差带起手时闪烁玻璃镜头或误截返回手势。
+        if let window = self.window,
+           touch.location(in: window).x < 22,
+           shouldYieldLeftEdgeToSwipeBack() {
+            return false
+        }
         feedback.prepare()
         let pt = touch.location(in: self)
         let idx = segmentIndex(forX: pt.x)

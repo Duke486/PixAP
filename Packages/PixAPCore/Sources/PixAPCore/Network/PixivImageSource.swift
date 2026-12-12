@@ -17,7 +17,7 @@ public enum PixivHosts {
     public static let cloudflareDohHost = "1dot1dot1dot1.cloudflare-dns.com"
     public static let cloudflareDohIPs = ["104.16.248.249", "104.16.249.249"]
 
-    // 用户决策：移除已失效的 app-api.pixiv.net / oauth.secure.pixiv.net 旧 IP 210.140.139.155，仅保留图床直连兜底 IP。
+    // 用户决策：移除已失效的旧版 API IP 配置，仅保留图床兼容连接默认地址。
     public static let defaultCompatibleIPs: [String: String] = [
         image: "210.140.139.133",
         imageStatic: "210.140.139.133",

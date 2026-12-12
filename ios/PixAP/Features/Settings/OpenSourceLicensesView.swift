@@ -25,7 +25,7 @@ struct OpenSourceLicensesView: View {
                 licenseName: "GNU GPL v3.0",
                 role: model.l10n(
                     "about_licenses_pixap_role",
-                    fallback: "面向 Apple 平台的自由软件，由 Duke486 维护"
+                    fallback: "面向 Apple 平台的自由软件，由 Duke486 于 2026 年全面重构并维护"
                 ),
                 symbol: "app.badge.checkmark",
                 urlString: "https://github.com/Duke486/PixAP/blob/main/LICENSE",
@@ -66,7 +66,7 @@ struct OpenSourceLicensesView: View {
                 licenseName: "zlib License",
                 role: model.l10n(
                     "about_licenses_zlib_role",
-                    fallback: "动图数据解压支持（libz）"
+                    fallback: "动图与网络响应数据解压支持（libz）"
                 ),
                 symbol: "archivebox",
                 urlString: "https://zlib.net/zlib_license.html",
@@ -173,7 +173,7 @@ private struct LicenseDetailDocumentView: View {
                                     model.l10n("about_licenses_view_online", fallback: "在线查看原文")
                                 )
                                 .font(.caption.weight(.semibold))
-                                PixAPExternalLinkIcon(size: 12, lineWidth: 1.55)
+                                PixAPExternalLinkIcon(size: 12, lineWidth: 1.3)
                             }
                             .foregroundStyle(Color.accentColor)
                             .padding(.top, 2)

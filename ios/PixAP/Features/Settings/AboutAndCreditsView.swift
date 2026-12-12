@@ -241,7 +241,7 @@ struct AboutSettingsView: View {
                 }
             }
 
-            Section(header: Text(model.l10n("about_acknowledgments_section", fallback: "致谢与灵感来源"))) {
+            Section {
                 aboutActionRow(
                     id: "upstream",
                     title: "PixEz Flutter",
@@ -255,7 +255,7 @@ struct AboutSettingsView: View {
                 aboutActionRow(
                     id: "pixiv-swiftui",
                     title: "Pixiv-SwiftUI",
-                    detail: model.l10n("about_credit_pixiv_swiftui", fallback: "Eslzzyl · 功能与原生体验参考"),
+                    detail: model.l10n("about_credit_pixiv_swiftui", fallback: "Eslzzyl · 产品思路与体验启发"),
                     symbol: "sparkles.rectangle.stack",
                     isExternalLink: true
                 ) {
@@ -265,7 +265,7 @@ struct AboutSettingsView: View {
                 aboutActionRow(
                     id: "hanairo",
                     title: "Hanairo",
-                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 界面与交互参考"),
+                    detail: model.l10n("about_credit_hanairo", fallback: "youshen2 · 视觉风格与交互启发"),
                     symbol: "drop.halffull",
                     isExternalLink: true
                 ) {
@@ -295,6 +295,15 @@ struct AboutSettingsView: View {
                 }
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-about-upstream-credits")
+            } header: {
+                Text(model.l10n("about_acknowledgments_section", fallback: "致谢与灵感来源"))
+            } footer: {
+                Text(
+                    model.l10n(
+                        "about_acknowledgments_footer",
+                        fallback: "对 Pixiv-SwiftUI 与 Hanairo 的致谢仅限于产品思路与体验启发，PixAP 未复制或引用上述项目的任何源代码，全部功能均独立实现。"
+                    )
+                )
             }
         }
         .task {
@@ -438,7 +447,7 @@ struct AboutSettingsView: View {
                 SettingsRowLabel(title: title, detail: detail, symbol: symbol)
                 Spacer()
                 if isExternalLink {
-                    PixAPExternalLinkIcon(size: 13.5, lineWidth: 1.55)
+                    PixAPExternalLinkIcon(size: 13, lineWidth: 1.35)
                         .foregroundStyle(.tertiary)
                 } else {
                     Image(systemName: "chevron.right")
@@ -490,14 +499,16 @@ struct UpstreamCreditsView: View {
 
     private var creditEntries: [CreditEntry] {
         let isDemo = model.isDemoMode
-        let meAvatar = DemoAssetBundle.filePath(for: "assets/images/me.jpg") ?? "assets/images/me.jpg"
-        let rightNowAvatar = DemoAssetBundle.filePath(for: "assets/images/right_now.jpg") ?? "assets/images/right_now.jpg"
+        let perolAvatar = isDemo
+            ? (DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: 33)) ?? DemoAssetBundle.canonicalAssetPath(index: 33))
+            : "https://avatars.githubusercontent.com/u/16934707?s=96"
+        let rightNowAvatar = "sf:person.crop.circle.fill"
         let skimigeAvatar = isDemo
             ? (DemoAssetBundle.filePath(for: DemoAssetBundle.canonicalAssetPath(index: 32)) ?? DemoAssetBundle.canonicalAssetPath(index: 32))
             : "https://avatars.githubusercontent.com/u/9017470?s=96"
 
         var entries: [CreditEntry] = [
-            CreditEntry(id: "Perol_Notsfsssf", name: "Perol_Notsfsssf", detail: model.l10n("perol_message"), avatarSource: meAvatar),
+            CreditEntry(id: "Perol_Notsfsssf", name: "Perol_Notsfsssf", detail: model.l10n("perol_message"), avatarSource: perolAvatar),
             CreditEntry(id: "Right now", name: "Right now", detail: model.l10n("right_now_message"), avatarSource: rightNowAvatar),
             CreditEntry(id: "Skimige", name: "Skimige", detail: model.l10n("skimige_message"), avatarSource: skimigeAvatar),
         ]
@@ -549,7 +560,15 @@ private struct CreditAvatarView: View {
 
     var body: some View {
         Group {
-            if let localPath = DemoAssetBundle.filePath(for: source),
+            if source.hasPrefix("sf:") {
+                let symbol = String(source.dropFirst(3))
+                ZStack {
+                    Color.secondary.opacity(0.14)
+                    Image(systemName: symbol)
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            } else if let localPath = DemoAssetBundle.filePath(for: source),
                let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if !source.hasPrefix("http"),

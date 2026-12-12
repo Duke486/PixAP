@@ -272,7 +272,7 @@ final class NovelReaderViewModel: ObservableObject {
     let totalPagesBox = NovelTotalPagesBox(totalPages: 1)
     @Published var keyboardTurnRequest = NovelCurlTurnRequest()
     /// `false` = Novel Detail surface (cover, tags, caption, TOC, Start Reading);
-    /// `true` = Pure immersive reading surface (prose only, Apple Books theme & chrome).
+    /// `true` = Pure immersive reading surface (prose only, distraction-free theme & chrome).
     @Published var isReadingModeActive: Bool
 
     private var settingsObserver: NSObjectProtocol?
@@ -4689,14 +4689,33 @@ final class NovelReaderViewModel: ObservableObject {
 
 // MARK: - Novel Reader UIViewController (Hosts SwiftUI + TextKit 2 + Mac Keyboard Shortcuts)
 
-final class NovelReaderViewController: UIViewController {
+@MainActor
+private final class NovelReadingEdgeExitState: ObservableObject {
+    @Published var isDragging = false
+    @Published var offsetX: CGFloat = 0
+    @Published var containerWidth: CGFloat = 393
+    var hasPresentedSheet = false
+    var onExitCommitted: (() -> Void)?
+}
+
+final class NovelReaderViewController: UIViewController,
+    UIGestureRecognizerDelegate,
+    PixAPEdgeSwipeBackControlling {
     private let viewModel: NovelReaderViewModel
     private let startWithSettingsSheet: Bool
     private let startWithChromeHidden: Bool
     private var hostingController: UIHostingController<NovelReaderRootView>?
     private var commentsTransition: PadBottomGlassSheetTransition?
+    private let readingEdgeExitState = NovelReadingEdgeExitState()
+    private var readingExitEdgePan: UIScreenEdgePanGestureRecognizer?
+    private var readingExitSettleTask: Task<Void, Never>?
     // 用户决策：阅读器状态栏时钟与电量监听统一绑定 VC 生命周期并由 NovelStatusClockLease.deinit 兜底关闭，消除后台离屏页多余定时唤醒与电池监听泄漏。
     private let statusClockLease = NovelStatusClockLease()
+
+    // 用户决策：小说正文阅读态左边缘右滑先退回小说详情页，在小说详情页再左边缘右滑才退出整个阅读器。
+    var allowsEdgeSwipeBack: Bool {
+        !viewModel.isReadingModeActive
+    }
 
     init(
         novelId: Int,
@@ -4729,9 +4748,11 @@ final class NovelReaderViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
+        configureEdgeSwipeBack()
 
         let rootView = NovelReaderRootView(
             viewModel: viewModel,
+            edgeExitState: readingEdgeExitState,
             initialShowSettingsSheet: startWithSettingsSheet,
             initialChromeHidden: startWithChromeHidden,
             onClose: { [weak self] in self?.handleClose() },
@@ -4760,6 +4781,137 @@ final class NovelReaderViewController: UIViewController {
         ])
         host.didMove(toParent: self)
         self.hostingController = host
+        installReadingExitEdgePan()
+    }
+
+    private func installReadingExitEdgePan() {
+        let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleReadingExitEdgePan(_:)))
+        edgePan.edges = .left
+        edgePan.cancelsTouchesInView = true
+        edgePan.delaysTouchesBegan = false
+        edgePan.delegate = self
+        view.addGestureRecognizer(edgePan)
+        readingExitEdgePan = edgePan
+    }
+
+    private func canBeginReadingExitEdgePan() -> Bool {
+        viewModel.isReadingModeActive
+            && !viewModel.isLoading
+            && viewModel.errorMessage == nil
+            && !readingEdgeExitState.hasPresentedSheet
+            && presentedViewController == nil
+            && transitionCoordinator == nil
+            && (navigationController?.transitionCoordinator == nil)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === readingExitEdgePan {
+            return canBeginReadingExitEdgePan()
+        }
+        return true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === readingExitEdgePan,
+              let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else {
+            return true
+        }
+        guard canBeginReadingExitEdgePan() else { return false }
+        let vel = pan.velocity(in: view)
+        let tr = pan.translation(in: view)
+        let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+        let dx = useVel ? vel.x : tr.x
+        let dy = useVel ? vel.y : tr.y
+        return dx > 0 && dx >= abs(dy) * 0.8
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === readingExitEdgePan,
+              otherGestureRecognizer !== gestureRecognizer,
+              canBeginReadingExitEdgePan() else {
+            return false
+        }
+        return otherGestureRecognizer is UIPanGestureRecognizer
+            && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+    }
+
+    @objc private func handleReadingExitEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let width = max(1, view.bounds.width)
+        let dx = max(0, pan.translation(in: view).x)
+        let vx = pan.velocity(in: view).x
+
+        switch pan.state {
+        case .began:
+            readingExitSettleTask?.cancel()
+            readingExitSettleTask = nil
+            readingEdgeExitState.containerWidth = width
+            readingEdgeExitState.isDragging = true
+            readingEdgeExitState.offsetX = min(width, dx)
+
+        case .changed:
+            readingEdgeExitState.containerWidth = width
+            readingEdgeExitState.offsetX = min(width, dx)
+
+        case .ended, .cancelled, .failed:
+            let shouldCommit = pan.state == .ended && (dx > width * 0.28 || vx > 650)
+            readingExitSettleTask?.cancel()
+            if shouldCommit {
+                if UIAccessibility.isReduceMotionEnabled {
+                    readingEdgeExitState.onExitCommitted?()
+                    readingEdgeExitState.isDragging = false
+                    readingEdgeExitState.offsetX = 0
+                } else {
+                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)) {
+                        readingEdgeExitState.offsetX = width
+                    }
+                    readingExitSettleTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 230_000_000)
+                        guard let self, !Task.isCancelled else { return }
+                        self.readingEdgeExitState.onExitCommitted?()
+                        self.readingEdgeExitState.isDragging = false
+                        self.readingEdgeExitState.offsetX = 0
+                        self.readingExitSettleTask = nil
+                    }
+                }
+            } else {
+                if UIAccessibility.isReduceMotionEnabled {
+                    readingEdgeExitState.offsetX = 0
+                    readingEdgeExitState.isDragging = false
+                } else {
+                    withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
+                        readingEdgeExitState.offsetX = 0
+                    }
+                    readingExitSettleTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 290_000_000)
+                        guard let self, !Task.isCancelled else { return }
+                        if self.readingEdgeExitState.offsetX <= 0.5 {
+                            self.readingEdgeExitState.isDragging = false
+                        }
+                        self.readingExitSettleTask = nil
+                    }
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func configureEdgeSwipeBack() {
+        if let nav = navigationController {
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        configureEdgeSwipeBack()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -4798,6 +4950,10 @@ final class NovelReaderViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        readingExitSettleTask?.cancel()
+        readingExitSettleTask = nil
+        readingEdgeExitState.isDragging = false
+        readingEdgeExitState.offsetX = 0
         UIApplication.shared.isIdleTimerDisabled = false
         statusClockLease.setActive(false)
         viewModel.saveLocalReadingProgress()
@@ -5092,6 +5248,7 @@ private enum NovelReaderCopy {
 
 private struct NovelReaderRootView: View {
     @ObservedObject var viewModel: NovelReaderViewModel
+    @ObservedObject var edgeExitState: NovelReadingEdgeExitState
     @ObservedObject private var fontManager = NovelFontManager.shared
     @Environment(\.colorScheme) private var systemColorScheme
     var initialShowSettingsSheet: Bool = false
@@ -5229,100 +5386,151 @@ private struct NovelReaderRootView: View {
     }
 
     var body: some View {
+        let isInteractiveReadingExit = viewModel.isReadingModeActive
+            && !viewModel.isLoading
+            && viewModel.errorMessage == nil
+            && edgeExitState.isDragging
+        let exitProgress = isInteractiveReadingExit
+            ? min(max(0, edgeExitState.offsetX / max(1, edgeExitState.containerWidth)), 1)
+            : 0
+
         ZStack(alignment: .top) {
-            activeBackgroundColor
-                .ignoresSafeArea()
-
-            if viewModel.isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text(novelReaderL10n("novel_loading_text", fallback: "正在载入小说…"))
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
+            if isInteractiveReadingExit {
+                ZStack(alignment: .top) {
+                    Color.pixapGroupedBackground
+                        .ignoresSafeArea()
+                    novelDetailSurface
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = viewModel.errorMessage {
-                VStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.secondary)
-                    Text(novelReaderL10n("board_load_failed", fallback: "加载失败"))
-                        .font(.headline)
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-                    Button(novelReaderL10n("retry", fallback: "重试")) {
-                        Task { await viewModel.load(force: true) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.isReadingModeActive {
-                readerScrollContent
-            } else {
-                novelDetailSurface
-            }
-
-            if !viewModel.isReadingModeActive || !chromeHidden {
-                topFloatingChrome
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(21)
-            }
-
-            if viewModel.isReadingModeActive && !viewModel.isLoading && viewModel.errorMessage == nil && !chromeHidden {
-                VStack {
-                    Spacer()
-                    bottomReaderDock
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(20)
-            }
-
-            if let tip = viewModel.seamlessTipMessage, viewModel.isReadingModeActive {
-                NovelSeamlessEpisodeTipPill(message: tip, systemImage: viewModel.seamlessTipIcon)
-                    .padding(.top, chromeHidden ? 16 : 62)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(25)
-            }
-
-            if let origin = viewModel.jumpReturnOrigin,
-               viewModel.isReadingModeActive && !viewModel.isLoading && viewModel.errorMessage == nil {
-                VStack {
-                    Spacer()
-                    NovelJumpReturnCapsule(
-                        originLabel: origin.label,
-                        onReturn: {
-                            resetPageTurnDragState()
-                            viewModel.returnToJumpOrigin()
-                        },
-                        onDismiss: {
-                            viewModel.dismissJumpReturn()
-                        }
-                    )
-                    .padding(.bottom, chromeHidden ? 44 : 132)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(24)
-            }
-
-            if let feedback = pageTurnFeedback, viewModel.isReadingModeActive, chromeHidden, viewModel.jumpReturnOrigin == nil {
-                VStack {
-                    Spacer()
-                    Text(feedback)
-                        .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.bottom, 28)
-                }
+                .offset(x: -edgeExitState.containerWidth * 0.25 * (1 - exitProgress))
                 .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+
+                Color.black
+                    .opacity(0.22 * (1 - exitProgress))
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
+
+            ZStack(alignment: .top) {
+                activeBackgroundColor
+                    .ignoresSafeArea()
+
+                if viewModel.isLoading {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text(novelReaderL10n("novel_loading_text", fallback: "正在载入小说…"))
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = viewModel.errorMessage {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 30))
+                            .foregroundStyle(.secondary)
+                        Text(novelReaderL10n("board_load_failed", fallback: "加载失败"))
+                            .font(.headline)
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28)
+                        Button(novelReaderL10n("retry", fallback: "重试")) {
+                            Task { await viewModel.load(force: true) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewModel.isReadingModeActive {
+                    readerScrollContent
+                } else {
+                    novelDetailSurface
+                }
+
+                if !viewModel.isReadingModeActive || !chromeHidden {
+                    topFloatingChrome
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(21)
+                }
+
+                if viewModel.isReadingModeActive && !viewModel.isLoading && viewModel.errorMessage == nil && !chromeHidden {
+                    VStack {
+                        Spacer()
+                        bottomReaderDock
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
+                }
+
+                if let tip = viewModel.seamlessTipMessage, viewModel.isReadingModeActive {
+                    NovelSeamlessEpisodeTipPill(message: tip, systemImage: viewModel.seamlessTipIcon)
+                        .padding(.top, chromeHidden ? 16 : 62)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(25)
+                }
+
+                if let origin = viewModel.jumpReturnOrigin,
+                   viewModel.isReadingModeActive && !viewModel.isLoading && viewModel.errorMessage == nil {
+                    VStack {
+                        Spacer()
+                        NovelJumpReturnCapsule(
+                            originLabel: origin.label,
+                            onReturn: {
+                                resetPageTurnDragState()
+                                viewModel.returnToJumpOrigin()
+                            },
+                            onDismiss: {
+                                viewModel.dismissJumpReturn()
+                            }
+                        )
+                        .padding(.bottom, chromeHidden ? 44 : 132)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(24)
+                }
+
+                if let feedback = pageTurnFeedback, viewModel.isReadingModeActive, chromeHidden, viewModel.jumpReturnOrigin == nil {
+                    VStack {
+                        Spacer()
+                        Text(feedback)
+                            .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .glassEffect(.regular, in: .capsule)
+                            .padding(.bottom, 28)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .offset(x: isInteractiveReadingExit ? edgeExitState.offsetX : 0)
+            .shadow(
+                color: isInteractiveReadingExit ? Color.black.opacity(0.22 * (1 - exitProgress)) : .clear,
+                radius: isInteractiveReadingExit ? 16 : 0,
+                x: isInteractiveReadingExit ? -4 : 0,
+                y: 0
+            )
         }
         .preferredColorScheme(viewModel.isReadingModeActive ? viewModel.readerTheme.preferredColorScheme : nil)
+        .onAppear {
+            edgeExitState.onExitCommitted = {
+                showSettingsSheet = false
+                showTOCSheet = false
+                showSearchSheet = false
+                chromeHidden = false
+                viewModel.exitReadingToDetail()
+            }
+            edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
+        }
+        .onChange(of: showSettingsSheet) { _, _ in
+            edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
+        }
+        .onChange(of: showTOCSheet) { _, _ in
+            edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
+        }
+        .onChange(of: showSearchSheet) { _, _ in
+            edgeExitState.hasPresentedSheet = showSettingsSheet || showTOCSheet || showSearchSheet
+        }
         .task {
             screenBrightness = readCurrentScreenBrightness()
             if initialChromeHidden && !didApplyInitialChromeState {
@@ -5631,7 +5839,7 @@ private struct NovelReaderRootView: View {
         .padding(.top, 10)
     }
 
-    /// Ergonomic Apple Books-style bottom floating Liquid Glass reader dock (thumb-reachable).
+    /// Ergonomic bottom floating Liquid Glass reader dock (thumb-reachable).
     private var bottomReaderDock: some View {
         let isPadLandscape = UIDevice.current.isPadOrMac && viewModel.viewportSize.width >= 720 && viewModel.viewportSize.width > viewModel.viewportSize.height
         let displayFraction = isScrubbingProgress ? scrubFraction : viewModel.readingProgressFraction
@@ -5704,7 +5912,8 @@ private struct NovelReaderRootView: View {
                     .disabled(!canGoNext)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, viewModel.isPagedMode ? 14 : 26)
+            .padding(.trailing, 14)
 
             // Quick Action Row
             HStack(spacing: 4) {
@@ -6771,7 +6980,7 @@ private struct NovelReaderRootView: View {
         .buttonStyle(.plain)
     }
 
-    /// Compact live Apple Books-style reading appearance & typography panel.
+    /// Compact live reading appearance & typography panel.
     /// Leaves the novel page visible above the sheet so every change previews in real time.
     private var readerTypographySheet: some View {
         ScrollView {
@@ -8127,7 +8336,6 @@ private struct NovelReaderNonCurlStageView: View {
     @State private var inFlightTurnDirection: Int = 0
     @State private var isSnapBackAnimating = false
     @State private var pageTurnAnimationToken: UInt64 = 0
-    @GestureState private var isPageDragGestureActive = false
 
     private var isActivelyTurning: Bool {
         pageTurnStyle != .none
@@ -8407,20 +8615,15 @@ private struct NovelReaderNonCurlStageView: View {
                     onToggleChrome()
                 }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 12, coordinateSpace: .local)
-                    .updating($isPageDragGestureActive) { _, state, _ in
-                        state = true
-                    }
-                    .onChanged { value in
-                        guard value.startLocation.x >= 28 else { return }
+            .gesture(
+                NovelHorizontalPagePanGesture(
+                    leftEdgeExclusionWidth: 28,
+                    horizontalBias: 1.15,
+                    onChanged: { dx, _ in
                         if inFlightTurnDirection != 0 {
                             flushInFlightTurnIfNeeded()
                         }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
                         if !isDraggingPage {
-                            guard abs(dx) > abs(dy) * 1.15, abs(dx) > 8 else { return }
                             isDraggingPage = true
                         }
                         let liveCanPrev = canMoveInDirection(-1)
@@ -8437,12 +8640,10 @@ private struct NovelReaderNonCurlStageView: View {
                             let dragScale: CGFloat = pageWidth > 500 ? 1.35 : 1.0
                             pageTurnProgress = max(-1, min(1, (dx * dragScale) / max(pageWidth, 1)))
                         }
-                    }
-                    .onEnded { value in
+                    },
+                    onEnded: { dx, vx in
                         guard isDraggingPage else { return }
                         isDraggingPage = false
-                        let dx = value.translation.width
-                        let vx = value.velocity.width
                         let liveCanPrev = canMoveInDirection(-1)
                         let liveCanNext = canMoveInDirection(1)
                         let decision = NovelPageTurnTiming.evaluateDragCommit(
@@ -8462,7 +8663,15 @@ private struct NovelReaderNonCurlStageView: View {
                                 onSwitchEpisode(-1)
                             }
                         }
+                    },
+                    onCancelled: {
+                        guard isDraggingPage else { return }
+                        isDraggingPage = false
+                        if inFlightTurnDirection == 0 && abs(pageTurnProgress) > 0.001 {
+                            triggerSnapBackAnimation()
+                        }
                     }
+                )
             )
             .onChange(of: turnRequest) { _, req in
                 guard req.direction != 0 else { return }
@@ -8470,14 +8679,6 @@ private struct NovelReaderNonCurlStageView: View {
             }
             .onChange(of: resetToken) { _, _ in
                 resetLocalDragState()
-            }
-            .onChange(of: isPageDragGestureActive) { _, active in
-                if !active && isDraggingPage {
-                    isDraggingPage = false
-                    if inFlightTurnDirection == 0 && abs(pageTurnProgress) > 0.001 {
-                        triggerSnapBackAnimation()
-                    }
-                }
             }
     }
 }

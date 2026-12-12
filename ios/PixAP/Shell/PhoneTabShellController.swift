@@ -267,6 +267,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             presentWhenReady { presenter in
                 let reader = SpotlightArticleViewController(spotlight: item)
                 reader.modalPresentationStyle = .fullScreen
+                reader.enableModalEdgeSwipeBack()
                 presenter.present(reader, animated: true)
             }
 
@@ -552,6 +553,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
 // MARK: - Unified System Left-Edge Interactive Swipe-Back Coordinator
 
+/// Optional protocol allowing a view controller to dynamically gate left-edge interactive
+/// swipe-back (for example while a blocking onboarding spotlight guide is visible).
+@MainActor
+protocol PixAPEdgeSwipeBackControlling: AnyObject {
+    var allowsEdgeSwipeBack: Bool { get }
+}
+
 @MainActor
 private enum PixAPEdgeSwipeBackKeys {
     static var coordinator: UInt8 = 0
@@ -634,22 +642,28 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
     private weak var hostViewController: UIViewController?
     var allowModalRootEdgeDismiss: Bool
 
-    private lazy var modalEdgePan: UIScreenEdgePanGestureRecognizer = {
+    private var modalEdgePan: UIScreenEdgePanGestureRecognizer?
+
+    private func ensureModalEdgePan() -> UIScreenEdgePanGestureRecognizer {
+        if let existing = modalEdgePan {
+            return existing
+        }
         let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleModalEdgePan(_:)))
         gesture.edges = .left
         gesture.cancelsTouchesInView = true
         gesture.delaysTouchesBegan = false
         gesture.delegate = self
+        modalEdgePan = gesture
         return gesture
-    }()
+    }
 
     private var activeTransition: PixAPInteractiveSlideDismissController?
     private weak var savedTransitioningDelegate: UIViewControllerTransitioningDelegate?
 
     var isInteracting: Bool {
         activeTransition != nil
-            || modalEdgePan.state == .began
-            || modalEdgePan.state == .changed
+            || modalEdgePan?.state == .began
+            || modalEdgePan?.state == .changed
     }
 
     init(host: UIViewController, allowModalRootEdgeDismiss: Bool) {
@@ -665,29 +679,47 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
             pop.isEnabled = true
             pop.delegate = self
         }
-        if allowModalRootEdgeDismiss, modalEdgePan.view !== host.view {
-            modalEdgePan.view?.removeGestureRecognizer(modalEdgePan)
-            host.view.addGestureRecognizer(modalEdgePan)
-        } else if !allowModalRootEdgeDismiss, modalEdgePan.view != nil {
-            modalEdgePan.view?.removeGestureRecognizer(modalEdgePan)
+        if allowModalRootEdgeDismiss {
+            let edgePan = ensureModalEdgePan()
+            if edgePan.view !== host.view {
+                edgePan.view?.removeGestureRecognizer(edgePan)
+                host.view.addGestureRecognizer(edgePan)
+            }
+        } else if let edgePan = modalEdgePan, edgePan.view != nil {
+            edgePan.view?.removeGestureRecognizer(edgePan)
         }
     }
 
     private func shouldBeginNavigationPop(for nav: UINavigationController) -> Bool {
-        nav.viewControllers.count > 1
-            && nav.transitionCoordinator == nil
-            && nav.presentedViewController == nil
-            && !nav.isBeingDismissed
-            && !nav.isBeingPresented
-            && activeTransition == nil
+        guard nav.viewControllers.count > 1,
+              nav.transitionCoordinator == nil,
+              nav.presentedViewController == nil,
+              !nav.isBeingDismissed,
+              !nav.isBeingPresented,
+              activeTransition == nil else {
+            return false
+        }
+        if let controlling = nav.topViewController as? PixAPEdgeSwipeBackControlling,
+           !controlling.allowsEdgeSwipeBack {
+            return false
+        }
+        return true
     }
 
     private func canBeginModalEdgeDismiss(for host: UIViewController) -> Bool {
         guard allowModalRootEdgeDismiss else { return false }
         if let nav = host as? UINavigationController {
             guard nav.viewControllers.count == 1 else { return false }
+            if let controlling = nav.topViewController as? PixAPEdgeSwipeBackControlling,
+               !controlling.allowsEdgeSwipeBack {
+                return false
+            }
         } else {
             guard host.navigationController == nil else { return false }
+            if let controlling = host as? PixAPEdgeSwipeBackControlling,
+               !controlling.allowsEdgeSwipeBack {
+                return false
+            }
         }
         guard let presenter = host.presentingViewController,
               !presenter.isBeingDismissed,
@@ -713,7 +745,7 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
            gestureRecognizer === nav.interactivePopGestureRecognizer {
             return shouldBeginNavigationPop(for: nav)
         }
-        if gestureRecognizer === modalEdgePan {
+        if let edgePan = modalEdgePan, gestureRecognizer === edgePan {
             return canBeginModalEdgeDismiss(for: host)
         }
         return true
@@ -725,13 +757,16 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
            gestureRecognizer === nav.interactivePopGestureRecognizer {
             return shouldBeginNavigationPop(for: nav)
         }
-        if gestureRecognizer === modalEdgePan {
-            guard canBeginModalEdgeDismiss(for: host) else { return false }
-            let referenceView = host.view.window ?? host.view.superview ?? host.view!
-            let vel = modalEdgePan.velocity(in: referenceView)
-            if abs(vel.x) > 1 || abs(vel.y) > 1 {
-                guard vel.x >= -15, abs(vel.x) >= abs(vel.y) * 0.55 else { return false }
-            }
+        if let edgePan = modalEdgePan, gestureRecognizer === edgePan {
+            guard canBeginModalEdgeDismiss(for: host),
+                  let hostView = host.view else { return false }
+            let referenceView = hostView.window ?? hostView.superview ?? hostView
+            let vel = edgePan.velocity(in: referenceView)
+            let trans = edgePan.translation(in: referenceView)
+            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
+            let dx = useVel ? vel.x : trans.x
+            let dy = useVel ? vel.y : trans.y
+            guard dx > 0, dx >= abs(dy) * 0.8 else { return false }
             return true
         }
         return true
@@ -751,7 +786,7 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
             return otherGestureRecognizer is UIPanGestureRecognizer
                 && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
         }
-        if gestureRecognizer === modalEdgePan {
+        if let edgePan = modalEdgePan, gestureRecognizer === edgePan {
             guard canBeginModalEdgeDismiss(for: host) else { return false }
             return otherGestureRecognizer is UIPanGestureRecognizer
                 && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
@@ -762,9 +797,9 @@ private final class PixAPEdgeSwipeBackCoordinator: NSObject,
     // MARK: - Modal Root Left-Edge Interactive Dismiss
 
     @objc private func handleModalEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
-        guard let host = hostViewController else { return }
-        let referenceView = host.view.window ?? host.view.superview ?? host.view!
-        let width = max(1, host.view.bounds.width)
+        guard let host = hostViewController, let hostView = host.view else { return }
+        let referenceView = hostView.window ?? hostView.superview ?? hostView
+        let width = max(1, hostView.bounds.width)
         let translation = pan.translation(in: referenceView)
         let velocity = pan.velocity(in: referenceView)
         let dx = max(0, translation.x)

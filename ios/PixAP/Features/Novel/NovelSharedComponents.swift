@@ -12,7 +12,7 @@ private func novelSharedL10nFormat(_ key: String, fallback: String, _ args: CVar
 }
 
 // MARK: - Single-Layer Liquid Glass Segmented Bar for SwiftUI
-// 铁律（AGENTS.md）：全项目所有悬浮分页器与切换器统一使用单层真液态玻璃
+// 铁律：全项目所有悬浮分页器与切换器统一使用单层真液态玻璃
 // `LiquidGlassSegmentedControl`，严禁退回裸 `Picker(.segmented)` 或双层套壳。
 // 用户决策：小说收藏公开/私密切换保持单层液态玻璃胶囊。
 
@@ -1144,7 +1144,7 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
     }
 }
 
-// MARK: - Apple Books-Style Reader Theme & Typography
+// MARK: - Reader Theme & Typography
 
 enum NovelReaderTheme: String, CaseIterable, Identifiable {
     case auto
@@ -2642,8 +2642,8 @@ final class NovelPresenter {
         let hub = NovelHubViewController()
         let nav = UINavigationController(rootViewController: hub)
         nav.setNavigationBarHidden(true, animated: false)
-        nav.enableSystemEdgeSwipeBack()
         nav.modalPresentationStyle = .fullScreen
+        nav.enableSystemEdgeSwipeBack()
         presentedNav = nav
         presenter.present(nav, animated: true)
     }
@@ -2651,12 +2651,13 @@ final class NovelPresenter {
     func presentReader(novelId: Int, preloadedNovel: PixivNovel?, from presenter: UIViewController) {
         let vc = NovelReaderViewController(novelId: novelId, preloadedNovel: preloadedNovel)
         if let nav = presenter.navigationController {
+            nav.enableSystemEdgeSwipeBack()
             nav.pushViewController(vc, animated: true)
         } else {
             let nav = UINavigationController(rootViewController: vc)
             nav.setNavigationBarHidden(true, animated: false)
-            nav.enableSystemEdgeSwipeBack()
             nav.modalPresentationStyle = .fullScreen
+            nav.enableSystemEdgeSwipeBack()
             presenter.present(nav, animated: true)
         }
     }
@@ -2664,12 +2665,13 @@ final class NovelPresenter {
     func presentSeries(seriesId: Int, from presenter: UIViewController) {
         let vc = NovelSeriesViewController(seriesId: seriesId)
         if let nav = presenter.navigationController {
+            nav.enableSystemEdgeSwipeBack()
             nav.pushViewController(vc, animated: true)
         } else {
             let nav = UINavigationController(rootViewController: vc)
             nav.setNavigationBarHidden(true, animated: false)
-            nav.enableSystemEdgeSwipeBack()
             nav.modalPresentationStyle = .fullScreen
+            nav.enableSystemEdgeSwipeBack()
             presenter.present(nav, animated: true)
         }
     }

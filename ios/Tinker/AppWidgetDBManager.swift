@@ -1,3 +1,12 @@
+//
+//  AppWidgetDBManager.swift
+//  Tinker
+//
+//  Created by Perol Notsf on 2022/9/9.
+//  Modified by Duke486 (PixAP), 2026: replaced FMDB with pure libsqlite3 PixAPCore.GlanceIllustStore.
+//  Licensed under GNU GPL v3.0.
+//
+
 import Foundation
 import PixAPCore
 

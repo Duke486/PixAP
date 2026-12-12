@@ -256,8 +256,12 @@ final class SearchResultViewController: UIViewController,
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
         view.accessibilityIdentifier = "native-search-result"
-        navigationController?.setNavigationBarHidden(true, animated: false)
-        navigationController?.enableSystemEdgeSwipeBack()
+        if let nav = navigationController {
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
 
         buildCollectionViews()
         buildHeader()
@@ -303,8 +307,12 @@ final class SearchResultViewController: UIViewController,
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setNavigationBarHidden(true, animated: false)
-        navigationController?.enableSystemEdgeSwipeBack()
+        if let nav = navigationController {
+            nav.setNavigationBarHidden(true, animated: false)
+            nav.enableSystemEdgeSwipeBack()
+        } else {
+            enableModalEdgeSwipeBack()
+        }
         if pendingCoreRefetch {
             pendingCoreRefetch = false
             pendingTranslationReload = false
@@ -2322,7 +2330,10 @@ final class SearchResultViewController: UIViewController,
             let artist = artists[indexPath.item]
             artistCell.configure(with: artist, nsfwMode: config.effectiveNsfwMode)
             artistCell.onTapArtist = { [weak self] in
-                self?.openArtistProfile(artist)
+                guard let self,
+                      self.navigationController?.isPerformingEdgeSwipeBack != true,
+                      !self.isPerformingEdgeSwipeBack else { return }
+                self.openArtistProfile(artist)
             }
             artistCell.onToggleFollow = { [weak self] in
                 self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
@@ -2331,7 +2342,10 @@ final class SearchResultViewController: UIViewController,
                 self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
             }
             artistCell.onTapArtwork = { [weak self] artIndex, _ in
-                self?.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
+                guard let self,
+                      self.navigationController?.isPerformingEdgeSwipeBack != true,
+                      !self.isPerformingEdgeSwipeBack else { return }
+                self.openArtistPreviewPager(artist: artist, initialIndex: artIndex)
             }
             return artistCell
         }
@@ -2339,6 +2353,8 @@ final class SearchResultViewController: UIViewController,
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
+        guard navigationController?.isPerformingEdgeSwipeBack != true,
+              !isPerformingEdgeSwipeBack else { return }
         if collectionView === novelCollectionView {
             guard novels.indices.contains(indexPath.item) else { return }
             openNovelReader(novels[indexPath.item])
