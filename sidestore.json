@@ -18,7 +18,7 @@
       "bundleIdentifier": "com.duke486.pixez.ipad",
       "developerName": "Duke486",
       "subtitle": "Native Swift Pixiv client for iPhone and iPad.",
-      "localizedDescription": "Native Swift Pixiv client for iPhone and iPad, built for Liquid Glass.\n\nFeatures:\n- Pure Swift UI, true-black Dark Mode, and iPad layouts\n- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n- Multi-dimensional tag, AI, and bookmark filtering across artworks and novels\n- CoreText light novel reader with page-turn animations and bilingual reading\n- Offline system translation and optional OpenAI-compatible AI translation\n- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n- Blur/hide content filters, Face ID lock, and local browsing stats\n\nRequires iOS / iPadOS 26.0+. Free and open source under GNU GPL v3.",
+      "localizedDescription": "Native Swift Pixiv client for iPhone and iPad, built for Liquid Glass.\n\nFeatures:\n- Pure Swift UI, true-black Dark Mode, and iPad layouts\n- Illustrations, manga, auto-playing Ugoira, rankings, and 10+ Pixivision article formats\n- Multi-dimensional tag, AI, and bookmark filtering across artworks and novels\n- CoreText light novel reader with page-turn animations and bilingual reading\n- Offline system translation and optional custom AI translation\n- Reverse image search via SauceNAO, Ascii2D, and Trace.moe\n- Blur/hide content filters, Face ID lock, and local browsing stats\n\nRequires iOS / iPadOS 26.0+. Free and open source under GNU GPL v3.",
       "iconURL": "https://raw.githubusercontent.com/Duke486/PixAP/refs/heads/main/docs/posters/pixap-logo.png",
       "tintColor": "#42A5F5",
       "category": "entertainment",
