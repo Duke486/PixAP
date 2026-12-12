@@ -14,7 +14,7 @@ final class ArtworkPagerViewController: UIViewController,
     PixAPEdgeSwipeBackControlling {
 
     var allowsEdgeSwipeBack: Bool {
-        activeDetailController?.isShowingMultiPageJumpGuide != true
+        activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true
     }
 
     private var items: [ArtworkCardItem]
@@ -24,9 +24,13 @@ final class ArtworkPagerViewController: UIViewController,
 
     private let pageVC: UIPageViewController
     private var pullDownPan: UIPanGestureRecognizer?
-    private var leftEdgePan: UIScreenEdgePanGestureRecognizer?
-    private var rightEdgePan: UIScreenEdgePanGestureRecognizer?
+    private var zoomEdgeGate: PixAPZoomEdgeHotZoneGateGesture?
+    private let zoomEdgeDismissDriver = PixAPZoomEdgeDismissDriver()
+    private weak var initialZoomSourceView: UIView?
+    private var fallbackRightEdgePan: UIScreenEdgePanGestureRecognizer?
     private var settingsObserver: NSObjectProtocol?
+    private var lastAppliedPageScrollEnabled: Bool?
+    private var needsPageCacheInvalidation = false
     var zoomAnchorCleanup: (() -> Void)?
 
     // 用户决策：详情页邻页预取严格让位于本页（尤其多图作品），仅在本页首屏/可见图片加载空闲后轻量预取 1 个邻页的首图预览，禁止过度预载。
@@ -60,22 +64,55 @@ final class ArtworkPagerViewController: UIViewController,
         pageVC.viewControllers?.first as? ArtworkDetailViewController
     }
 
-    // 用户决策：多图详情页「下翻直达简介」聚光引导显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导；
-    // 同时必须遵守 UIKit 默认的 `context.willBegin`，仅放行明确的左边缘右滑返回，其余一切方向（含斜拖、慢拖）
-    // 均严格校验触摸点所在滚动视图位于顶部，禁止页面未在顶部时下滑直接关闭。
+    private var pageScrollView: UIScrollView? {
+        pageVC.view.subviews.first(where: { $0 is UIScrollView }) as? UIScrollView
+    }
+
+    private var canSwipeBetweenArtworks: Bool {
+        PixAPRuntime.shared.settings.swipeChangeArtwork
+            && items.count > 1
+            && (activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true)
+    }
+
+    // 用户决策：多图详情页「下翻直达简介」聚光引导预锁定与显示期间，阻止 `.zoom` 交互下拉/边缘手势直接关闭页面绕过引导；
+    // 作品详情页使用热区分区兼顾「左右边缘滑动返回」与「中间安全区左右滑动切换作品」：
+    // - 左边缘 48pt 向右滑、右边缘 48pt 向左滑（开启允许右侧返回时）保留预见性底层透视与一镜到底回弹；
+    // - 画面中间安全区（及未开启右侧返回时的右边缘）水平滑动全部让位于作品分页器；
+    // - 纵向向下拖拽严格校验触摸点所在滚动视图位于顶部，禁止页面未在顶部时下滑直接关闭。
     func makeZoomOptions() -> UIViewController.Transition.ZoomOptions {
+        initialZoomSourceView = zoomSource?.sourceImageView(forArtworkID: currentArtworkID)
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak self] context in
-            guard context.willBegin else { return false }
-            guard let self, let detail = self.activeDetailController else { return true }
-            if detail.isShowingMultiPageJumpGuide {
+            guard let self, let detail = self.activeDetailController else { return context.willBegin }
+            if detail.isBlockingInteractionForMultiPageJumpGuide {
                 return false
             }
-            let isLeftEdgeSwipeBack = context.location.x <= 44
-                && context.velocity.dx > 0
-                && abs(context.velocity.dx) > abs(context.velocity.dy)
-            if isLeftEdgeSwipeBack {
+            let dx = context.velocity.dx
+            let dy = context.velocity.dy
+            let absDx = abs(dx)
+            let absDy = abs(dy)
+            let nativeLeftWidth = PixAPZoomEdgeHotZoneGateGesture.nativeSystemLeftEdgeWidth
+
+            if self.zoomEdgeGate?.activeEdge == .right || (dx < 0 && absDx >= absDy * 0.6) {
+                return false
+            }
+
+            let isNativeLeftEdge = (self.zoomEdgeGate?.activeEdge == .left && (self.zoomEdgeGate?.touchDownLocation.x ?? 999) <= nativeLeftWidth)
+                || context.location.x <= nativeLeftWidth
+            if isNativeLeftEdge && ((dx > 0 && dx >= absDy * 0.6) || (context.willBegin && dx >= 0 && absDy < 1)) {
                 return true
+            }
+            if self.zoomEdgeGate?.activeEdge == .left {
+                return false
+            }
+
+            guard context.willBegin else { return false }
+            if self.canSwipeBetweenArtworks {
+                guard dy > 0 && dy >= absDx else {
+                    return false
+                }
+                let pointInDetail = detail.view.convert(context.location, from: self.view)
+                return detail.isScrolledToTop(at: pointInDetail)
             }
             let pointInDetail = detail.view.convert(context.location, from: self.view)
             return detail.isScrolledToTop(at: pointInDetail)
@@ -123,19 +160,19 @@ final class ArtworkPagerViewController: UIViewController,
             bindActiveDetailForNeighborPrefetch(first)
         }
 
-        // Always install screen-edge interactive dismiss gestures:
-        // - Right-edge dismiss (governed by `artworkRightEdgeBack`).
-        // - Left-edge dismiss: when opened without `.zoom`, delegate to the shared parallax
-        //   `enableModalEdgeSwipeBack()` transition so dismissing reveals the live underlying screen
-        //   rather than a black window backdrop; when opened with `.zoom`, install `leftEdgePan`
-        //   for `swipeChangeArtwork && currentIndex > 0` where `UIPageViewController` would
-        //   otherwise consume a left-edge back swipe into previous-artwork paging.
-        installRightEdgeDismissGesture()
+        // Install interactive dismiss gestures:
+        // - When opened with UIKit `.zoom` (`preferredTransition != nil`): install ONLY the passive
+        //   `PixAPZoomEdgeHotZoneGateGesture` so left/right edge hot zones yield inner scroll views
+        //   directly to UIKit's native `.zoom` interactive dismiss (100% live predictive backdrop +
+        //   一镜到底 fly-back), never replacing `.zoom` with a black-backdrop fallback pan.
+        // - When opened without `.zoom` (`preferredTransition == nil`): use the shared parallax
+        //   `enableModalEdgeSwipeBack()` plus fallback pull-down and optional right-edge dismiss.
         if preferredTransition == nil {
             enableModalEdgeSwipeBack()
             installFallbackPullDownDismissGesture()
+            installFallbackRightEdgeDismissGesture()
         } else {
-            installLeftEdgeDismissGesture()
+            installZoomEdgeHotZoneGate()
         }
 
         syncGestureSettings()
@@ -156,10 +193,11 @@ final class ArtworkPagerViewController: UIViewController,
         if let active = activeDetailController, active.isPrimaryMediaIdle {
             scheduleNeighborPrefetchIfIdle(for: active)
         }
+        requestMoreArtworksIfNearTail(index: currentIndex)
     }
 
     @objc func previousArtworkCommand() {
-        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
+        guard activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true else { return }
         let target = currentIndex - 1
         guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
         cancelNeighborPrefetch()
@@ -170,7 +208,7 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     @objc func nextArtworkCommand() {
-        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
+        guard activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true else { return }
         let target = currentIndex + 1
         guard items.indices.contains(target), let vc = makeDetailController(at: target) else { return }
         cancelNeighborPrefetch()
@@ -178,9 +216,7 @@ final class ArtworkPagerViewController: UIViewController,
         currentIndex = target
         pageVC.setViewControllers([vc], direction: .forward, animated: !UIAccessibility.isReduceMotionEnabled)
         bindActiveDetailForNeighborPrefetch(vc)
-        if target >= items.count - 3 {
-            zoomSource?.requestMoreArtworksForPager()
-        }
+        requestMoreArtworksIfNearTail(index: target)
     }
 
     @objc func saveActiveArtworkCommand() {
@@ -192,7 +228,7 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     @objc func dismissPagerCommand() {
-        guard activeDetailController?.isShowingMultiPageJumpGuide != true else { return }
+        guard activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true else { return }
         dismiss(animated: true)
     }
 
@@ -251,40 +287,78 @@ final class ArtworkPagerViewController: UIViewController,
     }
 
     private func syncPageScrollEnabled() {
-        let settings = PixAPRuntime.shared.settings
-        let swipeEnabled = settings.swipeChangeArtwork
-            && items.count > 1
-            && (activeDetailController?.isShowingMultiPageJumpGuide != true)
+        let swipeEnabled = canSwipeBetweenArtworks
+        let wasEnabled = lastAppliedPageScrollEnabled
+        lastAppliedPageScrollEnabled = swipeEnabled
         for subview in pageVC.view.subviews {
             if let sv = subview as? UIScrollView {
                 sv.isScrollEnabled = swipeEnabled
-                // Prevent `_UIQueuingScrollView` from rubber-banding past page 0 and stealing
-                // `.zoom`'s native left-edge swipe-back when at the first artwork.
-                sv.bounces = false
+            }
+        }
+        if swipeEnabled && wasEnabled == false {
+            invalidatePageCacheIfIdle()
+        }
+    }
+
+    private func invalidatePageCacheIfIdle() {
+        guard isViewLoaded else { return }
+        if let sv = pageScrollView, sv.isTracking || sv.isDragging || sv.isDecelerating {
+            needsPageCacheInvalidation = true
+            return
+        }
+        needsPageCacheInvalidation = false
+        // Clear UIPageViewController's cached nil/stale neighbors (e.g. after tail pagination
+        // appends more artworks) without recreating or flickering the visible detail VC.
+        pageVC.dataSource = nil
+        pageVC.dataSource = self
+        for subview in pageVC.view.subviews {
+            if let sv = subview as? UIScrollView {
+                sv.isScrollEnabled = canSwipeBetweenArtworks
             }
         }
     }
 
-    private func syncGestureSettings() {
-        syncPageScrollEnabled()
-        rightEdgePan?.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
+    private func flushPendingPageCacheInvalidationIfNeeded() {
+        guard needsPageCacheInvalidation else { return }
+        if let sv = pageScrollView, sv.isTracking || sv.isDragging || sv.isDecelerating {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                self?.flushPendingPageCacheInvalidationIfNeeded()
+            }
+            return
+        }
+        invalidatePageCacheIfIdle()
     }
 
-    private func installRightEdgeDismissGesture() {
-        let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleFallbackEdgePan(_:)))
+    private func requestMoreArtworksIfNearTail(index: Int) {
+        guard !items.isEmpty, index >= items.count - 5 else { return }
+        zoomSource?.requestMoreArtworksForPager()
+    }
+
+    private func syncGestureSettings() {
+        syncPageScrollEnabled()
+        fallbackRightEdgePan?.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
+    }
+
+    private func installZoomEdgeHotZoneGate() {
+        let gate = PixAPZoomEdgeHotZoneGateGesture(target: self, action: #selector(handleZoomEdgeHotZoneGate(_:)))
+        gate.delegate = self
+        gate.isLeftEdgeEnabled = { [weak self] in
+            self?.canTriggerEdgeDismiss == true
+        }
+        gate.isRightEdgeEnabled = { [weak self] in
+            self?.canTriggerRightEdgeDismiss == true
+        }
+        view.addGestureRecognizer(gate)
+        zoomEdgeGate = gate
+    }
+
+    private func installFallbackRightEdgeDismissGesture() {
+        let rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleFallbackRightEdgePan(_:)))
         rightEdge.edges = .right
         rightEdge.delegate = self
         rightEdge.isEnabled = PixAPRuntime.shared.settings.artworkRightEdgeBack
         view.addGestureRecognizer(rightEdge)
-        rightEdgePan = rightEdge
-    }
-
-    private func installLeftEdgeDismissGesture() {
-        let leftEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleFallbackEdgePan(_:)))
-        leftEdge.edges = .left
-        leftEdge.delegate = self
-        view.addGestureRecognizer(leftEdge)
-        leftEdgePan = leftEdge
+        fallbackRightEdgePan = rightEdge
     }
 
     private func installFallbackPullDownDismissGesture() {
@@ -294,43 +368,65 @@ final class ArtworkPagerViewController: UIViewController,
         pullDownPan = downPan
     }
 
-    private func shouldActivateLeftEdgeDismiss() -> Bool {
-        guard preferredTransition != nil,
-              presentedViewController == nil,
-              transitionCoordinator == nil,
-              activeDetailController?.isShowingMultiPageJumpGuide != true else { return false }
-        return PixAPRuntime.shared.settings.swipeChangeArtwork && items.count > 1 && currentIndex > 0
+    private var canTriggerEdgeDismiss: Bool {
+        // Do NOT block on `transitionCoordinator == nil`: `.zoom` presentation springs keep
+        // `transitionCoordinator` non-nil for ~0.8s after tapping even though the page is visually
+        // ready. Allowing non-interactive presentation tails to be interrupted matches native left-edge back.
+        presentedViewController == nil
+            && !isBeingDismissed
+            && !zoomEdgeDismissDriver.isTransitioning
+            && !(transitionCoordinator?.isInteractive == true)
+            && activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true
     }
 
-    private func shouldActivateRightEdgeDismiss() -> Bool {
-        PixAPRuntime.shared.settings.artworkRightEdgeBack
-            && presentedViewController == nil
-            && transitionCoordinator == nil
-            && activeDetailController?.isShowingMultiPageJumpGuide != true
+    private var canTriggerRightEdgeDismiss: Bool {
+        PixAPRuntime.shared.settings.artworkRightEdgeBack && canTriggerEdgeDismiss
+    }
+
+    @objc private func handleZoomEdgeHotZoneGate(_ gate: PixAPZoomEdgeHotZoneGateGesture) {
+        zoomEdgeDismissDriver.handleGate(
+            gate,
+            in: self,
+            heroAlignment: .top,
+            sourceViewProvider: { [weak self] in
+                guard let self else { return nil }
+                return self.zoomSource?.sourceImageView(forArtworkID: self.currentArtworkID)
+            },
+            initialSourceView: initialZoomSourceView
+        )
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture {
+            return gate.evaluateTouch(touch)
+        }
+        if gestureRecognizer === fallbackRightEdgePan {
+            let loc = touch.location(in: view)
+            return canTriggerRightEdgeDismiss && loc.x >= view.bounds.width - PixAPZoomEdgeHotZoneGateGesture.hotZoneWidth
+        }
+        if gestureRecognizer === pullDownPan {
+            return activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true
+        }
+        return true
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === rightEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
-            guard shouldActivateRightEdgeDismiss() else { return false }
-            let vel = pan.velocity(in: view)
-            let tr = pan.translation(in: view)
-            let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
-            let dx = useVel ? vel.x : tr.x
-            let dy = useVel ? vel.y : tr.y
-            return dx < 0 && abs(dx) >= abs(dy) * 0.8
+        if gestureRecognizer === zoomEdgeGate, let gate = gestureRecognizer as? PixAPZoomEdgeHotZoneGateGesture {
+            guard canTriggerEdgeDismiss else { return false }
+            return gate.matchesInwardDirection(in: view)
         }
-        if gestureRecognizer === leftEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
-            guard shouldActivateLeftEdgeDismiss() else { return false }
+        if gestureRecognizer === fallbackRightEdgePan, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
+            guard canTriggerRightEdgeDismiss else { return false }
             let vel = pan.velocity(in: view)
             let tr = pan.translation(in: view)
             let useVel = abs(vel.x) > 1 || abs(vel.y) > 1
             let dx = useVel ? vel.x : tr.x
             let dy = useVel ? vel.y : tr.y
-            return dx > 0 && dx >= abs(dy) * 0.8
+            return dx < 0 && abs(dx) >= abs(dy) * 0.6
         }
         if gestureRecognizer === pullDownPan, let pan = gestureRecognizer as? UIPanGestureRecognizer {
             guard let detail = activeDetailController,
-                  !detail.isShowingMultiPageJumpGuide else { return false }
+                  !detail.isBlockingInteractionForMultiPageJumpGuide else { return false }
             let pointInDetail = detail.view.convert(pan.location(in: view), from: view)
             guard detail.isScrolledToTop(at: pointInDetail) else { return false }
             let vel = pan.velocity(in: view)
@@ -347,17 +443,16 @@ final class ArtworkPagerViewController: UIViewController,
         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard otherGestureRecognizer !== gestureRecognizer else { return false }
-        if gestureRecognizer === rightEdgePan {
-            guard shouldActivateRightEdgeDismiss() else { return false }
-            return otherGestureRecognizer is UIPanGestureRecognizer
-                && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
-                && otherGestureRecognizer !== pullDownPan
+        let isPageContentPan = otherGestureRecognizer is UIPanGestureRecognizer
+            && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
+            && otherGestureRecognizer !== pullDownPan
+            && (otherGestureRecognizer.view?.isDescendant(of: pageVC.view) == true)
+        guard isPageContentPan else { return false }
+        if gestureRecognizer === zoomEdgeGate {
+            return canTriggerEdgeDismiss
         }
-        if gestureRecognizer === leftEdgePan {
-            guard shouldActivateLeftEdgeDismiss() else { return false }
-            return otherGestureRecognizer is UIPanGestureRecognizer
-                && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
-                && otherGestureRecognizer !== pullDownPan
+        if gestureRecognizer === fallbackRightEdgePan {
+            return canTriggerRightEdgeDismiss
         }
         return false
     }
@@ -366,7 +461,12 @@ final class ArtworkPagerViewController: UIViewController,
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        false
+        if gestureRecognizer === zoomEdgeGate {
+            // Recognize simultaneously with UIKit's native `.zoom` dismiss recognizers on `self.view`
+            // (which are NOT descendants of `pageVC.view`), while blocking descendant page scroll views.
+            return otherGestureRecognizer.view?.isDescendant(of: pageVC.view) != true
+        }
+        return false
     }
 
     @objc private func handleFallbackDismissPan(_ pan: UIPanGestureRecognizer) {
@@ -409,11 +509,10 @@ final class ArtworkPagerViewController: UIViewController,
         }
     }
 
-    @objc private func handleFallbackEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
-        let isLeft = pan.edges == .left
+    @objc private func handleFallbackRightEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
         let translation = pan.translation(in: view)
         let velocity = pan.velocity(in: view)
-        let dx = isLeft ? max(0, translation.x) : min(0, translation.x)
+        let dx = min(0, translation.x)
         let absDx = abs(dx)
         let progress = min(1, absDx / max(200, view.bounds.width * 0.5))
 
@@ -427,10 +526,10 @@ final class ArtworkPagerViewController: UIViewController,
             view.backgroundColor = UIColor.pixapGroupedBackground.withAlphaComponent(max(0, 1 - progress * 1.1))
 
         case .ended, .cancelled, .failed:
-            let fast = isLeft ? velocity.x > 650 : velocity.x < -650
+            let fast = velocity.x < -650
             let shouldDismiss = pan.state == .ended && (absDx > view.bounds.width * 0.28 || fast)
             if shouldDismiss {
-                let targetX = isLeft ? view.bounds.width : -view.bounds.width
+                let targetX = -view.bounds.width
                 UIView.animate(springDuration: 0.26, bounce: 0.0) {
                     self.pageVC.view.transform = CGAffineTransform(translationX: targetX, y: 0)
                     self.pageVC.view.alpha = 0.2
@@ -456,11 +555,27 @@ final class ArtworkPagerViewController: UIViewController,
     func updateItems(_ newItems: [ArtworkCardItem]) {
         guard !newItems.isEmpty else { return }
         let activeID = currentArtworkID
+        let oldCount = items.count
+        let oldPrevID = items.indices.contains(currentIndex - 1) ? items[currentIndex - 1].id : nil
+        let oldNextID = items.indices.contains(currentIndex + 1) ? items[currentIndex + 1].id : nil
+
         items = newItems
         if let idx = newItems.firstIndex(where: { $0.id == activeID }) {
             currentIndex = idx
+        } else {
+            currentIndex = min(max(0, currentIndex), newItems.count - 1)
         }
+
+        let newPrevID = items.indices.contains(currentIndex - 1) ? items[currentIndex - 1].id : nil
+        let newNextID = items.indices.contains(currentIndex + 1) ? items[currentIndex + 1].id : nil
+        let neighborsChanged = (oldPrevID != newPrevID)
+            || (oldNextID != newNextID)
+            || (oldCount <= 1 && items.count > 1)
+
         syncGestureSettings()
+        if neighborsChanged {
+            invalidatePageCacheIfIdle()
+        }
         if let active = activeDetailController, active.isPrimaryMediaIdle {
             scheduleNeighborPrefetchIfIdle(for: active)
         }
@@ -613,8 +728,13 @@ final class ArtworkPagerViewController: UIViewController,
                 let root = self?.view.window?.rootViewController ?? self?.presentingViewController
                 root?.dismiss(animated: true)
             },
-            onOpenRelated: { [weak self] relatedItems, selectedIndex, sourceProvider in
-                self?.presentRelated(relatedItems: relatedItems, initialIndex: selectedIndex, sourceProvider: sourceProvider)
+            onOpenRelated: { [weak self] relatedItems, selectedIndex, relatedZoomSource, onPresented in
+                self?.presentRelated(
+                    relatedItems: relatedItems,
+                    initialIndex: selectedIndex,
+                    zoomSource: relatedZoomSource,
+                    onPresented: onPresented
+                )
             },
             onBookmarkChanged: { [weak self] id, bookmarked in
                 guard let self, let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
@@ -630,20 +750,22 @@ final class ArtworkPagerViewController: UIViewController,
     private func presentRelated(
         relatedItems: [ArtworkCardItem],
         initialIndex: Int,
-        sourceProvider: @escaping (Int) -> UIView?
+        zoomSource: ArtworkZoomSourceProviding?,
+        onPresented: (ArtworkPagerViewController) -> Void
     ) {
         let pager = ArtworkPagerViewController(
             items: relatedItems,
             initialIndex: initialIndex,
             nsfwMode: nsfwMode,
-            zoomSource: nil
+            zoomSource: zoomSource
         )
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
-        pager.preferredTransition = .zoom(options: options) { [weak pager] _ in
-            guard let pager else { return nil }
-            return sourceProvider(pager.currentArtworkID)
+        pager.preferredTransition = .zoom(options: options) { [weak zoomSource, weak pager] _ in
+            guard let zoomSource, let pager else { return nil }
+            return zoomSource.sourceImageView(forArtworkID: pager.currentArtworkID)
         }
+        onPresented(pager)
         present(pager, animated: true)
     }
 
@@ -654,7 +776,7 @@ final class ArtworkPagerViewController: UIViewController,
         viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
         guard PixAPRuntime.shared.settings.swipeChangeArtwork,
-              activeDetailController?.isShowingMultiPageJumpGuide != true else { return nil }
+              activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true else { return nil }
         guard let detail = viewController as? ArtworkDetailViewController,
               let idx = items.firstIndex(where: { $0.id == detail.artworkID }) else {
             return nil
@@ -667,14 +789,12 @@ final class ArtworkPagerViewController: UIViewController,
         viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
         guard PixAPRuntime.shared.settings.swipeChangeArtwork,
-              activeDetailController?.isShowingMultiPageJumpGuide != true else { return nil }
+              activeDetailController?.isBlockingInteractionForMultiPageJumpGuide != true else { return nil }
         guard let detail = viewController as? ArtworkDetailViewController,
               let idx = items.firstIndex(where: { $0.id == detail.artworkID }) else {
             return nil
         }
-        if idx >= items.count - 3 {
-            zoomSource?.requestMoreArtworksForPager()
-        }
+        requestMoreArtworksIfNearTail(index: idx)
         return makeDetailController(at: idx + 1)
     }
 
@@ -695,6 +815,7 @@ final class ArtworkPagerViewController: UIViewController,
         guard completed,
               let detail = pageViewController.viewControllers?.first as? ArtworkDetailViewController,
               let idx = items.firstIndex(where: { $0.id == detail.artworkID }) else {
+            flushPendingPageCacheInvalidationIfNeeded()
             if let active = activeDetailController, active.isPrimaryMediaIdle {
                 scheduleNeighborPrefetchIfIdle(for: active)
             }
@@ -703,8 +824,7 @@ final class ArtworkPagerViewController: UIViewController,
         currentIndex = idx
         prefetchedNeighborArtworkID = nil
         bindActiveDetailForNeighborPrefetch(detail)
-        if idx >= items.count - 3 {
-            zoomSource?.requestMoreArtworksForPager()
-        }
+        flushPendingPageCacheInvalidationIfNeeded()
+        requestMoreArtworksIfNearTail(index: idx)
     }
 }

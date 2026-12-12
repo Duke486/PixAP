@@ -327,21 +327,25 @@ final class TagWrapView: UIView {
     }
 }
 
-/// Scroll view subclass that yields downward pan gestures when already scrolled to the very top,
-/// allowing UIKit's native `.zoom` interactive pull-down transition (or pager pull-down dismiss)
-/// to begin seamlessly on frame 1 instead of rubber-banding into blank white top space.
+/// Scroll view subclass that yields predominantly horizontal pans to ancestor horizontal pagers
+/// (`ArtworkPagerViewController` / screen-edge swipe-back) and yields downward pans when already
+/// scrolled to the very top so UIKit's native `.zoom` interactive pull-down transition begins on frame 1.
 final class DetailScrollView: UIScrollView {
+    // 用户决策：详情页纵向滚动视图不得吞掉水平滑动切换作品手势（无论是否滚动到顶部或中段），
+    // 在水平分量主导时立即让位于外层作品分页器，在顶部向下拉时让位于 `.zoom` 下拉关闭。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === panGestureRecognizer {
+            let velocity = panGestureRecognizer.velocity(in: self)
+            let translation = panGestureRecognizer.translation(in: self)
+            let useVelocity = abs(velocity.x) > 1 || abs(velocity.y) > 1
+            let dx = useVelocity ? velocity.x : translation.x
+            let dy = useVelocity ? velocity.y : translation.y
+            if abs(dx) > abs(dy) && abs(dx) > 0.5 {
+                return false
+            }
             let atTop = contentOffset.y <= -adjustedContentInset.top + 1.5
-            if atTop {
-                let velocity = panGestureRecognizer.velocity(in: self)
-                let translation = panGestureRecognizer.translation(in: self)
-                let dy = abs(velocity.y) > 1 ? velocity.y : translation.y
-                let dx = abs(velocity.x) > 1 ? velocity.x : translation.x
-                if dy > 0 && abs(dy) >= abs(dx) {
-                    return false
-                }
+            if atTop && dy > 0 && abs(dy) >= abs(dx) {
+                return false
             }
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)

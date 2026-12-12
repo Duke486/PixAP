@@ -343,6 +343,72 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertNil(freshDefaults.object(forKey: "flutter.demo_mode_enabled"))
     }
 
+    func testLegacyFlutterMigrationHardeningPrewarmStaleV1AndLiveOOBEFallback() {
+        // 1) Empty first launch (simulating iOS App Prewarming before preferences are loaded)
+        // must NOT prematurely lock out migration when legacy `flutter.*` keys become readable later.
+        let prewarmSuite = "com.duke486.pixap.prewarm.\(UUID().uuidString)"
+        let prewarmDefaults = UserDefaults(suiteName: prewarmSuite)!
+        defer { prewarmDefaults.removePersistentDomain(forName: prewarmSuite) }
+
+        _ = AppSettingsStore(defaults: prewarmDefaults, appGroupDefaults: prewarmDefaults, isDemoMode: false)
+        XCTAssertFalse(prewarmDefaults.bool(forKey: "pixap.settings.migrated_from_flutter_v2"))
+
+        // Now legacy `flutter.*` preferences become visible on foreground launch
+        prewarmDefaults.set(["language", "network_v2", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        prewarmDefaults.set(false, forKey: "flutter.guide_enable")
+        prewarmDefaults.set(3, forKey: "flutter.language_num")
+        prewarmDefaults.set(2, forKey: "flutter.theme_mode")
+
+        let recovered = AppSettingsStore(defaults: prewarmDefaults, appGroupDefaults: prewarmDefaults, isDemoMode: false)
+        XCTAssertTrue(recovered.pendingOOBESteps.isEmpty)
+        XCTAssertTrue(recovered.guideCompleted)
+        XCTAssertEqual(recovered.language, .ja)
+        XCTAssertEqual(recovered.themeMode, 2)
+        XCTAssertTrue(prewarmDefaults.bool(forKey: "pixap.settings.migrated_from_flutter_v2"))
+
+        // 2) Device that previously set `migrated_from_flutter_v1 = true` without migrating OOBE keys
+        // gets cleanly recovered by `v2`.
+        let staleV1Suite = "com.duke486.pixap.stalev1.\(UUID().uuidString)"
+        let staleV1Defaults = UserDefaults(suiteName: staleV1Suite)!
+        defer { staleV1Defaults.removePersistentDomain(forName: staleV1Suite) }
+
+        staleV1Defaults.set(true, forKey: "pixap.settings.migrated_from_flutter_v1")
+        staleV1Defaults.set(["language", "network_v2", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        staleV1Defaults.set(false, forKey: "flutter.guide_enable")
+
+        let staleRecovered = AppSettingsStore(defaults: staleV1Defaults, appGroupDefaults: staleV1Defaults, isDemoMode: false)
+        XCTAssertTrue(staleRecovered.pendingOOBESteps.isEmpty)
+        XCTAssertEqual(
+            staleV1Defaults.stringArray(forKey: "pixap.oobe_completed_steps"),
+            ["language", "network_v2", "browsing_stats"]
+        )
+
+        // 3) Even if `migrated_from_flutter_v2` is already set and `pixap.oobe_completed_steps` is missing,
+        // live mode falls back to `flutter.oobe_completed_steps` / `flutter.guide_enable` and backfills `pixap.*`,
+        // while DemoMode stays strictly isolated and never reads `flutter.*`.
+        let fallbackSuite = "com.duke486.pixap.fallback.\(UUID().uuidString)"
+        let fallbackDefaults = UserDefaults(suiteName: fallbackSuite)!
+        defer { fallbackDefaults.removePersistentDomain(forName: fallbackSuite) }
+
+        fallbackDefaults.set(true, forKey: "pixap.settings.migrated_from_flutter_v2")
+        fallbackDefaults.set(["language", "network_v2", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        fallbackDefaults.set(false, forKey: "flutter.guide_enable")
+
+        let demoStore = AppSettingsStore(defaults: fallbackDefaults, appGroupDefaults: fallbackDefaults, isDemoMode: true)
+        XCTAssertEqual(demoStore.pendingOOBESteps, OOBEStep.allCases)
+        XCTAssertFalse(demoStore.guideCompleted)
+        XCTAssertNil(fallbackDefaults.object(forKey: "pixap.oobe_completed_steps"))
+
+        let liveFallback = AppSettingsStore(defaults: fallbackDefaults, appGroupDefaults: fallbackDefaults, isDemoMode: false)
+        XCTAssertTrue(liveFallback.pendingOOBESteps.isEmpty)
+        XCTAssertTrue(liveFallback.guideCompleted)
+        XCTAssertEqual(
+            fallbackDefaults.stringArray(forKey: "pixap.oobe_completed_steps"),
+            ["language", "network_v2", "browsing_stats"]
+        )
+        XCTAssertEqual(fallbackDefaults.object(forKey: "pixap.guide_enable") as? Bool, false)
+    }
+
     func testFullRuntimeUpgradeInstallAndDemoModeDataRetention() async throws {
         let tempDocs = tempRoot.appendingPathComponent("Documents", isDirectory: true)
         let tempGroup = tempRoot.appendingPathComponent("AppGroup", isDirectory: true)
@@ -511,7 +577,7 @@ final class PixAPStorageTests: XCTestCase {
             "manga_zoom_rtl",
             "manga_zoom_rtl_description",
             "manga_zoom_rtl_tip",
-            "artwork_right_edge_back_description",
+            "artwork_right_edge_back",
             "app_lock_title",
             "app_lock_timeout_title",
             "app_lock_timeout_immediate",
@@ -657,11 +723,11 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ja), "日本の漫画の読み方向")
         XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ko), "일본 만화 읽기 방향")
 
-        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .enUS), "Active when swipe to switch is off")
-        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .zhCN), "关闭滑动切换作品时生效")
-        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .zhTW), "關閉滑動切換作品時生效")
-        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .ja), "スワイプ切替オフ時に有効")
-        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back_description", language: .ko), "스와이프 전환 꺼짐 시 적용")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .enUS), "Swipe back from the right edge")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .zhCN), "允许从右侧滑动返回")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .zhTW), "允許從右側滑動返回")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .ja), "右端からのスワイプで戻る")
+        XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .ko), "오른쪽 가장자리에서 스와이프하여 뒤로 가기")
 
         XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .enUS), "Content Filters & Mute")
         XCTAssertEqual(PixAPL10n.text("content_filter_and_shield", language: .zhCN), "内容过滤与屏蔽")

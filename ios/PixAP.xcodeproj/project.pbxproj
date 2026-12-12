@@ -210,6 +210,8 @@
 		B10B00032700001300000001 /* AppRouteAndNavigationBus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001300000001 /* AppRouteAndNavigationBus.swift */; };
 		B10B00022700001400000001 /* CoreServiceSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001400000001 /* CoreServiceSnapshots.swift */; };
 		B10B00032700001400000001 /* CoreServiceSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001400000001 /* CoreServiceSnapshots.swift */; };
+		B10B00022700001500000001 /* PixAPZoomEdgeDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001500000001 /* PixAPZoomEdgeDismiss.swift */; };
+		B10B00032700001500000001 /* PixAPZoomEdgeDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10B00012700001500000001 /* PixAPZoomEdgeDismiss.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -348,6 +350,7 @@
 		B10B00012700001200000001 /* ArtworkDetailViewController+Translation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkDetailViewController+Translation.swift"; path = "Features/ArtworkDetail/ArtworkDetailViewController+Translation.swift"; sourceTree = "<group>"; };
 		B10B00012700001300000001 /* AppRouteAndNavigationBus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppRouteAndNavigationBus.swift; path = Core/AppRouteAndNavigationBus.swift; sourceTree = "<group>"; };
 		B10B00012700001400000001 /* CoreServiceSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoreServiceSnapshots.swift; path = Core/CoreServiceSnapshots.swift; sourceTree = "<group>"; };
+		B10B00012700001500000001 /* PixAPZoomEdgeDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PixAPZoomEdgeDismiss.swift; path = DesignSystem/PixAPZoomEdgeDismiss.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -513,6 +516,7 @@
 				B10B00012700001200000001 /* ArtworkDetailViewController+Translation.swift */,
 				B10B00012700001300000001 /* AppRouteAndNavigationBus.swift */,
 				B10B00012700001400000001 /* CoreServiceSnapshots.swift */,
+				B10B00012700001500000001 /* PixAPZoomEdgeDismiss.swift */,
 			);
 			path = PixAP;
 			sourceTree = "<group>";
@@ -783,6 +787,7 @@
 				B10B00022700001200000001 /* ArtworkDetailViewController+Translation.swift in Sources */,
 				B10B00022700001300000001 /* AppRouteAndNavigationBus.swift in Sources */,
 				B10B00022700001400000001 /* CoreServiceSnapshots.swift in Sources */,
+				B10B00022700001500000001 /* PixAPZoomEdgeDismiss.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -891,6 +896,7 @@
 				B10B00032700001200000001 /* ArtworkDetailViewController+Translation.swift in Sources */,
 				B10B00032700001300000001 /* AppRouteAndNavigationBus.swift in Sources */,
 				B10B00032700001400000001 /* CoreServiceSnapshots.swift in Sources */,
+				B10B00032700001500000001 /* PixAPZoomEdgeDismiss.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -976,7 +982,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -985,7 +991,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1112,7 +1118,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -1121,7 +1127,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1141,7 +1147,7 @@
 				CODE_SIGN_ENTITLEMENTS = PixAP/PixAP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = PixAP/Info.plist;
@@ -1150,7 +1156,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -1173,7 +1179,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1188,7 +1194,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
@@ -1216,7 +1222,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1231,7 +1237,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1256,7 +1262,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_ENTITLEMENTS = TinkerExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -1271,7 +1277,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.ipad.TinkerWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1292,7 +1298,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1303,7 +1309,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1330,7 +1336,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1341,7 +1347,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;
@@ -1366,7 +1372,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 569;
+				CURRENT_PROJECT_VERSION = 570;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1377,7 +1383,7 @@
 					"@executable_path/Frameworks",
 				);
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 2.3.7;
+				MARKETING_VERSION = 2.3.8;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duke486.pixez.mac;
 				PRODUCT_MODULE_NAME = PixAPMac;
 				PRODUCT_NAME = PixAP;

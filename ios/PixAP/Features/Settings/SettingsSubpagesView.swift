@@ -90,8 +90,9 @@ struct QualitySettingsView: View {
 
                 Section(header: Text(model.l10n("browsing_gestures"))) {
                     settingsToggle(id: "long_press_save_confirm", title: model.l10n("long_press_save_confirm"), keyPath: \.longPressSaveConfirm)
+                    // 用户决策：左右滑动切换作品与允许从右侧滑动返回通过边缘热区与中间安全区共存，互不冲突。
                     settingsToggle(id: "swipe_change_artwork", title: model.l10n("swipe_to_switch_artworks"), keyPath: \.swipeChangeArtwork)
-                    settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), detail: model.l10n("artwork_right_edge_back_description", fallback: "关闭滑动切换作品时生效"), keyPath: \.artworkRightEdgeBack)
+                    settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), keyPath: \.artworkRightEdgeBack)
                     // 用户决策：默认关闭「大图查看漫画时向右翻页」开关，供漫画用户按需开启。
                     settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "大图查看漫画时向右翻页"), detail: model.l10n("manga_zoom_rtl_description", fallback: "日漫阅读习惯"), keyPath: \.mangaZoomRTL)
                     settingsToggle(id: "haptic_feedback", title: model.l10n("haptic_feedback"), get: { s.hapticFeedback }) { enabled in

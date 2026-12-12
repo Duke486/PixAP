@@ -17,7 +17,7 @@ extension ArtworkDetailViewController {
     /// Estimates whether the multi-page media stack extends below one viewport so that
     /// short wide multi-page strips (where the caption is already visible without scrolling)
     /// never trigger a spurious 1.2s scroll lock or spotlight guide.
-    private func estimatedMultiPageMediaHeightExceedsViewport() -> Bool {
+    func estimatedMultiPageMediaHeightExceedsViewport() -> Bool {
         let containerSize = resolvedContainerSize()
         let viewportW = phoneScrollView.bounds.width > 20 ? phoneScrollView.bounds.width : containerSize.width
         let viewportH = phoneScrollView.bounds.height > 20 ? phoneScrollView.bounds.height : containerSize.height
@@ -55,6 +55,7 @@ extension ArtworkDetailViewController {
             scrollUnlockSafetyWorkItem?.cancel()
             scrollUnlockSafetyWorkItem = nil
         }
+        onMultiPageJumpGuideVisibilityChanged?(isBlockingInteractionForMultiPageJumpGuide)
     }
 
     private var activePresentedModal: UIViewController? {

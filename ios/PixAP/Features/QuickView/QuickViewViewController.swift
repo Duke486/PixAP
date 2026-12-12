@@ -1379,7 +1379,7 @@ final class QuickViewViewController: UIViewController,
                 } else {
                     self.listCollectionView.reloadData()
                 }
-                if tab == .bookmark || tab == .activity {
+                if (tab == .bookmark || tab == .activity), self.activeArtistZoomID == nil {
                     self.activePager?.updateItems(self.activeArtworks)
                 }
             }
@@ -1817,7 +1817,9 @@ final class QuickViewViewController: UIViewController,
                 self?.toggleBookmark(id: id)
             }
         }
-        activePager?.updateItems(activeArtworks)
+        if activeArtistZoomID == nil {
+            activePager?.updateItems(activeArtworks)
+        }
     }
 
     private func syncDiskSnapshotForCurrentArtworkTab() {
@@ -1836,7 +1838,9 @@ final class QuickViewViewController: UIViewController,
             bookmarkItems.removeAll { $0.id == id }
         }
         artworkCollectionView.reloadData()
-        activePager?.updateItems(activeArtworks)
+        if activeArtistZoomID == nil {
+            activePager?.updateItems(activeArtworks)
+        }
         syncDiskSnapshotForCurrentArtworkTab()
         updateEmptyState()
         if isCurrentTabEmpty(), !currentTab.filterTitles.isEmpty {

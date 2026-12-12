@@ -1336,14 +1336,18 @@ final class SpotlightArticleViewController: UIViewController,
             let ip = IndexPath(item: targetBlockIndex, section: 1)
             self.collectionView.scrollToItem(at: ip, at: .centeredVertically, animated: false)
         }
-        let options = zoomVC.makeZoomOptions()
-        zoomVC.preferredTransition = .zoom(options: options) { [weak self, weak zoomVC] _ in
+        let resolveZoomSourceView: () -> UIView? = { [weak self, weak zoomVC] in
             guard let self else { return nil }
             let currentIdx = zoomVC?.currentPageIndex ?? initialIdx
             let targetBlockIndex = imageBlocks.indices.contains(currentIdx)
                 ? imageBlocks[currentIdx].blockIndex
                 : blockIndex
             return self.sourceInterviewImageView(forBlockIndex: targetBlockIndex)
+        }
+        zoomVC.zoomSourceViewProvider = resolveZoomSourceView
+        let options = zoomVC.makeZoomOptions()
+        zoomVC.preferredTransition = .zoom(options: options) { _ in
+            resolveZoomSourceView()
         }
         present(zoomVC, animated: true)
     }

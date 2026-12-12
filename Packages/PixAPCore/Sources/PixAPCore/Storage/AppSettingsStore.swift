@@ -230,9 +230,66 @@ public final class AppSettingsStore: @unchecked Sendable {
     // 在发版 5 个版本后（待 SideStore 5 版本回退窗口不再包含 ≤ v2.3.7）移除本兼容层，届时仅支持升级并清理旧键。
     public static let legacyLivePrefix = "flutter."
     public static let legacyDemoEnabledKey = "flutter.demo_mode_enabled"
-    private static let legacyFlutterMigrationDoneKey = "pixap.settings.migrated_from_flutter_v1"
+    private static let legacyFlutterMigrationDoneKey = "pixap.settings.migrated_from_flutter_v2"
+    private static let legacyMigrationLock = NSLock()
     private static let reservedPixAPSubnamespaces: [String] = [
         "demo.", "novel.reader.", "ai_tr.", "settings.",
+    ]
+    /// Explicit critical legacy key suffixes probed directly via `defaults.object(forKey:)` in addition to
+    /// `persistentDomain` / `dictionaryRepresentation` enumeration, preventing any domain-enumeration edge case
+    /// from losing OOBE completion, language, theme, network, or filter preferences on upgrade.
+    private static let legacyCriticalRawKeys: [String] = [
+        "oobe_completed_steps",
+        "guide_enable",
+        "language_num",
+        "theme_mode",
+        "seed_color_argb",
+        "use_dynamic_color",
+        "network_mode_app_api_pixiv_net",
+        "network_mode_oauth_secure_pixiv_net",
+        "network_mode",
+        "disable_bypass_sni",
+        "picture_source",
+        "app_lock_enabled",
+        "nsfw_app_switcher_mask",
+        "browsing_stats_enabled",
+        "browsing_stats_hide_r18",
+        "browsing_stats_muted_tags",
+        "nsfw_display_mode",
+        "h_is_not_allow",
+        "filter_rule_r18",
+        "filter_rule_r18g",
+        "filter_rule_spoiler",
+        "filter_rule_ai",
+        "cross_count",
+        "h_cross_count",
+        "cross_adapt",
+        "h_cross_adapt",
+        "cross_adapter_width",
+        "h_cross_adapter_width",
+        "pad_mode",
+        "pad_portrait_two_column",
+        "allow_phone_landscape",
+        "welcome_page_type",
+        "welcome_page_num",
+        "mode_list",
+        "book_tag_list",
+        "artwork_right_edge_back",
+        "swipe_change_artwork",
+        "manga_zoom_rtl",
+        "did_show_multipage_jump_guide",
+        "haptic_feedback",
+        "picture_quality",
+        "manga_quality",
+        "feed_preview_quality",
+        "image_cache_limit_mb",
+        "update_check_frequency",
+        "anonymous_usage_count",
+        "novel_font_size",
+        "novel_line_spacing",
+        "novel_font_family",
+        "novel_reading_mode",
+        "novel_page_turn_style",
     ]
     public static let defaultImageHost = "i.pximg.net"
     public static let customImageHostPlaceholder = "cdn.example.com"
@@ -341,27 +398,71 @@ public final class AppSettingsStore: @unchecked Sendable {
     /// One-time lossless migration from legacy `flutter.*` keys into unified `pixap.*` keys.
     /// Preserves original `flutter.*` keys untouched during the 5-release compatibility window
     /// (after v2.3.7) so users rolling back to `<= v2.3.7` retain their pre-upgrade settings.
+    ///
+    /// Hardened against iOS App Prewarming / locked-device cold launches:
+    /// - Serialized with `legacyMigrationLock`.
+    /// - Inspects `persistentDomain` (for `.standard`), `dictionaryRepresentation()`, and explicit
+    ///   direct `object(forKey:)` probes for critical keys (OOBE, language, theme, network, filters).
+    /// - Only writes `legacyFlutterMigrationDoneKey = true` when legacy `flutter.*` keys are actually
+    ///   observed, so an early launch before preferences are readable never permanently locks out migration.
     public static func migrateLegacyFlutterKeysIfNeeded(defaults: UserDefaults = .standard) {
-        guard !defaults.bool(forKey: legacyFlutterMigrationDoneKey) else { return }
-        let allEntries = defaults.dictionaryRepresentation()
-        for (key, value) in allEntries where key.hasPrefix(legacyLivePrefix) {
-            if key == legacyDemoEnabledKey {
-                if defaults.object(forKey: demoEnabledKey) == nil {
-                    defaults.set(value, forKey: demoEnabledKey)
+        legacyMigrationLock.withLock {
+            guard !defaults.bool(forKey: legacyFlutterMigrationDoneKey) else { return }
+
+            var legacyEntries: [String: Any] = [:]
+
+            if defaults === UserDefaults.standard,
+               let bundleID = Bundle.main.bundleIdentifier,
+               let persistent = defaults.persistentDomain(forName: bundleID) {
+                for (key, value) in persistent where key.hasPrefix(legacyLivePrefix) {
+                    legacyEntries[key] = value
                 }
-                continue
             }
-            let suffix = String(key.dropFirst(legacyLivePrefix.count))
-            guard !suffix.isEmpty,
-                  !reservedPixAPSubnamespaces.contains(where: { suffix.hasPrefix($0) }) else {
-                continue
+
+            for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(legacyLivePrefix) {
+                if legacyEntries[key] == nil {
+                    legacyEntries[key] = value
+                }
             }
-            let targetKey = livePrefix + suffix
-            if defaults.object(forKey: targetKey) == nil {
-                defaults.set(value, forKey: targetKey)
+
+            if let demoVal = defaults.object(forKey: legacyDemoEnabledKey),
+               legacyEntries[legacyDemoEnabledKey] == nil {
+                legacyEntries[legacyDemoEnabledKey] = demoVal
             }
+            for raw in legacyCriticalRawKeys {
+                let legacyKey = legacyLivePrefix + raw
+                if legacyEntries[legacyKey] == nil,
+                   let val = defaults.object(forKey: legacyKey) {
+                    legacyEntries[legacyKey] = val
+                }
+            }
+
+            guard !legacyEntries.isEmpty else {
+                // Do not set the permanent done marker when zero `flutter.*` keys were observed;
+                // avoids locking out migration if iOS prewarmed the process before preferences loaded.
+                return
+            }
+
+            for (key, value) in legacyEntries {
+                guard !(value is NSNull) else { continue }
+                if key == legacyDemoEnabledKey {
+                    if defaults.object(forKey: demoEnabledKey) == nil {
+                        defaults.set(value, forKey: demoEnabledKey)
+                    }
+                    continue
+                }
+                let suffix = String(key.dropFirst(legacyLivePrefix.count))
+                guard !suffix.isEmpty,
+                      !reservedPixAPSubnamespaces.contains(where: { suffix.hasPrefix($0) }) else {
+                    continue
+                }
+                let targetKey = livePrefix + suffix
+                if defaults.object(forKey: targetKey) == nil {
+                    defaults.set(value, forKey: targetKey)
+                }
+            }
+            defaults.set(true, forKey: legacyFlutterMigrationDoneKey)
         }
-        defaults.set(true, forKey: legacyFlutterMigrationDoneKey)
     }
 
     /// Copies display preferences from `pixap.*` (with legacy `flutter.*` fallback) to `pixap.demo.*`
@@ -1475,8 +1576,20 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public var guideCompleted: Bool {
         get {
-            guard defaults.object(forKey: k("guide_enable")) != nil else { return false }
-            return defaults.bool(forKey: k("guide_enable")) == false
+            let key = k("guide_enable")
+            if defaults.object(forKey: key) != nil {
+                return defaults.bool(forKey: key) == false
+            }
+            // Compat fallback (remove 5 releases after v2.3.7): honor legacy `flutter.guide_enable` in live mode.
+            if !isDemoMode {
+                let legacyKey = Self.legacyLivePrefix + "guide_enable"
+                if defaults.object(forKey: legacyKey) != nil {
+                    let legacyVal = defaults.bool(forKey: legacyKey)
+                    defaults.set(legacyVal, forKey: key)
+                    return legacyVal == false
+                }
+            }
+            return false
         }
         set {
             // Legacy convention: `guide_enable == false` means OOBE is completed!
@@ -1486,13 +1599,31 @@ public final class AppSettingsStore: @unchecked Sendable {
     }
 
     private func completedOOBEStepsUnlocked() -> Set<OOBEStep> {
-        if let rawList = defaults.stringArray(forKey: k("oobe_completed_steps")) {
+        let stepsKey = k("oobe_completed_steps")
+        if let rawList = defaults.stringArray(forKey: stepsKey) {
             return Set(rawList.compactMap(OOBEStep.init(rawValue:)))
         }
-        let legacyGuideCompleted = defaults.object(forKey: k("guide_enable")) != nil
-            && defaults.bool(forKey: k("guide_enable")) == false
+        // Compat fallback (remove 5 releases after v2.3.7): in live mode, if `pixap.oobe_completed_steps`
+        // is missing while legacy `flutter.oobe_completed_steps` exists, read and backfill it so an
+        // upgrading user can never be falsely routed into full OOBE.
+        if !isDemoMode,
+           let legacyList = defaults.stringArray(forKey: Self.legacyLivePrefix + "oobe_completed_steps") {
+            defaults.set(legacyList, forKey: stepsKey)
+            return Set(legacyList.compactMap(OOBEStep.init(rawValue:)))
+        }
+        let guideKey = k("guide_enable")
+        let legacyGuideCompleted = defaults.object(forKey: guideKey) != nil
+            && defaults.bool(forKey: guideKey) == false
         if legacyGuideCompleted {
             return Set(OOBEStep.legacyBasicSteps)
+        }
+        if !isDemoMode {
+            let legacyGuideKey = Self.legacyLivePrefix + "guide_enable"
+            if defaults.object(forKey: legacyGuideKey) != nil
+                && defaults.bool(forKey: legacyGuideKey) == false {
+                defaults.set(false, forKey: guideKey)
+                return Set(OOBEStep.legacyBasicSteps)
+            }
         }
         return []
     }

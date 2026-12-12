@@ -2041,40 +2041,6 @@
         }
       }
     },
-    "artwork_right_edge_back_description": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Active when swipe to switch is off"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭滑动切换作品时生效"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "關閉滑動切換作品時生效"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スワイプ切替オフ時に有効"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "스와이프 전환 꺼짐 시 적용"
-          }
-        }
-      }
-    },
     "artwork_tags_section": {
       "localizations": {
         "en": {

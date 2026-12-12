@@ -476,6 +476,37 @@ final class RelatedMasonryGridView: UIView {
         return nil
     }
 
+    func frameForItem(id: Int) -> CGRect? {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return nil }
+        if !cardFrames.indices.contains(idx) {
+            let width = bounds.width > 20 ? bounds.width : expectedContainerWidth
+            if width > 20 {
+                recalculateFrames(width: width)
+            }
+        }
+        guard cardFrames.indices.contains(idx) else { return nil }
+        return cardFrames[idx]
+    }
+
+    func ensureMountedSourceImageView(for id: Int) -> UIView? {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return nil }
+        if !cardFrames.indices.contains(idx) {
+            let width = bounds.width > 20 ? bounds.width : expectedContainerWidth
+            if width > 20 {
+                recalculateFrames(width: width)
+            }
+        }
+        guard let card = mountCardIfNeeded(at: idx) else { return nil }
+        let item = items[idx]
+        if card.imageView.image == nil,
+           item.effectiveOverlayMode(fallbackNsfwMode: nsfwMode) == "show",
+           let seed = NativeArtworkImageLoader.shared.cachedBestAvailableImage(path: item.imagePath, url: item.imageUrl) {
+            card.imageView.setArtworkImage(seed, animated: false)
+            settledIndices.insert(idx)
+        }
+        return card.mediaContainer
+    }
+
     func areLeadCardsSettled(limit: Int) -> Bool {
         let target = min(limit, items.count)
         guard target > 0 else { return true }

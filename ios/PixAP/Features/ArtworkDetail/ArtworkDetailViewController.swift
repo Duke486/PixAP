@@ -26,7 +26,8 @@ import UIKit
 final class ArtworkDetailViewController: UIViewController,
     UIScrollViewDelegate,
     UITextViewDelegate,
-    UIAdaptivePresentationControllerDelegate {
+    UIAdaptivePresentationControllerDelegate,
+    ArtworkZoomSourceProviding {
 
     enum RelatedLoadState {
         case loading
@@ -55,7 +56,12 @@ final class ArtworkDetailViewController: UIViewController,
     var isPrimaryMediaIdle: Bool = false
     private let onDismiss: () -> Void
     private let onDismissToHome: () -> Void
-    private let onOpenRelated: (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void
+    private let onOpenRelated: (
+        _ items: [ArtworkCardItem],
+        _ index: Int,
+        _ zoomSource: ArtworkZoomSourceProviding?,
+        _ onPresented: (ArtworkPagerViewController) -> Void
+    ) -> Void
     private let onBookmarkChanged: (Int, Bool) -> Void
 
     // Scroll containers (single-column on iPhone/compact, two-column gallery on iPad wide).
@@ -171,6 +177,7 @@ final class ArtworkDetailViewController: UIViewController,
     var relatedState: RelatedLoadState = .loading
     private var relatedNextUrl: String?
     private var isLoadingMoreRelated = false
+    private weak var activeRelatedPager: ArtworkPagerViewController?
     private var relatedBookmarkGenerations: [Int: UInt64] = [:]
     private var quickJumpFinishWorkItem: DispatchWorkItem?
     private var pdfExportTask: Task<Void, Never>?
@@ -214,8 +221,9 @@ final class ArtworkDetailViewController: UIViewController,
     /// allowing `ArtworkPagerViewController` to lock/unlock horizontal artwork paging.
     var onMultiPageJumpGuideVisibilityChanged: ((Bool) -> Void)?
 
-    var isShowingMultiPageJumpGuide: Bool {
-        multiPageJumpGuideView != nil
+    // 用户决策：多图详情页「下翻直达简介」引导出现前的预锁定阶段与引导展示期间均须阻止左右滑切换作品与边缘/下拉返回，避免手快绕过引导。
+    var isBlockingInteractionForMultiPageJumpGuide: Bool {
+        multiPageJumpGuideView != nil || scrollLockedForMultiPageGuide
     }
 
     init(
@@ -223,7 +231,12 @@ final class ArtworkDetailViewController: UIViewController,
         nsfwMode: String,
         onDismiss: @escaping () -> Void,
         onDismissToHome: @escaping () -> Void,
-        onOpenRelated: @escaping (_ items: [ArtworkCardItem], _ index: Int, _ sourceView: @escaping (Int) -> UIView?) -> Void,
+        onOpenRelated: @escaping (
+            _ items: [ArtworkCardItem],
+            _ index: Int,
+            _ zoomSource: ArtworkZoomSourceProviding?,
+            _ onPresented: (ArtworkPagerViewController) -> Void
+        ) -> Void,
         onBookmarkChanged: @escaping (Int, Bool) -> Void
     ) {
         self.artworkID = card.id
@@ -1020,7 +1033,13 @@ final class ArtworkDetailViewController: UIViewController,
                     nextMode = .toInfo
                 } else {
                     let infoTopInView = infoGlassCard.convert(CGPoint.zero, to: view).y
-                    let infoBelowScreen = infoTopInView > view.bounds.height - 44
+                    // For known multi-page artworks whose full detail payload hasn't returned yet,
+                    // show the jump-to-info button immediately based on estimated total media height
+                    // so the first-time spotlight guide appears right on `viewDidAppear` without waiting for network.
+                    let estimatedMultiPageBelow = !didCompleteDetailFetch
+                        && effectivePageCount > 1
+                        && estimatedMultiPageMediaHeightExceedsViewport()
+                    let infoBelowScreen = (infoTopInView > view.bounds.height - 44) || estimatedMultiPageBelow
                     nextMode = infoBelowScreen ? .toInfo : .hidden
                 }
             } else {
@@ -1454,8 +1473,8 @@ final class ArtworkDetailViewController: UIViewController,
 
         relatedMasonryView.onSelectItem = { [weak self] allItems, idx in
             guard let self else { return }
-            self.onOpenRelated(allItems, idx) { [weak self] targetId in
-                self?.relatedMasonryView.sourceImageView(for: targetId)
+            self.onOpenRelated(allItems, idx, self) { [weak self] pager in
+                self?.activeRelatedPager = pager
             }
         }
         relatedMasonryView.onToggleBookmark = { [weak self] item, _ in
@@ -1757,11 +1776,44 @@ final class ArtworkDetailViewController: UIViewController,
             current.append(contentsOf: deduped)
             self.detail.related = current
             self.relatedMasonryView.append(items: deduped)
+            self.activeRelatedPager?.updateItems(current)
             self.updateVisibleRelatedCards(force: true)
             DispatchQueue.main.async { [weak self] in
                 self?.checkRelatedFillAndPagination()
             }
         }
+    }
+
+    // MARK: - ArtworkZoomSourceProviding (Related Artworks Pager)
+
+    func sourceImageView(forArtworkID id: Int) -> UIView? {
+        guard relatedState == .loaded,
+              activeRelatedSlotView === relatedMasonryView,
+              !relatedMasonryView.isHidden else {
+            return nil
+        }
+        // Flush pending Auto Layout height changes (e.g. related items paginated in the background
+        // while `activeRelatedPager` was covering this detail VC) so `contentSize.height` is exact.
+        view.layoutIfNeeded()
+        let activeScroll = isTwoColumnActive ? padRightScroll : phoneScrollView
+        if let cardFrame = relatedMasonryView.frameForItem(id: id), activeScroll.bounds.height > 20 {
+            let rectInScroll = relatedMasonryView.convert(cardFrame, to: activeScroll)
+            let visibleRect = CGRect(origin: activeScroll.contentOffset, size: activeScroll.bounds.size)
+            if !visibleRect.intersects(rectInScroll) {
+                let minY = -activeScroll.adjustedContentInset.top
+                let maxY = max(minY, activeScroll.contentSize.height - activeScroll.bounds.height + activeScroll.adjustedContentInset.bottom)
+                let desiredY = rectInScroll.midY - activeScroll.bounds.height * 0.5
+                let clampedY = min(max(desiredY, minY), maxY)
+                activeScroll.setContentOffset(CGPoint(x: activeScroll.contentOffset.x, y: clampedY), animated: false)
+                activeScroll.layoutIfNeeded()
+                updateVisibleRelatedCards(force: true)
+            }
+        }
+        return relatedMasonryView.ensureMountedSourceImageView(for: id)
+    }
+
+    func requestMoreArtworksForPager() {
+        loadMoreRelated()
     }
 
     func updateFollowAppearance() {
@@ -2754,8 +2806,7 @@ final class ArtworkDetailViewController: UIViewController,
             self?.scrollToMediaPage(at: pageIdx, animated: false)
         }
         viewer.modalPresentationStyle = .fullScreen
-        let zoomOptions = viewer.makeZoomOptions()
-        viewer.preferredTransition = .zoom(options: zoomOptions) { [weak self, weak viewerRef, weak tappedContainer] _ in
+        let resolveZoomSourceView: () -> UIView? = { [weak self, weak viewerRef, weak tappedContainer] in
             guard let self else { return tappedContainer }
             let rawIdx = viewerRef?.currentPageIndex ?? safeIndex
             let targetIndex = min(max(0, rawIdx), max(0, self.pageImageViews.count - 1))
@@ -2784,6 +2835,11 @@ final class ArtworkDetailViewController: UIViewController,
                 }
             }
             return tappedContainer
+        }
+        viewer.zoomSourceViewProvider = resolveZoomSourceView
+        let zoomOptions = viewer.makeZoomOptions()
+        viewer.preferredTransition = .zoom(options: zoomOptions) { _ in
+            resolveZoomSourceView()
         }
         present(viewer, animated: true)
     }

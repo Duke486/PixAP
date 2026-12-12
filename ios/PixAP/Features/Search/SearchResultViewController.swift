@@ -1871,7 +1871,7 @@ final class SearchResultViewController: UIViewController,
                         }
                     }
                 }
-                if self.selectedTab == 1 {
+                if self.selectedTab == 1, self.activeArtistZoomID == nil {
                     self.activePager?.updateItems(self.mangaArtworks)
                 }
             } else {
@@ -1901,7 +1901,7 @@ final class SearchResultViewController: UIViewController,
                         }
                     }
                 }
-                if self.selectedTab == 0 {
+                if self.selectedTab == 0, self.activeArtistZoomID == nil {
                     self.activePager?.updateItems(self.illustArtworks)
                 }
             }
@@ -2533,7 +2533,9 @@ final class SearchResultViewController: UIViewController,
                         self?.toggleBookmark(at: idx)
                     }
                 }
-                activePager?.updateItems(mangaArtworks)
+                if activeArtistZoomID == nil {
+                    activePager?.updateItems(mangaArtworks)
+                }
             }
         } else {
             guard let idx = illustArtworks.firstIndex(where: { $0.id == artworkId }) else { return }
@@ -2545,7 +2547,9 @@ final class SearchResultViewController: UIViewController,
                         self?.toggleBookmark(at: idx)
                     }
                 }
-                activePager?.updateItems(illustArtworks)
+                if activeArtistZoomID == nil {
+                    activePager?.updateItems(illustArtworks)
+                }
             }
         }
     }
@@ -2604,12 +2608,16 @@ final class SearchResultViewController: UIViewController,
             guard let idx = mangaArtworks.firstIndex(where: { $0.id == id }) else { return }
             mangaArtworks.remove(at: idx)
             illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
-            activePager?.updateItems(mangaArtworks)
+            if activeArtistZoomID == nil {
+                activePager?.updateItems(mangaArtworks)
+            }
         } else {
             guard let idx = illustArtworks.firstIndex(where: { $0.id == id }) else { return }
             illustArtworks.remove(at: idx)
             illustCollectionView.deleteItems(at: [IndexPath(item: idx, section: 0)])
-            activePager?.updateItems(illustArtworks)
+            if activeArtistZoomID == nil {
+                activePager?.updateItems(illustArtworks)
+            }
         }
         updateStatusViews()
     }
