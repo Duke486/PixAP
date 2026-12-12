@@ -693,7 +693,7 @@ final class PixAPAPITests: XCTestCase {
             ("合集", "https://www.pixivision.net/zh/a/12288", false),
         ]
         let defaults = UserDefaults(suiteName: "test.live.pixivision.\(UUID().uuidString)")!
-        defaults.set(false, forKey: "flutter.demo_mode_enabled")
+        defaults.set(false, forKey: AppSettingsStore.demoEnabledKey)
         let settings = AppSettingsStore(defaults: defaults)
         settings.languageNum = 1
         let demo = DemoCatalog()

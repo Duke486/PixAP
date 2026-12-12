@@ -210,13 +210,30 @@ public struct SearchFilterPreferences: Equatable, Sendable {
     }
 }
 
-/// 100% `UserDefaults`-compatible settings store reading and writing exact legacy keys:
-/// - Live mode: `flutter.<key>`
+/// Unified `UserDefaults` settings store with strict live/demo prefix isolation:
+/// - Live mode: `pixap.<key>`
 /// - Demo mode: `pixap.demo.<key>`
-/// - Global DemoMode flag: `flutter.demo_mode_enabled`
+/// - Global DemoMode flag: `pixap.demo_mode_enabled`
 /// - Widget source mirror: App Group `group.com.duke486.pixez.ipad` key `widget_illust_type`
+///
+/// Includes a temporary 5-release compatibility layer (post-v2.3.7) that losslessly migrates
+/// legacy `flutter.*` keys into `pixap.*` while preserving the original `flutter.*` keys untouched
+/// so users can safely roll back to `<= v2.3.7`.
 public final class AppSettingsStore: @unchecked Sendable {
-    public static let demoEnabledKey = "flutter.demo_mode_enabled"
+    public static let livePrefix = "pixap."
+    public static let demoPrefix = "pixap.demo."
+    public static let demoEnabledKey = "pixap.demo_mode_enabled"
+
+    // MARK: - Legacy `flutter.*` Migration Compatibility Layer (Remove 5 releases after v2.3.7)
+    // 用户决策：将真实模式 UserDefaults 设置键统一规范为 `pixap.*`（全局演示开关为 `pixap.demo_mode_enabled`），
+    // 升级时自动无损迁移旧 `flutter.*` 键且暂不删除旧键以兼容回退旧版（≤ v2.3.7）；
+    // 在发版 5 个版本后（待 SideStore 5 版本回退窗口不再包含 ≤ v2.3.7）移除本兼容层，届时仅支持升级并清理旧键。
+    public static let legacyLivePrefix = "flutter."
+    public static let legacyDemoEnabledKey = "flutter.demo_mode_enabled"
+    private static let legacyFlutterMigrationDoneKey = "pixap.settings.migrated_from_flutter_v1"
+    private static let reservedPixAPSubnamespaces: [String] = [
+        "demo.", "novel.reader.", "ai_tr.", "settings.",
+    ]
     public static let defaultImageHost = "i.pximg.net"
     public static let customImageHostPlaceholder = "cdn.example.com"
     public static let defaultSaveFormat = "{illust_id}_p{part}"
@@ -250,10 +267,13 @@ public final class AppSettingsStore: @unchecked Sendable {
     ) {
         self.defaults = defaults
         self.appGroupDefaults = appGroupDefaults
-        let demo = isDemoMode ?? defaults.bool(forKey: Self.demoEnabledKey)
+        let demo = isDemoMode ?? Self.isDemoModeEnabled(defaults: defaults)
         self.isDemoMode = demo
         self.isPadDevice = isPadDevice
-        self.prefix = demo ? "pixap.demo." : "flutter."
+        self.prefix = demo ? Self.demoPrefix : Self.livePrefix
+        if !demo {
+            Self.migrateLegacyFlutterKeysIfNeeded(defaults: defaults)
+        }
         runMigrationsIfNeeded()
         if demo {
             seedDemoDefaultsIfNeeded()
@@ -308,24 +328,62 @@ public final class AppSettingsStore: @unchecked Sendable {
     // MARK: - Demo Mode Toggle & Snapshot
 
     public static func isDemoModeEnabled(defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: demoEnabledKey)
+        if defaults.object(forKey: demoEnabledKey) != nil {
+            return defaults.bool(forKey: demoEnabledKey)
+        }
+        // Compat fallback (remove 5 releases after v2.3.7): honor legacy `flutter.demo_mode_enabled`.
+        if defaults.object(forKey: legacyDemoEnabledKey) != nil {
+            return defaults.bool(forKey: legacyDemoEnabledKey)
+        }
+        return false
     }
 
-    /// Copies display preferences from `flutter.*` to `pixap.demo.*` when entering DemoMode
-    /// (preserving real settings untouched) and updates `flutter.demo_mode_enabled`.
+    /// One-time lossless migration from legacy `flutter.*` keys into unified `pixap.*` keys.
+    /// Preserves original `flutter.*` keys untouched during the 5-release compatibility window
+    /// (after v2.3.7) so users rolling back to `<= v2.3.7` retain their pre-upgrade settings.
+    public static func migrateLegacyFlutterKeysIfNeeded(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: legacyFlutterMigrationDoneKey) else { return }
+        let allEntries = defaults.dictionaryRepresentation()
+        for (key, value) in allEntries where key.hasPrefix(legacyLivePrefix) {
+            if key == legacyDemoEnabledKey {
+                if defaults.object(forKey: demoEnabledKey) == nil {
+                    defaults.set(value, forKey: demoEnabledKey)
+                }
+                continue
+            }
+            let suffix = String(key.dropFirst(legacyLivePrefix.count))
+            guard !suffix.isEmpty,
+                  !reservedPixAPSubnamespaces.contains(where: { suffix.hasPrefix($0) }) else {
+                continue
+            }
+            let targetKey = livePrefix + suffix
+            if defaults.object(forKey: targetKey) == nil {
+                defaults.set(value, forKey: targetKey)
+            }
+        }
+        defaults.set(true, forKey: legacyFlutterMigrationDoneKey)
+    }
+
+    /// Copies display preferences from `pixap.*` (with legacy `flutter.*` fallback) to `pixap.demo.*`
+    /// when entering DemoMode (preserving real settings untouched) and updates `pixap.demo_mode_enabled`.
     public static func setDemoModeEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
         if enabled {
             for name in ["language_num", "cross_count", "h_cross_count", "theme_mode"] {
-                if let val = defaults.object(forKey: "flutter." + name) {
-                    defaults.set(val, forKey: "pixap.demo." + name)
+                if let val = defaults.object(forKey: livePrefix + name) ?? defaults.object(forKey: legacyLivePrefix + name) {
+                    defaults.set(val, forKey: demoPrefix + name)
                 }
             }
             // 用户决策：演示模式下自动同步启用无害本地演示统计，不影响真实模式的统计开关状态。
-            if defaults.object(forKey: "pixap.demo.browsing_stats_enabled") == nil {
-                defaults.set(true, forKey: "pixap.demo.browsing_stats_enabled")
+            if defaults.object(forKey: demoPrefix + "browsing_stats_enabled") == nil {
+                defaults.set(true, forKey: demoPrefix + "browsing_stats_enabled")
             }
         }
         defaults.set(enabled, forKey: demoEnabledKey)
+        // Compat rollback guard (remove 5 releases after v2.3.7): only mirror back if the legacy key
+        // already exists, so rolling back to <= v2.3.7 won't trap a user in stale DemoMode.
+        if defaults.object(forKey: legacyDemoEnabledKey) != nil {
+            defaults.set(enabled, forKey: legacyDemoEnabledKey)
+        }
         NotificationCenter.default.postOnMain(name: .pixapDemoModeRestartRequested, object: enabled)
     }
 
@@ -867,7 +925,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             let changed = lock.withLock { () -> Bool in
                 let old = nsfwDisplayModeUnlocked()
                 guard old != newValue else { return false }
-                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `flutter.nsfw_display_mode`。
+                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `pixap.nsfw_display_mode`。
                 defaults.set(newValue.rawValue, forKey: k("nsfw_display_mode"))
                 defaults.set(newValue.rawValue, forKey: k("filter_rule_r18"))
                 return true
@@ -918,7 +976,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 case .show, .only:
                     mirroredMode = .show
                 }
-                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `flutter.nsfw_display_mode`。
+                // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `pixap.nsfw_display_mode`。
                 defaults.set(mirroredMode.rawValue, forKey: k("nsfw_display_mode"))
                 return true
             }
@@ -1566,7 +1624,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
     }
 
-    /// Novel reader font size — exact legacy key `flutter.novel_font_size` (12...32pt, default 16pt).
+    /// Novel reader font size — `pixap.novel_font_size` (12...32pt, default 16pt).
     public var novelFontSize: Double {
         get {
             guard defaults.object(forKey: k("novel_font_size")) != nil else { return 16.0 }

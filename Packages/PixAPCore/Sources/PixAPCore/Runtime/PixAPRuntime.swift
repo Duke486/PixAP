@@ -127,7 +127,7 @@ public final class PixAPRuntime: @unchecked Sendable {
     }
 
     /// Rebuilds the shared runtime after toggling DemoMode (switches seamlessly between
-    /// `<Documents>/` + `flutter.*` and `<Documents>/demo/` + `pixap.demo.*`).
+    /// `<Documents>/` + `pixap.*` and `<Documents>/demo/` + `pixap.demo.*`).
     @discardableResult
     public static func resetShared(demoMode: Bool? = nil) -> PixAPRuntime {
         let replacement = PixAPRuntime(demoModeOverride: demoMode)

@@ -261,7 +261,7 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(live.nsfwDisplayMode, .replace)
         XCTAssertEqual(live.language, .zhTW)
 
-        // Enter DemoMode -> copies display keys into `pixap.demo.*` without mutating `flutter.*`
+        // Enter DemoMode -> copies display keys into `pixap.demo.*` without mutating `pixap.*` / `flutter.*`
         AppSettingsStore.setDemoModeEnabled(true, defaults: testDefaults)
         let demo = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: true)
         XCTAssertEqual(demo.language, .zhTW)
@@ -269,14 +269,78 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(demo.language, .ja)
         XCTAssertEqual(live.language, .zhTW) // Live untouched!
 
-        // Double-underscore search filter keys
+        // Double-underscore search filter keys now persist under unified `pixap.*` prefix
         var filters = live.searchFilterPreferences
         filters.rememberSelection = true
         filters.sort = "popular_desc"
         filters.ugoiraFilter = 1
         live.searchFilterPreferences = filters
-        XCTAssertEqual(testDefaults.string(forKey: "flutter.illust_search_result__search_sort"), "popular_desc")
-        XCTAssertEqual(testDefaults.integer(forKey: "flutter.illust_search_result__ugoira_filter"), 1)
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.illust_search_result__search_sort"), "popular_desc")
+        XCTAssertEqual(testDefaults.integer(forKey: "pixap.illust_search_result__ugoira_filter"), 1)
+    }
+
+    func testLegacyFlutterToPixAPKeyMigrationPreservesKeysForRollback() {
+        let suite = "com.duke486.pixap.flutter.mig.rollback.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // 1) Simulate a v2.3.7 install with legacy `flutter.*` settings (fixed, dynamic, OOBE, demo flag)
+        defaults.set(3, forKey: "flutter.language_num")
+        defaults.set(4, forKey: "flutter.cross_count")
+        defaults.set("popular_desc", forKey: "flutter.illust_search_result__search_sort")
+        defaults.set(1, forKey: "flutter.illust_search_result__ugoira_filter")
+        defaults.set(true, forKey: "flutter.illust_search_result_record_remember_current_selection")
+        defaults.set(false, forKey: "flutter.guide_enable")
+        defaults.set(["language", "network_v2", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        defaults.set(false, forKey: "flutter.demo_mode_enabled")
+        // Reserved subnamespaces must never collide with existing `pixap.demo.*` / `pixap.novel.reader.*`
+        defaults.set("should_not_copy", forKey: "flutter.demo.language_num")
+        defaults.set("should_not_copy", forKey: "flutter.novel.reader.theme")
+        // Pre-existing `pixap.*` key must never be overwritten by older `flutter.*`
+        defaults.set(2, forKey: "pixap.theme_mode")
+        defaults.set(1, forKey: "flutter.theme_mode")
+
+        // 2) First launch on new version migrates all `flutter.*` into `pixap.*` losslessly
+        let live = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertEqual(live.language, .ja)
+        XCTAssertEqual(live.crossCount, 4)
+        XCTAssertEqual(live.themeMode, 2) // Pre-existing `pixap.theme_mode` preserved
+        XCTAssertTrue(live.searchFilterPreferences.rememberSelection)
+        XCTAssertEqual(live.searchFilterPreferences.sort, "popular_desc")
+        XCTAssertEqual(live.searchFilterPreferences.ugoiraFilter, 1)
+        XCTAssertTrue(live.pendingOOBESteps.isEmpty)
+        XCTAssertNil(defaults.object(forKey: "pixap.demo.language_num"))
+        XCTAssertNil(defaults.object(forKey: "pixap.novel.reader.theme"))
+
+        // 3) Mutating settings on new version writes to `pixap.*` while keeping original `flutter.*` intact for rollback
+        live.language = .ko
+        live.crossCount = 5
+        XCTAssertEqual(defaults.integer(forKey: "pixap.language_num"), 4)
+        XCTAssertEqual(defaults.integer(forKey: "pixap.cross_count"), 5)
+        XCTAssertEqual(defaults.integer(forKey: "flutter.language_num"), 3) // Original v2.3.7 setting preserved!
+        XCTAssertEqual(defaults.integer(forKey: "flutter.cross_count"), 4)  // Original v2.3.7 setting preserved!
+
+        // 4) Toggling DemoMode updates `pixap.demo_mode_enabled` and mirrors existing `flutter.demo_mode_enabled`
+        AppSettingsStore.setDemoModeEnabled(true, defaults: defaults)
+        XCTAssertTrue(AppSettingsStore.isDemoModeEnabled(defaults: defaults))
+        XCTAssertTrue(defaults.bool(forKey: "pixap.demo_mode_enabled"))
+        XCTAssertTrue(defaults.bool(forKey: "flutter.demo_mode_enabled"))
+
+        AppSettingsStore.setDemoModeEnabled(false, defaults: defaults)
+        XCTAssertFalse(AppSettingsStore.isDemoModeEnabled(defaults: defaults))
+        XCTAssertFalse(defaults.bool(forKey: "pixap.demo_mode_enabled"))
+        XCTAssertFalse(defaults.bool(forKey: "flutter.demo_mode_enabled"))
+
+        // 5) Fresh install never creates any `flutter.*` keys
+        let freshSuite = "com.duke486.pixap.fresh.noflutter.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let fresh = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: freshDefaults, isDemoMode: false)
+        fresh.language = .enUS
+        AppSettingsStore.setDemoModeEnabled(true, defaults: freshDefaults)
+        AppSettingsStore.setDemoModeEnabled(false, defaults: freshDefaults)
+        XCTAssertNil(freshDefaults.object(forKey: "flutter.language_num"))
+        XCTAssertNil(freshDefaults.object(forKey: "flutter.demo_mode_enabled"))
     }
 
     func testFullRuntimeUpgradeInstallAndDemoModeDataRetention() async throws {
@@ -1908,22 +1972,22 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(fresh.browsingStatsHideR18)
         XCTAssertEqual(fresh.pendingOOBESteps, [.language, .network, .browsingStats])
 
-        // 2) Legacy upgrade user (`flutter.guide_enable == false`, no `oobe_completed_steps` yet):
+        // 2) Legacy upgrade user (`guide_enable == false`, no `oobe_completed_steps` yet):
         //    both the upgraded `network_v2` step and `browsingStats` step must be pending in order!
-        testDefaults.set(false, forKey: "flutter.guide_enable")
-        testDefaults.removeObject(forKey: "flutter.oobe_completed_steps")
+        testDefaults.set(false, forKey: "pixap.guide_enable")
+        testDefaults.removeObject(forKey: "pixap.oobe_completed_steps")
         XCTAssertEqual(fresh.completedOOBESteps, Set([.language]))
         XCTAssertEqual(fresh.pendingOOBESteps, [.network, .browsingStats])
 
         // 2b) v2.3.2 upgrade user who completed legacy `["language", "network", "browsing_stats"]`:
         //     only the upgraded `network_v2` step should be pending!
-        testDefaults.set(["language", "network", "browsing_stats"], forKey: "flutter.oobe_completed_steps")
+        testDefaults.set(["language", "network", "browsing_stats"], forKey: "pixap.oobe_completed_steps")
         XCTAssertEqual(fresh.completedOOBESteps, Set([.language, .browsingStats]))
         XCTAssertEqual(fresh.pendingOOBESteps, [.network])
 
         // 2c) v2.3.2 upgrade user who completed legacy `["language", "network"]` without stats:
         //     both `network_v2` and `browsingStats` must be pending in exact order!
-        testDefaults.set(["language", "network"], forKey: "flutter.oobe_completed_steps")
+        testDefaults.set(["language", "network"], forKey: "pixap.oobe_completed_steps")
         XCTAssertEqual(fresh.completedOOBESteps, Set([.language]))
         XCTAssertEqual(fresh.pendingOOBESteps, [.network, .browsingStats])
 
@@ -1932,7 +1996,7 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(fresh.pendingOOBESteps.isEmpty)
         XCTAssertTrue(fresh.guideCompleted)
         XCTAssertEqual(
-            testDefaults.stringArray(forKey: "flutter.oobe_completed_steps"),
+            testDefaults.stringArray(forKey: "pixap.oobe_completed_steps"),
             ["language", "network_v2", "browsing_stats"]
         )
 
@@ -2083,8 +2147,8 @@ final class PixAPStorageTests: XCTestCase {
         let s1 = AppSettingsStore(defaults: defaults1, appGroupDefaults: defaults1, isDemoMode: false)
         XCTAssertEqual(s1.networkMode, .standard)
         XCTAssertEqual(s1.oauthNetworkMode, .standard)
-        XCTAssertEqual(defaults1.string(forKey: "flutter.network_mode_app_api_pixiv_net"), "standard")
-        XCTAssertEqual(defaults1.string(forKey: "flutter.network_mode_oauth_secure_pixiv_net"), "standard")
+        XCTAssertEqual(defaults1.string(forKey: "pixap.network_mode_app_api_pixiv_net"), "standard")
+        XCTAssertEqual(defaults1.string(forKey: "pixap.network_mode_oauth_secure_pixiv_net"), "standard")
 
         // 2) Legacy mismatched API=`ech`, OAuth=`compat` -> must unify both to `.ech`
         let suite2 = "com.duke486.pixap.compat.mig2.\(UUID().uuidString)"
@@ -2096,7 +2160,7 @@ final class PixAPStorageTests: XCTestCase {
         let s2 = AppSettingsStore(defaults: defaults2, appGroupDefaults: defaults2, isDemoMode: false)
         XCTAssertEqual(s2.networkMode, .ech)
         XCTAssertEqual(s2.oauthNetworkMode, .ech)
-        XCTAssertEqual(defaults2.string(forKey: "flutter.network_mode_oauth_secure_pixiv_net"), "ech")
+        XCTAssertEqual(defaults2.string(forKey: "pixap.network_mode_oauth_secure_pixiv_net"), "ech")
 
         // 3) Importing a legacy backup containing `"compat"` normalizes to `.standard`
         var exported = try s2.exportFullBackupJSON()
@@ -2115,34 +2179,35 @@ final class PixAPStorageTests: XCTestCase {
         // 1) Pre-populated live key must remain untouched when DemoMode mutates nsfwDisplayMode / r18FilterRule
         let live = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: false)
         live.nsfwDisplayMode = .show
-        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.nsfw_display_mode"), "show")
         XCTAssertEqual(live.r18FilterRule, .show)
 
         let demo = AppSettingsStore(defaults: testDefaults, appGroupDefaults: testDefaults, isDemoMode: true)
         demo.nsfwDisplayMode = .replace
         XCTAssertEqual(demo.nsfwDisplayMode, .replace)
         XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "replace")
-        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.nsfw_display_mode"), "show")
         XCTAssertEqual(live.nsfwDisplayMode, .show)
 
         demo.r18FilterRule = .mask
         XCTAssertEqual(demo.r18FilterRule, .mask)
         XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "mask")
-        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.nsfw_display_mode"), "show")
         XCTAssertEqual(live.r18FilterRule, .show)
 
         demo.r18FilterRule = .hide
         XCTAssertEqual(testDefaults.string(forKey: "pixap.demo.nsfw_display_mode"), "replace")
-        XCTAssertEqual(testDefaults.string(forKey: "flutter.nsfw_display_mode"), "show")
+        XCTAssertEqual(testDefaults.string(forKey: "pixap.nsfw_display_mode"), "show")
         XCTAssertEqual(live.nsfwDisplayMode, .show)
 
-        // 2) Clean defaults with no live key: DemoMode mutations must not create `flutter.nsfw_display_mode`
+        // 2) Clean defaults with no live key: DemoMode mutations must not create `pixap.nsfw_display_mode` or `flutter.nsfw_display_mode`
         let freshSuite = "com.duke486.pixap.demo.nsfw.clean.\(UUID().uuidString)"
         let freshDefaults = UserDefaults(suiteName: freshSuite)!
         defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
         let cleanDemo = AppSettingsStore(defaults: freshDefaults, appGroupDefaults: freshDefaults, isDemoMode: true)
         cleanDemo.nsfwDisplayMode = .replace
         cleanDemo.r18FilterRule = .show
+        XCTAssertNil(freshDefaults.object(forKey: "pixap.nsfw_display_mode"))
         XCTAssertNil(freshDefaults.object(forKey: "flutter.nsfw_display_mode"))
     }
 
@@ -2807,11 +2872,11 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(store.welcomeQuickViewTab, "bookmark")
         XCTAssertEqual(store.welcomeHomeFeedMode, "recommended")
 
-        // Legacy Flutter `news` / `followed` values infer matching QuickView sub-tab before explicit override.
-        defaults.set("news", forKey: "flutter.welcome_page_type")
+        // Legacy `news` / `followed` values infer matching QuickView sub-tab before explicit override.
+        defaults.set("news", forKey: "pixap.welcome_page_type")
         XCTAssertEqual(store.welcomePageType, "quick_view")
         XCTAssertEqual(store.welcomeQuickViewTab, "activity")
-        defaults.set("followed", forKey: "flutter.welcome_page_type")
+        defaults.set("followed", forKey: "pixap.welcome_page_type")
         XCTAssertEqual(store.welcomeQuickViewTab, "following")
 
         // Explicit sub-tab selection, sanitization, and full backup round-trip.

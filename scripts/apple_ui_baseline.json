@@ -18,7 +18,7 @@
       "Packages/PixAPCore/Sources/PixAPCore/Network/DirectHTTPTransport.swift": 1956,
       "Packages/PixAPCore/Sources/PixAPCore/Network/HTTP3QUICConnection.swift": 1877,
       "Packages/PixAPCore/Sources/PixAPCore/Network/TLS13ECHConnection.swift": 1680,
-      "Packages/PixAPCore/Sources/PixAPCore/Storage/AppSettingsStore.swift": 2535,
+      "Packages/PixAPCore/Sources/PixAPCore/Storage/AppSettingsStore.swift": 2593,
       "Packages/PixAPCore/Sources/PixAPCore/Storage/BrowsingStatsStore.swift": 1641,
       "ios/PixAP/Core/NativeCoreService.swift": 1594,
       "ios/PixAP/Features/ArtworkDetail/ArtworkDetailComponents.swift": 1428,
