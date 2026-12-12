@@ -99,7 +99,13 @@ final class MoreSettingsModel: ObservableObject {
     @Published var railInset: CGFloat = 0
     @Published var avatar: String?
     @Published var selected: String? = SettingsDestination.quality.rawValue
-    @Published var path: [String] = []
+    @Published var path: [String] = [] {
+        didSet {
+            guard path != oldValue else { return }
+            onNavigationPathChanged?(path)
+        }
+    }
+    var onNavigationPathChanged: (([String]) -> Void)?
 
     // Strongly-typed reactive Settings state.
     @Published var account: AccountRecord?

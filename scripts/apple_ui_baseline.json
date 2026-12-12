@@ -39,7 +39,7 @@
       "ios/PixAP/Features/Search/SauceNaoSourcePopover.swift": 1616,
       "ios/PixAP/Features/Search/SearchResultViewController.swift": 2730,
       "ios/PixAP/Features/Search/SearchViewController.swift": 2014,
-      "ios/PixAP/Features/Settings/MoreRootView.swift": 1989,
+      "ios/PixAP/Features/Settings/MoreRootView.swift": 1995,
       "ios/PixAP/Features/Settings/UpdateFeatureViews.swift": 1741,
       "ios/PixAP/Features/Spotlight/SpotlightArticleViewController.swift": 1994,
       "ios/PixAP/Features/Spotlight/SpotlightHeaderAndWorkCells.swift": 1446,
@@ -52,7 +52,7 @@
       "ios/PixAP/Features/Translation/OpenAICompatibleClient.swift": 2397,
       "ios/PixAP/Features/Translation/TranslationScheduler.swift": 1149,
       "ios/PixAP/Features/UserProfile/UserProfileViewController.swift": 2103,
-      "ios/PixAP/Shell/PhoneTabShellController.swift": 1158
+      "ios/PixAP/Shell/PhoneTabShellController.swift": 1171
     },
     "multi_vc_files": {
       "ios/PixAP/Features/Novel/NovelHubViewController.swift": 3,

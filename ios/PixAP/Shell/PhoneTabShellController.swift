@@ -86,6 +86,12 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
         let initialIndex = min(max(0, PixAPRuntime.shared.settings.welcomeTabIndex), destinations.count - 1)
         selectedTab = destinations[initialIndex]
+        moreModel.onNavigationPathChanged = { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshNavigation(animated: self.view.window != nil)
+            }
+        }
         bindNavigationBus()
     }
 
@@ -447,8 +453,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     // MARK: - Chrome & Rail Layout
 
+    // 用户决策：紧凑模式（iPhone / iPad 窄分屏）下进入「更多」任意二级及深层子页面时自动隐藏底部 Tab 栏，返回一级页时平滑恢复，避免悬浮底栏遮挡页面内容。
     func refreshNavigation(animated: Bool) {
-        let hidden = !chromeVisible || usesFloatingRail
+        let isOnMoreSubpage = !usesFloatingRail
+            && destinations.indices.contains(4)
+            && selectedTab === destinations[4]
+            && !moreModel.path.isEmpty
+        let hidden = !chromeVisible || usesFloatingRail || isOnMoreSubpage
         if isTabBarHidden != hidden {
             setTabBarHidden(hidden, animated: animated)
         }
@@ -481,6 +492,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         } else {
             selectedTab = tab
         }
+        refreshNavigation(animated: false)
     }
 
     private func handleReselect(index: Int) {
@@ -515,6 +527,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         if destinations.indices.contains(4), selectedTab === destinations[4] {
             syncMoreTabAppearance()
         }
+        refreshNavigation(animated: false)
     }
 
     // MARK: - macOS Menu Bar & Hardware Keyboard Commands
