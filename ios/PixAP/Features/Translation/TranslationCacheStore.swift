@@ -166,6 +166,8 @@ actor TranslationCacheStore {
         }
     }
 
+    private nonisolated static let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+
     /// Computes a deterministic cache key scoped by target language, prompt version, optional context,
     /// and engine `sourceTier` (`ai` / `apple_offline` / `demo_memory`) so offline or demo outputs
     /// never pollute custom AI's 30-day cache.
@@ -183,7 +185,13 @@ actor TranslationCacheStore {
             raw = "\(normalized)|\(targetLanguage.code)|\(TranslationConfigSnapshot.promptVersion)|\(contextFingerprint)|\(sourceTier.rawValue)"
         }
         let digest = SHA256.hash(data: Data(raw.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        var out: [UInt8] = []
+        out.reserveCapacity(64)
+        for byte in digest {
+            out.append(hexChars[Int(byte >> 4)])
+            out.append(hexChars[Int(byte & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// Zero-hop synchronous L1 cache lookup safe to call directly on MainActor before scheduling async work.
@@ -246,6 +254,64 @@ actor TranslationCacheStore {
         }
 
         return .miss
+    }
+
+    /// Batched positive-cache lookup resolving L1 + L2 SQLite in O(keys / 400) SQL queries
+    /// instead of 1 actor hop + 2 SQL queries per novel prose chunk.
+    func lookupPositiveBatch(
+        keys: [String],
+        includeDisk: Bool = true,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) -> [String: String] {
+        guard !keys.isEmpty else { return [:] }
+        var resolved: [String: String] = [:]
+        resolved.reserveCapacity(keys.count)
+        var missing: [String] = []
+
+        for key in keys {
+            if let hit = l1.get(key: key, now: now) {
+                if case let .positive(text) = hit {
+                    resolved[key] = text
+                }
+            } else if includeDisk {
+                missing.append(key)
+            }
+        }
+        guard includeDisk, !missing.isEmpty else { return resolved }
+
+        openDatabaseIfNeeded()
+        guard let db else { return resolved }
+
+        let chunkSize = 400
+        var offset = 0
+        let nowInt = Int64(now)
+        while offset < missing.count {
+            let end = min(missing.count, offset + chunkSize)
+            let batch = Array(missing[offset..<end])
+            offset = end
+
+            let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let sql = "SELECT cache_key, translated_text FROM translations WHERE cache_key IN (\(placeholders));"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+            defer { sqlite3_finalize(stmt) }
+            for (idx, key) in batch.enumerated() {
+                bindText(stmt, index: Int32(idx + 1), value: key)
+            }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let kPtr = sqlite3_column_text(stmt, 0),
+                      let vPtr = sqlite3_column_text(stmt, 1) else { continue }
+                let k = String(cString: kPtr)
+                let v = String(cString: vPtr)
+                resolved[k] = v
+                pendingAccessTouches[k] = nowInt
+                l1.put(key: k, value: .positive(v), expiresAt: nil)
+            }
+        }
+        if pendingAccessTouches.count >= 64 {
+            flushPendingAccessTouches()
+        }
+        return resolved
     }
 
     func storePositive(

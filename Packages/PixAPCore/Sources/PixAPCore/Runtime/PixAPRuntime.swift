@@ -244,6 +244,41 @@ public final class PixAPRuntime: @unchecked Sendable {
         )
     }
 
+    /// Non-blocking launch bootstrap for `AppDelegate`: offloads SQLite mute loads,
+    /// pre-migration account backups, and DemoMode seeding off the main thread so Frame 0 renders immediately.
+    /// (`MuteStore` still lazily loads synchronously on demand if queried before the background task completes.)
+    public func bootstrapBackground() {
+        let accountStore = self.accountStore
+        let muteStore = self.muteStore
+        let settings = self.settings
+        let browsingStatsStore = self.browsingStatsStore
+        let imagePipeline = self.imagePipeline
+        let hoster = self.hoster
+        let network = self.network
+        let downloads = self.downloads
+        let isDemo = settings.isDemoMode
+        Task.detached(priority: .userInitiated) {
+            accountStore.ensurePreMigrationBackupIfNeeded()
+            try? muteStore.reload()
+            if isDemo {
+                muteStore.seedDemoSamplesIfNeeded(settings: settings)
+                browsingStatsStore.seedDemoStatsIfNeeded()
+                browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
+                await imagePipeline.pruneDemoGalleryCacheIfNeeded()
+            } else {
+                Task.detached(priority: .utility) {
+                    await hoster.refreshImageHostsIfNeeded(using: network)
+                }
+                Task.detached(priority: .utility) {
+                    await downloads.restorePersistedQueueIfNeeded()
+                }
+                Task.detached(priority: .background) {
+                    await imagePipeline.pruneDiskCacheIfNeeded()
+                }
+            }
+        }
+    }
+
     public func bootstrap() {
         accountStore.ensurePreMigrationBackupIfNeeded()
         try? muteStore.reload()

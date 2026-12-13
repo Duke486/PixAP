@@ -185,13 +185,17 @@ private struct LicenseDetailDocumentView: View {
                 .padding(16)
                 .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                Text(fullText)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(fullText.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(16)
+                .background(Color.pixapCardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .padding(16)
         }
@@ -214,7 +218,12 @@ private struct LicenseDetailDocumentView: View {
         }
         .task {
             if fullText.isEmpty {
-                fullText = entry.fullTextProvider()
+                let provider = entry.fullTextProvider
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    provider()
+                }.value
+                guard !Task.isCancelled else { return }
+                fullText = loaded
             }
         }
         .accessibilityIdentifier("settings-license-detail-\(entry.id)")

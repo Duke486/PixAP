@@ -88,6 +88,7 @@ final class NativeMangaFeedViewController: UIViewController,
 
     private let waterfall = WaterfallLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private let refreshControl = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel = UILabel()
@@ -117,6 +118,16 @@ final class NativeMangaFeedViewController: UIViewController,
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
         collectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self, self.artworks.indices.contains(indexPath.item) else { return nil }
+                return self.artworks[indexPath.item]
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        collectionView.prefetchDataSource = prefetcher
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -159,6 +170,11 @@ final class NativeMangaFeedViewController: UIViewController,
             rebuildRankModeMenu()
             fetch(reset: true)
         }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -210,6 +226,9 @@ final class NativeMangaFeedViewController: UIViewController,
                 pendingCoreRefetch = true
             }
             return
+        }
+        if notification.name == .pixapAccountDidChange {
+            artworkPrefetcher?.cancelAll()
         }
         if !RankModeOption.available.contains(where: { $0.key == selectedRankModeKey }) {
             selectedRankModeKey = RankModeOption.available.first?.key ?? "day_manga"
@@ -493,6 +512,7 @@ final class NativeMangaFeedViewController: UIViewController,
 
     private func fetch(reset: Bool) {
         if reset {
+            artworkPrefetcher?.cancelAll()
             fetchGeneration += 1
             isLoading = true
             errorStateView.hide()
@@ -565,6 +585,7 @@ final class NativeMangaFeedViewController: UIViewController,
                         IndexPath(item: $0, section: 0)
                     }
                     UIView.performWithoutAnimation {
+                        self.waterfall.markNextUpdateAsPureTailAppend()
                         self.collectionView.performBatchUpdates {
                             self.artworks.append(contentsOf: appended)
                             self.collectionView.insertItems(at: newIndexPaths)

@@ -346,7 +346,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         return .other
     }
 
-    private func k(_ raw: String) -> String { prefix + raw }
+    func k(_ raw: String) -> String { prefix + raw }
 
     private func novelReaderKey(_ suffix: String) -> String {
         isDemoMode ? "pixap.demo.novel.reader.\(suffix)" : "pixap.novel.reader.\(suffix)"

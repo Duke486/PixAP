@@ -21,6 +21,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     private let waterfall = WaterfallLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private let refresh = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel = UILabel()
@@ -69,6 +70,16 @@ final class NativeSeriesDetailViewController: UIViewController,
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
         collectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self, self.artworks.indices.contains(indexPath.item) else { return nil }
+                return self.artworks[indexPath.item]
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        collectionView.prefetchDataSource = prefetcher
         collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -129,6 +140,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
         seriesTitleTranslationHandle?.cancel()
         seriesTitleTranslationHandle = nil
         if translatedSeriesTitle == nil {
@@ -291,6 +303,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     private func fetch(reset: Bool) {
         if reset {
+            artworkPrefetcher?.cancelAll()
             fetchGeneration += 1
             isLoading = true
             errorStateView.hide()

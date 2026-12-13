@@ -1244,6 +1244,31 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertTrue(reloadedLive.didShowMultiPageJumpGuide)
     }
 
+    func testComicTranslationPeekGuidePersistenceAndDemoIsolation() {
+        let suite = "test.pixap.comic.peek.guide.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let liveStore = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let demoStore = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+
+        XCTAssertFalse(liveStore.didShowComicTranslationPeekGuide)
+        XCTAssertFalse(demoStore.didShowComicTranslationPeekGuide)
+
+        // Marking seen in DemoMode MUST NOT pollute real user state
+        demoStore.didShowComicTranslationPeekGuide = true
+        XCTAssertTrue(demoStore.didShowComicTranslationPeekGuide)
+        XCTAssertFalse(liveStore.didShowComicTranslationPeekGuide)
+
+        // Live setting persists independently and can be reset (e.g. from Debug Menu)
+        liveStore.didShowComicTranslationPeekGuide = true
+        let reloadedLive = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertTrue(reloadedLive.didShowComicTranslationPeekGuide)
+        reloadedLive.didShowComicTranslationPeekGuide = false
+        let resetLive = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        XCTAssertFalse(resetLive.didShowComicTranslationPeekGuide)
+    }
+
     func testNovelReaderTypographyStatusBarSettingsAndBackupRoundTrip() throws {
         let srcSuite = "test.pixap.novel.reader.new.src.\(UUID().uuidString)"
         let dstSuite = "test.pixap.novel.reader.new.dst.\(UUID().uuidString)"
@@ -3019,5 +3044,504 @@ final class PixAPStorageTests: XCTestCase {
                 XCTAssertFalse(text.contains("(") || text.contains("（"), "Unexpected parenthesis in '\(key)' (\(lang)): \(text)")
             }
         }
+    }
+
+    func testKeychainVaultVersionedCachePreventsStaleReadOverwriteOnSaveDeleteAndDeleteAll() throws {
+        final class MockRawKeychainBackend: KeychainRawBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var store: [String: Data] = [:]
+
+            func seed(_ payload: AccountCredentialPayload, service: String, account: String) throws {
+                let data = try JSONEncoder().encode(payload)
+                lock.withLock { store["\(service)|\(account)"] = data }
+            }
+
+            func readData(service: String, account: String) -> Data? {
+                lock.withLock { store["\(service)|\(account)"] }
+            }
+
+            func writeData(_ data: Data, service: String, account: String) -> Bool {
+                lock.withLock { store["\(service)|\(account)"] = data }
+                return true
+            }
+
+            func deleteData(service: String, account: String) {
+                lock.withLock { _ = store.removeValue(forKey: "\(service)|\(account)") }
+            }
+
+            func deleteAllData(service: String) {
+                lock.withLock {
+                    store = store.filter { !$0.key.hasPrefix("\(service)|") }
+                }
+            }
+        }
+
+        let oldCred = AccountCredentialPayload(accessToken: "old_access", refreshToken: "old_refresh")
+        let newCred = AccountCredentialPayload(accessToken: "new_access", refreshToken: "new_refresh")
+
+        // Case 1: Concurrent save (token refresh) interleaves while an older load is decoding.
+        do {
+            let backend = MockRawKeychainBackend()
+            try backend.seed(oldCred, service: "svc", account: "u1")
+            let startedDecode = DispatchSemaphore(value: 0)
+            let allowDecodeFinish = DispatchSemaphore(value: 0)
+            let vault = KeychainAccountCredentialVault(service: "svc", backend: backend) { data in
+                startedDecode.signal()
+                allowDecodeFinish.wait()
+                return try? JSONDecoder().decode(AccountCredentialPayload.self, from: data)
+            }
+
+            var loadedBySlowReader: AccountCredentialPayload?
+            let readerDone = expectation(description: "slow reader finished")
+            DispatchQueue.global().async {
+                loadedBySlowReader = vault.load(userId: "u1")
+                readerDone.fulfill()
+            }
+
+            XCTAssertEqual(startedDecode.wait(timeout: .now() + 2), .success)
+            XCTAssertTrue(vault.save(newCred, forUserId: "u1"))
+            allowDecodeFinish.signal()
+            wait(for: [readerDone], timeout: 2)
+
+            XCTAssertEqual(loadedBySlowReader, newCred)
+            XCTAssertEqual(vault.load(userId: "u1"), newCred)
+        }
+
+        // Case 2: Concurrent delete interleaves while an older load is decoding (must NOT resurrect).
+        do {
+            let backend = MockRawKeychainBackend()
+            try backend.seed(oldCred, service: "svc", account: "u1")
+            let startedDecode = DispatchSemaphore(value: 0)
+            let allowDecodeFinish = DispatchSemaphore(value: 0)
+            let vault = KeychainAccountCredentialVault(service: "svc", backend: backend) { data in
+                startedDecode.signal()
+                allowDecodeFinish.wait()
+                return try? JSONDecoder().decode(AccountCredentialPayload.self, from: data)
+            }
+
+            var loadedBySlowReader: AccountCredentialPayload? = oldCred
+            let readerDone = expectation(description: "delete reader finished")
+            DispatchQueue.global().async {
+                loadedBySlowReader = vault.load(userId: "u1")
+                readerDone.fulfill()
+            }
+
+            XCTAssertEqual(startedDecode.wait(timeout: .now() + 2), .success)
+            vault.delete(userId: "u1")
+            allowDecodeFinish.signal()
+            wait(for: [readerDone], timeout: 2)
+
+            XCTAssertNil(loadedBySlowReader)
+            XCTAssertNil(vault.load(userId: "u1"))
+        }
+
+        // Case 3: Concurrent deleteAll (logout all) interleaves while an older load is decoding.
+        do {
+            let backend = MockRawKeychainBackend()
+            try backend.seed(oldCred, service: "svc", account: "u1")
+            let startedDecode = DispatchSemaphore(value: 0)
+            let allowDecodeFinish = DispatchSemaphore(value: 0)
+            let vault = KeychainAccountCredentialVault(service: "svc", backend: backend) { data in
+                startedDecode.signal()
+                allowDecodeFinish.wait()
+                return try? JSONDecoder().decode(AccountCredentialPayload.self, from: data)
+            }
+
+            var loadedBySlowReader: AccountCredentialPayload? = oldCred
+            let readerDone = expectation(description: "deleteAll reader finished")
+            DispatchQueue.global().async {
+                loadedBySlowReader = vault.load(userId: "u1")
+                readerDone.fulfill()
+            }
+
+            XCTAssertEqual(startedDecode.wait(timeout: .now() + 2), .success)
+            vault.deleteAll()
+            allowDecodeFinish.signal()
+            wait(for: [readerDone], timeout: 2)
+
+            XCTAssertNil(loadedBySlowReader)
+            XCTAssertNil(vault.load(userId: "u1"))
+        }
+    }
+
+    func testGlanceIllustStoreWidgetMetadataAndOnDemandThumbnailPreservesFullCandidatePool() throws {
+        let dbPath = tempRoot.appendingPathComponent("glance_widget_test.db").path
+        let store = GlanceIllustStore(databasePath: dbPath)
+        defer { store.close() }
+
+        let validThumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9])
+        var records: [GlanceIllustRecord] = []
+        for idx in 1...25 {
+            records.append(
+                GlanceIllustRecord(
+                    illustId: 1000 + idx,
+                    userId: 500 + idx,
+                    pictureUrl: "https://i.pximg.net/img-master/img/\(idx).jpg",
+                    type: "recom",
+                    title: "Work \(idx)",
+                    largeUrl: nil,
+                    originalUrl: nil,
+                    userName: "Artist \(idx)",
+                    time: Int64(1_700_000_000 + idx),
+                    thumbnail: idx <= 3 ? validThumb : nil
+                )
+            )
+        }
+        try store.replaceSource(type: "recom", entries: records)
+
+        let candidates = try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(candidates.count, 25, "Widget metadata query must preserve full candidate pool up to 40")
+        XCTAssertTrue(candidates.allSatisfy { $0.thumbnail == nil }, "Metadata query must NOT load thumbnail BLOBs eagerly")
+        let topThreeIDs = Set(candidates.prefix(3).map(\.illustId))
+        XCTAssertEqual(topThreeIDs, Set([1001, 1002, 1003]), "Rows with DB thumbnails must be prioritized first")
+
+        let loadedThumb = try store.fetchThumbnail(
+            rowId: candidates[0].id,
+            illustId: candidates[0].illustId,
+            type: "recom",
+            readOnly: true
+        )
+        XCTAssertEqual(loadedThumb, validThumb)
+
+        let missingCandidate = try XCTUnwrap(candidates.first(where: { $0.illustId == 1020 }))
+        let missingThumb = try store.fetchThumbnail(
+            rowId: missingCandidate.id,
+            illustId: missingCandidate.illustId,
+            type: "recom",
+            readOnly: true
+        )
+        XCTAssertNil(missingThumb)
+    }
+
+    func testFastHasAnyDataChecksAcrossHistoryAndBrowsingStatsStores() throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let historyStore = IllustHistoryStore(locations: locations)
+        let novelHistoryStore = NovelHistoryStore(locations: locations)
+        let statsStore = BrowsingStatsStore(locations: locations)
+        defer {
+            historyStore.close()
+            novelHistoryStore.close()
+            statsStore.close()
+        }
+
+        XCTAssertFalse(try historyStore.hasAnyData())
+        XCTAssertFalse(try novelHistoryStore.hasAnyData())
+        XCTAssertFalse(try statsStore.hasAnyData(accountKey: "acc_1"))
+        XCTAssertFalse(try statsStore.hasAnyDataAcrossAllAccounts())
+
+        _ = try historyStore.insert(
+            IllustHistoryRecord(illustId: 42, userId: 7, pictureUrl: "https://i.pximg.net/42.jpg", title: "T", userName: "U", time: 1_700_000_000_000)
+        )
+        _ = try novelHistoryStore.insert(
+            NovelHistoryRecord(novelId: 99, userId: 7, pictureUrl: "https://i.pximg.net/99.jpg", title: "N", userName: "U", time: 1_700_000_000_000)
+        )
+        let sampleIllust = PixivIllust(
+            id: 42,
+            title: "T",
+            imageUrls: PixivImageUrls(squareMedium: "", medium: "", large: ""),
+            user: PixivUser(id: 7, name: "U")
+        )
+        _ = try statsStore.recordArtworkView(accountKey: "acc_1", illust: sampleIllust)
+
+        XCTAssertTrue(try historyStore.hasAnyData())
+        XCTAssertTrue(try novelHistoryStore.hasAnyData())
+        XCTAssertTrue(try statsStore.hasAnyData(accountKey: "acc_1"))
+        XCTAssertFalse(try statsStore.hasAnyData(accountKey: "acc_2"))
+        XCTAssertTrue(try statsStore.hasAnyDataAcrossAllAccounts())
+
+        try historyStore.deleteAll()
+        try novelHistoryStore.deleteAll()
+        try statsStore.clearAccount("acc_1")
+
+        XCTAssertFalse(try historyStore.hasAnyData())
+        XCTAssertFalse(try novelHistoryStore.hasAnyData())
+        XCTAssertFalse(try statsStore.hasAnyData(accountKey: "acc_1"))
+        XCTAssertFalse(try statsStore.hasAnyDataAcrossAllAccounts())
+    }
+
+    func testSQLiteJournalPoliciesAndAccountStoreDurability() throws {
+        // 1) Rollback-journal + FULL synchronous: classic DELETE mode with zero `-wal` sidecar
+        let rollbackURL = tempRoot.appendingPathComponent("policy_rollback.db")
+        let rollbackConn = try SQLiteConnection(path: rollbackURL.path, journalPolicy: .rollbackFull)
+        try rollbackConn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT);")
+        try rollbackConn.execute("INSERT INTO t (val) VALUES ('a');")
+        XCTAssertEqual(rollbackConn.activeJournalMode, "delete")
+        let rollbackSync = try rollbackConn.query("PRAGMA synchronous;").first?.int("synchronous")
+        XCTAssertEqual(rollbackSync, 2, "rollbackFull must enforce PRAGMA synchronous = FULL (2)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path + "-wal"))
+        rollbackConn.close()
+
+        // 2) WAL + FULL synchronous (default for user data)
+        let walFullURL = tempRoot.appendingPathComponent("policy_wal_full.db")
+        let walFullConn = try SQLiteConnection(path: walFullURL.path, journalPolicy: .walFull)
+        try walFullConn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT);")
+        try walFullConn.execute("INSERT INTO t (val) VALUES ('b');")
+        XCTAssertEqual(walFullConn.activeJournalMode, "wal")
+        let walFullSync = try walFullConn.query("PRAGMA synchronous;").first?.int("synchronous")
+        XCTAssertEqual(walFullSync, 2, "walFull must enforce PRAGMA synchronous = FULL (2)")
+        walFullConn.close()
+
+        // 3) WAL + NORMAL synchronous (for regenerable caches)
+        let walNormalURL = tempRoot.appendingPathComponent("policy_wal_normal.db")
+        let walNormalConn = try SQLiteConnection(path: walNormalURL.path, journalPolicy: .walNormal)
+        try walNormalConn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT);")
+        try walNormalConn.execute("INSERT INTO t (val) VALUES ('c');")
+        XCTAssertEqual(walNormalConn.activeJournalMode, "wal")
+        let walNormalSync = try walNormalConn.query("PRAGMA synchronous;").first?.int("synchronous")
+        XCTAssertEqual(walNormalSync, 1, "walNormal must apply PRAGMA synchronous = NORMAL (1) when WAL is active")
+        walNormalConn.close()
+
+        // 4) AccountStore must use single-file rollbackFull durability with no WAL sidecars
+        let acctDocs = tempRoot.appendingPathComponent("AccountPolicyDocs", isDirectory: true)
+        try FileManager.default.createDirectory(at: acctDocs, withIntermediateDirectories: true)
+        let locations = StorageLocations(documentsDirectory: acctDocs, demoMode: false, appGroupDirectory: acctDocs, cachesDirectory: acctDocs)
+        let vault = InMemoryAccountCredentialVault()
+        let store1 = AccountStore(locations: locations, credentialVault: vault)
+        let rec = AccountRecord(
+            accessToken: "tok_access",
+            refreshToken: "tok_refresh",
+            deviceToken: "",
+            userId: "9001",
+            userImage: "https://i.pximg.net/u.jpg",
+            name: "DurableUser",
+            account: "durable_user",
+            mailAddress: "durable@example.com",
+            isPremium: 1,
+            xRestrict: 2,
+            isMailAuthorized: 1
+        )
+        _ = try store1.upsertByUserId(rec)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store1.path + "-wal"))
+        store1.close()
+
+        let store2 = AccountStore(locations: locations, credentialVault: vault)
+        defer { store2.close() }
+        let reloaded = try XCTUnwrap(try store2.account(userId: "9001"))
+        XCTAssertEqual(reloaded.name, "DurableUser")
+        XCTAssertEqual(reloaded.accessToken, "tok_access")
+        XCTAssertEqual(reloaded.refreshToken, "tok_refresh")
+    }
+
+    func testGlanceWidgetSingleConnectionThumbnailResolution() throws {
+        let dbPath = tempRoot.appendingPathComponent("glance_single_conn.db").path
+        let store = GlanceIllustStore(databasePath: dbPath)
+        defer { store.close() }
+
+        let corruptThumb = Data([0x00, 0x01, 0x02, 0x03])
+        let validThumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9])
+        var records: [GlanceIllustRecord] = []
+        for idx in 1...25 {
+            let thumb: Data?
+            if idx <= 2 {
+                thumb = corruptThumb
+            } else if idx == 3 {
+                thumb = validThumb
+            } else {
+                thumb = nil
+            }
+            records.append(
+                GlanceIllustRecord(
+                    illustId: 2000 + idx,
+                    userId: 600 + idx,
+                    pictureUrl: "https://i.pximg.net/img-master/img/\(idx).jpg",
+                    type: "recom",
+                    title: "Work \(idx)",
+                    largeUrl: nil,
+                    originalUrl: nil,
+                    userName: "Artist \(idx)",
+                    time: Int64(1_700_000_000 + idx),
+                    thumbnail: thumb
+                )
+            )
+        }
+        try store.replaceSource(type: "recom", entries: records)
+
+        let candidates = try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(candidates.count, 25)
+
+        let matchedIllustId: Int? = store.withWidgetThumbnailReader { reader in
+            for cand in candidates {
+                guard let data = reader.thumbnail(rowId: cand.id, illustId: cand.illustId, type: cand.type) else { continue }
+                // Accept only valid JPEG magic header (skipping corrupt blobs in rows 1-2)
+                if data.starts(with: [0xFF, 0xD8, 0xFF]) {
+                    return cand.illustId
+                }
+            }
+            return nil
+        }
+        XCTAssertEqual(matchedIllustId, 2003, "Single-connection reader must skip corrupt/nil thumbnails and resolve the valid candidate")
+    }
+
+    func testSQLiteCachedStatementReReadsColumnsAfterExternalSchemaChange() throws {
+        let dbPath = tempRoot.appendingPathComponent("schema_reprepare_test.db").path
+        let conn1 = try SQLiteConnection(path: dbPath, journalPolicy: .walFull)
+        let conn2 = try SQLiteConnection(path: dbPath, journalPolicy: .walFull)
+        defer {
+            conn1.close()
+            conn2.close()
+        }
+
+        try conn1.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);")
+        try conn1.execute("INSERT INTO items (id, name) VALUES (1, 'alpha');")
+
+        // Populate `conn1`'s prepared statement cache with `SELECT *`.
+        let before = try conn1.query("SELECT * FROM items;")
+        XCTAssertEqual(before.count, 1)
+        XCTAssertEqual(before[0].string("name"), "alpha")
+        XCTAssertNil(before[0].string("extra"))
+
+        // Alter schema from a separate connection without calling `conn1.clearStatementCache()`.
+        try conn2.execute("ALTER TABLE items ADD COLUMN extra TEXT DEFAULT 'added_col';")
+
+        // Reuse the cached `SELECT *` on `conn1`; SQLite re-prepares inside `sqlite3_step`,
+        // so lazily resolving column metadata on the first row must surface the new column.
+        let after = try conn1.query("SELECT * FROM items;")
+        XCTAssertEqual(after.count, 1)
+        XCTAssertEqual(after[0].string("name"), "alpha")
+        XCTAssertEqual(after[0].string("extra"), "added_col")
+    }
+
+    func testGlanceIllustStoreReadOnlyLegacySchemasV1V2V3V4() throws {
+        let validThumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9])
+
+        // v1: no large_url, original_url, or thumbnail columns
+        let v1Path = tempRoot.appendingPathComponent("glance_v1.db").path
+        let v1Conn = try SQLiteConnection(path: v1Path, enableWAL: false)
+        try v1Conn.execute("""
+            CREATE TABLE glanceillustpersist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                illust_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                picture_url TEXT NOT NULL,
+                type TEXT NOT NULL,
+                title TEXT,
+                user_name TEXT,
+                time INTEGER NOT NULL
+            );
+        """)
+        try v1Conn.execute(
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time) VALUES (101, 1, 'https://i.pximg.net/v1.jpg', 'recom', 'V1', 'Artist1', 100);"
+        )
+        v1Conn.close()
+
+        let v1Store = GlanceIllustStore(databasePath: v1Path)
+        let v1Meta = try v1Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(v1Meta.count, 1)
+        XCTAssertEqual(v1Meta[0].illustId, 101)
+        XCTAssertNil(v1Meta[0].largeUrl)
+        XCTAssertNil(v1Meta[0].originalUrl)
+        XCTAssertNil(try v1Store.fetchThumbnail(rowId: v1Meta[0].id, illustId: 101, type: "recom", readOnly: true))
+        XCTAssertNil(v1Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v1Meta[0].id, illustId: 101, type: "recom") })
+
+        // v2: adds large_url & original_url, still no thumbnail column
+        let v2Path = tempRoot.appendingPathComponent("glance_v2.db").path
+        let v2Conn = try SQLiteConnection(path: v2Path, enableWAL: false)
+        try v2Conn.execute("""
+            CREATE TABLE glanceillustpersist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                illust_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                picture_url TEXT NOT NULL,
+                type TEXT NOT NULL,
+                title TEXT,
+                large_url TEXT,
+                original_url TEXT,
+                user_name TEXT,
+                time INTEGER NOT NULL
+            );
+        """)
+        try v2Conn.execute(
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time) VALUES (202, 2, 'https://i.pximg.net/v2.jpg', 'recom', 'V2', 'https://i.pximg.net/v2_l.jpg', 'https://i.pximg.net/v2_o.jpg', 'Artist2', 200);"
+        )
+        v2Conn.close()
+
+        let v2Store = GlanceIllustStore(databasePath: v2Path)
+        let v2Meta = try v2Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(v2Meta.count, 1)
+        XCTAssertEqual(v2Meta[0].largeUrl, "https://i.pximg.net/v2_l.jpg")
+        XCTAssertEqual(v2Meta[0].originalUrl, "https://i.pximg.net/v2_o.jpg")
+        XCTAssertNil(v2Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v2Meta[0].id, illustId: 202, type: "recom") })
+
+        // v3: adds thumbnail column (without v4 indexes)
+        let v3Path = tempRoot.appendingPathComponent("glance_v3.db").path
+        let v3Conn = try SQLiteConnection(path: v3Path, enableWAL: false)
+        try v3Conn.execute("""
+            CREATE TABLE glanceillustpersist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                illust_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                picture_url TEXT NOT NULL,
+                type TEXT NOT NULL,
+                title TEXT,
+                large_url TEXT,
+                original_url TEXT,
+                user_name TEXT,
+                time INTEGER NOT NULL,
+                thumbnail BLOB
+            );
+        """)
+        try v3Conn.execute(
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time, thumbnail) VALUES (303, 3, 'https://i.pximg.net/v3.jpg', 'recom', 'V3', 'Artist3', 300, ?);",
+            params: [.blob(validThumb)]
+        )
+        v3Conn.close()
+
+        let v3Store = GlanceIllustStore(databasePath: v3Path)
+        let v3Meta = try v3Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(v3Meta.count, 1)
+        XCTAssertEqual(
+            v3Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v3Meta[0].id, illustId: 303, type: "recom") },
+            validThumb
+        )
+
+        // v4: full current migrated schema
+        let v4Path = tempRoot.appendingPathComponent("glance_v4.db").path
+        let v4Store = GlanceIllustStore(databasePath: v4Path)
+        defer { v4Store.close() }
+        try v4Store.replaceSource(type: "recom", entries: [
+            GlanceIllustRecord(illustId: 404, userId: 4, pictureUrl: "https://i.pximg.net/v4.jpg", type: "recom", title: "V4", userName: "Artist4", time: 400, thumbnail: validThumb)
+        ])
+        let v4Meta = try v4Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertEqual(v4Meta.count, 1)
+        XCTAssertEqual(
+            v4Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v4Meta[0].id, illustId: 404, type: "recom") },
+            validThumb
+        )
+    }
+
+    func testGlanceWidgetReadSessionAndStaleRowIdFallbackAfterMainAppReplace() throws {
+        let dbPath = tempRoot.appendingPathComponent("glance_drift_test.db").path
+        let store = GlanceIllustStore(databasePath: dbPath)
+        defer { store.close() }
+
+        let thumb1 = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0xFF, 0xD9])
+        try store.replaceSource(type: "recom", entries: [
+            GlanceIllustRecord(illustId: 7777, userId: 7, pictureUrl: "https://i.pximg.net/7777.jpg", type: "recom", title: "T1", userName: "U", time: 100, thumbnail: thumb1)
+        ])
+
+        // 1) Single read transaction session resolves metadata + thumbnail consistently.
+        let sessionResult: (Int, Data?) = store.withWidgetReadSession(type: "recom", limit: 40) { candidates, reader in
+            guard let first = candidates.first else { return (0, nil) }
+            return (first.illustId, reader.thumbnail(rowId: first.id, illustId: first.illustId, type: first.type))
+        }
+        XCTAssertEqual(sessionResult.0, 7777)
+        XCTAssertEqual(sessionResult.1, thumb1)
+
+        // 2) Even if a caller holds an old rowId after main-app `replaceSource` re-inserted the artwork
+        // with a new AUTOINCREMENT rowId, fallback by `(type, illust_id)` still recovers the offline thumbnail.
+        let oldMeta = try XCTUnwrap(try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true).first)
+        let oldRowId = try XCTUnwrap(oldMeta.id)
+
+        let thumb2 = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x33, 0x44, 0xFF, 0xD9])
+        try store.replaceSource(type: "recom", entries: [
+            GlanceIllustRecord(illustId: 7777, userId: 7, pictureUrl: "https://i.pximg.net/7777.jpg", type: "recom", title: "T1", userName: "U", time: 200, thumbnail: thumb2)
+        ])
+        let newMeta = try XCTUnwrap(try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true).first)
+        XCTAssertNotEqual(newMeta.id, oldRowId, "replaceSource assigns a new AUTOINCREMENT id")
+
+        let recovered = store.withWidgetThumbnailReader { reader in
+            reader.thumbnail(rowId: oldRowId, illustId: oldMeta.illustId, type: oldMeta.type)
+        }
+        XCTAssertEqual(recovered, thumb2, "Stale positive rowId must fall back to (type, illust_id) offline")
     }
 }

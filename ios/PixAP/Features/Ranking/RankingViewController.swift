@@ -13,7 +13,7 @@ final class RankingViewController: UIViewController,
 
     // MARK: - Snapshot payload (for instant 0ms disk cache hydration)
 
-    private struct FeedPayload: Codable {
+    private struct FeedPayload: Codable, Sendable, FeedSnapshotFilterable {
         let titles: [String]
         let selectedIndex: Int
         let dateMenuTitle: String
@@ -21,13 +21,18 @@ final class RankingViewController: UIViewController,
         let allModeKeys: [String]?
         let allModeTitles: [String]?
         let activeModeKeys: [String]?
-        let artworks: [ArtworkCardItem]
+        var artworks: [ArtworkCardItem]
         let config: FeedDisplayConfig
+
+        mutating func reapplyLiveContentFilter(allowAI: Bool) {
+            artworks = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: allowAI)
+        }
     }
 
     // MARK: - State
 
     private weak var activePager: ArtworkPagerViewController?
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
 
     private let headerBar = RankingHeaderBar()
     private let waterfallLayout = WaterfallLayout()
@@ -187,6 +192,11 @@ final class RankingViewController: UIViewController,
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
+    }
+
     @objc private func handleCoreStateDidChange(_ notification: Notification) {
         guard isViewLoaded else { return }
         if notification.name == .pixapSettingsDidChange {
@@ -219,6 +229,7 @@ final class RankingViewController: UIViewController,
             guard category.requiresFeedRefetch else { return }
         }
         if notification.name == .pixapAccountDidChange {
+            artworkPrefetcher?.cancelAll()
             syncModeCatalogFromSettings()
             refreshHeaderChrome()
             updateGuestCopy()
@@ -302,6 +313,16 @@ final class RankingViewController: UIViewController,
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.dataSource = self
         collectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self, self.items.indices.contains(indexPath.item) else { return nil }
+                return self.items[indexPath.item]
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        collectionView.prefetchDataSource = prefetcher
         collectionView.register(
             ArtworkGridCell.self,
             forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
@@ -445,6 +466,7 @@ final class RankingViewController: UIViewController,
 
     func refreshForAccountChange() {
         guard isViewLoaded else { return }
+        artworkPrefetcher?.cancelAll()
         pendingCoreRefetch = false
         syncModeCatalogFromSettings()
         refreshHeaderChrome()
@@ -580,6 +602,7 @@ final class RankingViewController: UIViewController,
 
     func fetchRanking(reset: Bool) {
         if reset {
+            artworkPrefetcher?.cancelAll()
             fetchGeneration += 1
             isFetching = true
             loadMoreArmed = false
@@ -654,7 +677,7 @@ final class RankingViewController: UIViewController,
                     if reset && self.selectedModeIndex == 0 && self.selectedDate == nil && !merged.isEmpty {
                         NativeFeedDiskCache.save(payload, slot: "ranking")
                     }
-                    self.apply(payload, fromCache: false)
+                    self.apply(payload, fromCache: false, isAppendOnly: !reset)
                 }
             } catch {
                 await MainActor.run {
@@ -677,9 +700,9 @@ final class RankingViewController: UIViewController,
         }
     }
 
-    private func apply(_ payload: FeedPayload, fromCache: Bool) {
-        let oldIDs = items.map(\.id)
-        let hadPrevious = !oldIDs.isEmpty
+    private func apply(_ payload: FeedPayload, fromCache: Bool, isAppendOnly: Bool = false) {
+        let oldItems = items
+        let oldCount = oldItems.count
 
         items = payload.artworks
         // Always derive display columns and localized header chrome live from current settings
@@ -705,21 +728,38 @@ final class RankingViewController: UIViewController,
             resetDateMenuTitle: currentResetDateMenuTitle
         )
 
-        let newIDs = items.map(\.id)
-        let isAppend = hadPrevious && newIDs.count > oldIDs.count && Array(newIDs.prefix(oldIDs.count)) == oldIDs
+        // Only take the incremental insert fast path on explicit next-page appends where every
+        // existing prefix card (bookmark state, mask mode, URL, dimensions) is byte-for-byte unchanged.
+        let isPureAppend = isAppendOnly
+            && oldCount > 0
+            && items.count > oldCount
+            && Array(items.prefix(oldCount)) == oldItems
+        let targetColumns = max(1, config.columns)
+        let columnsChanged = waterfallLayout.defaultColumns != targetColumns
+        waterfallLayout.defaultColumns = targetColumns
 
-        waterfallLayout.defaultColumns = max(1, config.columns)
-        collectionView.collectionViewLayout.invalidateLayout()
-        if !fromCache && hadPrevious && !isAppend && newIDs != oldIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
-            UIView.transition(
-                with: collectionView,
-                duration: 0.25,
-                options: [.transitionCrossDissolve, .allowUserInteraction]
-            ) {
-                self.collectionView.reloadData()
+        if isPureAppend && !columnsChanged && collectionView.numberOfItems(inSection: 0) == oldCount {
+            let newPaths = (oldCount..<items.count).map { IndexPath(item: $0, section: 0) }
+            UIView.performWithoutAnimation {
+                self.waterfallLayout.markNextUpdateAsPureTailAppend()
+                self.collectionView.performBatchUpdates {
+                    self.collectionView.insertItems(at: newPaths)
+                }
             }
         } else {
-            collectionView.reloadData()
+            collectionView.collectionViewLayout.invalidateLayout()
+            let hadPrevious = oldCount > 0
+            let oldIDs = oldItems.map(\.id)
+            let newIDs = items.map(\.id)
+            if !fromCache && hadPrevious && !isPureAppend && newIDs != oldIDs && collectionView.window != nil && !UIAccessibility.isReduceMotionEnabled {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.22
+                collectionView.layer.add(fade, forKey: "pixapRankReloadFade")
+                collectionView.reloadData()
+            } else {
+                collectionView.reloadData()
+            }
         }
         refreshControl.endRefreshing()
         updateEmptyState()

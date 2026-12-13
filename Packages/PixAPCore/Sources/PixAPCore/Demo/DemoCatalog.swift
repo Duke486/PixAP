@@ -402,6 +402,47 @@ public actor DemoCatalog {
         )
     }
 
+    private func buildSyntheticLongManga(id: Int, pageCount: Int) -> PixivIllust {
+        let count = max(2, pageCount)
+        let pool = DemoGalleryCatalog.artworks
+        let cover = pool[0]
+        let user = buildUser(id: 1)
+        let imgPath = cover.primaryURLString
+        var metaPages: [PixivMetaPage] = []
+        metaPages.reserveCapacity(count)
+        for i in 0..<count {
+            let p = pool[i % pool.count].primaryURLString
+            metaPages.append(PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p, medium: p, large: p, original: p)))
+        }
+        return PixivIllust(
+            id: id,
+            title: "长篇漫画演示（\(count) 页）",
+            type: "manga",
+            imageUrls: PixivImageUrls(squareMedium: imgPath, medium: imgPath, large: imgPath, original: imgPath),
+            caption: "演示模式本地多图漫画样例，用于检验 \(count) 页虚拟化滚动、跳页与大图返回定位。",
+            restrict: 0,
+            user: user,
+            tags: [PixivTag(name: "漫画", translatedName: "Manga"), PixivTag(name: "オリジナル", translatedName: "Original")],
+            tools: ["CLIP STUDIO PAINT EX"],
+            createDate: Self.createTimestamps[0],
+            pageCount: count,
+            width: cover.width,
+            height: cover.height,
+            sanityLevel: 2,
+            xRestrict: 0,
+            series: nil,
+            metaSinglePage: nil,
+            metaPages: metaPages,
+            totalView: 12_800,
+            totalBookmarks: 2_560,
+            isBookmarked: bookmarks.contains(id),
+            visible: true,
+            isMuted: false,
+            totalComments: 4,
+            illustAIType: 1
+        )
+    }
+
     private func buildMangaWork(from def: DemoMangaDefinition) -> PixivIllust {
         let pages: [DemoGalleryItem] = def.pageFiles.compactMap { DemoGalleryCatalog.item(named: $0) }
         let cover = pages.first ?? DemoGalleryCatalog.manga[0]
@@ -446,6 +487,9 @@ public actor DemoCatalog {
     }
 
     public func buildIllust(id: Int, forceNsfw: Bool = false) -> PixivIllust {
+        if id == 9008 || id == 9009 || id == 9050 {
+            return buildSyntheticLongManga(id: id, pageCount: id - 9000)
+        }
         if let mangaDef = Self.mangaCatalog.first(where: { $0.id == id }) {
             return buildMangaWork(from: mangaDef)
         }

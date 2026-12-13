@@ -24,6 +24,9 @@ final class ArtworkZoomViewController: UIViewController,
     // 用户决策：大图查看器多图常规模式支持屏幕左边缘右滑返回（画面中间右滑仍翻上一页）；
     // 漫画向右翻页模式未到末页时保持正常翻页；放大态画面中间保持拖动看图与到边翻页，但明确从屏幕边缘滑动可返回。
     var allowsEdgeSwipeBack: Bool {
+        if isBlockingInteractionForComicTranslationGuide {
+            return false
+        }
         if isMangaRTL && pages.count > 1 && currentIndex < pages.count - 1 {
             return false
         }
@@ -53,7 +56,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private let pages: [ArtworkDetailPayload.PageImage]
-    private var currentIndex: Int
+    var currentIndex: Int
     /// Exposes the currently viewed page index so `.zoom` dismissal can return directly
     /// to the page the user swiped to inside the full-screen viewer.
     var currentPageIndex: Int { currentIndex }
@@ -69,12 +72,12 @@ final class ArtworkZoomViewController: UIViewController,
     private let hideHDToggle: Bool
     private var isBookmarked: Bool
     private let artworkID: Int
-    private let isUgoira: Bool
+    let isUgoira: Bool
     private let isManga: Bool
     private let translationContext: TranslationContext
     private let callbacks: Callbacks
 
-    private let pageVC: UIPageViewController
+    let pageVC: UIPageViewController
     private var pullDownPan: UIPanGestureRecognizer?
     private var zoomEdgeGate: PixAPZoomEdgeHotZoneGateGesture?
     private let zoomEdgeDismissDriver = PixAPZoomEdgeDismissDriver()
@@ -82,20 +85,20 @@ final class ArtworkZoomViewController: UIViewController,
     private var fallbackRightEdgePan: UIScreenEdgePanGestureRecognizer?
     private var settingsObserver: NSObjectProtocol?
     private var translationObserver: NSObjectProtocol?
-    private let topBar = UIView()
+    let topBar = UIView()
     private let closeButton = UIButton(type: .system)
     private let pagePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let pageLabel = UILabel()
     private let hdButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
 
-    private enum CachedPageTranslation {
+    enum CachedPageTranslation {
         case translated(blocks: [ComicRenderedBlock], targetLanguage: AppLanguagePolicy)
-        case noText(targetLanguage: AppLanguagePolicy)
+        case noText(targetLanguage: AppLanguagePolicy, fromPrefetch: Bool)
 
         var targetLanguage: AppLanguagePolicy {
             switch self {
-            case .translated(_, let lang), .noText(let lang):
+            case .translated(_, let lang), .noText(let lang, _):
                 return lang
             }
         }
@@ -109,13 +112,28 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     // VLM comic/image translation state (static images only; hidden on Ugoira)
-    private var isOCROverlayActive = false
+    var isOCROverlayActive = false
     private var isAutoTranslateSessionActive = false
     private var ocrTask: Task<Void, Never>?
     private var ocrPrefetchTask: Task<Void, Never>?
     private var inFlightPageTranslationTasks: [Int: Task<PageTranslationOutcome, Never>] = [:]
-    private var pageTranslationCache: [Int: CachedPageTranslation] = [:]
+    var pageTranslationCache: [Int: CachedPageTranslation] = [:]
     private var ocrGeneration: UInt64 = 0
+
+    // 用户决策：大图查看器首次成功翻译某页且存在有效面积译文覆盖原图时，淡入全屏暗化聚光引导仅高亮屏幕上面积最大的译文区域；
+    // 预锁定与展示期间阻止缩放、翻页与关闭手势防跳过，点击「我知道了」或直接点按高亮译文后永久关闭。
+    var comicTranslationGuideView: ComicTranslationCoachMarkView?
+    weak var comicTranslationGuideBubble: ComicTypesetBubbleView?
+    var isComicTranslationGuidePreLocked = false
+    var comicTranslationGuidePresentWorkItem: DispatchWorkItem?
+    var comicTranslationGuideSafetyUnlockWorkItem: DispatchWorkItem?
+    var pendingComicTranslationGuideAfterGesture = false
+    var pendingComicTranslationGuideAfterModal = false
+    var pendingComicTranslationGuideAfterImageLoad = false
+
+    var isBlockingInteractionForComicTranslationGuide: Bool {
+        comicTranslationGuideView != nil || isComicTranslationGuidePreLocked
+    }
 
     // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
     private let mangaTipPill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -142,16 +160,16 @@ final class ArtworkZoomViewController: UIViewController,
     private var ugoiraLoadFailed = false
     private var ugoiraLoadTask: Task<Void, Never>?
     private var ugoiraLoadGeneration: UInt64 = 0
-    private var isViewCurrentlyVisible = false
+    var isViewCurrentlyVisible = false
     private var lifecycleObservers: [NSObjectProtocol] = []
 
-    private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
     private let saveButton = UIButton(type: .system)
     private let bookmarkButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
 
-    private var chromeVisible = true
+    var chromeVisible = true
     override var prefersStatusBarHidden: Bool { !chromeVisible }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
@@ -166,19 +184,21 @@ final class ArtworkZoomViewController: UIViewController,
         !isUgoira && TranslationService.shared.isImageTranslationEnabled
     }
 
-    private var currentPageController: ZoomableImagePageController? {
+    var currentPageController: ZoomableImagePageController? {
         pageVC.viewControllers?.first as? ZoomableImagePageController
     }
 
-    private var pageScrollView: UIScrollView? {
+    var pageScrollView: UIScrollView? {
         pageVC.view.subviews.first(where: { $0 is UIScrollView }) as? UIScrollView
     }
 
-    private func syncPageScrollEnabledForCurrentZoom() {
+    func syncPageScrollEnabledForCurrentZoom() {
         guard let pageScroll = pageScrollView else { return }
-        let desired = pages.count > 1 && (currentPageController?.canTurnPageHorizontally ?? true)
+        let desired = !isBlockingInteractionForComicTranslationGuide
+            && pages.count > 1
+            && (currentPageController?.canTurnPageHorizontally ?? true)
         if pageScroll.isScrollEnabled == desired { return }
-        if !desired && (pageScroll.isTracking || pageScroll.isDragging || pageScroll.isDecelerating) {
+        if !desired && !isBlockingInteractionForComicTranslationGuide && (pageScroll.isTracking || pageScroll.isDragging || pageScroll.isDecelerating) {
             return
         }
         pageScroll.isScrollEnabled = desired
@@ -193,6 +213,9 @@ final class ArtworkZoomViewController: UIViewController,
         let options = UIViewController.Transition.ZoomOptions()
         options.interactiveDismissShouldBegin = { [weak self] context in
             guard let self else { return context.willBegin }
+            if self.isBlockingInteractionForComicTranslationGuide {
+                return false
+            }
             guard !self.isChromeRegionBlocked(at: context.location) else { return false }
             let dx = context.velocity.dx
             let dy = context.velocity.dy
@@ -245,6 +268,9 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func isInteractiveDismissBlocked(at locationInView: CGPoint) -> Bool {
+        if isBlockingInteractionForComicTranslationGuide {
+            return true
+        }
         if isChromeRegionBlocked(at: locationInView) {
             return true
         }
@@ -299,6 +325,8 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     deinit {
+        comicTranslationGuidePresentWorkItem?.cancel()
+        comicTranslationGuideSafetyUnlockWorkItem?.cancel()
         ocrTask?.cancel()
         ocrPrefetchTask?.cancel()
         inFlightPageTranslationTasks.values.forEach { $0.cancel() }
@@ -327,7 +355,7 @@ final class ArtworkZoomViewController: UIViewController,
         ugoiraCurrentFrameIndex = 0
     }
 
-    private func l10n(_ key: String, fallback: String) -> String {
+    func l10n(_ key: String, fallback: String) -> String {
         PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
     }
 
@@ -470,7 +498,8 @@ final class ArtworkZoomViewController: UIViewController,
     private var canTriggerLeftEdgeDismiss: Bool {
         // Allow interrupting non-interactive `.zoom` presentation spring tails so edge-back works
         // immediately after opening without waiting ~0.8s for the spring tail to finish.
-        guard presentedViewController == nil,
+        guard !isBlockingInteractionForComicTranslationGuide,
+              presentedViewController == nil,
               !isBeingDismissed,
               !zoomEdgeDismissDriver.isTransitioning,
               !(transitionCoordinator?.isInteractive == true),
@@ -485,6 +514,7 @@ final class ArtworkZoomViewController: UIViewController,
 
     private var canTriggerRightEdgeDismiss: Bool {
         PixAPRuntime.shared.settings.artworkRightEdgeBack
+            && !isBlockingInteractionForComicTranslationGuide
             && presentedViewController == nil
             && !isBeingDismissed
             && !zoomEdgeDismissDriver.isTransitioning
@@ -727,13 +757,17 @@ final class ArtworkZoomViewController: UIViewController,
             queue: .main
         ) { [weak self] _ in
             self?.syncUgoiraPlaybackState()
+            self?.comicTranslationGuideView?.restartPulseAnimationIfNeeded()
         }
         let memObs = center.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.ugoiraPlayer?.handleMemoryWarning()
+            MainActor.assumeIsolated {
+                self?.ugoiraPlayer?.handleMemoryWarning()
+                self?.currentPageController?.downgradeToScreenResolutionIfUnzoomed()
+            }
         }
         lifecycleObservers = [resignObs, bgObs, activeObs, memObs]
     }
@@ -757,8 +791,14 @@ final class ArtworkZoomViewController: UIViewController,
             completion?()
             if wasDismissingChildModal {
                 self?.syncUgoiraPlaybackState()
+                self?.recheckComicTranslationGuideAfterModalDismissal()
             }
         }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        syncComicTranslationGuideLayout()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -767,6 +807,8 @@ final class ArtworkZoomViewController: UIViewController,
         becomeFirstResponder()
         syncUgoiraPlaybackState()
         showMangaTipIfNeeded()
+        comicTranslationGuideView?.restartPulseAnimationIfNeeded()
+        recheckComicTranslationGuideAfterModalDismissal()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -775,11 +817,15 @@ final class ArtworkZoomViewController: UIViewController,
         pauseUgoiraForLifecycle()
         mangaTipDismissWorkItem?.cancel()
         mangaTipDismissWorkItem = nil
+        if isBeingDismissed || isMovingFromParent {
+            tearDownComicTranslationGuideWithoutMarkingSeen()
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || isMovingFromParent {
+            tearDownComicTranslationGuideWithoutMarkingSeen()
             clearOCROverlay()
             releaseUgoiraResources()
             for child in pageVC.viewControllers ?? [] {
@@ -789,6 +835,9 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     override var keyCommands: [UIKeyCommand]? {
+        if isBlockingInteractionForComicTranslationGuide {
+            return []
+        }
         var commands: [UIKeyCommand] = [
             UIKeyCommand(
                 title: l10n("close", fallback: "关闭"),
@@ -1055,7 +1104,7 @@ final class ArtworkZoomViewController: UIViewController,
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: workItem)
     }
 
-    private func dismissMangaTip(animated: Bool) {
+    func dismissMangaTip(animated: Bool) {
         mangaTipDismissWorkItem?.cancel()
         mangaTipDismissWorkItem = nil
         guard !mangaTipPill.isHidden else { return }
@@ -1179,10 +1228,12 @@ final class ArtworkZoomViewController: UIViewController,
             self.ugoiraCurrentFrameIndex = index
             self.ugoiraTotalFrameCount = total
             self.currentPageController?.setUgoiraFrame(image)
-            if !self.ugoiraIsScrubbing {
-                self.ugoiraSlider.value = Float(index)
+            if self.chromeVisible || self.ugoiraBar.alpha > 0.01 {
+                if !self.ugoiraIsScrubbing {
+                    self.ugoiraSlider.value = Float(index)
+                }
+                self.ugoiraFrameLabel.text = "\(index + 1) / \(total)"
             }
-            self.ugoiraFrameLabel.text = "\(index + 1) / \(total)"
         }
         player.onAllFramesFailed = { [weak self] in
             self?.handleUgoiraLoadFailure()
@@ -1445,9 +1496,15 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func toggleChrome() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         chromeVisible.toggle()
         if !chromeVisible {
             dismissMangaTip(animated: true)
+        } else if isUgoira && ugoiraTotalFrameCount > 0 {
+            if !ugoiraIsScrubbing {
+                ugoiraSlider.value = Float(ugoiraCurrentFrameIndex)
+            }
+            ugoiraFrameLabel.text = "\(ugoiraCurrentFrameIndex + 1) / \(ugoiraTotalFrameCount)"
         }
         UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.topBar.alpha = self.chromeVisible ? 1 : 0
@@ -1462,10 +1519,12 @@ final class ArtworkZoomViewController: UIViewController,
     // MARK: - Actions
 
     @objc private func handleClose() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         dismiss(animated: true)
     }
 
     @objc private func handleToggleHD() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         preferOriginal.toggle()
         PixAPHaptics.selection()
         updateHDAppearance()
@@ -1512,6 +1571,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func clearOCROverlay(endAutoSession: Bool = true) {
+        tearDownComicTranslationGuideWithoutMarkingSeen()
         ocrGeneration &+= 1
         ocrTask?.cancel()
         ocrTask = nil
@@ -1570,15 +1630,22 @@ final class ArtworkZoomViewController: UIViewController,
         if let cached = pageTranslationCache[targetPageIndex], cached.targetLanguage == targetLang {
             switch cached {
             case .translated(let renderedBlocks, let lang):
+                let didAnimateOverlay = !pageController.hasTranslatedBlocks && userInitiated
                 if !pageController.hasTranslatedBlocks {
                     pageController.setTranslatedBlocks(renderedBlocks, targetLanguage: lang, animated: userInitiated)
                 }
                 if userInitiated {
                     PixAPHaptics.notification(.success)
                 }
+                scheduleComicTranslationGuideIfNeeded(afterFadeIn: didAnimateOverlay)
                 schedulePrefetchUpcomingPages()
                 return
-            case .noText:
+            case .noText(_, let fromPrefetch):
+                // If an earlier background prefetch missed fine text and cached `.noText`, let an
+                // explicit user tap retry once using the current page's live bitmap; auto-swipe stays cached.
+                if userInitiated && fromPrefetch {
+                    break
+                }
                 if !isAutoTranslateSessionActive {
                     clearOCROverlay(endAutoSession: true)
                     NativeHUD.showInfo(l10n("ocr_no_text_detected", fallback: "未检测到可翻译的文字"))
@@ -1593,7 +1660,11 @@ final class ArtworkZoomViewController: UIViewController,
         }
 
         NativeHUD.showInfo(l10n("ocr_translating_image", fallback: "正在翻译图片…"))
-        let initialImage = pageController.currentDisplayedImage
+        // Reuse the loaded screen-native bitmap (2560–4096px) rather than decoding a second full-res copy:
+        // OpenAICompatibleClient already caps VLM uploads at 1280–1440px / <= 380 KB to save tokens with
+        // full readability, and reusing the display bitmap avoids +100 MB double-decode Jetsam spikes.
+        // Only returns nil while a blurry pre-load thumbnail is still on screen so thumbnails never cache `.noText`.
+        let initialImage = pageController.currentOCRSourceImage
 
         ocrTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1601,7 +1672,8 @@ final class ArtworkZoomViewController: UIViewController,
                 at: targetPageIndex,
                 initialImage: initialImage,
                 targetLanguage: targetLang,
-                isCurrentPage: true
+                isCurrentPage: true,
+                allowRetryPrefetchNoText: userInitiated
             )
 
             guard !Task.isCancelled, self.ocrGeneration == gen, self.isOCROverlayActive, self.currentIndex == targetPageIndex else {
@@ -1623,6 +1695,7 @@ final class ArtworkZoomViewController: UIViewController,
                 if userInitiated {
                     PixAPHaptics.notification(.success)
                 }
+                self.scheduleComicTranslationGuideIfNeeded(afterFadeIn: true)
                 self.schedulePrefetchUpcomingPages()
             case .noText:
                 if self.isAutoTranslateSessionActive {
@@ -1691,14 +1764,17 @@ final class ArtworkZoomViewController: UIViewController,
         at pageIndex: Int,
         initialImage: UIImage?,
         targetLanguage: AppLanguagePolicy,
-        isCurrentPage: Bool
+        isCurrentPage: Bool,
+        allowRetryPrefetchNoText: Bool = false
     ) async -> PageTranslationOutcome {
         if let cached = pageTranslationCache[pageIndex], cached.targetLanguage == targetLanguage {
             switch cached {
             case .translated(let blocks, let lang):
                 return .translated(blocks, lang)
-            case .noText(let lang):
-                return .noText(lang)
+            case .noText(let lang, let fromPrefetch):
+                if !(allowRetryPrefetchNoText && fromPrefetch) {
+                    return .noText(lang)
+                }
             }
         }
 
@@ -1723,11 +1799,23 @@ final class ArtworkZoomViewController: UIViewController,
             } else if let pageModel {
                 let path = pageModel.previewPath ?? pageModel.originalPath
                 let url = pageModel.previewUrl ?? pageModel.originalUrl
-                if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: url) {
+                // Cap prefetched OCR/VLM decode at 2560px (well above VLM's 1280–1440px cap and Vision's
+                // working scale) so multi-page auto-translate prefetch shares the viewer bucket without RAM spikes.
+                let ocrMaxPx: CGFloat = 2560
+                if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                    path: path,
+                    url: url,
+                    maxPixelDimension: ocrMaxPx
+                ) {
                     sourceImage = cached
                 } else {
                     sourceImage = await withCheckedContinuation { continuation in
-                        NativeArtworkImageLoader.shared.loadImage(path: path, url: url, priority: isCurrentPage) { loaded in
+                        NativeArtworkImageLoader.shared.loadImage(
+                            path: path,
+                            url: url,
+                            priority: isCurrentPage,
+                            maxPixelDimension: ocrMaxPx
+                        ) { loaded in
                             continuation.resume(returning: loaded)
                         }
                     }
@@ -1784,7 +1872,10 @@ final class ArtworkZoomViewController: UIViewController,
 
             guard !Task.isCancelled else { return .cancelled }
             guard !resolvedBlocks.isEmpty else {
-                self.pageTranslationCache[pageIndex] = .noText(targetLanguage: targetLanguage)
+                self.pageTranslationCache[pageIndex] = .noText(
+                    targetLanguage: targetLanguage,
+                    fromPrefetch: !isCurrentPage
+                )
                 return .noText(targetLanguage)
             }
 
@@ -1882,11 +1973,13 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     @objc private func handleSave() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         PixAPHaptics.impact(.medium)
         callbacks.onSavePage(currentIndex)
     }
 
     @objc private func handleBookmark() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         isBookmarked = callbacks.onToggleBookmark()
         PixAPHaptics.notification(.success)
         updateBookmarkAppearance()
@@ -1900,10 +1993,12 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     @objc private func handleShare() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         callbacks.onSharePage(currentIndex, shareButton)
     }
 
     @objc private func handleCopyImage() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         if let onCopyPage = callbacks.onCopyPage {
             onCopyPage(currentIndex)
             return
@@ -1979,6 +2074,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     @objc private func handleLeftArrowKey() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         let targetIndex = isMangaRTL ? (currentIndex + 1) : (currentIndex - 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
         currentPageController?.cancelPendingLoads()
@@ -1991,6 +2087,7 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     @objc private func handleRightArrowKey() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
         let targetIndex = isMangaRTL ? (currentIndex - 1) : (currentIndex + 1)
         guard let targetVC = makePageController(at: targetIndex) else { return }
         currentPageController?.cancelPendingLoads()
@@ -2044,6 +2141,13 @@ final class ArtworkZoomViewController: UIViewController,
         vc.onHorizontalBoundaryStateChanged = { [weak self] in
             self?.syncPageScrollEnabledForCurrentZoom()
         }
+        vc.onOCROverlayLayoutDidUpdate = { [weak self] in
+            self?.syncComicTranslationGuideLayout()
+            self?.recheckComicTranslationGuideAfterImageLoad()
+        }
+        vc.onInteractiveGestureEnded = { [weak self] in
+            self?.recheckComicTranslationGuideAfterGestureEnded()
+        }
         return vc
     }
 
@@ -2075,8 +2179,7 @@ final class ArtworkZoomViewController: UIViewController,
         if completed {
             for previous in previousViewControllers {
                 if let pageVC = previous as? ZoomableImagePageController {
-                    pageVC.cancelPendingLoads()
-                    pageVC.resetZoomToMinimum()
+                    pageVC.evictAfterPageTurn()
                 }
             }
         }
@@ -2090,627 +2193,11 @@ final class ArtworkZoomViewController: UIViewController,
         currentIndex = current.pageIndex
         handleDidMoveToPage(pageChanged: pageChanged)
         updatePageIndicator()
+        recheckComicTranslationGuideAfterGestureEnded()
     }
 }
 
 // MARK: - On-Device Vision OCR & Speech-Bubble Clustering
-
-private enum ComicVisionOCR {
-    struct TextBlock: Sendable {
-        let id: Int
-        /// Normalized bounding box in UIKit coordinate space (origin top-left, 0...1).
-        let normalizedRect: CGRect
-        let originalText: String
-        let isVertical: Bool
-    }
-
-    private struct LineCandidate {
-        let text: String
-        let rect: CGRect
-        let isVertical: Bool
-        let angleDeg: Double
-        let isPunctuationOnly: Bool
-
-        init(
-            text: String,
-            rect: CGRect,
-            isVertical: Bool,
-            angleDeg: Double = 0,
-            isPunctuationOnly: Bool = false
-        ) {
-            self.text = text
-            self.rect = rect
-            self.isVertical = isVertical
-            self.angleDeg = angleDeg
-            self.isPunctuationOnly = isPunctuationOnly
-        }
-    }
-
-    // 用户决策：iOS 26+ 主路径采用 RecognizeDocumentsRequest 提取像素级日漫竖排/横排/倾斜定向锚框供 VLM 融合定位，吸收孤立竖排标点列并预过滤水印，零偏移且防止连体气泡合并露字。
-    nonisolated static func extractAnchors(in image: UIImage) async -> [ImageTextAnchor] {
-        guard let (cgImage, orientation) = extractBitmap(from: image) else {
-            return []
-        }
-
-        let imgW = max(1, image.size.width * image.scale)
-        let imgH = max(1, image.size.height * image.scale)
-        let rawCandidates: [LineCandidate]
-        if #available(iOS 26.0, *) {
-            let docCandidates = await recognizeWithDocumentsRequest(
-                cgImage: cgImage,
-                orientation: orientation,
-                uprightPixelSize: CGSize(width: imgW, height: imgH),
-                includePunctuationOnly: true
-            )
-            rawCandidates = docCandidates.isEmpty
-                ? recognizeWithLegacyTextRequest(cgImage: cgImage, orientation: orientation)
-                : docCandidates
-        } else {
-            rawCandidates = recognizeWithLegacyTextRequest(cgImage: cgImage, orientation: orientation)
-        }
-        guard !rawCandidates.isEmpty else { return [] }
-
-        // 1. Absorb isolated vertical punctuation columns (e.g. lone `！`, `？`, `。`, `！？`) into their adjacent text column.
-        var mainCandidates = rawCandidates.filter { !$0.isPunctuationOnly }
-        let punctCandidates = rawCandidates.filter(\.isPunctuationOnly)
-        for punct in punctCandidates {
-            var bestIdx: Int?
-            var bestDist = CGFloat.greatestFiniteMagnitude
-            for (i, cand) in mainCandidates.enumerated() where abs(cand.angleDeg) < 6.0 {
-                // Vertical manga trailing punctuation sits immediately left (or rarely right) of a vertical text column, near top/within vertical span.
-                let horizGapLeft = cand.rect.minX - punct.rect.maxX
-                let horizGapRight = punct.rect.minX - cand.rect.maxX
-                let dx = max(0, max(horizGapLeft, horizGapRight))
-                let maxDx = max(0.055, min(0.095, cand.rect.width * 1.45))
-                let yOverlap = min(cand.rect.maxY, punct.rect.maxY) - max(cand.rect.minY, punct.rect.minY)
-                let nearTop = abs(punct.rect.minY - cand.rect.minY) <= 0.045
-                if dx <= maxDx && (yOverlap > -0.025 || nearTop) && dx < bestDist {
-                    bestDist = dx
-                    bestIdx = i
-                }
-            }
-            if let idx = bestIdx {
-                let target = mainCandidates[idx]
-                let mergedRect = target.rect.union(punct.rect)
-                let mergedText = target.text.hasSuffix(punct.text) ? target.text : (target.text + punct.text)
-                mainCandidates[idx] = LineCandidate(
-                    text: mergedText,
-                    rect: mergedRect,
-                    isVertical: target.isVertical,
-                    angleDeg: target.angleDeg,
-                    isPunctuationOnly: false
-                )
-            } else if punct.text.contains("！") || punct.text.contains("？") || punct.text.contains("!") || punct.text.contains("?") || punct.text.contains("…") {
-                mainCandidates.append(
-                    LineCandidate(
-                        text: punct.text,
-                        rect: punct.rect,
-                        isVertical: punct.isVertical,
-                        angleDeg: punct.angleDeg,
-                        isPunctuationOnly: false
-                    )
-                )
-            }
-        }
-
-        // 2. Pre-filter obvious watermarks, handles, URLs, and repeated tiled preview stamps before VLM dispatch.
-        let filtered = filterWatermarkCandidates(mainCandidates)
-        guard !filtered.isEmpty else { return [] }
-
-        let ordered = filtered.sorted { a, b in
-            if abs(a.rect.minY - b.rect.minY) > 0.06 {
-                return a.rect.minY < b.rect.minY
-            }
-            return a.rect.maxX > b.rect.maxX
-        }
-
-        var anchors: [ImageTextAnchor] = []
-        anchors.reserveCapacity(min(ordered.count, 64))
-        for (idx, item) in ordered.prefix(64).enumerated() {
-            let pixelVert = abs(item.angleDeg) < 6.0
-                && ((item.rect.height * imgH) > (item.rect.width * imgW) * 1.15 && item.text.count >= 2 || item.isVertical)
-            anchors.append(
-                ImageTextAnchor(
-                    id: idx + 1,
-                    normalizedRect: item.rect,
-                    ocrText: item.text,
-                    isVertical: pixelVert,
-                    angleDeg: item.angleDeg
-                )
-            )
-        }
-        return anchors
-    }
-
-    private nonisolated static func filterWatermarkCandidates(_ candidates: [LineCandidate]) -> [LineCandidate] {
-        guard !candidates.isEmpty else { return [] }
-        let normalizedKeys: [String] = candidates.map {
-            $0.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        var freq: [String: Int] = [:]
-        for key in normalizedKeys where key.count <= 20 {
-            freq[key, default: 0] += 1
-        }
-
-        func isExplicitWatermark(_ raw: String, angleDeg: Double) -> Bool {
-            let low = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !low.isEmpty else { return true }
-            let exactOrSubMarkers = [
-                "sample", "do not repost", "no repost", "watermark", "preview only",
-                "pixiv.net", "fanbox.cc", "twitter.com", "x.com/", "http://", "https://",
-                "pixiv id", "illustrated by", "無断転載", "転載禁止", "無断使用", "禁止转载", "禁止无授权转载",
-            ]
-            if exactOrSubMarkers.contains(where: { low.contains($0) }) {
-                return true
-            }
-            if low == "見本" || low == "みほん" || low == "样张" || low == "do not" {
-                return true
-            }
-            if low.hasPrefix("@") && low.count <= 28 && !low.contains(" ") {
-                return true
-            }
-            return false
-        }
-
-        var flaggedWatermarkStrings: [String] = []
-        var kept: [LineCandidate] = []
-        for (idx, item) in candidates.enumerated() {
-            let key = normalizedKeys[idx]
-            let isRepeatedStamp = (freq[key] ?? 0) >= 2 && key.count <= 16 && (abs(item.angleDeg) >= 8.0 || key.unicodeScalars.allSatisfy(\.isASCII))
-            if isExplicitWatermark(item.text, angleDeg: item.angleDeg) || isRepeatedStamp {
-                flaggedWatermarkStrings.append(key)
-                continue
-            }
-            kept.append(item)
-        }
-
-        // Second pass: drop stray short ASCII/tilted fragments that are substrings of an already-flagged watermark (e.g. "udio" / "dio_kaze").
-        if !flaggedWatermarkStrings.isEmpty {
-            kept = kept.filter { item in
-                let key = item.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard key.count >= 2 && key.count <= 12 else { return true }
-                let isASCII = key.unicodeScalars.allSatisfy(\.isASCII)
-                guard isASCII else { return true }
-                return !flaggedWatermarkStrings.contains { $0.contains(key) }
-            }
-        }
-        return kept
-    }
-
-    // 用户决策：iOS 26+ 主路径采用 RecognizeDocumentsRequest 原生识别日漫竖排（纵书）与横排文字，若无结果再回退至 VNRecognizeTextRequest。
-    nonisolated static func recognizeBlocks(in image: UIImage) async -> [TextBlock] {
-        guard let (cgImage, orientation) = extractBitmap(from: image) else {
-            return []
-        }
-
-        if #available(iOS 26.0, *) {
-            let docLines = await recognizeWithDocumentsRequest(
-                cgImage: cgImage,
-                orientation: orientation,
-                uprightPixelSize: CGSize(width: max(1, image.size.width * image.scale), height: max(1, image.size.height * image.scale))
-            )
-            if !docLines.isEmpty {
-                return cluster(docLines)
-            }
-        }
-
-        let fallbackLines = recognizeWithLegacyTextRequest(cgImage: cgImage, orientation: orientation)
-        guard !fallbackLines.isEmpty else { return [] }
-        return cluster(fallbackLines)
-    }
-
-    @available(iOS 26.0, *)
-    private nonisolated static func recognizeWithDocumentsRequest(
-        cgImage: CGImage,
-        orientation: CGImagePropertyOrientation,
-        uprightPixelSize: CGSize = .zero,
-        includePunctuationOnly: Bool = false
-    ) async -> [LineCandidate] {
-        var request = RecognizeDocumentsRequest()
-        request.textRecognitionOptions.recognitionLanguages = [
-            Locale.Language(identifier: "ja-JP"),
-            Locale.Language(identifier: "zh-Hans"),
-            Locale.Language(identifier: "zh-Hant"),
-            Locale.Language(identifier: "en-US"),
-            Locale.Language(identifier: "ko-KR"),
-        ]
-        request.textRecognitionOptions.useLanguageCorrection = true
-        request.textRecognitionOptions.minimumTextHeightFraction = 0.008
-
-        guard let documents = try? await request.perform(on: cgImage, orientation: orientation),
-              !documents.isEmpty else {
-            return []
-        }
-
-        let pxW = uprightPixelSize.width > 1 ? uprightPixelSize.width : CGFloat(max(1, cgImage.width))
-        let pxH = uprightPixelSize.height > 1 ? uprightPixelSize.height : CGFloat(max(1, cgImage.height))
-
-        var lines: [LineCandidate] = []
-        for observation in documents {
-            let paragraphs = observation.document.paragraphs
-            if !paragraphs.isEmpty {
-                for para in paragraphs {
-                    let b = para.boundingRegion.boundingBox
-                    var uiRect = CGRect(
-                        x: min(max(0, b.origin.x), 1),
-                        y: min(max(0, 1.0 - (b.origin.y + b.height)), 1),
-                        width: min(max(0.004, b.width), 1),
-                        height: min(max(0.004, b.height), 1)
-                    )
-                    let childLines = para.lines
-                    let verticalChildren = childLines.filter { line in
-                        let lb = line.boundingBox
-                        let textCount = line.topCandidates(1).first?.string.count ?? 0
-                        return (lb.height * pxH) > (lb.width * pxW) * 1.20 && textCount >= 2
-                    }.count
-                    let rectIsVertical = (uiRect.height * pxH) > (uiRect.width * pxW) * 1.20
-                    var isVertical: Bool
-                    if !childLines.isEmpty {
-                        isVertical = (verticalChildren * 2 >= childLines.count && verticalChildren > 0) || rectIsVertical
-                    } else {
-                        isVertical = rectIsVertical
-                    }
-
-                    // Extract pixel-space rotation angle & tight oriented bounding box (OBB) for tilted text!
-                    var resolvedAngleDeg: Double = 0
-                    if !childLines.isEmpty {
-                        var weightedSin: CGFloat = 0
-                        var weightedCos: CGFloat = 0
-                        var totalWeight: CGFloat = 0
-                        var cornerPixels: [CGPoint] = []
-                        cornerPixels.reserveCapacity(childLines.count * 4)
-
-                        for line in childLines {
-                            let tl = CGPoint(x: line.topLeft.x * pxW, y: (1.0 - line.topLeft.y) * pxH)
-                            let tr = CGPoint(x: line.topRight.x * pxW, y: (1.0 - line.topRight.y) * pxH)
-                            let bl = CGPoint(x: line.bottomLeft.x * pxW, y: (1.0 - line.bottomLeft.y) * pxH)
-                            let br = CGPoint(x: line.bottomRight.x * pxW, y: (1.0 - line.bottomRight.y) * pxH)
-                            cornerPixels.append(contentsOf: [tl, tr, bl, br])
-
-                            let dx = tr.x - tl.x
-                            let dy = tr.y - tl.y
-                            let edgeLen = hypot(dx, dy)
-                            let heightLen = hypot(bl.x - tl.x, bl.y - tl.y)
-                            // Only measure horizontal baseline rotation when line top edge is wider than its height
-                            if edgeLen > heightLen * 1.05 && edgeLen > 8 {
-                                let rad = atan2(dy, dx)
-                                weightedSin += sin(rad) * edgeLen
-                                weightedCos += cos(rad) * edgeLen
-                                totalWeight += edgeLen
-                            }
-                        }
-
-                        if totalWeight > 0 {
-                            let avgRad = atan2(weightedSin, weightedCos)
-                            let avgDeg = Double(avgRad * 180.0 / .pi)
-                            if abs(avgDeg) >= 6.0 && abs(avgDeg) <= 55.0 {
-                                // Project all corners onto rotated basis (u along baseline, v perpendicular)
-                                let cosA = cos(avgRad)
-                                let sinA = sin(avgRad)
-                                var minU = CGFloat.greatestFiniteMagnitude
-                                var maxU = -CGFloat.greatestFiniteMagnitude
-                                var minV = CGFloat.greatestFiniteMagnitude
-                                var maxV = -CGFloat.greatestFiniteMagnitude
-                                for pt in cornerPixels {
-                                    let u = pt.x * cosA + pt.y * sinA
-                                    let v = -pt.x * sinA + pt.y * cosA
-                                    minU = min(minU, u)
-                                    maxU = max(maxU, u)
-                                    minV = min(minV, v)
-                                    maxV = max(maxV, v)
-                                }
-                                let obbW = max(12, maxU - minU)
-                                let obbH = max(10, maxV - minV)
-                                let midU = (minU + maxU) * 0.5
-                                let midV = (minV + maxV) * 0.5
-                                let centerPxX = midU * cosA - midV * sinA
-                                let centerPxY = midU * sinA + midV * cosA
-                                let normW = min(0.95, obbW / pxW)
-                                let normH = min(0.95, obbH / pxH)
-                                let cx = min(max(0, centerPxX / pxW), 1)
-                                let cy = min(max(0, centerPxY / pxH), 1)
-                                uiRect = CGRect(
-                                    x: max(0, cx - normW * 0.5),
-                                    y: max(0, cy - normH * 0.5),
-                                    width: normW,
-                                    height: normH
-                                )
-                                resolvedAngleDeg = avgDeg
-                                isVertical = false
-                            }
-                        }
-                    }
-
-                    let normalizedText = normalizeTranscript(para.transcript, isVertical: isVertical)
-                    guard !normalizedText.isEmpty else { continue }
-                    let readable = containsReadableLanguage(normalizedText)
-                    let punctOnly = !readable && includePunctuationOnly && isMangaPunctuationOnly(normalizedText)
-                    guard readable || punctOnly else { continue }
-                    lines.append(
-                        LineCandidate(
-                            text: normalizedText,
-                            rect: uiRect,
-                            isVertical: isVertical,
-                            angleDeg: resolvedAngleDeg,
-                            isPunctuationOnly: punctOnly
-                        )
-                    )
-                }
-            } else {
-                for line in observation.document.text.lines {
-                    guard let candidate = line.topCandidates(1).first,
-                          candidate.confidence >= 0.25 else { continue }
-                    let trimmed = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { continue }
-                    let readable = containsReadableLanguage(trimmed)
-                    let punctOnly = !readable && includePunctuationOnly && isMangaPunctuationOnly(trimmed)
-                    guard readable || punctOnly else { continue }
-                    let b = line.boundingBox
-                    let uiRect = CGRect(
-                        x: min(max(0, b.origin.x), 1),
-                        y: min(max(0, 1.0 - (b.origin.y + b.height)), 1),
-                        width: min(max(0.004, b.width), 1),
-                        height: min(max(0.004, b.height), 1)
-                    )
-                    let isVertical = (uiRect.height * pxH) > (uiRect.width * pxW) * 1.25 && trimmed.count >= 2
-                    lines.append(LineCandidate(text: trimmed, rect: uiRect, isVertical: isVertical, isPunctuationOnly: punctOnly))
-                }
-            }
-        }
-        return lines
-    }
-
-    private nonisolated static let mangaPunctuationScalars = CharacterSet(charactersIn: "！？。、…・!?.,—―～〜ー「」『』（）")
-
-    private nonisolated static func isMangaPunctuationOnly(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 4 else { return false }
-        return trimmed.unicodeScalars.allSatisfy { mangaPunctuationScalars.contains($0) }
-    }
-
-    private nonisolated static func recognizeWithLegacyTextRequest(
-        cgImage: CGImage,
-        orientation: CGImagePropertyOrientation
-    ) -> [LineCandidate] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["ja-JP", "zh-Hans", "zh-Hant", "en-US", "ko-KR"]
-        request.minimumTextHeight = 0.012
-
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            return []
-        }
-
-        let observations = request.results ?? []
-        var lines: [LineCandidate] = []
-        lines.reserveCapacity(observations.count)
-        for obs in observations {
-            guard let candidate = obs.topCandidates(1).first,
-                  candidate.confidence >= 0.25 else { continue }
-            let trimmed = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, containsReadableLanguage(trimmed) else { continue }
-            let bb = obs.boundingBox
-            let uiRect = CGRect(
-                x: min(max(0, bb.minX), 1),
-                y: min(max(0, 1.0 - bb.maxY), 1),
-                width: min(max(0.004, bb.width), 1),
-                height: min(max(0.004, bb.height), 1)
-            )
-            let isVertical = uiRect.height > uiRect.width * 1.25 && trimmed.count >= 2
-            lines.append(LineCandidate(text: trimmed, rect: uiRect, isVertical: isVertical))
-        }
-        return lines
-    }
-
-    private nonisolated static func normalizeTranscript(_ raw: String, isVertical: Bool) -> String {
-        let pieces = raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard let first = pieces.first else { return "" }
-        var out = first
-        for next in pieces.dropFirst() {
-            if isVertical {
-                out.append(next)
-            } else {
-                let prevIsASCII = out.last?.isASCII ?? false
-                let nextIsASCII = next.first?.isASCII ?? false
-                if prevIsASCII && nextIsASCII {
-                    out.append(" ")
-                }
-                out.append(next)
-            }
-        }
-        return out
-    }
-
-    private nonisolated static func extractBitmap(from image: UIImage) -> (CGImage, CGImagePropertyOrientation)? {
-        if let cg = image.cgImage, cg.width > 0, cg.height > 0 {
-            return (cg, cgImagePropertyOrientation(from: image.imageOrientation))
-        }
-        let pixelW = image.size.width * image.scale
-        let pixelH = image.size.height * image.scale
-        guard pixelW > 2, pixelH > 2, pixelW.isFinite, pixelH.isFinite else { return nil }
-        let maxSide: CGFloat = 2400
-        let ratio = min(1.0, maxSide / max(pixelW, pixelH))
-        let targetW = max(1, (pixelW * ratio).rounded())
-        let targetH = max(1, (pixelH * ratio).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = true
-        let rasterized = UIGraphicsImageRenderer(
-            size: CGSize(width: targetW, height: targetH),
-            format: format
-        ).image { _ in
-            image.draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-        }
-        guard let cg = rasterized.cgImage else { return nil }
-        return (cg, .up)
-    }
-
-    private nonisolated static func cgImagePropertyOrientation(from orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
-        switch orientation {
-        case .up: return .up
-        case .down: return .down
-        case .left: return .left
-        case .right: return .right
-        case .upMirrored: return .upMirrored
-        case .downMirrored: return .downMirrored
-        case .leftMirrored: return .leftMirrored
-        case .rightMirrored: return .rightMirrored
-        @unknown default: return .up
-        }
-    }
-
-    private nonisolated static func containsReadableLanguage(_ text: String) -> Bool {
-        for scalar in text.unicodeScalars {
-            if scalar.properties.isAlphabetic && !scalar.properties.isEmojiPresentation {
-                return true
-            }
-        }
-        return false
-    }
-
-    private nonisolated static func cluster(_ lines: [LineCandidate]) -> [TextBlock] {
-        let n = lines.count
-        var parent = Array(0..<n)
-
-        func find(_ x: Int) -> Int {
-            var cur = x
-            while parent[cur] != cur {
-                parent[cur] = parent[parent[cur]]
-                cur = parent[cur]
-            }
-            return cur
-        }
-
-        func unite(_ a: Int, _ b: Int) {
-            let ra = find(a)
-            let rb = find(b)
-            if ra != rb { parent[ra] = rb }
-        }
-
-        for i in 0..<n {
-            for j in (i + 1)..<n {
-                if shouldMerge(lines[i], lines[j]) {
-                    unite(i, j)
-                }
-            }
-        }
-
-        var groups: [Int: [LineCandidate]] = [:]
-        for idx in 0..<n {
-            groups[find(idx), default: []].append(lines[idx])
-        }
-
-        var blocks: [TextBlock] = []
-        blocks.reserveCapacity(groups.count)
-        let sortedGroups = groups.values.sorted { lhs, rhs in
-            let lBox = unionRect(of: lhs)
-            let rBox = unionRect(of: rhs)
-            if abs(lBox.minY - rBox.minY) > 0.08 {
-                return lBox.minY < rBox.minY
-            }
-            return lBox.maxX > rBox.maxX
-        }
-
-        for (idx, group) in sortedGroups.prefix(24).enumerated() {
-            let rect = unionRect(of: group)
-            let verticalCount = group.filter(\.isVertical).count
-            let isVerticalBlock = verticalCount * 2 >= group.count && group.count > 0 && (
-                verticalCount > 0 || rect.height > rect.width * 1.45
-            )
-            let ordered: [LineCandidate]
-            if isVerticalBlock {
-                // Manga vertical speech bubble reading order: right-to-left columns, top-to-bottom within a column.
-                ordered = group.sorted { a, b in
-                    let colTol = max(min(a.rect.width, b.rect.width) * 0.75, 0.015)
-                    if abs(a.rect.midX - b.rect.midX) > colTol {
-                        return a.rect.midX > b.rect.midX
-                    }
-                    return a.rect.minY < b.rect.minY
-                }
-            } else {
-                // Standard horizontal speech bubble reading order: top-to-bottom rows, left-to-right.
-                ordered = group.sorted { a, b in
-                    let rowTol = max(min(a.rect.height, b.rect.height) * 0.65, 0.014)
-                    if abs(a.rect.midY - b.rect.midY) > rowTol {
-                        return a.rect.midY < b.rect.midY
-                    }
-                    return a.rect.minX < b.rect.minX
-                }
-            }
-            let joined = joinLines(ordered, isVertical: isVerticalBlock)
-            guard !joined.isEmpty else { continue }
-            blocks.append(
-                TextBlock(
-                    id: idx,
-                    normalizedRect: rect,
-                    originalText: joined,
-                    isVertical: isVerticalBlock
-                )
-            )
-        }
-        return blocks
-    }
-
-    private nonisolated static func shouldMerge(_ a: LineCandidate, _ b: LineCandidate) -> Bool {
-        let dx = max(0, max(a.rect.minX - b.rect.maxX, b.rect.minX - a.rect.maxX))
-        let dy = max(0, max(a.rect.minY - b.rect.maxY, b.rect.minY - a.rect.maxY))
-        let unitA = a.isVertical ? a.rect.width : a.rect.height
-        let unitB = b.isVertical ? b.rect.width : b.rect.height
-        let unit = max(min(unitA, unitB), 0.014)
-
-        if a.isVertical || b.isVertical {
-            let yOverlap = min(a.rect.maxY, b.rect.maxY) - max(a.rect.minY, b.rect.minY)
-            let xOverlap = min(a.rect.maxX, b.rect.maxX) - max(a.rect.minX, b.rect.minX)
-            let adjacentColumns = dx <= unit * 1.55 && (yOverlap > -unit * 0.65 || dy <= unit * 0.75)
-            let sameColumnContinuation = xOverlap > 0 && dy <= unit * 1.25
-            let union = a.rect.union(b.rect)
-            return (adjacentColumns || sameColumnContinuation) && union.width <= 0.42 && union.height <= 0.55
-        } else {
-            let xOverlap = min(a.rect.maxX, b.rect.maxX) - max(a.rect.minX, b.rect.minX)
-            let yOverlap = min(a.rect.maxY, b.rect.maxY) - max(a.rect.minY, b.rect.minY)
-            let stackedLines = dy <= unit * 1.35 && (xOverlap > -unit * 0.8 || dx <= unit * 1.1)
-            let sameLineSplit = yOverlap > 0 && dx <= unit * 1.35
-            let union = a.rect.union(b.rect)
-            return (stackedLines || sameLineSplit) && union.width <= 0.68 && union.height <= 0.42
-        }
-    }
-
-    private nonisolated static func unionRect(of lines: [LineCandidate]) -> CGRect {
-        guard var rect = lines.first?.rect else { return .zero }
-        for line in lines.dropFirst() {
-            rect = rect.union(line.rect)
-        }
-        return rect
-    }
-
-    private nonisolated static func joinLines(_ lines: [LineCandidate], isVertical: Bool) -> String {
-        guard let first = lines.first else { return "" }
-        var out = first.text
-        for line in lines.dropFirst() {
-            let next = line.text
-            guard !next.isEmpty else { continue }
-            if isVertical {
-                out.append(next)
-            } else {
-                let prevIsASCII = out.last?.isASCII ?? false
-                let nextIsASCII = next.first?.isASCII ?? false
-                if prevIsASCII && nextIsASCII {
-                    out.append(" ")
-                }
-                out.append(next)
-            }
-        }
-        return out
-    }
-}
 
 private final class OCRPassthroughContainerView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -2719,480 +2206,27 @@ private final class OCRPassthroughContainerView: UIView {
     }
 }
 
-// MARK: - Local Bubble Surface Analyzer & CoreText Typesetting Renderer
+// MARK: - CoreText Typesetting Bubble Renderer
 
-private struct ComicRGBColor: Sendable {
-    let r: CGFloat
-    let g: CGFloat
-    let b: CGFloat
-
-    var uiColor: UIColor {
-        UIColor(red: r, green: g, blue: b, alpha: 1.0)
-    }
-
-    var luminance: CGFloat {
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-
-    var chroma: CGFloat {
-        max(r, max(g, b)) - min(r, min(g, b))
-    }
-
-    var wcagLuminance: CGFloat {
-        func linear(_ c: CGFloat) -> CGFloat {
-            c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-    }
-
-    func contrastRatio(with other: ComicRGBColor) -> CGFloat {
-        let l1 = max(wcagLuminance, other.wcagLuminance)
-        let l2 = min(wcagLuminance, other.wcagLuminance)
-        return (l1 + 0.05) / (l2 + 0.05)
-    }
-}
-
-private enum ComicBubbleSurfaceStyle: Sendable {
-    case solidBubble(fillTop: ComicRGBColor, fillBottom: ComicRGBColor, text: ComicRGBColor, isCaption: Bool, alpha: CGFloat)
-    case strokedOverArt(scrim: ComicRGBColor, text: ComicRGBColor, stroke: ComicRGBColor)
-
-    var backgroundLuminance: CGFloat {
-        switch self {
-        case .solidBubble(let top, let bottom, _, _, _):
-            return (top.luminance + bottom.luminance) * 0.5
-        case .strokedOverArt(let scrim, _, _):
-            return scrim.luminance
-        }
-    }
-}
-
-private struct ComicRenderedBlock: Sendable {
-    let block: ImageTranslationBlock
-    let style: ComicBubbleSurfaceStyle
-}
-
-private enum ComicBubbleSurfaceAnalyzer {
-    /// Samples perimeter pixels around each text box from an upright downscaled RGBA bitmap
-    /// using trimmed percentile spread (immune to speech-bubble outline strokes) to distinguish
-    /// solid speech bubbles (`alpha = 1.0` zero-ghosting erasure) from complex artwork (stroked text),
-    /// and locally sweeps inside uniform vertical bubble cavities to catch stray dropped 1-2 char columns.
-    nonisolated static func analyze(
-        blocks: [ImageTranslationBlock],
-        in image: UIImage
-    ) -> [ComicRenderedBlock] {
-        guard !blocks.isEmpty else { return [] }
-        let bitmap = makeUprightRGBA(from: image, maxSide: 640)
-        var rendered: [ComicRenderedBlock] = []
-        rendered.reserveCapacity(blocks.count)
-        for (idx, block) in blocks.enumerated() {
-            let otherBlocks = blocks.enumerated().compactMap { $0.offset == idx ? nil : $0.element }
-            let style = classifyStyle(for: block, otherBlocks: otherBlocks, bitmap: bitmap)
-            var adjustedBlock = block
-            if let bitmap,
-               case .solidBubble(let fillTop, let fillBottom, _, false, _) = style,
-               block.direction == .vertical,
-               abs(block.angleDeg) < 6.0 {
-                let fill = ComicRGBColor(
-                    r: (fillTop.r + fillBottom.r) * 0.5,
-                    g: (fillTop.g + fillBottom.g) * 0.5,
-                    b: (fillTop.b + fillBottom.b) * 0.5
-                )
-                let otherRects = otherBlocks.map(\.normalizedRect)
-                let sweptRect = expandVerticalSolidBubbleForStrayInk(
-                    rect: block.normalizedRect,
-                    fill: fill,
-                    bitmap: bitmap,
-                    otherRects: otherRects
-                )
-                if sweptRect != block.normalizedRect {
-                    adjustedBlock = ImageTranslationBlock(
-                        id: block.id,
-                        normalizedRect: sweptRect,
-                        translatedText: block.translatedText,
-                        originalText: block.originalText,
-                        direction: block.direction,
-                        kind: block.kind,
-                        scale: block.scale,
-                        angleDeg: block.angleDeg
-                    )
-                }
-            }
-            rendered.append(ComicRenderedBlock(block: adjustedBlock, style: style))
-        }
-        return rendered
-    }
-
-    private struct RGBABitmap {
-        let width: Int
-        let height: Int
-        let pixels: [UInt8]
-
-        func sample(normX: CGFloat, normY: CGFloat) -> ComicRGBColor {
-            let x = min(max(0, Int((normX * CGFloat(width - 1)).rounded())), width - 1)
-            let y = min(max(0, Int((normY * CGFloat(height - 1)).rounded())), height - 1)
-            return samplePixel(x: x, y: y)
-        }
-
-        func samplePixel(x: Int, y: Int) -> ComicRGBColor {
-            let cx = min(max(0, x), width - 1)
-            let cy = min(max(0, y), height - 1)
-            let offset = (cy * width + cx) * 4
-            return ComicRGBColor(
-                r: CGFloat(pixels[offset]) / 255.0,
-                g: CGFloat(pixels[offset + 1]) / 255.0,
-                b: CGFloat(pixels[offset + 2]) / 255.0
-            )
-        }
-    }
-
-    private nonisolated static func colorDistance(_ a: ComicRGBColor, _ b: ComicRGBColor) -> CGFloat {
-        let dr = a.r - b.r
-        let dg = a.g - b.g
-        let db = a.b - b.b
-        return sqrt((dr * dr + dg * dg + db * db) / 3.0)
-    }
-
-    /// Scans slightly left/right inside a uniform vertical speech bubble cavity to absorb dropped
-    /// 1-2 character trailing columns (especially top-aligned lone `！`, `？`, `。`, `！？`) while
-    /// stopping safely before any continuous bubble outline wall or neighboring translated block.
-    private nonisolated static func expandVerticalSolidBubbleForStrayInk(
-        rect: CGRect,
-        fill: ComicRGBColor,
-        bitmap: RGBABitmap,
-        otherRects: [CGRect]
-    ) -> CGRect {
-        let w = CGFloat(bitmap.width)
-        let h = CGFloat(bitmap.height)
-        // Start at 3% from top (not 14%!) because trailing Japanese vertical punctuation (`！`/`？`/`。`) always sits at the top of the leftmost column.
-        let yStart = min(max(0, Int((rect.minY + rect.height * 0.03) * h)), bitmap.height - 1)
-        let yEnd = min(max(yStart + 1, Int((rect.maxY - rect.height * 0.06) * h)), bitmap.height - 1)
-        let spanY = max(1, yEnd - yStart)
-        let upperEnd = min(yEnd, yStart + max(4, Int(CGFloat(spanY) * 0.36)))
-        let maxScanPx = max(8, Int(min(0.085, max(0.045, rect.width * 0.65)) * w))
-
-        func inkRatios(atPixelX px: Int) -> (full: CGFloat, upper: CGFloat, topClear: Bool) {
-            let strideY = max(1, spanY / 32)
-            var fullInk = 0
-            var fullTotal = 0
-            var upperInk = 0
-            var upperTotal = 0
-            var y = yStart
-            while y <= yEnd {
-                let isInk = colorDistance(bitmap.samplePixel(x: px, y: y), fill) > 0.20
-                if isInk { fullInk += 1 }
-                fullTotal += 1
-                if y <= upperEnd {
-                    if isInk { upperInk += 1 }
-                    upperTotal += 1
-                }
-                y += strideY
-            }
-            // Verify the ceiling just above the column is still bubble interior fill (so a curved oval/spiky border never mimics stray ink).
-            let ceilY = max(0, yStart - 2)
-            let topClear = colorDistance(bitmap.samplePixel(x: px, y: ceilY), fill) <= 0.22
-            return (
-                CGFloat(fullInk) / CGFloat(max(1, fullTotal)),
-                CGFloat(upperInk) / CGFloat(max(1, upperTotal)),
-                topClear
-            )
-        }
-
-        func sweep(from startX: Int, step: Int) -> Int {
-            var cur = startX
-            var lastStrayInkX: Int?
-            var cleanAfterInk = 0
-            for _ in 0..<maxScanPx {
-                cur += step
-                if cur <= 1 || cur >= bitmap.width - 2 { break }
-                let normX = CGFloat(cur) / w
-                let hitsOther = otherRects.contains { other in
-                    other.minY < rect.maxY && other.maxY > rect.minY
-                        && normX >= other.minX - 0.008 && normX <= other.maxX + 0.008
-                }
-                if hitsOther { break }
-                let stats = inkRatios(atPixelX: cur)
-                // Continuous bubble border wall (> 58% non-fill across band): stop immediately!
-                if stats.full > 0.58 { break }
-                let foundStray = stats.full >= 0.035 || (stats.topClear && stats.upper >= 0.075 && stats.upper < 0.55)
-                if foundStray {
-                    lastStrayInkX = cur
-                    cleanAfterInk = 0
-                } else if lastStrayInkX != nil {
-                    cleanAfterInk += 1
-                    if cleanAfterInk >= 4 { break }
-                }
-            }
-            if let strayX = lastStrayInkX, cleanAfterInk >= 2 {
-                return strayX + step * 3
-            }
-            return startX
-        }
-
-        let startLeftPx = Int((rect.minX * w).rounded())
-        let startRightPx = Int((rect.maxX * w).rounded())
-        let newLeftPx = min(startLeftPx, sweep(from: startLeftPx, step: -1))
-        let newRightPx = max(startRightPx, sweep(from: startRightPx, step: 1))
-        let nx1 = max(0, CGFloat(newLeftPx) / w)
-        let nx2 = min(1, CGFloat(newRightPx) / w)
-        return CGRect(x: nx1, y: rect.minY, width: max(rect.width, nx2 - nx1), height: rect.height)
-    }
-
-    private nonisolated static func makeUprightRGBA(from image: UIImage, maxSide: CGFloat) -> RGBABitmap? {
-        let size = image.size
-        guard size.width > 1, size.height > 1 else { return nil }
-        let scale = min(1.0, maxSide / max(size.width, size.height))
-        let w = max(16, Int((size.width * scale).rounded()))
-        let h = max(16, Int((size.height * scale).rounded()))
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = true
-        let upright = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { _ in
-            UIColor.white.setFill()
-            UIRectFill(CGRect(x: 0, y: 0, width: w, height: h))
-            image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        guard let cg = upright.cgImage else { return nil }
-        var bytes = [UInt8](repeating: 255, count: w * h * 4)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        let drawn = bytes.withUnsafeMutableBytes { ptr -> Bool in
-            guard let base = ptr.baseAddress,
-                  let ctx = CGContext(
-                      data: base,
-                      width: w,
-                      height: h,
-                      bitsPerComponent: 8,
-                      bytesPerRow: w * 4,
-                      space: colorSpace,
-                      bitmapInfo: bitmapInfo
-                  ) else {
-                return false
-            }
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        return drawn ? RGBABitmap(width: w, height: h, pixels: bytes) : nil
-    }
-
-    private nonisolated static func medianColor(of colors: [ComicRGBColor]) -> ComicRGBColor {
-        guard !colors.isEmpty else { return ComicRGBColor(r: 0.99, g: 0.99, b: 0.99) }
-        let sr = colors.map(\.r).sorted()
-        let sg = colors.map(\.g).sorted()
-        let sb = colors.map(\.b).sorted()
-        let m = colors.count / 2
-        return ComicRGBColor(r: sr[m], g: sg[m], b: sb[m])
-    }
-
-    private nonisolated static func dominantInteriorBackground(from interior: [ComicRGBColor]) -> (color: ComicRGBColor, coverage: CGFloat)? {
-        guard interior.count >= 12 else { return nil }
-        var buckets: [Int: [ComicRGBColor]] = [:]
-        for px in interior {
-            let key = (Int((px.r * 7).rounded()) << 8) | (Int((px.g * 7).rounded()) << 4) | Int((px.b * 7).rounded())
-            buckets[key, default: []].append(px)
-        }
-        guard let best = buckets.values.max(by: { $0.count < $1.count }), !best.isEmpty else { return nil }
-        let seed = medianColor(of: best)
-        let cluster = interior.filter { colorDistance($0, seed) <= 0.16 }
-        guard !cluster.isEmpty else { return nil }
-        return (medianColor(of: cluster), CGFloat(cluster.count) / CGFloat(interior.count))
-    }
-
-    private nonisolated static func sampleOriginalInkColor(
-        interior: [ComicRGBColor],
-        background: ComicRGBColor,
-        isSolidSurface: Bool
-    ) -> ComicRGBColor? {
-        let darkInk = ComicRGBColor(r: 0.07, g: 0.07, b: 0.08)
-        let lightInk = ComicRGBColor(r: 0.98, g: 0.98, b: 0.99)
-
-        if isSolidSurface {
-            let candidates = interior
-                .map { (px: $0, dist: colorDistance($0, background)) }
-                .filter { $0.dist >= 0.16 }
-                .sorted { $0.dist > $1.dist }
-            guard candidates.count >= 4 else { return nil }
-            let coreCount = max(3, Int(Double(candidates.count) * 0.45))
-            let core = candidates.prefix(coreCount).map(\.px)
-            let rawInk = medianColor(of: core)
-
-            // Neutral grayscale text: preserve polarity (e.g. white text on pastel pink or dark navy pill) and snap cleanly.
-            if rawInk.chroma < 0.10 {
-                if rawInk.luminance > background.luminance + 0.15 {
-                    return lightInk
-                }
-                if background.luminance > rawInk.luminance + 0.15 {
-                    return darkInk
-                }
-                return nil
-            }
-            // Vivid chromatic text (crimson red, neon cyan, hot pink, gold, lime, dark brown): preserve original color when legible!
-            if rawInk.contrastRatio(with: background) >= 2.2 || colorDistance(rawInk, background) >= 0.34 {
-                return rawInk
-            }
-            return nil
-        } else {
-            // Over complex artwork (posters / SFX): preserve vivid chromatic lettering (e.g. yellow festival title, red/orange SFX) with automatic contrasting stroke!
-            let vivid = interior
-                .filter { $0.chroma >= 0.22 && colorDistance($0, background) >= 0.18 }
-                .sorted { $0.chroma > $1.chroma }
-            guard vivid.count >= 5 else { return nil }
-            let topCore = vivid.prefix(max(4, vivid.count / 2))
-            return medianColor(of: Array(topCore))
-        }
-    }
-
-    private nonisolated static func classifyStyle(
-        for block: ImageTranslationBlock,
-        otherBlocks: [ImageTranslationBlock],
-        bitmap: RGBABitmap?
-    ) -> ComicBubbleSurfaceStyle {
-        let fallbackWhite = ComicRGBColor(r: 0.99, g: 0.99, b: 0.99)
-        let darkInk = ComicRGBColor(r: 0.07, g: 0.07, b: 0.08)
-        let lightInk = ComicRGBColor(r: 0.98, g: 0.98, b: 0.99)
-
-        guard let bitmap else {
-            return .solidBubble(fillTop: fallbackWhite, fillBottom: fallbackWhite, text: darkInk, isCaption: block.kind == .caption, alpha: 1.0)
-        }
-
-        let r = block.normalizedRect
-        let isThinBadge = block.kind == .caption && r.height < 0.055 && r.width < 0.45
-        let padX = isThinBadge ? max(0.002, min(0.006, r.width * 0.02)) : max(0.004, min(0.015, r.width * 0.05))
-        let padY = isThinBadge ? max(0.001, min(0.004, r.height * 0.04)) : max(0.004, min(0.015, r.height * 0.05))
-        let outer = CGRect(
-            x: max(0.002, r.minX - padX),
-            y: max(0.002, r.minY - padY),
-            width: min(0.996 - max(0.002, r.minX - padX), r.width + padX * 2),
-            height: min(0.996 - max(0.002, r.minY - padY), r.height + padY * 2)
-        )
-
-        let bmpW = CGFloat(bitmap.width)
-        let bmpH = CGFloat(bitmap.height)
-        let isTilted = abs(block.angleDeg) >= 6.0
-        let rad = CGFloat(block.angleDeg * .pi / 180.0)
-        let cosA = cos(rad)
-        let sinA = sin(rad)
-        let cxPx = r.midX * bmpW
-        let cyPx = r.midY * bmpH
-
-        func sampleAtBoxCoord(normX: CGFloat, normY: CGFloat) -> ComicRGBColor {
-            guard isTilted else {
-                return bitmap.sample(normX: normX, normY: normY)
-            }
-            let lx = (normX - r.midX) * bmpW
-            let ly = (normY - r.midY) * bmpH
-            let gx = cxPx + lx * cosA - ly * sinA
-            let gy = cyPx + lx * sinA + ly * cosA
-            return bitmap.samplePixel(x: Int(gx.rounded()), y: Int(gy.rounded()))
-        }
-
-        var topSamples: [ComicRGBColor] = []
-        var botSamples: [ComicRGBColor] = []
-        var samples: [ComicRGBColor] = []
-        samples.reserveCapacity(64)
-        for i in 0..<10 {
-            let t = (CGFloat(i) + 0.5) / 10.0
-            let tp = sampleAtBoxCoord(normX: outer.minX + outer.width * t, normY: outer.minY)
-            let bp = sampleAtBoxCoord(normX: outer.minX + outer.width * t, normY: outer.maxY)
-            topSamples.append(tp)
-            botSamples.append(bp)
-            samples.append(tp)
-            samples.append(bp)
-            samples.append(sampleAtBoxCoord(normX: outer.minX, normY: outer.minY + outer.height * t))
-            samples.append(sampleAtBoxCoord(normX: outer.maxX, normY: outer.minY + outer.height * t))
-        }
-        for i in 0..<6 {
-            let t = (CGFloat(i) + 0.5) / 6.0
-            samples.append(sampleAtBoxCoord(normX: r.minX + r.width * t, normY: r.minY))
-            samples.append(sampleAtBoxCoord(normX: r.minX + r.width * t, normY: r.maxY))
-            samples.append(sampleAtBoxCoord(normX: r.minX, normY: r.minY + r.height * t))
-            samples.append(sampleAtBoxCoord(normX: r.maxX, normY: r.minY + r.height * t))
-        }
-
-        // Dense rotated interior grid (10x8 = 80 samples) for true primary ink & thin-badge background extraction.
-        var interior: [ComicRGBColor] = []
-        interior.reserveCapacity(80)
-        for iy in 0..<8 {
-            let ty = (CGFloat(iy) + 0.5) / 8.0
-            let ny = r.minY + r.height * ty
-            for ix in 0..<10 {
-                let tx = (CGFloat(ix) + 0.5) / 10.0
-                interior.append(sampleAtBoxCoord(normX: r.minX + r.width * tx, normY: ny))
-            }
-        }
-
-        var median = medianColor(of: samples)
-        if isThinBadge, let dom = dominantInteriorBackground(from: interior), dom.coverage >= 0.42 {
-            // Thin pill badges (e.g. dark stat pill on cream page) lock directly onto their true interior fill!
-            median = dom.color
-        }
-
-        let dists = samples.map { colorDistance($0, median) }.sorted()
-        let p55 = dists[min(dists.count - 1, Int(Double(dists.count) * 0.55))]
-        let p70 = dists[min(dists.count - 1, Int(Double(dists.count) * 0.70))]
-        let badgeInteriorUniform = isThinBadge && (dominantInteriorBackground(from: interior)?.coverage ?? 0) >= 0.45
-
-        // Floating manga SFX (`kind == .sfx`) ALWAYS uses soft stroked rendering so it never paints a hard opaque white box over artwork or speech bubble borders.
-        let isUniformBubble = (block.kind == .bubble && p55 < 0.16)
-            || (block.kind == .caption && (p70 < 0.21 || badgeInteriorUniform))
-
-        if isUniformBubble {
-            func snapFill(_ c: ComicRGBColor) -> ComicRGBColor {
-                if c.luminance > 0.91 && c.chroma < 0.07 {
-                    return ComicRGBColor(r: min(1.0, c.r + 0.02), g: min(1.0, c.g + 0.02), b: min(1.0, c.b + 0.02))
-                } else if c.luminance < 0.14 && c.chroma < 0.07 {
-                    return ComicRGBColor(r: max(0.03, c.r), g: max(0.03, c.g), b: max(0.03, c.b))
-                }
-                return c
-            }
-
-            let baseFill = snapFill(median)
-            var fillTop = baseFill
-            var fillBottom = baseFill
-            if !isThinBadge {
-                let tMed = medianColor(of: topSamples)
-                let bMed = medianColor(of: botSamples)
-                let tDists = topSamples.map { colorDistance($0, tMed) }.sorted()
-                let bDists = botSamples.map { colorDistance($0, bMed) }.sorted()
-                let tP60 = tDists[min(tDists.count - 1, Int(Double(tDists.count) * 0.60))]
-                let bP60 = bDists[min(bDists.count - 1, Int(Double(bDists.count) * 0.60))]
-                let edgeDiff = colorDistance(tMed, bMed)
-                if edgeDiff > 0.025 && edgeDiff < 0.26 && tP60 < 0.10 && bP60 < 0.10 {
-                    fillTop = snapFill(tMed)
-                    fillBottom = snapFill(bMed)
-                }
-            }
-
-            let sampledInk = sampleOriginalInkColor(interior: interior, background: baseFill, isSolidSurface: true)
-            let textColor = sampledInk ?? (baseFill.luminance > 0.50 ? darkInk : lightInk)
-            return .solidBubble(
-                fillTop: fillTop,
-                fillBottom: fillBottom,
-                text: textColor,
-                isCaption: block.kind == .caption,
-                alpha: 1.0
-            )
-        } else {
-            if let vividInk = sampleOriginalInkColor(interior: interior, background: median, isSolidSurface: false) {
-                let strokeColor = vividInk.luminance >= 0.42
-                    ? ComicRGBColor(r: 0.05, g: 0.07, b: 0.16)
-                    : lightInk
-                return .strokedOverArt(scrim: median, text: vividInk, stroke: strokeColor)
-            }
-            let isBrightArt = median.luminance >= 0.58
-            let textColor = isBrightArt ? darkInk : lightInk
-            let strokeColor = isBrightArt ? lightInk : ComicRGBColor(r: 0.05, g: 0.05, b: 0.07)
-            return .strokedOverArt(scrim: median, text: textColor, stroke: strokeColor)
-        }
-    }
-}
-
-private final class ComicTypesetBubbleView: UIView {
+final class ComicTypesetBubbleView: UIView {
     let rendered: ComicRenderedBlock
     let targetLanguage: AppLanguagePolicy
     private var canvasWidth: CGFloat = 390
     private var peekingOriginal = false
     private var cachedFontSize: CGFloat = 13
+
+    var isPeekingOriginal: Bool { peekingOriginal }
+
+    var visualCornerRadius: CGFloat {
+        let bgRect = bounds.insetBy(dx: 2.5, dy: 2.5)
+        let shortSide = max(0, min(bgRect.width, bgRect.height))
+        switch rendered.style {
+        case .solidBubble(_, _, _, let isCaption, _):
+            return isCaption ? min(8, shortSide * 0.14) : min(26, shortSide * 0.30)
+        case .strokedOverArt:
+            return min(16, shortSide * 0.32)
+        }
+    }
 
     init(rendered: ComicRenderedBlock, targetLanguage: AppLanguagePolicy) {
         self.rendered = rendered
@@ -3309,7 +2343,7 @@ private final class ComicTypesetBubbleView: UIView {
         rendered.block.direction == .vertical && targetLanguage.isChinese && abs(rendered.block.angleDeg) < 6.0
     }
 
-    private var typesetSegments: [ComicTextSegment] {
+    private lazy var typesetSegments: [ComicTextSegment] = {
         let raw = rendered.block.translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed = ComicColorMarkupParser.parse(raw).segments
         let stripNewlines = resolvedIsVertical && rendered.block.kind == .bubble
@@ -3333,11 +2367,11 @@ private final class ComicTypesetBubbleView: UIView {
             }
         }
         return out
-    }
+    }()
 
-    private var typesetText: String {
+    private lazy var typesetText: String = {
         typesetSegments.map(\.text).joined()
-    }
+    }()
 
     private static func normalizeVerticalPunctuation(_ text: String) -> String {
         text
@@ -3726,19 +2760,24 @@ private final class ComicTypesetBubbleView: UIView {
         }
     }
 
-    @objc private func handleTap() {
-        PixAPHaptics.selection()
-        peekingOriginal.toggle()
+    func setPeekingOriginal(_ peeking: Bool, animated: Bool) {
+        guard peekingOriginal != peeking else { return }
+        peekingOriginal = peeking
         accessibilityLabel = peekingOriginal
             ? (rendered.block.originalText.isEmpty ? ComicColorMarkupParser.stripTags(rendered.block.translatedText) : rendered.block.originalText)
             : ComicColorMarkupParser.stripTags(rendered.block.translatedText)
-        if window != nil && !UIAccessibility.isReduceMotionEnabled {
+        if animated && window != nil && !UIAccessibility.isReduceMotionEnabled {
             UIView.transition(with: self, duration: 0.16, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 self.setNeedsDisplay()
             }
         } else {
             setNeedsDisplay()
         }
+    }
+
+    @objc private func handleTap() {
+        PixAPHaptics.selection()
+        setPeekingOriginal(!peekingOriginal, animated: true)
     }
 }
 
@@ -3839,7 +2878,7 @@ private final class ZoomableImageScrollView: UIScrollView {
     }
 }
 
-private final class ZoomableImagePageController: UIViewController,
+final class ZoomableImagePageController: UIViewController,
     UIScrollViewDelegate,
     UIGestureRecognizerDelegate,
     UIContextMenuInteractionDelegate {
@@ -3859,11 +2898,16 @@ private final class ZoomableImagePageController: UIViewController,
     var hasVisualLeftSiblingPage: (() -> Bool)?
     var hasVisualRightSiblingPage: (() -> Bool)?
     var onHorizontalBoundaryStateChanged: (() -> Void)?
+    var onOCROverlayLayoutDidUpdate: (() -> Void)?
+    var onInteractiveGestureEnded: (() -> Void)?
 
     private let scrollView = ZoomableImageScrollView()
     private let imageView = UIImageView()
     private let ocrOverlayContainer = OCRPassthroughContainerView()
     private var typesetBubbleViews: [ComicTypesetBubbleView] = []
+    private var singleTapGesture: UITapGestureRecognizer?
+    private var doubleTapGesture: UITapGestureRecognizer?
+    private var isInteractionLockedForGuide = false
     // 用户决策：大图查看器加载进度条显示真实字节下载进度（并在获取到 Content-Length 后呈现精确百分比）。
     private let progressContainer = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let progressStack = UIStackView()
@@ -3874,8 +2918,11 @@ private final class ZoomableImagePageController: UIViewController,
     private var isShowingProgress = false
     private var imageToken: UUID?
     private var fallbackToken: UUID?
+    private var fullResToken: UUID?
+    private var downgradeToken: UUID?
     private var loadGeneration: UInt64 = 0
     private var hasTargetImage = false
+    private var hasFullResolutionImage = false
     private var hasUgoiraFrame = false
     private var baseFittedSize: CGSize = .zero
     private var lastLayoutBoundsSize: CGSize = .zero
@@ -3884,12 +2931,19 @@ private final class ZoomableImagePageController: UIViewController,
 
     var isZoomedIn: Bool { scrollView.zoomScale > 1.05 }
     var isAtMinimumZoom: Bool { scrollView.zoomScale <= scrollView.minimumZoomScale + 0.02 }
+    var isUserActivelyInteracting: Bool {
+        isViewLoaded && (scrollView.isTracking || scrollView.isDragging || scrollView.isZooming || scrollView.isDecelerating)
+    }
     var canTurnPageHorizontally: Bool {
         guard isViewLoaded else { return true }
+        if isInteractionLockedForGuide { return false }
         if isAtMinimumZoom { return true }
         return scrollView.isFlushAtAnySiblingBoundary()
     }
     var currentDisplayedImage: UIImage? { imageView.image }
+    /// Returns the loaded screen-native/full-res bitmap for OCR/VLM translation, or `nil` if only
+    /// an interim low-res preview thumbnail is currently visible.
+    var currentOCRSourceImage: UIImage? { hasTargetImage ? imageView.image : nil }
 
     init(
         page: ArtworkDetailPayload.PageImage,
@@ -3914,9 +2968,11 @@ private final class ZoomableImagePageController: UIViewController,
     deinit {
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
+        NativeArtworkImageLoader.shared.cancel(fullResToken)
+        NativeArtworkImageLoader.shared.cancel(downgradeToken)
     }
 
-    private func l10n(_ key: String, fallback: String) -> String {
+    func l10n(_ key: String, fallback: String) -> String {
         PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
     }
 
@@ -4014,12 +3070,21 @@ private final class ZoomableImagePageController: UIViewController,
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = self
         scrollView.addGestureRecognizer(doubleTap)
+        doubleTapGesture = doubleTap
 
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
         singleTap.numberOfTapsRequired = 1
         singleTap.delegate = self
         singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
+        singleTapGesture = singleTap
+
+        if isInteractionLockedForGuide {
+            scrollView.isScrollEnabled = false
+            scrollView.pinchGestureRecognizer?.isEnabled = false
+            doubleTap.isEnabled = false
+            singleTap.isEnabled = false
+        }
 
         if let initialFrame = initialUgoiraFrame {
             hasUgoiraFrame = true
@@ -4062,8 +3127,86 @@ private final class ZoomableImagePageController: UIViewController,
         loadGeneration &+= 1
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
+        NativeArtworkImageLoader.shared.cancel(fullResToken)
+        NativeArtworkImageLoader.shared.cancel(downgradeToken)
         imageToken = nil
         fallbackToken = nil
+        fullResToken = nil
+        downgradeToken = nil
+    }
+
+    /// Releases off-screen decoded bitmaps once a page swipe completes so sibling pages in
+    /// `UIPageViewController` never pin 3 full-resolution bitmaps simultaneously.
+    /// `viewWillAppear` re-hydrates instantly from `NSCache` if the user swipes back.
+    func evictAfterPageTurn() {
+        cancelPendingLoads()
+        resetZoomToMinimum()
+        guard !isUgoiraMode, !hasUgoiraFrame else { return }
+        imageView.image = nil
+        hasTargetImage = false
+        hasFullResolutionImage = false
+    }
+
+    /// Under memory pressure while sitting unzoomed at 1.0x, downgrades a giant full-res
+    /// bitmap back to the crisp screen-native display bucket (strictly matching downsampled bucket,
+    /// re-decoding from local disk off-main if `NSCache` was cleared, and only updating state once replaced).
+    func downgradeToScreenResolutionIfUnzoomed() {
+        guard !isUgoiraMode, !hasUgoiraFrame, isAtMinimumZoom else { return }
+        // Cancel any in-flight full-res upgrade first even if `hasFullResolutionImage` is still false
+        // so a late full-res decode never lands while sitting at 1.0x under memory pressure.
+        NativeArtworkImageLoader.shared.cancel(fullResToken)
+        fullResToken = nil
+        guard hasFullResolutionImage else { return }
+        let displayMaxPx = unzoomedDisplayMaxPixelDimension()
+        if let current = imageView.image {
+            let curMaxPx = max(current.size.width * current.scale, current.size.height * current.scale)
+            // Source asset itself is already <= screen-native display bucket; nothing to downgrade.
+            if curMaxPx <= displayMaxPx + 16 {
+                return
+            }
+        }
+        NativeArtworkImageLoader.shared.cancel(downgradeToken)
+        downgradeToken = nil
+
+        let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
+        let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+        if let screenFit = NativeArtworkImageLoader.shared.cachedExactDownsampledImage(
+            path: targetPath,
+            url: targetUrl,
+            maxPixelDimension: displayMaxPx
+        ) {
+            if let current = imageView.image {
+                let curMaxPx = max(current.size.width * current.scale, current.size.height * current.scale)
+                let nextMaxPx = max(screenFit.size.width * screenFit.scale, screenFit.size.height * screenFit.scale)
+                guard nextMaxPx < curMaxPx - 16 else { return }
+            }
+            imageView.image = screenFit
+            hasFullResolutionImage = false
+            return
+        }
+
+        let gen = loadGeneration
+        downgradeToken = NativeArtworkImageLoader.shared.loadLocalDownsampledImage(
+            path: targetPath,
+            url: targetUrl,
+            maxPixelDimension: displayMaxPx
+        ) { [weak self] downsampled in
+            guard let self, self.loadGeneration == gen else { return }
+            self.downgradeToken = nil
+            guard !self.hasUgoiraFrame,
+                  self.isAtMinimumZoom,
+                  self.hasFullResolutionImage,
+                  let downsampled else {
+                return
+            }
+            if let current = self.imageView.image {
+                let curMaxPx = max(current.size.width * current.scale, current.size.height * current.scale)
+                let nextMaxPx = max(downsampled.size.width * downsampled.scale, downsampled.size.height * downsampled.scale)
+                guard nextMaxPx < curMaxPx - 16 else { return }
+            }
+            self.imageView.image = downsampled
+            self.hasFullResolutionImage = false
+        }
     }
 
     func releaseResourcesOnDismiss() {
@@ -4073,6 +3216,7 @@ private final class ZoomableImagePageController: UIViewController,
         initialUgoiraFrame = nil
         imageView.image = nil
         hasTargetImage = false
+        hasFullResolutionImage = false
         hasUgoiraFrame = false
         baseFittedSize = .zero
         lastLayoutBoundsSize = .zero
@@ -4136,6 +3280,85 @@ private final class ZoomableImagePageController: UIViewController,
             )
             bubbleView.configureForLayout(rawRect: rawRect, canvasBounds: canvas)
         }
+        onOCROverlayLayoutDidUpdate?()
+    }
+
+    func setInteractionLockedForGuide(_ locked: Bool) {
+        guard isInteractionLockedForGuide != locked else { return }
+        isInteractionLockedForGuide = locked
+        guard isViewLoaded else { return }
+        scrollView.isScrollEnabled = !locked
+        scrollView.pinchGestureRecognizer?.isEnabled = !locked
+        doubleTapGesture?.isEnabled = !locked
+        singleTapGesture?.isEnabled = !locked
+        if locked {
+            scrollView.panGestureRecognizer.isEnabled = false
+            if scrollView.isDecelerating {
+                scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+            }
+        } else {
+            syncZoomAndPagingState()
+        }
+    }
+
+    func spotlightCandidate(
+        for bubbleView: ComicTypesetBubbleView,
+        in targetView: UIView,
+        index: Int = 0
+    ) -> ComicSpotlightCandidate? {
+        guard isViewLoaded,
+              !ocrOverlayContainer.isHidden,
+              bubbleView.superview === ocrOverlayContainer,
+              !bubbleView.isHidden,
+              bubbleView.alpha > 0.01 else {
+            return nil
+        }
+        let b = bubbleView.bounds
+        guard b.width > 4, b.height > 4 else { return nil }
+        let p0 = bubbleView.convert(CGPoint(x: b.minX, y: b.minY), to: targetView)
+        let p1 = bubbleView.convert(CGPoint(x: b.maxX, y: b.minY), to: targetView)
+        let p2 = bubbleView.convert(CGPoint(x: b.maxX, y: b.maxY), to: targetView)
+        let p3 = bubbleView.convert(CGPoint(x: b.minX, y: b.maxY), to: targetView)
+        let center = bubbleView.convert(CGPoint(x: b.midX, y: b.midY), to: targetView)
+
+        let onScreenW = hypot(p1.x - p0.x, p1.y - p0.y)
+        let onScreenH = hypot(p3.x - p0.x, p3.y - p0.y)
+        let rotation = atan2(p1.y - p0.y, p1.x - p0.x)
+        let minX = min(min(p0.x, p1.x), min(p2.x, p3.x))
+        let maxX = max(max(p0.x, p1.x), max(p2.x, p3.x))
+        let minY = min(min(p0.y, p1.y), min(p2.y, p3.y))
+        let maxY = max(max(p0.y, p1.y), max(p2.y, p3.y))
+        let boundingRect = CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+        let scale = max(0.5, onScreenW / max(1, b.width))
+        let nr = bubbleView.rendered.block.normalizedRect
+        let plainText = ComicColorMarkupParser.stripTags(bubbleView.rendered.block.translatedText)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return ComicSpotlightCandidate(
+            index: index,
+            center: center,
+            size: CGSize(width: onScreenW, height: onScreenH),
+            rotationRadians: rotation,
+            cornerRadius: bubbleView.visualCornerRadius * scale,
+            boundingRect: boundingRect,
+            normalizedArea: max(0, nr.width * nr.height),
+            hasTranslatedText: !plainText.isEmpty,
+            isPeekingOriginal: bubbleView.isPeekingOriginal
+        )
+    }
+
+    func spotlightCandidates(
+        in targetView: UIView
+    ) -> [(bubble: ComicTypesetBubbleView, candidate: ComicSpotlightCandidate)] {
+        guard isViewLoaded, !ocrOverlayContainer.isHidden, !typesetBubbleViews.isEmpty else { return [] }
+        var out: [(bubble: ComicTypesetBubbleView, candidate: ComicSpotlightCandidate)] = []
+        out.reserveCapacity(typesetBubbleViews.count)
+        for bubbleView in typesetBubbleViews {
+            if let candidate = spotlightCandidate(for: bubbleView, in: targetView, index: out.count) {
+                out.append((bubbleView, candidate))
+            }
+        }
+        return out
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -4229,7 +3452,8 @@ private final class ZoomableImagePageController: UIViewController,
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        guard !isInteractionLockedForGuide else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             let saveAction = UIAction(
                 title: self.l10n("save_original_image", fallback: "保存原图"),
@@ -4333,22 +3557,141 @@ private final class ZoomableImagePageController: UIViewController,
         }
     }
 
+    // 用户决策：大图未放大时保证渲染分辨率至少不低于屏幕分辨率；放大后按需整图加载完整原分辨率，避免拖动时出现瓦片由模糊变清晰。
+    private func unzoomedDisplayMaxPixelDimension() -> CGFloat {
+        let scale = max(traitCollection.displayScale, 2.0)
+        let bounds = view.bounds.width > 20
+            ? view.bounds.size
+            : (view.window?.bounds.size ?? view.window?.windowScene?.screen.bounds.size ?? CGSize(width: 430, height: 932))
+        let screenLongPx = max(bounds.width, bounds.height) * scale
+        let screenShortPx = min(bounds.width, bounds.height) * scale
+        let baseMaxPx = min(3072, max(2048, ceil(screenLongPx * 1.15)))
+        if page.width > 0 && page.height > 0 {
+            let ratio = max(
+                CGFloat(page.width) / CGFloat(page.height),
+                CGFloat(page.height) / CGFloat(page.width)
+            )
+            if ratio > 1.8 {
+                let neededLongPx = ceil(screenShortPx * 1.15 * ratio)
+                return min(4096, max(baseMaxPx, neededLongPx))
+            }
+        }
+        return baseMaxPx
+    }
+
+    private func isImageAlreadyFullResolution(
+        _ image: UIImage,
+        requestedBucketMaxPx: CGFloat?,
+        targetPath: String?,
+        targetUrl: String?
+    ) -> Bool {
+        guard let requestedBucketMaxPx else { return true }
+        guard let quantizedBucket = NativeArtworkImageLoader.quantizedPixelBucket(for: requestedBucketMaxPx) else {
+            // Above the highest quantization tier (> 4096 px), the loader already decodes full-res.
+            return true
+        }
+        let pxW = image.size.width * image.scale
+        let pxH = image.size.height * image.scale
+        let decodedLongPx = max(pxW, pxH)
+        if let sourceLongPx = NativeArtworkImageLoader.shared.localSourceLongPixelDimension(
+            path: targetPath,
+            url: targetUrl
+        ) {
+            return decodedLongPx >= CGFloat(sourceLongPx) - 2
+        }
+        let bucketCeiling = CGFloat(quantizedBucket)
+        // If decoded long edge is strictly smaller than the actual quantized decode ceiling,
+        // the source asset itself was <= bucket and decoded at 100% native resolution;
+        // if strictly larger, an already-resident full-res bitmap was returned directly.
+        return decodedLongPx < (bucketCeiling - 16) || decodedLongPx > (bucketCeiling + 16)
+    }
+
+    private func upgradeToFullResolutionIfNeeded() {
+        NativeArtworkImageLoader.shared.cancel(downgradeToken)
+        downgradeToken = nil
+        guard !isUgoiraMode, !hasUgoiraFrame, hasTargetImage, !hasFullResolutionImage, fullResToken == nil else {
+            return
+        }
+        let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
+        let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+        guard (targetPath?.isEmpty == false) || (targetUrl?.isEmpty == false) else { return }
+
+        if let fullCached = NativeArtworkImageLoader.shared.cachedImage(
+            path: targetPath,
+            url: targetUrl,
+            maxPixelDimension: nil
+        ) {
+            hasFullResolutionImage = true
+            imageView.image = fullCached
+            return
+        }
+
+        let gen = loadGeneration
+        fullResToken = NativeArtworkImageLoader.shared.loadImage(
+            path: targetPath,
+            url: targetUrl,
+            priority: true,
+            maxPixelDimension: nil
+        ) { [weak self] fullImage in
+            guard let self, self.loadGeneration == gen else { return }
+            self.fullResToken = nil
+            // If the user already zoomed back out to 1.0x while decoding, keep the lighter screen-native bitmap.
+            guard !self.hasUgoiraFrame, !self.isAtMinimumZoom, let fullImage else { return }
+            self.hasFullResolutionImage = true
+            // Swap the whole full-resolution bitmap directly in place without altering
+            // `imageView.frame` or `scrollView.zoomScale`, so zooming/panning never jumps or tiles.
+            self.imageView.image = fullImage
+        }
+    }
+
     private func loadImage() {
         guard !isUgoiraMode, !hasUgoiraFrame else { return }
         loadGeneration &+= 1
         let gen = loadGeneration
         NativeArtworkImageLoader.shared.cancel(imageToken)
         NativeArtworkImageLoader.shared.cancel(fallbackToken)
+        NativeArtworkImageLoader.shared.cancel(fullResToken)
+        NativeArtworkImageLoader.shared.cancel(downgradeToken)
         imageToken = nil
         fallbackToken = nil
+        fullResToken = nil
+        downgradeToken = nil
         hasTargetImage = false
+        hasFullResolutionImage = false
 
         let targetPath = preferOriginal ? (page.originalPath ?? page.previewPath) : (page.previewPath ?? page.originalPath)
         let targetUrl = preferOriginal ? (page.originalUrl ?? page.previewUrl) : (page.previewUrl ?? page.originalUrl)
+        let displayMaxPx = unzoomedDisplayMaxPixelDimension()
+        let isCurrentlyZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.06
+        let requestedMaxPx: CGFloat? = isCurrentlyZoomed ? nil : displayMaxPx
 
-        if let cached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl) {
+        // Fast RAM hit: prefer already-resident full-res, otherwise hit the screen-native display bucket.
+        if let fullCached = NativeArtworkImageLoader.shared.cachedImage(path: targetPath, url: targetUrl, maxPixelDimension: nil) {
             hasTargetImage = true
-            imageView.image = cached
+            hasFullResolutionImage = true
+            imageView.image = fullCached
+            hideProgressIndicator(animated: false)
+            if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 && !scrollView.isZooming {
+                layoutImageToFit()
+            } else {
+                needsLayoutToFitOnZoomReset = true
+            }
+            return
+        }
+        if !isCurrentlyZoomed,
+           let displayCached = NativeArtworkImageLoader.shared.cachedImage(
+               path: targetPath,
+               url: targetUrl,
+               maxPixelDimension: displayMaxPx
+           ) {
+            hasTargetImage = true
+            hasFullResolutionImage = isImageAlreadyFullResolution(
+                displayCached,
+                requestedBucketMaxPx: displayMaxPx,
+                targetPath: targetPath,
+                targetUrl: targetUrl
+            )
+            imageView.image = displayCached
             hideProgressIndicator(animated: false)
             if scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 && !scrollView.isZooming {
                 layoutImageToFit()
@@ -4407,6 +3750,7 @@ private final class ZoomableImagePageController: UIViewController,
             path: targetPath,
             url: targetUrl,
             priority: true,
+            maxPixelDimension: requestedMaxPx,
             onProgress: { [weak self] fraction in
                 guard let self, self.loadGeneration == gen, !self.hasTargetImage, !self.hasUgoiraFrame else { return }
                 self.applyDownloadProgress(fraction, animated: true)
@@ -4417,6 +3761,12 @@ private final class ZoomableImagePageController: UIViewController,
             guard !self.hasUgoiraFrame else { return }
             if let image {
                 self.hasTargetImage = true
+                self.hasFullResolutionImage = self.isImageAlreadyFullResolution(
+                    image,
+                    requestedBucketMaxPx: requestedMaxPx,
+                    targetPath: targetPath,
+                    targetUrl: targetUrl
+                )
                 if let fallbackToken = self.fallbackToken {
                     NativeArtworkImageLoader.shared.cancel(fallbackToken)
                     self.fallbackToken = nil
@@ -4430,6 +3780,9 @@ private final class ZoomableImagePageController: UIViewController,
                     self.layoutImageToFit()
                 } else {
                     self.needsLayoutToFitOnZoomReset = true
+                    if self.scrollView.zoomScale > self.scrollView.minimumZoomScale + 0.06 {
+                        self.upgradeToFullResolutionIfNeeded()
+                    }
                 }
             } else {
                 self.hideProgressIndicator(animated: true)
@@ -4503,7 +3856,7 @@ private final class ZoomableImagePageController: UIViewController,
         guard isViewLoaded else { return }
         // Disable the inner scroll view's pan recognizer completely at 1.0x so `UIPageViewController`
         // receives every unzoomed flick with zero delay and full native velocity.
-        let panEnabled = !isAtMinimumZoom
+        let panEnabled = !isInteractionLockedForGuide && !isAtMinimumZoom
         if scrollView.panGestureRecognizer.isEnabled != panEnabled {
             scrollView.panGestureRecognizer.isEnabled = panEnabled
         }
@@ -4544,11 +3897,13 @@ private final class ZoomableImagePageController: UIViewController,
     }
 
     @objc private func handleSingleTap() {
+        guard !isInteractionLockedForGuide else { return }
         onSingleTap?()
     }
 
     // 用户决策：大图查看器双击三段缩放：首次充满屏幕（cover）→ 再次放大 → 第三次恢复初始完整适配。
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard !isInteractionLockedForGuide else { return }
         let boundsSize = scrollView.bounds.size
         guard boundsSize.width > 0, boundsSize.height > 0 else { return }
 
@@ -4577,6 +3932,9 @@ private final class ZoomableImagePageController: UIViewController,
         }
 
         let tapInImage = gesture.location(in: imageView)
+        if targetScale > scrollView.minimumZoomScale + 0.06 {
+            upgradeToFullResolutionIfNeeded()
+        }
         UIView.animate(springDuration: 0.34, bounce: 0.08) {
             self.scrollView.zoomScale = targetScale
             if targetScale <= self.scrollView.minimumZoomScale + 0.001 {
@@ -4604,6 +3962,8 @@ private final class ZoomableImagePageController: UIViewController,
     }
 
     func resetZoomToMinimum() {
+        NativeArtworkImageLoader.shared.cancel(fullResToken)
+        fullResToken = nil
         guard isViewLoaded else { return }
         if abs(scrollView.zoomScale - scrollView.minimumZoomScale) > 0.001 {
             scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
@@ -4659,7 +4019,20 @@ private final class ZoomableImagePageController: UIViewController,
         } else {
             centerImage()
         }
+        if scrollView.zoomScale > scrollView.minimumZoomScale + 0.06 {
+            upgradeToFullResolutionIfNeeded()
+        }
         syncZoomAndPagingState()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            onInteractiveGestureEnded?()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        onInteractiveGestureEnded?()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
@@ -4675,5 +4048,6 @@ private final class ZoomableImagePageController: UIViewController,
             centerImage()
         }
         syncZoomAndPagingState()
+        onInteractiveGestureEnded?()
     }
 }

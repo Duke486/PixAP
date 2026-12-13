@@ -1315,11 +1315,16 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
         let cfg = WKWebViewConfiguration()
         // When adding a new account while an existing account is already signed in, isolate
         // cookies via `.nonPersistent()` so the previous Pixiv web session is not silently reused.
-        let hasStoredLiveAccount = !PixAPRuntime.shared.isDemoMode
-            && ((try? PixAPRuntime.shared.accountStore.allAccounts().isEmpty) == false)
-        cfg.websiteDataStore = (useEphemeralDataStore || (isAuthFlow && hasStoredLiveAccount))
-            ? .nonPersistent()
-            : .default()
+        // Short-circuit so general web pages and already-ephemeral auth flows never touch SQLite/Keychain on MainActor.
+        let needsEphemeralStore: Bool
+        if useEphemeralDataStore {
+            needsEphemeralStore = true
+        } else if isAuthFlow && !PixAPRuntime.shared.isDemoMode {
+            needsEphemeralStore = (try? PixAPRuntime.shared.accountStore.allAccounts().isEmpty) == false
+        } else {
+            needsEphemeralStore = false
+        }
+        cfg.websiteDataStore = needsEphemeralStore ? .nonPersistent() : .default()
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = self
         webView.uiDelegate = self

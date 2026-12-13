@@ -286,9 +286,9 @@ final class MoreSettingsModel: ObservableObject {
                     switch outcome {
                     case .select(let index):
                         Task {
+                            // `AuthSessionManager.selectAccount` already posts `.pixapAccountDidChange`,
+                            // which triggers `MoreSettingsModel.reload()` and shell refresh once.
                             await self.runtime.auth.selectAccount(at: index)
-                            PixAPNavigationBus.postAccountChanged()
-                            self.reload()
                         }
                     case .delete(let id):
                         let deletedUserId = accounts.first(where: { $0.id == id })?.userId
@@ -622,38 +622,19 @@ final class MoreSettingsModel: ObservableObject {
             return false
         }
 
-        let accounts = includeBrowsingStats ? await rt.auth.allAccounts() : []
         let hasSensitiveData = await Task.detached(priority: .userInitiated) { () -> Bool in
             if includeIllustHistory {
                 // Fail closed on read error so sensitive history is never exported unauthenticated.
-                let hasIllust = (try? !rt.historyStore.all(newestFirst: false).isEmpty) ?? true
+                let hasIllust = (try? rt.historyStore.hasAnyData()) ?? true
                 if hasIllust { return true }
             }
             if includeNovelHistory {
-                let hasNovel = (try? !rt.novelHistoryStore.all().isEmpty) ?? true
+                let hasNovel = (try? rt.novelHistoryStore.hasAnyData()) ?? true
                 if hasNovel { return true }
             }
             if includeBrowsingStats {
-                var candidateKeys = Set<String>([BrowsingStatsAccountScope.guestKey])
-                for account in accounts {
-                    candidateKeys.insert(BrowsingStatsAccountScope.key(forUserId: account.userId))
-                }
-                for key in candidateKeys {
-                    if (try? rt.browsingStatsStore.hasAnyData(accountKey: key)) == true {
-                        return true
-                    }
-                }
-                // Check full SQLite archive as fallback for deleted/former accounts or hidden tags.
-                let decoder = JSONDecoder()
-                decoder.dateDecodingStrategy = .iso8601
-                if let exported = try? rt.browsingStatsStore.exportJSON(),
-                   let payload = try? decoder.decode(BrowsingStatsExportPayload.self, from: exported) {
-                    if !payload.events.isEmpty || !payload.sessions.isEmpty || !payload.hiddenTags.isEmpty {
-                        return true
-                    }
-                } else {
-                    return true
-                }
+                let hasStats = (try? rt.browsingStatsStore.hasAnyDataAcrossAllAccounts()) ?? true
+                if hasStats { return true }
             }
             return false
         }.value
@@ -892,16 +873,23 @@ final class MoreSettingsModel: ObservableObject {
         ) { [weak self] in
             guard let self else { return }
             Task {
-                await self.runtime.imagePipeline.clearCache()
-                if !self.runtime.isDemoMode {
-                    try? self.runtime.glanceStore.deleteAll()
+                let rt = self.runtime
+                // Ugoira cache is live-mode only (`PixAPUgoira`) and owned solely by `UgoiraEngine`;
+                // never touch live Ugoira cache from DemoMode.
+                if !rt.isDemoMode {
+                    await rt.ugoira.clearAllCache()
                 }
-                await MainActor.run {
-                    NativeArtworkImageLoader.shared.clearMemoryCache()
-                    NativeHUD.showSuccess(self.l10n("clear_all_cache"))
-                    self.refreshCacheSize()
-                    self.bumpRevision()
+                await rt.imagePipeline.clearCache()
+                if !rt.isDemoMode {
+                    await Task.detached(priority: .utility) {
+                        try? rt.glanceStore.deleteAll()
+                    }.value
                 }
+                NativeArtworkImageLoader.shared.clearMemoryCache()
+                StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: true)
+                NativeHUD.showSuccess(self.l10n("clear_all_cache"))
+                self.refreshCacheSize()
+                self.bumpRevision()
             }
         }
     }
@@ -1972,10 +1960,28 @@ private struct AccountAvatarCircleView: View {
     let size: CGFloat
     var placeholderTint: Color = .secondary
 
+    @State private var asyncImage: UIImage?
+    @State private var loadedPath: String?
+
+    private var targetPixelSize: CGFloat {
+        max(64, ceil(size * 3))
+    }
+
+    private var resolvedImage: UIImage? {
+        guard let path, !path.isEmpty else { return nil }
+        if loadedPath == path, let asyncImage {
+            return asyncImage
+        }
+        return NativeArtworkImageLoader.shared.cachedImage(
+            path: path,
+            url: nil,
+            maxPixelDimension: targetPixelSize
+        )
+    }
+
     var body: some View {
         Group {
-            if let path,
-               let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil) {
+            if let image = resolvedImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -1991,5 +1997,24 @@ private struct AccountAvatarCircleView: View {
             Circle()
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
+        .task(id: path) {
+            guard let path, !path.isEmpty else {
+                asyncImage = nil
+                loadedPath = nil
+                return
+            }
+            let maxPx = targetPixelSize
+            if let hit = NativeArtworkImageLoader.shared.cachedImage(path: path, url: nil, maxPixelDimension: maxPx) {
+                asyncImage = hit
+                loadedPath = path
+                return
+            }
+            let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+                NativeArtworkImageLoader.shared.cachedOrLocalImage(path: path, url: nil, maxPixelDimension: maxPx)
+            }.value
+            guard !Task.isCancelled else { return }
+            asyncImage = decoded
+            loadedPath = path
+        }
     }
 }

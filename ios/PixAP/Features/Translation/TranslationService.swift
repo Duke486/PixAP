@@ -111,7 +111,6 @@ final class TranslationService {
         debounceMs: Int = 0,
         completion: @escaping @MainActor (TranslationResult) -> Void
     ) -> TranslationHandle {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.canTranslate else {
             completion(.skipped)
@@ -209,7 +208,6 @@ final class TranslationService {
         context: TranslationContext = .none,
         onUpdate: @escaping @MainActor (_ text: String, _ fromCache: Bool, _ isFinal: Bool) -> Void
     ) -> TranslationHandle {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.canTranslate else { return .noop }
 
@@ -275,7 +273,6 @@ final class TranslationService {
     /// Touches the per-work Story Bible sliding expiration clock when a novel is opened,
     /// resetting its TTL (e.g. 14 days) and lazily pruning any expired novel memories.
     func touchNovelMemory(novelId: Int, seriesId: Int?) {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.isFeatureAvailable else { return }
         let scopeKey = NovelMemoryStore.scopeKey(
@@ -316,7 +313,6 @@ final class TranslationService {
         proseBlocks: [(id: Int, text: String)],
         metadata: NovelTranslationMetadata
     ) -> CachedNovelTranslationHydration? {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.canTranslate else { return nil }
 
@@ -409,7 +405,6 @@ final class TranslationService {
         proseBlocks: [(id: Int, text: String)],
         metadata: NovelTranslationMetadata
     ) async -> CachedNovelTranslationHydration? {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.canTranslate else { return nil }
 
@@ -426,73 +421,151 @@ final class TranslationService {
         let maxChunkChars = isAdvanced ? 780 : 750
         let cache = self.cache
 
-        var result = CachedNovelTranslationHydration(
-            advancedMode: isAdvanced,
-            targetLanguage: targetLang.rawValue
-        )
-
-        if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawTitle.isEmpty,
-           LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang, sourceTier: sourceTier)
-            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
-                result.translatedTitle = cached
-            }
+        struct PreparedProseKeyPlan: Sendable {
+            let blockID: Int
+            let chunks: [TranslationChunker.Chunk]
+            let keys: [String]
+        }
+        struct PreparedNovelCachePlan: Sendable {
+            let titleKey: String?
+            let seriesKey: String?
+            let chapterKeys: [(id: Int, key: String)]
+            let prosePlans: [PreparedProseKeyPlan]
+            let uniqueKeys: [String]
         }
 
-        if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawSeries.isEmpty,
-           LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
-            let key = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang, sourceTier: sourceTier)
-            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
-                result.translatedSeriesTitle = cached
-            }
-        }
-
-        for (id, rawChapter) in chapters {
-            if Task.isCancelled { return result.hasAny ? result : nil }
-            let trimmed = rawChapter.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
-                continue
-            }
-            let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang, sourceTier: sourceTier)
-            if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
-                result.translatedChapters[id] = cached
-            }
-        }
-
-        for (id, rawText) in proseBlocks {
-            if Task.isCancelled { return result.hasAny ? result : nil }
-            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
-                continue
-            }
-            let chunks = TranslationChunker.split(trimmed, maxChunkChars: maxChunkChars)
-            guard !chunks.isEmpty else { continue }
-            var translatedByIndex: [Int: String] = [:]
-            var allHit = true
-            for chunk in chunks {
-                let key = TranslationCacheStore.cacheKey(
-                    text: chunk.text,
-                    targetLanguage: targetLang,
-                    contextFingerprint: proseFingerprint,
-                    sourceTier: sourceTier
-                )
-                if case let .positive(cached) = await cache.lookup(key: key, includeDisk: includeDisk) {
-                    translatedByIndex[chunk.index] = cached
-                } else {
-                    allHit = false
-                    break
+        // Offload all regex filtering, chunk splitting, and SHA-256 hashing off `@MainActor`,
+        // forwarding structured cancellation immediately into the detached worker.
+        let planTask = Task.detached(priority: .userInitiated) { () -> PreparedNovelCachePlan in
+            var uniqueSet = Set<String>()
+            var uniqueKeys: [String] = []
+            func register(_ key: String) {
+                if uniqueSet.insert(key).inserted {
+                    uniqueKeys.append(key)
                 }
             }
-            if allHit {
-                result.translatedBlocks[id] = TranslationChunker.reassemble(
-                    chunks: chunks,
-                    translatedByIndex: translatedByIndex
-                )
+
+            var titleKey: String?
+            if let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawTitle.isEmpty,
+               LocalTextFilter.shouldTranslate(rawTitle, targetLanguage: targetLang) {
+                let k = TranslationCacheStore.cacheKey(text: rawTitle, targetLanguage: targetLang, sourceTier: sourceTier)
+                titleKey = k
+                register(k)
             }
+
+            var seriesKey: String?
+            if let rawSeries = seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawSeries.isEmpty,
+               LocalTextFilter.shouldTranslate(rawSeries, targetLanguage: targetLang) {
+                let k = TranslationCacheStore.cacheKey(text: rawSeries, targetLanguage: targetLang, sourceTier: sourceTier)
+                seriesKey = k
+                register(k)
+            }
+
+            var chapterKeys: [(id: Int, key: String)] = []
+            chapterKeys.reserveCapacity(chapters.count)
+            for (id, rawChapter) in chapters {
+                if Task.isCancelled { break }
+                let trimmed = rawChapter.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                    continue
+                }
+                let k = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang, sourceTier: sourceTier)
+                chapterKeys.append((id: id, key: k))
+                register(k)
+            }
+
+            var prosePlans: [PreparedProseKeyPlan] = []
+            prosePlans.reserveCapacity(proseBlocks.count)
+            for (id, rawText) in proseBlocks {
+                if Task.isCancelled { break }
+                let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, LocalTextFilter.shouldTranslate(trimmed, targetLanguage: targetLang) else {
+                    continue
+                }
+                let chunks = TranslationChunker.split(trimmed, maxChunkChars: maxChunkChars)
+                guard !chunks.isEmpty else { continue }
+                var chunkKeys: [String] = []
+                chunkKeys.reserveCapacity(chunks.count)
+                for chunk in chunks {
+                    let k = TranslationCacheStore.cacheKey(
+                        text: chunk.text,
+                        targetLanguage: targetLang,
+                        contextFingerprint: proseFingerprint,
+                        sourceTier: sourceTier
+                    )
+                    chunkKeys.append(k)
+                    register(k)
+                }
+                prosePlans.append(PreparedProseKeyPlan(blockID: id, chunks: chunks, keys: chunkKeys))
+            }
+
+            return PreparedNovelCachePlan(
+                titleKey: titleKey,
+                seriesKey: seriesKey,
+                chapterKeys: chapterKeys,
+                prosePlans: prosePlans,
+                uniqueKeys: uniqueKeys
+            )
+        }
+        let plan = await withTaskCancellationHandler {
+            await planTask.value
+        } onCancel: {
+            planTask.cancel()
         }
 
+        if Task.isCancelled || plan.uniqueKeys.isEmpty { return nil }
+
+        // Single batched SQLite + L1 resolution instead of 100–240 sequential actor hops.
+        let hits = await cache.lookupPositiveBatch(keys: plan.uniqueKeys, includeDisk: includeDisk)
+        if Task.isCancelled || hits.isEmpty { return nil }
+
+        let reassembleTask = Task.detached(priority: .userInitiated) { () -> CachedNovelTranslationHydration in
+            var out = CachedNovelTranslationHydration(
+                advancedMode: isAdvanced,
+                targetLanguage: targetLang.rawValue
+            )
+            if let k = plan.titleKey, let v = hits[k] {
+                out.translatedTitle = v
+            }
+            if let k = plan.seriesKey, let v = hits[k] {
+                out.translatedSeriesTitle = v
+            }
+            for item in plan.chapterKeys {
+                if Task.isCancelled { break }
+                if let v = hits[item.key] {
+                    out.translatedChapters[item.id] = v
+                }
+            }
+            for item in plan.prosePlans {
+                if Task.isCancelled { break }
+                var translatedByIndex: [Int: String] = [:]
+                var allHit = true
+                for (idx, chunk) in item.chunks.enumerated() {
+                    if let cached = hits[item.keys[idx]] {
+                        translatedByIndex[chunk.index] = cached
+                    } else {
+                        allHit = false
+                        break
+                    }
+                }
+                if allHit {
+                    out.translatedBlocks[item.blockID] = TranslationChunker.reassemble(
+                        chunks: item.chunks,
+                        translatedByIndex: translatedByIndex
+                    )
+                }
+            }
+            return out
+        }
+        let result = await withTaskCancellationHandler {
+            await reassembleTask.value
+        } onCancel: {
+            reassembleTask.cancel()
+        }
+
+        guard !Task.isCancelled else { return nil }
         return result.hasAny ? result : nil
     }
 
@@ -506,7 +579,6 @@ final class TranslationService {
         onBlockUpdate: @escaping @MainActor (_ blockID: Int, _ text: String, _ isFinal: Bool) -> Void,
         onAllFinished: @escaping @MainActor () -> Void
     ) -> TranslationHandle {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.canTranslate else {
             onAllFinished()
@@ -558,7 +630,6 @@ final class TranslationService {
     }
 
     func testConnection() async throws -> TranslationConnectionTestResult {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         let forceProbe = settings.debugPretendUnknownDSVisionOnce
         let result = try await client.testConnection(config: config, forceVisionProbe: forceProbe)
@@ -574,7 +645,6 @@ final class TranslationService {
     }
 
     func testVisionSupport() async throws -> VisionSupportStatus {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         defer {
             settings.consumeDebugPretendUnknownDSVisionOnce()
@@ -589,7 +659,6 @@ final class TranslationService {
         context: TranslationContext,
         anchors: [ImageTextAnchor] = []
     ) async throws -> (blocks: [ImageTranslationBlock], usage: TranslationUsageMetrics) {
-        settings.syncExternalDefaultsIfNeeded()
         let config = settings.snapshot
         guard config.isFeatureAvailable, config.isEnabled, config.translateImages else {
             throw TranslationClientError.invalidConfiguration("未开启图片翻译")

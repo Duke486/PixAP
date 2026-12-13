@@ -384,6 +384,127 @@ extension PhoneTabShellController {
                 }
             } else if preview == "debug_alice_novel" {
                 self.moreModel.presentAliceNovelSample()
+            } else if preview == "zoom_comic_guide" {
+                PixAPRuntime.shared.settings.didShowComicTranslationPeekGuide = false
+                let variant = ProcessInfo.processInfo.environment["PIXAP_DEMO_COMIC_GUIDE_VARIANT"] ?? "top"
+                let bundledRef = DemoAssetBundle.canonicalAssetPath(index: 2)
+                let (resolvedPath, resolvedUrl) = NativeCoreService.shared.resolveLocalOrRemote(bundledRef)
+                let page = ArtworkDetailPayload.PageImage(
+                    lowPreviewPath: resolvedPath,
+                    lowPreviewUrl: resolvedUrl,
+                    previewPath: resolvedPath,
+                    previewUrl: resolvedUrl,
+                    originalPath: resolvedPath,
+                    originalUrl: resolvedUrl,
+                    width: 1080,
+                    height: 1520
+                )
+                let zoomVC = ArtworkZoomViewController(
+                    pages: [page],
+                    initialIndex: 0,
+                    isBookmarked: false,
+                    preferOriginal: false,
+                    artworkID: 1,
+                    isManga: true,
+                    callbacks: ArtworkZoomViewController.Callbacks(
+                        onSavePage: { _ in },
+                        onToggleBookmark: { false },
+                        onSharePage: { _, _ in }
+                    )
+                )
+                zoomVC.modalPresentationStyle = .fullScreen
+                self.topMostPresenter().present(zoomVC, animated: false)
+                let blocks: [ImageTranslationBlock]
+                switch variant {
+                case "bottom":
+                    blocks = [
+                        ImageTranslationBlock(
+                            id: 1,
+                            normalizedRect: CGRect(x: 0.12, y: 0.12, width: 0.18, height: 0.12),
+                            translatedText: "哇！",
+                            originalText: "わっ！",
+                            direction: .vertical,
+                            kind: .bubble,
+                            scale: .normal
+                        ),
+                        ImageTranslationBlock(
+                            id: 2,
+                            normalizedRect: CGRect(x: 0.46, y: 0.62, width: 0.36, height: 0.28),
+                            translatedText: "今天放学后一起去天台看日落吧，风一定很舒服！",
+                            originalText: "今日放課後に屋上で夕日を見ようよ！",
+                            direction: .vertical,
+                            kind: .bubble,
+                            scale: .normal
+                        ),
+                    ]
+                case "tilted":
+                    blocks = [
+                        ImageTranslationBlock(
+                            id: 1,
+                            normalizedRect: CGRect(x: 0.10, y: 0.72, width: 0.16, height: 0.10),
+                            translatedText: "嗯？",
+                            originalText: "ん？",
+                            direction: .horizontal,
+                            kind: .bubble,
+                            scale: .normal
+                        ),
+                        ImageTranslationBlock(
+                            id: 2,
+                            normalizedRect: CGRect(x: 0.24, y: 0.20, width: 0.48, height: 0.24),
+                            translatedText: "夏日晴空下的微风轻拂而来！",
+                            originalText: "夏空の風が吹き抜ける！",
+                            direction: .horizontal,
+                            kind: .caption,
+                            scale: .large,
+                            angleDeg: -12
+                        ),
+                    ]
+                case "tiny_only":
+                    blocks = [
+                        ImageTranslationBlock(
+                            id: 1,
+                            normalizedRect: CGRect(x: 0.78, y: 0.88, width: 0.05, height: 0.03),
+                            translatedText: "1",
+                            originalText: "1",
+                            direction: .horizontal,
+                            kind: .sfx,
+                            scale: .small
+                        ),
+                    ]
+                default:
+                    blocks = [
+                        ImageTranslationBlock(
+                            id: 1,
+                            normalizedRect: CGRect(x: 0.08, y: 0.74, width: 0.08, height: 0.05),
+                            translatedText: "啪",
+                            originalText: "パチ",
+                            direction: .horizontal,
+                            kind: .sfx,
+                            scale: .small
+                        ),
+                        ImageTranslationBlock(
+                            id: 2,
+                            normalizedRect: CGRect(x: 0.10, y: 0.50, width: 0.22, height: 0.16),
+                            translatedText: "真的吗？",
+                            originalText: "本当なの？",
+                            direction: .vertical,
+                            kind: .bubble,
+                            scale: .normal
+                        ),
+                        ImageTranslationBlock(
+                            id: 3,
+                            normalizedRect: CGRect(x: 0.54, y: 0.14, width: 0.34, height: 0.26),
+                            translatedText: "海边的晴空真漂亮，我们再往前走一会儿吧！",
+                            originalText: "海辺の青空がきれいだね、もう少し歩こう！",
+                            direction: .vertical,
+                            kind: .bubble,
+                            scale: .normal
+                        ),
+                    ]
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+                    zoomVC.injectDemoTranslatedBlocksForSpotlightPreview(blocks, targetLanguage: .zhCN)
+                }
             }
 
             if ProcessInfo.processInfo.environment["PIXAP_DEMO_NARROW"] == "1",

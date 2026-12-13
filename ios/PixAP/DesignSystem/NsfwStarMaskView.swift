@@ -174,24 +174,39 @@ private final class NsfwStarTileLibrary {
             let format = UIGraphicsImageRendererFormat()
             format.scale = tileScale
             format.opaque = false
+            // Group grains by discrete alpha band (sorted for deterministic cross-launch output) so
+            // CoreGraphics batches ellipses into one fillPath() per band with zero per-grain UIColor
+            // allocations; microscopic sub-pixel overlap inside 1–2pt blur grains is visually identical.
+            var byAlpha: [Int: [BakedGrain]] = [:]
+            byAlpha.reserveCapacity(8)
+            for g in grains where g.isNear == isNear {
+                let key = Int((g.alpha * 255.0).rounded())
+                byAlpha[key, default: []].append(g)
+            }
+            let sortedAlphaKeys = byAlpha.keys.sorted()
             let img = UIGraphicsImageRenderer(size: CGSize(width: tileSide, height: tileSide), format: format).image { ctx in
                 let cg = ctx.cgContext
-                for g in grains where g.isNear == isNear {
-                    cg.setFillColor(UIColor(white: 1.0, alpha: CGFloat(g.alpha)).cgColor)
-                    let r = g.diameter * 0.5
-                    let rect = CGRect(x: g.x - r, y: g.y - r, width: g.diameter, height: g.diameter)
-                    cg.fillEllipse(in: rect)
-                    // Wrap edge grains across opposite tile borders for 100% seamless tiling.
-                    if g.x - r < 0 {
-                        cg.fillEllipse(in: rect.offsetBy(dx: side, dy: 0))
-                    } else if g.x + r > side {
-                        cg.fillEllipse(in: rect.offsetBy(dx: -side, dy: 0))
+                for alphaKey in sortedAlphaKeys {
+                    guard let bandGrains = byAlpha[alphaKey] else { continue }
+                    cg.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: CGFloat(alphaKey) / 255.0)
+                    cg.beginPath()
+                    for g in bandGrains {
+                        let r = g.diameter * 0.5
+                        let rect = CGRect(x: g.x - r, y: g.y - r, width: g.diameter, height: g.diameter)
+                        cg.addEllipse(in: rect)
+                        // Wrap edge grains across opposite tile borders for 100% seamless tiling.
+                        if g.x - r < 0 {
+                            cg.addEllipse(in: rect.offsetBy(dx: side, dy: 0))
+                        } else if g.x + r > side {
+                            cg.addEllipse(in: rect.offsetBy(dx: -side, dy: 0))
+                        }
+                        if g.y - r < 0 {
+                            cg.addEllipse(in: rect.offsetBy(dx: 0, dy: side))
+                        } else if g.y + r > side {
+                            cg.addEllipse(in: rect.offsetBy(dx: 0, dy: -side))
+                        }
                     }
-                    if g.y - r < 0 {
-                        cg.fillEllipse(in: rect.offsetBy(dx: 0, dy: side))
-                    } else if g.y + r > side {
-                        cg.fillEllipse(in: rect.offsetBy(dx: 0, dy: -side))
-                    }
+                    cg.fillPath()
                 }
             }
             return img.cgImage!
@@ -387,6 +402,9 @@ private final class TiledStarPlaneLayer: CALayer {
     override init() {
         super.init()
         anchorPoint = .zero
+        // Non-overlapping 248x248pt tiles at stride 248pt render identically without
+        // group-opacity offscreen flattening, eliminating 2 offscreen passes per masked card.
+        allowsGroupOpacity = false
         let side = NsfwStarTileLibrary.tileSide
         tileLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         tileLayer.anchorPoint = .zero
@@ -396,11 +414,13 @@ private final class TiledStarPlaneLayer: CALayer {
 
         rowReplicator.anchorPoint = .zero
         rowReplicator.position = .zero
+        rowReplicator.allowsGroupOpacity = false
         rowReplicator.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
         rowReplicator.addSublayer(tileLayer)
 
         colReplicator.anchorPoint = .zero
         colReplicator.position = .zero
+        colReplicator.allowsGroupOpacity = false
         colReplicator.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
         colReplicator.addSublayer(rowReplicator)
 
@@ -438,6 +458,10 @@ private final class TiledStarPlaneLayer: CALayer {
         pulseDuration: CFTimeInterval,
         phaseOffset: CFTimeInterval
     ) {
+        // Slow ambient starfield drift & pulse are visually identical at 30Hz and avoid
+        // pinning ProMotion displays at 120Hz continuously while idle.
+        let ambientFrameRate = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+
         let pathAnim = CAKeyframeAnimation(keyPath: "transform.translation")
         pathAnim.values = [
             NSValue(cgSize: CGSize(width: 0, height: 0)),
@@ -452,6 +476,7 @@ private final class TiledStarPlaneLayer: CALayer {
         pathAnim.timeOffset = phaseOffset
         pathAnim.repeatCount = .infinity
         pathAnim.isRemovedOnCompletion = false
+        pathAnim.preferredFrameRateRange = ambientFrameRate
         add(pathAnim, forKey: "nsfwStarDrift")
 
         let pulseAnim = CABasicAnimation(keyPath: "opacity")
@@ -463,12 +488,13 @@ private final class TiledStarPlaneLayer: CALayer {
         pulseAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         pulseAnim.repeatCount = .infinity
         pulseAnim.isRemovedOnCompletion = false
-        add(pulseAnim, forKey: "nsfwStarPulse")
+        pulseAnim.preferredFrameRateRange = ambientFrameRate
+        tileLayer.add(pulseAnim, forKey: "nsfwStarPulse")
     }
 
     func stopDrift() {
         removeAnimation(forKey: "nsfwStarDrift")
-        removeAnimation(forKey: "nsfwStarPulse")
+        tileLayer.removeAnimation(forKey: "nsfwStarPulse")
     }
 }
 

@@ -64,6 +64,7 @@ public actor PixAPImagePipeline {
     private var inFlight: [String: InFlightEntry] = [:]
     private let progressRegistry = OSAllocatedUnfairLock<ProgressRegistry>(initialState: ProgressRegistry())
     private let lruTouchRegistry = OSAllocatedUnfairLock<[String: Date]>(initialState: [:])
+    private var cacheEpoch: UInt64 = 0
     private var writesSincePrune = 0
     private var activePrune: ActivePruneState?
     private let settingsObserverBox = ObserverTokenBox()
@@ -114,16 +115,32 @@ public actor PixAPImagePipeline {
         return (data, status)
     }
 
+    private nonisolated static let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+
+    private nonisolated static func hexString<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+        var out: [UInt8] = []
+        out.reserveCapacity(64)
+        for byte in bytes {
+            out.append(hexChars[Int(byte >> 4)])
+            out.append(hexChars[Int(byte & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
     private nonisolated static func atomicWriteData(
         _ data: Data,
         to destination: URL,
         modificationDate: Date? = nil
     ) throws {
         let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let temp = destination.appendingPathExtension("tmp.\(UUID().uuidString)")
         do {
-            try data.write(to: temp, options: .atomic)
+            do {
+                try data.write(to: temp, options: [])
+            } catch {
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: temp, options: [])
+            }
             if let modificationDate {
                 try? fm.setAttributes([.modificationDate: modificationDate], ofItemAtPath: temp.path)
             }
@@ -202,7 +219,7 @@ public actor PixAPImagePipeline {
 
     public nonisolated func diskCacheURL(for remoteURLString: String) -> URL {
         let digest = SHA256.hash(data: Data(remoteURLString.utf8))
-        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        let hash = Self.hexString(digest)
         let ext = (URL(string: remoteURLString)?.pathExtension.lowercased()).flatMap {
             ["jpg", "jpeg", "png", "gif", "webp"].contains($0) ? $0 : nil
         } ?? "img"
@@ -294,6 +311,7 @@ public actor PixAPImagePipeline {
 
             let isDiskCacheImage: Bool
             let work: @Sendable () async throws -> URL
+            let expectedEpoch = cacheEpoch
 
             // 用户决策：演示模式远端图优先从 GitHub Raw 拉取，失败自动降级至 jsDelivr CDN，写入独立 7 天磁盘缓存；全部失败时回退过期缓存或内置轻量占位图，确保断网也能完整浏览。
             if let demoItem = DemoGalleryCatalog.item(forRemoteURL: reference) {
@@ -302,7 +320,7 @@ public actor PixAPImagePipeline {
                 let fetcher = demoGalleryFetcher
                 let nowProvider = self.nowProvider
                 let staleFallback = existingDemoGalleryCacheURLIgnoringAge(for: demoItem)
-                work = {
+                work = { [weak self] in
                     var lastError: Error?
                     for candidate in demoItem.candidateURLs {
                         try Task.checkCancellation()
@@ -312,7 +330,13 @@ public actor PixAPImagePipeline {
                                 lastError = PixAPTransportError.httpStatus(status, data)
                                 continue
                             }
-                            try Self.atomicWriteData(data, to: destination, modificationDate: nowProvider())
+                            guard let self else { throw CancellationError() }
+                            try await self.commitFetchedData(
+                                data,
+                                to: destination,
+                                expectedEpoch: expectedEpoch,
+                                modificationDate: nowProvider()
+                            )
                             progressCallback(Int64(data.count), Int64(data.count))
                             return destination
                         } catch {
@@ -320,7 +344,7 @@ public actor PixAPImagePipeline {
                             lastError = error
                         }
                     }
-                    if let staleFallback {
+                    if let staleFallback, FileManager.default.fileExists(atPath: staleFallback.path) {
                         progressCallback(1, 1)
                         return staleFallback
                     }
@@ -335,7 +359,7 @@ public actor PixAPImagePipeline {
                 let destination = diskCacheURL(for: reference)
                 let network = self.network
                 let nowProvider = self.nowProvider
-                work = {
+                work = { [weak self] in
                     try Task.checkCancellation()
                     guard let url = URL(string: reference) else {
                         throw PixAPTransportError.invalidURL(reference)
@@ -346,7 +370,13 @@ public actor PixAPImagePipeline {
                     guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
                         throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
                     }
-                    try Self.atomicWriteData(resp.data, to: destination, modificationDate: nowProvider())
+                    guard let self else { throw CancellationError() }
+                    try await self.commitFetchedData(
+                        resp.data,
+                        to: destination,
+                        expectedEpoch: expectedEpoch,
+                        modificationDate: nowProvider()
+                    )
                     return destination
                 }
             }
@@ -410,6 +440,18 @@ public actor PixAPImagePipeline {
         } else {
             inFlight[reference] = entry
         }
+    }
+
+    private func commitFetchedData(
+        _ data: Data,
+        to destination: URL,
+        expectedEpoch: UInt64,
+        modificationDate: Date
+    ) throws {
+        guard !Task.isCancelled, cacheEpoch == expectedEpoch else {
+            throw CancellationError()
+        }
+        try Self.atomicWriteData(data, to: destination, modificationDate: modificationDate)
     }
 
     private func completeInFlight(
@@ -551,7 +593,7 @@ public actor PixAPImagePipeline {
         await task.value
     }
 
-    private nonisolated static func performDiskCachePrune(
+    nonisolated static func performDiskCachePrune(
         imageCacheDir: URL,
         ugoiraCacheDir: URL,
         maxBytes: Int64,
@@ -561,6 +603,7 @@ public actor PixAPImagePipeline {
         let fm = FileManager.default
         let cutoff = now.addingTimeInterval(-maxAge)
         let staleTempCutoff = now.addingTimeInterval(-3600)
+        let recentCommitCutoff = now.addingTimeInterval(-30)
         var entries: [(url: URL, size: Int64, mtime: Date)] = []
         var totalBytes: Int64 = 0
 
@@ -591,13 +634,17 @@ public actor PixAPImagePipeline {
         }
 
         // Treat each `<ugoiraCacheDir>/<illustId>/` bundle as a single atomic LRU unit so frame sets are never half-evicted.
+        // Active staging/trash directories (leading `.` or `.tmp.`) are strictly excluded from LRU eviction
+        // and only reaped once abandoned beyond `staleTempCutoff`.
         if fm.fileExists(atPath: ugoiraCacheDir.path),
            let subItems = try? fm.contentsOfDirectory(
                at: ugoiraCacheDir,
                includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey],
-               options: [.skipsHiddenFiles]
+               options: []
            ) {
             for itemURL in subItems {
+                let name = itemURL.lastPathComponent
+                let isStagingOrHidden = name.hasPrefix(".") || name.contains(".tmp.")
                 let itemValues = try? itemURL.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
                 if itemValues?.isDirectory == true {
                     var bundleSize: Int64 = 0
@@ -605,7 +652,7 @@ public actor PixAPImagePipeline {
                     if let subEnum = fm.enumerator(
                         at: itemURL,
                         includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
-                        options: [.skipsHiddenFiles]
+                        options: []
                     ) {
                         for case let fURL as URL in subEnum {
                             guard let fv = try? fURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
@@ -616,14 +663,29 @@ public actor PixAPImagePipeline {
                             }
                         }
                     }
+                    if isStagingOrHidden {
+                        if latestMtime < staleTempCutoff {
+                            try? fm.removeItem(at: itemURL)
+                        }
+                        continue
+                    }
                     if latestMtime < cutoff {
                         try? fm.removeItem(at: itemURL)
                         continue
                     }
                     totalBytes += bundleSize
-                    entries.append((itemURL, bundleSize, latestMtime))
+                    // Protect freshly committed Ugoira bundles from immediate concurrent trim eviction.
+                    if latestMtime < recentCommitCutoff {
+                        entries.append((itemURL, bundleSize, latestMtime))
+                    }
                 } else {
                     let mtime = itemValues?.contentModificationDate ?? .distantPast
+                    if isStagingOrHidden {
+                        if mtime < staleTempCutoff {
+                            try? fm.removeItem(at: itemURL)
+                        }
+                        continue
+                    }
                     if mtime < cutoff {
                         try? fm.removeItem(at: itemURL)
                         continue
@@ -644,10 +706,8 @@ public actor PixAPImagePipeline {
         }
     }
 
-    /// Removes expired (> 7 days) cached DemoMode gallery images from `demoGalleryCacheDirectory`.
-    public func pruneDemoGalleryCacheIfNeeded(maxAge: TimeInterval = DemoGalleryCatalog.cacheTTL) {
+    private nonisolated static func pruneDemoGalleryCacheSync(dir: URL, cutoff: Date) {
         let fm = FileManager.default
-        let dir = locations.demoGalleryCacheDirectory
         guard fm.fileExists(atPath: dir.path),
               let enumerator = fm.enumerator(
                   at: dir,
@@ -656,7 +716,6 @@ public actor PixAPImagePipeline {
               ) else {
             return
         }
-        let cutoff = nowProvider().addingTimeInterval(-maxAge)
         for case let fileURL as URL in enumerator {
             guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
                   values.isRegularFile == true else { continue }
@@ -667,7 +726,17 @@ public actor PixAPImagePipeline {
         }
     }
 
-    private func directorySizeBytes(_ dir: URL) -> Int64 {
+    /// Removes expired (> 7 days) cached DemoMode gallery images from `demoGalleryCacheDirectory`.
+    /// Runs filesystem traversal off-actor so concurrent image fetches are never blocked.
+    public func pruneDemoGalleryCacheIfNeeded(maxAge: TimeInterval = DemoGalleryCatalog.cacheTTL) async {
+        let dir = locations.demoGalleryCacheDirectory
+        let cutoff = nowProvider().addingTimeInterval(-maxAge)
+        await Task.detached(priority: .utility) {
+            Self.pruneDemoGalleryCacheSync(dir: dir, cutoff: cutoff)
+        }.value
+    }
+
+    private nonisolated static func directorySizeBytes(_ dir: URL) -> Int64 {
         let fm = FileManager.default
         guard fm.fileExists(atPath: dir.path) else { return 0 }
         var total: Int64 = 0
@@ -681,46 +750,83 @@ public actor PixAPImagePipeline {
         return total
     }
 
-    public func cacheSizeBytes() -> Int64 {
-        if settings.isDemoMode {
-            let demoBytes = directorySizeBytes(locations.demoGalleryCacheDirectory)
-                + directorySizeBytes(locations.imageCacheDirectory)
-            if demoBytes > 0 {
-                return demoBytes
+    public func cacheSizeBytes() async -> Int64 {
+        let isDemo = settings.isDemoMode
+        let demoCacheMB = settings.demoCacheMB
+        let demoDir = locations.demoGalleryCacheDirectory
+        let imageDir = locations.imageCacheDirectory
+        let ugoiraDir = locations.ugoiraCacheDirectory
+        let dioDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true)
+        return await Task.detached(priority: .utility) {
+            if isDemo {
+                let demoBytes = Self.directorySizeBytes(demoDir) + Self.directorySizeBytes(imageDir)
+                if demoBytes > 0 {
+                    return demoBytes
+                }
+                return Int64(demoCacheMB) * 1024 * 1024
             }
-            return Int64(settings.demoCacheMB) * 1024 * 1024
-        }
-        var total: Int64 = 0
-        let dirs: [URL] = [
-            locations.imageCacheDirectory,
-            locations.ugoiraCacheDirectory,
-            URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true),
-        ]
-        for dir in dirs {
-            total += directorySizeBytes(dir)
-        }
-        return total
+            return Self.directorySizeBytes(imageDir)
+                + Self.directorySizeBytes(ugoiraDir)
+                + Self.directorySizeBytes(dioDir)
+        }.value
     }
 
-    public func clearCache() {
+    public func clearCache() async {
+        // Bump epoch and cancel pre-clear downloads so no older fetch writes stale files into the
+        // freshly recreated directory, then atomically rotate directories into sibling trash folders
+        // and delete the trash off-actor (eliminating in-place delete vs. concurrent write races).
+        cacheEpoch &+= 1
+        let cancelledEntries = inFlight.values
+        inFlight.removeAll()
+        for entry in cancelledEntries {
+            entry.task.cancel()
+            for (_, continuation) in entry.waiters {
+                continuation.resume(throwing: CancellationError())
+            }
+        }
+        progressRegistry.withLock { reg in
+            reg.latest.removeAll()
+        }
+        lruTouchRegistry.withLock { map in
+            map.removeAll()
+        }
+
+        let isDemo = settings.isDemoMode
+        let demoDir = locations.demoGalleryCacheDirectory
+        let imageDir = locations.imageCacheDirectory
+        let dioDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true)
+
+        // Note: `UgoiraEngine.clearAllCache()` is the sole owner of `ugoiraCacheDirectory` so two actors
+        // never race rotating/deleting the same Ugoira directory; `cacheSizeBytes()` only reads its size.
         let fm = FileManager.default
-        if settings.isDemoMode {
-            for dir in [locations.demoGalleryCacheDirectory, locations.imageCacheDirectory] where fm.fileExists(atPath: dir.path) {
+        let targetsToRotate = isDemo ? [demoDir, imageDir] : [imageDir, dioDir]
+        var trashDirs: [URL] = []
+        for dir in targetsToRotate where fm.fileExists(atPath: dir.path) {
+            let trash = dir.deletingLastPathComponent()
+                .appendingPathComponent(".\(dir.lastPathComponent).trash.\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fm.moveItem(at: dir, to: trash)
+                trashDirs.append(trash)
+            } catch {
+                // Never pass an active live directory into off-actor deletion (new fetches could write into it
+                // before background removal runs). Remove synchronously inside actor isolation instead.
                 try? fm.removeItem(at: dir)
             }
-            try? fm.createDirectory(at: locations.demoGalleryCacheDirectory, withIntermediateDirectories: true)
-            try? fm.createDirectory(at: locations.imageCacheDirectory, withIntermediateDirectories: true)
+        }
+        if isDemo {
+            try? fm.createDirectory(at: demoDir, withIntermediateDirectories: true)
+        }
+        try? fm.createDirectory(at: imageDir, withIntermediateDirectories: true)
+
+        let dirsToDelete = trashDirs
+        await Task.detached(priority: .utility) {
+            let bgFM = FileManager.default
+            for dir in dirsToDelete where bgFM.fileExists(atPath: dir.path) {
+                try? bgFM.removeItem(at: dir)
+            }
+        }.value
+        if isDemo {
             settings.demoCacheMB = 0
-            return
         }
-        let dirs: [URL] = [
-            locations.imageCacheDirectory,
-            locations.ugoiraCacheDirectory,
-            URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dioCache", isDirectory: true),
-        ]
-        for dir in dirs where fm.fileExists(atPath: dir.path) {
-            try? fm.removeItem(at: dir)
-        }
-        try? fm.createDirectory(at: locations.imageCacheDirectory, withIntermediateDirectories: true)
     }
 }

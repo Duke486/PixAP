@@ -105,14 +105,37 @@ public struct SQLiteRow: Sendable {
     }
 }
 
+/// Journal & durability policy selected per database criticality.
+public enum SQLiteJournalPolicy: Sendable, Equatable {
+    /// Classic rollback journal (`DELETE`) + `synchronous = FULL`.
+    /// Single-file simplicity (no `-wal`/`-shm` sidecars) and maximum durability for critical
+    /// small stores (`AccountStore`) and read-only cross-process Widget databases (`GlanceIllustStore`).
+    case rollbackFull
+    /// Write-Ahead Logging (`WAL`) + `synchronous = FULL`.
+    /// Concurrent reader/writer throughput with full crash durability for persistent user data.
+    case walFull
+    /// Write-Ahead Logging (`WAL`) + `synchronous = NORMAL`.
+    /// Maximum write throughput reserved strictly for regenerable caches.
+    case walNormal
+}
+
 /// Thread-safe, zero-dependency `libsqlite3` connection compatible with legacy `sqflite` databases.
 public final class SQLiteConnection: @unchecked Sendable {
     public let path: String
+    public private(set) var activeJournalMode: String = "delete"
     private let lock = NSRecursiveLock()
     private var handle: OpaquePointer?
     private var transactionDepth: Int = 0
+    private var stmtCache: [String: OpaquePointer] = [:]
+    private var stmtCacheOrder: [String] = []
+    private static let maxCachedStatements = 64
 
-    public init(path: String, readOnly: Bool = false) throws {
+    public init(
+        path: String,
+        readOnly: Bool = false,
+        journalPolicy: SQLiteJournalPolicy = .walFull,
+        busyTimeoutMs: Int32? = nil
+    ) throws {
         self.path = path
         if !readOnly {
             let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -129,7 +152,57 @@ public final class SQLiteConnection: @unchecked Sendable {
             throw SQLiteError.openFailed(path: path, message: msg)
         }
         self.handle = opened
-        sqlite3_busy_timeout(opened, 5000)
+        let timeout = busyTimeoutMs ?? (readOnly ? 1000 : 5000)
+        sqlite3_busy_timeout(opened, timeout)
+        if !readOnly {
+            switch journalPolicy {
+            case .rollbackFull:
+                self.activeJournalMode = Self.queryScalarText(db: opened, sql: "PRAGMA journal_mode = DELETE;") ?? "delete"
+                _ = sqlite3_exec(opened, "PRAGMA synchronous = FULL;", nil, nil, nil)
+            case .walFull:
+                let mode = Self.queryScalarText(db: opened, sql: "PRAGMA journal_mode = WAL;") ?? "delete"
+                self.activeJournalMode = mode
+                _ = sqlite3_exec(opened, "PRAGMA synchronous = FULL;", nil, nil, nil)
+            case .walNormal:
+                let mode = Self.queryScalarText(db: opened, sql: "PRAGMA journal_mode = WAL;") ?? "delete"
+                self.activeJournalMode = mode
+                if mode.lowercased() == "wal" {
+                    _ = sqlite3_exec(opened, "PRAGMA synchronous = NORMAL;", nil, nil, nil)
+                } else {
+                    _ = sqlite3_exec(opened, "PRAGMA synchronous = FULL;", nil, nil, nil)
+                }
+            }
+            _ = sqlite3_exec(opened, "PRAGMA temp_store = MEMORY;", nil, nil, nil)
+        } else {
+            self.activeJournalMode = Self.queryScalarText(db: opened, sql: "PRAGMA journal_mode;") ?? "delete"
+        }
+    }
+
+    /// Backwards-compatible convenience initializer mapping `enableWAL` to `.walFull` / `.rollbackFull`.
+    public convenience init(
+        path: String,
+        readOnly: Bool = false,
+        enableWAL: Bool,
+        busyTimeoutMs: Int32? = nil
+    ) throws {
+        try self.init(
+            path: path,
+            readOnly: readOnly,
+            journalPolicy: enableWAL ? .walFull : .rollbackFull,
+            busyTimeoutMs: busyTimeoutMs
+        )
+    }
+
+    private static func queryScalarText(db: OpaquePointer, sql: String) -> String? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
+            return nil
+        }
+        defer { sqlite3_finalize(prepared) }
+        guard sqlite3_step(prepared) == SQLITE_ROW, let cStr = sqlite3_column_text(prepared, 0) else {
+            return nil
+        }
+        return String(cString: cStr)
     }
 
     deinit {
@@ -138,10 +211,60 @@ public final class SQLiteConnection: @unchecked Sendable {
 
     public func close() {
         lock.withLock {
+            clearStatementCacheLocked()
             if let handle {
                 sqlite3_close_v2(handle)
                 self.handle = nil
             }
+        }
+    }
+
+    private func clearStatementCacheLocked() {
+        for stmt in stmtCache.values {
+            sqlite3_finalize(stmt)
+        }
+        stmtCache.removeAll(keepingCapacity: false)
+        stmtCacheOrder.removeAll(keepingCapacity: false)
+    }
+
+    private func isCacheableSQL(_ sql: String) -> Bool {
+        // Cache standard DML/SELECT statements; exclude DDL/PRAGMA/transaction control so schema changes never hold stale plans.
+        let trimmed = sql.drop(while: { $0 == " " || $0 == "\n" || $0 == "\t" || $0 == "\r" })
+        guard trimmed.count >= 6 else { return false }
+        let prefix = trimmed.prefix(6).uppercased()
+        return prefix == "SELECT" || prefix == "INSERT" || prefix == "UPDATE" || prefix == "DELETE"
+    }
+
+    private func checkoutStatementLocked(sql: String, db: OpaquePointer) throws -> (stmt: OpaquePointer, cached: Bool) {
+        if let existing = stmtCache[sql] {
+            sqlite3_reset(existing)
+            sqlite3_clear_bindings(existing)
+            return (existing, true)
+        }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else {
+            throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
+        }
+        if isCacheableSQL(sql) {
+            if stmtCache.count >= Self.maxCachedStatements, let evictedKey = stmtCacheOrder.first {
+                stmtCacheOrder.removeFirst()
+                if let evictedStmt = stmtCache.removeValue(forKey: evictedKey) {
+                    sqlite3_finalize(evictedStmt)
+                }
+            }
+            stmtCache[sql] = prepared
+            stmtCacheOrder.append(sql)
+            return (prepared, true)
+        }
+        return (prepared, false)
+    }
+
+    private func checkinStatementLocked(_ stmt: OpaquePointer, cached: Bool) {
+        if cached {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        } else {
+            sqlite3_finalize(stmt)
         }
     }
 
@@ -178,11 +301,13 @@ public final class SQLiteConnection: @unchecked Sendable {
                     try onUpgrade(conn, 0, targetVersion)
                     try conn.setUserVersion(targetVersion)
                 }
+                conn.clearStatementCacheLocked()
             } else if current < targetVersion {
                 try conn.transaction {
                     try onUpgrade(conn, current, targetVersion)
                     try conn.setUserVersion(targetVersion)
                 }
+                conn.clearStatementCacheLocked()
             }
         }
     }
@@ -224,11 +349,8 @@ public final class SQLiteConnection: @unchecked Sendable {
             guard let db = handle else {
                 throw SQLiteError.executeFailed(sql: sql, message: "Database is closed")
             }
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
-            }
-            defer { sqlite3_finalize(stmt) }
+            let (stmt, cached) = try checkoutStatementLocked(sql: sql, db: db)
+            defer { checkinStatementLocked(stmt, cached: cached) }
             try bind(params: params, to: stmt, sql: sql, db: db)
             let rc = sqlite3_step(stmt)
             guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
@@ -243,24 +365,37 @@ public final class SQLiteConnection: @unchecked Sendable {
             guard let db = handle else {
                 throw SQLiteError.prepareFailed(sql: sql, message: "Database is closed")
             }
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                throw SQLiteError.prepareFailed(sql: sql, message: lastErrorMessage(db))
-            }
-            defer { sqlite3_finalize(stmt) }
+            let (stmt, cached) = try checkoutStatementLocked(sql: sql, db: db)
+            defer { checkinStatementLocked(stmt, cached: cached) }
             try bind(params: params, to: stmt, sql: sql, db: db)
 
             var rows: [SQLiteRow] = []
-            let colCount = Int(sqlite3_column_count(stmt))
+            var colCount = 0
+            var colNames: [String?] = []
+            var columnsResolved = false
             while true {
                 let rc = sqlite3_step(stmt)
                 if rc == SQLITE_ROW {
+                    if !columnsResolved {
+                        // Resolve column metadata lazily after the first `sqlite3_step` succeeds:
+                        // skips allocations on 0-row queries and stays exact if SQLite auto-reprepared
+                        // a cached statement following an external schema change.
+                        colCount = Int(sqlite3_column_count(stmt))
+                        colNames.reserveCapacity(colCount)
+                        for idx in 0..<colCount {
+                            if let namePtr = sqlite3_column_name(stmt, Int32(idx)) {
+                                colNames.append(String(cString: namePtr))
+                            } else {
+                                colNames.append(nil)
+                            }
+                        }
+                        columnsResolved = true
+                    }
                     var dict: [String: SQLiteValue] = [:]
                     dict.reserveCapacity(colCount)
                     for idx in 0..<colCount {
+                        guard let name = colNames[idx] else { continue }
                         let i = Int32(idx)
-                        guard let namePtr = sqlite3_column_name(stmt, i) else { continue }
-                        let name = String(cString: namePtr)
                         let colType = sqlite3_column_type(stmt, i)
                         switch colType {
                         case SQLITE_INTEGER:
@@ -270,8 +405,12 @@ public final class SQLiteConnection: @unchecked Sendable {
                         case SQLITE_TEXT:
                             if let ptr = sqlite3_column_text(stmt, i) {
                                 let len = Int(sqlite3_column_bytes(stmt, i))
-                                let data = Data(bytes: ptr, count: len)
-                                dict[name] = .text(String(decoding: data, as: UTF8.self))
+                                if len > 0 {
+                                    let buf = UnsafeBufferPointer(start: ptr, count: len)
+                                    dict[name] = .text(String(decoding: buf, as: UTF8.self))
+                                } else {
+                                    dict[name] = .text("")
+                                }
                             } else {
                                 dict[name] = .text("")
                             }
@@ -309,18 +448,20 @@ public final class SQLiteConnection: @unchecked Sendable {
             case .double(let d):
                 rc = sqlite3_bind_double(stmt, pos, d)
             case .text(let s):
-                let utf8 = Data(s.utf8)
-                if utf8.isEmpty {
+                if s.isEmpty {
                     rc = sqlite3_bind_text(stmt, pos, "", 0, sqliteTransient)
                 } else {
-                    rc = utf8.withUnsafeBytes { raw in
-                        sqlite3_bind_text(
-                            stmt,
-                            pos,
-                            raw.baseAddress?.assumingMemoryBound(to: CChar.self),
-                            Int32(utf8.count),
-                            sqliteTransient
-                        )
+                    var copy = s
+                    rc = copy.withUTF8 { utf8 in
+                        utf8.withMemoryRebound(to: CChar.self) { chars in
+                            sqlite3_bind_text(
+                                stmt,
+                                pos,
+                                chars.baseAddress,
+                                Int32(chars.count),
+                                sqliteTransient
+                            )
+                        }
                     }
                 }
             case .blob(let data):

@@ -1,9 +1,17 @@
 import Foundation
+import os
 
 /// Apple-native 5-language localization resolver backed exclusively by `Resources/Localizable.xcstrings`
 /// (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`) with cached `.lproj` bundles and live in-app language switching.
 public enum PixAPL10n {
     private static let missingSentinel = "__PIXAP_MISSING_KEY__"
+
+    private struct LookupCacheKey: Hashable {
+        let language: AppLanguage
+        let key: String
+    }
+
+    private static let lookupCache = OSAllocatedUnfairLock<[LookupCacheKey: String]>(initialState: [:])
 
     private static let bundleCache: [AppLanguage: Bundle] = {
         var cache: [AppLanguage: Bundle] = [:]
@@ -13,6 +21,20 @@ public enum PixAPL10n {
             }
         }
         return cache
+    }()
+
+    private static let rankingModeTitleMaps: [AppLanguage: [String: String]] = {
+        var result: [AppLanguage: [String: String]] = [:]
+        for language in AppLanguage.allCases {
+            let parts = text("mode_list", language: language).split(separator: " ").map(String.init)
+            var map: [String: String] = [:]
+            map.reserveCapacity(AppSettingsStore.allRankingModeKeys.count)
+            for (idx, modeKey) in AppSettingsStore.allRankingModeKeys.enumerated() where parts.indices.contains(idx) {
+                map[modeKey] = parts[idx]
+            }
+            result[language] = map
+        }
+        return result
     }()
 
     public static func text(_ key: String, language: AppLanguage, fallback: String? = nil) -> String {
@@ -39,10 +61,15 @@ public enum PixAPL10n {
     }
 
     private static func lookup(_ key: String, in language: AppLanguage) -> String? {
+        let cacheKey = LookupCacheKey(language: language, key: key)
+        if let cached = lookupCache.withLock({ $0[cacheKey] }) {
+            return cached == missingSentinel ? nil : cached
+        }
         guard let bundle = localizedBundle(for: language) else { return nil }
         let localized = bundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
-        guard localized != missingSentinel, !localized.isEmpty else { return nil }
-        return localized
+        let stored = (localized != missingSentinel && !localized.isEmpty) ? localized : missingSentinel
+        lookupCache.withLock { $0[cacheKey] = stored }
+        return stored == missingSentinel ? nil : stored
     }
 
     private static func localizedBundle(for language: AppLanguage) -> Bundle? {
@@ -100,10 +127,6 @@ public enum PixAPL10n {
         case "week_r18g": return text("ranking_mode_week_r18g", language: language)
         default: break
         }
-        let parts = text("mode_list", language: language).split(separator: " ").map(String.init)
-        if let idx = AppSettingsStore.allRankingModeKeys.firstIndex(of: key), parts.indices.contains(idx) {
-            return parts[idx]
-        }
-        return key
+        return rankingModeTitleMaps[language]?[key] ?? key
     }
 }

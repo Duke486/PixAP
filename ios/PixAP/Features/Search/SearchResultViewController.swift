@@ -213,6 +213,7 @@ final class SearchResultViewController: UIViewController,
 
     // Lists
     private let waterfallLayout = WaterfallLayout()
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private lazy var illustCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let illustRefresh = UIRefreshControl()
 
@@ -335,6 +336,11 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
+    }
+
     private func liveDisplayConfig() -> FeedDisplayConfig {
         let size = (isViewLoaded && view.bounds.width > 1 && view.bounds.height > 1)
             ? view.bounds.size
@@ -388,6 +394,9 @@ final class SearchResultViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
+        if notification.name == .pixapAccountDidChange {
+            artworkPrefetcher?.cancelAll()
+        }
         config = liveDisplayConfig()
         waterfallLayout.defaultColumns = max(1, config.columns)
         refreshLocalizedChrome()
@@ -431,6 +440,17 @@ final class SearchResultViewController: UIViewController,
         illustCollectionView.keyboardDismissMode = .onDrag
         illustCollectionView.dataSource = self
         illustCollectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self else { return nil }
+                let list = self.displayedArtworks
+                return list.indices.contains(indexPath.item) ? list[indexPath.item] : nil
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        illustCollectionView.prefetchDataSource = prefetcher
         illustCollectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         illustCollectionView.translatesAutoresizingMaskIntoConstraints = false
         illustRefresh.addTarget(self, action: #selector(handleIllustRefresh), for: .valueChanged)
@@ -1750,6 +1770,7 @@ final class SearchResultViewController: UIViewController,
         if !reset && (alreadyLoading || currentNext == nil) { return }
 
         if reset {
+            artworkPrefetcher?.cancelAll()
             resetAutoFillBudget(forTab: tab)
         }
 
@@ -1866,6 +1887,7 @@ final class SearchResultViewController: UIViewController,
                                 self.waterfallLayout.invalidateLayout()
                             } else {
                                 let paths = (start..<self.mangaArtworks.count).map { IndexPath(item: $0, section: 0) }
+                                self.waterfallLayout.markNextUpdateAsPureTailAppend()
                                 self.illustCollectionView.insertItems(at: paths)
                             }
                         }
@@ -1896,6 +1918,7 @@ final class SearchResultViewController: UIViewController,
                                 self.waterfallLayout.invalidateLayout()
                             } else {
                                 let paths = (start..<self.illustArtworks.count).map { IndexPath(item: $0, section: 0) }
+                                self.waterfallLayout.markNextUpdateAsPureTailAppend()
                                 self.illustCollectionView.insertItems(at: paths)
                             }
                         }
@@ -1993,7 +2016,7 @@ final class SearchResultViewController: UIViewController,
                         if novel.tags.contains(where: { muteSnap.isTagMuted(name: $0.name, translatedName: $0.translatedName) }) {
                             return false
                         }
-                        if muteStore.isNovelMuted(
+                        if muteSnap.isNovelMuted(
                             title: novel.title,
                             seriesTitle: novel.series.title,
                             caption: novel.caption

@@ -32,6 +32,7 @@ final class LiquidGlassSegmentedControl: UIControl {
     var apportionsSegmentWidthsByContent: Bool = true {
         didSet {
             guard apportionsSegmentWidthsByContent != oldValue else { return }
+            cachedNaturalWidths = nil
             invalidateIntrinsicContentSize()
             setNeedsLayout()
         }
@@ -39,6 +40,8 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     var horizontalItemPadding: CGFloat = 14 {
         didSet {
+            guard horizontalItemPadding != oldValue else { return }
+            cachedNaturalWidths = nil
             invalidateIntrinsicContentSize()
             setNeedsLayout()
         }
@@ -46,6 +49,7 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     var preferredControlHeight: CGFloat = 38 {
         didSet {
+            guard preferredControlHeight != oldValue else { return }
             invalidateIntrinsicContentSize()
             setNeedsLayout()
         }
@@ -53,6 +57,7 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     var titleFont: UIFont = .systemFont(ofSize: 14, weight: .medium) {
         didSet {
+            cachedNaturalWidths = nil
             updateLabelStyles()
             invalidateIntrinsicContentSize()
             setNeedsLayout()
@@ -61,11 +66,16 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     var selectedTitleFont: UIFont = .systemFont(ofSize: 14, weight: .semibold) {
         didSet {
+            cachedNaturalWidths = nil
             updateLabelStyles()
             invalidateIntrinsicContentSize()
             setNeedsLayout()
         }
     }
+
+    private var cachedNaturalWidths: [CGFloat]?
+    private var lastRestingThumbShadowBounds: CGRect = .zero
+    private var lastActiveLensShadowBounds: CGRect = .zero
 
     private(set) var titles: [String] = []
 
@@ -199,18 +209,27 @@ final class LiquidGlassSegmentedControl: UIControl {
     // MARK: - Public UISegmentedControl-compatible API
 
     func configure(titles newTitles: [String], selectedIndex: Int = 0) {
+        let clampedIndex = newTitles.isEmpty ? UISegmentedControl.noSegment : min(max(0, selectedIndex), newTitles.count - 1)
+        if newTitles == titles {
+            if _selectedIndex != clampedIndex {
+                _selectedIndex = clampedIndex
+                updateVisualState(animated: false)
+                if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
+                    syncAccessibilityElements()
+                }
+            }
+            return
+        }
         titles = newTitles
         rebuildLabels()
-        if newTitles.isEmpty {
-            _selectedIndex = UISegmentedControl.noSegment
-        } else {
-            _selectedIndex = min(max(0, selectedIndex), newTitles.count - 1)
-        }
+        _selectedIndex = clampedIndex
         invalidateIntrinsicContentSize()
         setNeedsLayout()
         layoutIfNeeded()
         updateVisualState(animated: false)
-        syncAccessibilityElements()
+        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
+            syncAccessibilityElements()
+        }
         notifyAccessibilityLayoutIfNeeded()
     }
 
@@ -296,6 +315,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         activeGlassLens.cornerConfiguration = .capsule()
         activeGlassLens.isUserInteractionEnabled = false
         activeGlassLens.alpha = 0
+        activeGlassLens.isHidden = true
         activeGlassLens.layer.shadowColor = UIColor.black.cgColor
         activeGlassLens.layer.shadowOpacity = 0.14
         activeGlassLens.layer.shadowRadius = 10
@@ -310,6 +330,7 @@ final class LiquidGlassSegmentedControl: UIControl {
     }
 
     private func rebuildLabels() {
+        cachedNaturalWidths = nil
         titleLabels.forEach { $0.removeFromSuperview() }
         titleLabels = titles.map { text in
             let label = UILabel()
@@ -328,15 +349,22 @@ final class LiquidGlassSegmentedControl: UIControl {
 
     private func naturalSegmentWidths() -> [CGFloat] {
         guard !titles.isEmpty else { return [] }
+        if let cached = cachedNaturalWidths, cached.count == titles.count {
+            return cached
+        }
         let measured = titles.map { title -> CGFloat in
             let w = ceil((title as NSString).size(withAttributes: [.font: selectedTitleFont]).width)
             return max(44, w + horizontalItemPadding * 2)
         }
+        let result: [CGFloat]
         if apportionsSegmentWidthsByContent {
-            return measured
+            result = measured
+        } else {
+            let maxW = measured.max() ?? 56
+            result = Array(repeating: maxW, count: titles.count)
         }
-        let maxW = measured.max() ?? 56
-        return Array(repeating: maxW, count: titles.count)
+        cachedNaturalWidths = result
+        return result
     }
 
     override var intrinsicContentSize: CGSize {
@@ -383,7 +411,9 @@ final class LiquidGlassSegmentedControl: UIControl {
         if !isFingerDown {
             applyThumbGeometry(forIndex: _selectedIndex)
         }
-        syncAccessibilityElements()
+        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {
+            syncAccessibilityElements()
+        }
     }
 
     private func updateRestingThumbAppearance() {
@@ -414,7 +444,19 @@ final class LiquidGlassSegmentedControl: UIControl {
         let target = segmentFrames[index]
         restingThumbView.isHidden = false
         restingThumbView.frame = target
-        restingThumbView.layer.cornerRadius = target.height / 2
+        let radius = target.height / 2
+        restingThumbView.layer.cornerRadius = radius
+        let localBounds = CGRect(origin: .zero, size: target.size)
+        if localBounds != lastRestingThumbShadowBounds {
+            lastRestingThumbShadowBounds = localBounds
+            restingThumbView.layer.shadowPath = UIBezierPath(roundedRect: localBounds, cornerRadius: radius).cgPath
+        }
+    }
+
+    private func updateActiveLensShadowPath(for bounds: CGRect) {
+        guard bounds != lastActiveLensShadowBounds, bounds.width > 0, bounds.height > 0 else { return }
+        lastActiveLensShadowBounds = bounds
+        activeGlassLens.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2).cgPath
     }
 
     private func updateVisualState(animated: Bool) {
@@ -454,7 +496,9 @@ final class LiquidGlassSegmentedControl: UIControl {
         let minCenter = trackInset + ref.width / 2
         let maxCenter = bounds.width - trackInset - ref.width / 2
         let clampedX = min(max(centerX, minCenter), maxCenter)
-        activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+        let targetBounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+        activeGlassLens.bounds = targetBounds
+        updateActiveLensShadowPath(for: targetBounds)
         activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
     }
 
@@ -504,6 +548,7 @@ final class LiquidGlassSegmentedControl: UIControl {
         trackedIndex = idx
 
         updateLensGeometry(centerX: segmentFrames[idx].midX, referenceIndex: idx)
+        activeGlassLens.isHidden = false
         if UIAccessibility.isReduceMotionEnabled {
             activeGlassLens.transform = .identity
             activeGlassLens.alpha = 1
@@ -545,19 +590,22 @@ final class LiquidGlassSegmentedControl: UIControl {
         let maxCenter = bounds.width - trackInset - ref.width / 2
         let clampedX = min(max(pt.x, minCenter), maxCenter)
 
+        let targetLensBounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
         if UIAccessibility.isReduceMotionEnabled {
-            activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+            activeGlassLens.bounds = targetLensBounds
+            updateActiveLensShadowPath(for: targetLensBounds)
             activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
         } else if segmentChanged {
             // Track horizontal center immediately at 120Hz; only spring-animate width
             // changes when crossing into a differently sized segment.
             activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
+            updateActiveLensShadowPath(for: targetLensBounds)
             UIView.animate(
                 springDuration: 0.18,
                 bounce: 0.08,
                 options: [.allowUserInteraction, .beginFromCurrentState]
             ) {
-                self.activeGlassLens.bounds = CGRect(x: 0, y: 0, width: lensW, height: lensH)
+                self.activeGlassLens.bounds = targetLensBounds
             }
         } else {
             activeGlassLens.center = CGPoint(x: clampedX, y: bounds.midY)
@@ -598,12 +646,17 @@ final class LiquidGlassSegmentedControl: UIControl {
 
         if UIAccessibility.isReduceMotionEnabled {
             applySettledState()
+            activeGlassLens.isHidden = true
         } else {
             UIView.animate(
                 springDuration: 0.30,
                 bounce: 0.16,
                 options: [.allowUserInteraction, .beginFromCurrentState],
-                animations: applySettledState
+                animations: applySettledState,
+                completion: { [weak self] _ in
+                    guard let self, !self.isFingerDown else { return }
+                    self.activeGlassLens.isHidden = true
+                }
             )
         }
         syncAccessibilityElements()

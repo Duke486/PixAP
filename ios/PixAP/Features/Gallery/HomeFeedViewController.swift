@@ -62,14 +62,20 @@ final class HomeFeedViewController: UIViewController,
         case feedHeader
     }
 
-    private struct UpdatePayload: Codable {
+    private struct UpdatePayload: Codable, Sendable, FeedSnapshotFilterable {
         let spotlights: [SpotlightItem]?
         let users: [RecommendedUserItem]?
-        let artworks: [ArtworkCardItem]?
+        var artworks: [ArtworkCardItem]?
         let config: FeedDisplayConfig?
         let spotlightTitle: String?
         let moreTitle: String?
         let recommendTitle: String?
+
+        mutating func reapplyLiveContentFilter(allowAI: Bool) {
+            if let artworks {
+                self.artworks = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: allowAI)
+            }
+        }
     }
 
     private static let baseSectionInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
@@ -79,6 +85,7 @@ final class HomeFeedViewController: UIViewController,
 
     private let waterfallLayout: WaterfallLayout
     private let collectionView: UICollectionView
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private let refreshControl = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel = UILabel()
@@ -261,6 +268,7 @@ final class HomeFeedViewController: UIViewController,
             return
         }
         if notification.name == .pixapAccountDidChange {
+            artworkPrefetcher?.cancelAll()
             if view.window != nil {
                 pendingCoreRefetch = false
                 fetchFeed(reset: true)
@@ -337,6 +345,11 @@ final class HomeFeedViewController: UIViewController,
         setContentScrollView(collectionView, for: .all)
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
+    }
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyContentInsets()
@@ -399,6 +412,18 @@ final class HomeFeedViewController: UIViewController,
 
         collectionView.dataSource = self
         collectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self,
+                      FeedSection(rawValue: indexPath.section) == .artworks,
+                      self.artworks.indices.contains(indexPath.item) else { return nil }
+                return self.artworks[indexPath.item]
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        collectionView.prefetchDataSource = prefetcher
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
         collectionView.alwaysBounceHorizontal = false
@@ -557,12 +582,14 @@ final class HomeFeedViewController: UIViewController,
 
     func refreshForAccountChange() {
         guard isViewLoaded else { return }
+        artworkPrefetcher?.cancelAll()
         pendingCoreRefetch = false
         fetchFeed(reset: true)
     }
 
     func fetchFeed(reset: Bool) {
         if reset {
+            artworkPrefetcher?.cancelAll()
             activeResetFetchTask?.cancel()
             fetchGeneration += 1
             isFetching = true
@@ -623,7 +650,7 @@ final class HomeFeedViewController: UIViewController,
                         if reset, !mergedArtworks.isEmpty {
                             NativeFeedDiskCache.save(payload, slot: "home")
                         }
-                        self.applyDecodedPayload(payload, fromCache: false)
+                        self.applyDecodedPayload(payload, fromCache: false, isAppendOnly: !reset)
                         self.updateEmptyState()
                     }
                 } catch {
@@ -672,7 +699,7 @@ final class HomeFeedViewController: UIViewController,
                         moreTitle: self.moreTitle,
                         recommendTitle: self.recommendTitle
                     )
-                    self.applyDecodedPayload(payload, fromCache: false)
+                    self.applyDecodedPayload(payload, fromCache: false, isAppendOnly: !reset)
                     self.updateEmptyState()
                 }
             }
@@ -741,7 +768,7 @@ final class HomeFeedViewController: UIViewController,
         applyDecodedPayload(payload, fromCache: true)
     }
 
-    private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool) {
+    private func applyDecodedPayload(_ payload: UpdatePayload, fromCache: Bool, isAppendOnly: Bool = false) {
         let oldHighlightRows = highlightRows
         let oldSpotlights = spotlights
         let oldUsers = users
@@ -773,9 +800,10 @@ final class HomeFeedViewController: UIViewController,
 
         isWaitingForLoadMore = false
         let newArtworkIDs = nextArtworks.map(\.id)
-        let isPaginationAppend = hadPreviousItems
-            && newArtworkIDs.count > oldArtworkIDs.count
-            && zip(oldArtworkIDs, newArtworkIDs).allSatisfy(==)
+        let isPaginationAppend = isAppendOnly
+            && hadPreviousItems
+            && nextArtworks.count > oldArtworks.count
+            && Array(nextArtworks.prefix(oldArtworks.count)) == oldArtworks
 
         let topSectionUnchanged = oldHighlightRows == newHighlightRows
             && oldSpotlights == nextSpotlights
@@ -805,6 +833,7 @@ final class HomeFeedViewController: UIViewController,
                 IndexPath(item: $0, section: FeedSection.artworks.rawValue)
             }
             UIView.performWithoutAnimation {
+                waterfallLayout.markNextUpdateAsPureTailAppend()
                 collectionView.performBatchUpdates {
                     self.artworks = nextArtworks
                     self.collectionView.insertItems(at: newIndexPaths)

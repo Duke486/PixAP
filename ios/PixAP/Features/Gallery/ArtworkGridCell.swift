@@ -319,17 +319,29 @@ final class ArtworkGridCell: UICollectionViewCell {
 
     /// Computes a deterministic ImageIO downsample target for this waterfall card so
     /// 4K source previews decode into a ~2MB Retina thumbnail instead of a 48MB RGBA bitmap.
-    private func targetMaxPixelDimension(for item: ArtworkCardItem) -> CGFloat {
-        let cardWidth = bounds.width > 20 ? bounds.width : (UIDevice.current.isPadOrMac ? 240 : 185)
+    static func targetMaxPixelDimension(
+        for item: ArtworkCardItem,
+        cardWidth: CGFloat,
+        displayScale: CGFloat
+    ) -> CGFloat {
         let ratio = min(max(CGFloat(max(item.height, 1)) / CGFloat(max(item.width, 1)), 0.4), 3.0)
         let cardHeight = cardWidth * ratio
-        let scale = max(traitCollection.displayScale, 2.0)
+        let scale = max(displayScale, 2.0)
         let rawMax = ceil(max(cardWidth, cardHeight) * scale * 1.15)
-        // Quantize to clean buckets so pre-layout and post-layout configures hit the exact same cache key.
+        // Quantize to clean buckets so pre-layout, prefetch, and post-layout configures hit the exact same cache key.
         if rawMax <= 512 { return 512 }
         if rawMax <= 768 { return 768 }
         if rawMax <= 1024 { return 1024 }
         return 1440
+    }
+
+    private func targetMaxPixelDimension(for item: ArtworkCardItem) -> CGFloat {
+        let cardWidth = bounds.width > 20 ? bounds.width : (UIDevice.current.isPadOrMac ? 240 : 185)
+        return Self.targetMaxPixelDimension(
+            for: item,
+            cardWidth: cardWidth,
+            displayScale: traitCollection.displayScale
+        )
     }
 
     private func applyFooterGlow(from image: UIImage, item: ArtworkCardItem, generation: Int, animated: Bool) {

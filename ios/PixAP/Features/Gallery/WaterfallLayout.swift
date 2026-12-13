@@ -32,6 +32,22 @@ final class WaterfallLayout: UICollectionViewLayout {
     private var attributesByBucket: [[UICollectionViewLayoutAttributes]] = []
     private var cachedWidth: CGFloat = -1
     private var contentSize: CGSize = .zero
+    private var cachedSectionItemCounts: [Int] = []
+    private var cachedSectionColumnCounts: [Int] = []
+    private var cachedSectionFullBleed: [Bool] = []
+    private var cachedLastSectionColumnHeights: [CGFloat] = []
+    private var cachedLastSectionTop: CGFloat = 0
+    private var needsIncrementalValidation: Bool = false
+    /// Opt-in gate set by data sources immediately before a pure tail `insertItems` batch update
+    /// so prefix attributes are ONLY reused when guaranteed no earlier items were inserted,
+    /// deleted, moved, or replaced.
+    private var allowPureTailAppendOnce: Bool = false
+
+    /// Marks the immediately following data-source count update as a pure tail append in the
+    /// final section so `prepare()` can extend layout in O(ΔN) without rebuilding `0..<N`.
+    func markNextUpdateAsPureTailAppend() {
+        allowPureTailAppendOnce = true
+    }
 
     override var collectionViewContentSize: CGSize { contentSize }
 
@@ -44,28 +60,50 @@ final class WaterfallLayout: UICollectionViewLayout {
         }
 
         let width = collectionView.bounds.width
+        let sectionCount = collectionView.numberOfSections
+
         if abs(cachedWidth - width) <= 0.5, !cachedAttributes.isEmpty {
-            return
+            if !needsIncrementalValidation {
+                allowPureTailAppendOnce = false
+                return
+            }
+            let canTailAppend = allowPureTailAppendOnce
+            allowPureTailAppendOnce = false
+            needsIncrementalValidation = false
+            if canTailAppend,
+               tryIncrementalTailAppend(collectionView: collectionView, width: width, sectionCount: sectionCount) {
+                return
+            }
         }
 
+        allowPureTailAppendOnce = false
+        needsIncrementalValidation = false
         cachedWidth = width
         cachedAttributes.removeAll(keepingCapacity: true)
         attributesByIndexPath.removeAll(keepingCapacity: true)
         attributesByBucket.removeAll(keepingCapacity: true)
+        cachedSectionItemCounts.removeAll(keepingCapacity: true)
+        cachedSectionColumnCounts.removeAll(keepingCapacity: true)
+        cachedSectionFullBleed.removeAll(keepingCapacity: true)
+        cachedLastSectionColumnHeights.removeAll(keepingCapacity: true)
+        cachedLastSectionTop = 0
 
         let availableWidth = max(0, width - sectionInsets.left - sectionInsets.right)
         var sectionOriginY: CGFloat = 0
 
-        for section in 0..<collectionView.numberOfSections {
+        for section in 0..<sectionCount {
             let itemCount = collectionView.numberOfItems(inSection: section)
-            guard itemCount > 0 else { continue }
-
             let requestedColumns = delegate?.waterfallLayout(self, columnCountForSection: section) ?? 0
             let columnCount = max(1, requestedColumns > 0 ? requestedColumns : defaultColumns)
+            let fullBleed = delegate?.waterfallLayout(self, spansFullWidthInSection: section) ?? false
+            cachedSectionItemCounts.append(itemCount)
+            cachedSectionColumnCounts.append(columnCount)
+            cachedSectionFullBleed.append(fullBleed)
+            guard itemCount > 0 else { continue }
+
             let sectionTop = sectionOriginY + sectionInsets.top
 
             if columnCount == 1 {
-                let fullBleed = delegate?.waterfallLayout(self, spansFullWidthInSection: section) ?? false
                 let rowX = fullBleed ? 0 : sectionInsets.left
                 let rowW = fullBleed ? width : availableWidth
                 var itemY = sectionTop
@@ -81,6 +119,10 @@ final class WaterfallLayout: UICollectionViewLayout {
                     )
                     registerAttributes(attributes)
                     itemY += height + rowSpacing
+                }
+                if section == sectionCount - 1 {
+                    cachedLastSectionTop = sectionTop
+                    cachedLastSectionColumnHeights = [itemY]
                 }
                 sectionOriginY = itemY - rowSpacing + sectionInsets.bottom
             } else {
@@ -103,12 +145,99 @@ final class WaterfallLayout: UICollectionViewLayout {
                     columnHeights[column] += height + rowSpacing
                 }
 
+                if section == sectionCount - 1 {
+                    cachedLastSectionTop = sectionTop
+                    cachedLastSectionColumnHeights = columnHeights
+                }
                 let columnBottom = columnHeights.max() ?? sectionTop
                 sectionOriginY = columnBottom - rowSpacing + sectionInsets.bottom
             }
         }
 
         contentSize = CGSize(width: width, height: max(0, sectionOriginY))
+    }
+
+    /// Fast O(ΔN) layout extension when pagination appends items to the tail of the final section
+    /// without altering earlier sections, column counts, or container width.
+    private func tryIncrementalTailAppend(
+        collectionView: UICollectionView,
+        width: CGFloat,
+        sectionCount: Int
+    ) -> Bool {
+        guard sectionCount > 0,
+              sectionCount == cachedSectionItemCounts.count,
+              !cachedLastSectionColumnHeights.isEmpty else {
+            return false
+        }
+        let lastSection = sectionCount - 1
+        for sec in 0..<lastSection {
+            guard collectionView.numberOfItems(inSection: sec) == cachedSectionItemCounts[sec] else {
+                return false
+            }
+            let req = delegate?.waterfallLayout(self, columnCountForSection: sec) ?? 0
+            let cols = max(1, req > 0 ? req : defaultColumns)
+            let bleed = delegate?.waterfallLayout(self, spansFullWidthInSection: sec) ?? false
+            guard cols == cachedSectionColumnCounts[sec], bleed == cachedSectionFullBleed[sec] else {
+                return false
+            }
+        }
+
+        let oldCount = cachedSectionItemCounts[lastSection]
+        let newCount = collectionView.numberOfItems(inSection: lastSection)
+        guard oldCount > 0, newCount > oldCount else { return false }
+
+        let req = delegate?.waterfallLayout(self, columnCountForSection: lastSection) ?? 0
+        let columnCount = max(1, req > 0 ? req : defaultColumns)
+        let fullBleed = delegate?.waterfallLayout(self, spansFullWidthInSection: lastSection) ?? false
+        guard columnCount == cachedSectionColumnCounts[lastSection],
+              fullBleed == cachedSectionFullBleed[lastSection],
+              cachedLastSectionColumnHeights.count == columnCount else {
+            return false
+        }
+
+        let availableWidth = max(0, width - sectionInsets.left - sectionInsets.right)
+        var columnHeights = cachedLastSectionColumnHeights
+
+        if columnCount == 1 {
+            let rowX = fullBleed ? 0 : sectionInsets.left
+            let rowW = fullBleed ? width : availableWidth
+            var itemY = columnHeights[0]
+            for item in oldCount..<newCount {
+                let indexPath = IndexPath(item: item, section: lastSection)
+                let height = itemHeight(at: indexPath, width: rowW)
+                let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+                attributes.frame = CGRect(x: rowX, y: itemY, width: rowW, height: height)
+                registerAttributes(attributes)
+                itemY += height + rowSpacing
+            }
+            columnHeights[0] = itemY
+            cachedLastSectionColumnHeights = columnHeights
+            cachedSectionItemCounts[lastSection] = newCount
+            contentSize = CGSize(width: width, height: max(0, itemY - rowSpacing + sectionInsets.bottom))
+            return true
+        } else {
+            let totalSpacing = columnSpacing * CGFloat(columnCount - 1)
+            let itemWidth = max(1, (availableWidth - totalSpacing) / CGFloat(columnCount))
+            for item in oldCount..<newCount {
+                let column = shortestColumn(in: columnHeights)
+                let indexPath = IndexPath(item: item, section: lastSection)
+                let height = itemHeight(at: indexPath, width: itemWidth)
+                let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+                attributes.frame = CGRect(
+                    x: sectionInsets.left + CGFloat(column) * (itemWidth + columnSpacing),
+                    y: columnHeights[column],
+                    width: itemWidth,
+                    height: height
+                )
+                registerAttributes(attributes)
+                columnHeights[column] += height + rowSpacing
+            }
+            cachedLastSectionColumnHeights = columnHeights
+            cachedSectionItemCounts[lastSection] = newCount
+            let columnBottom = columnHeights.max() ?? cachedLastSectionTop
+            contentSize = CGSize(width: width, height: max(0, columnBottom - rowSpacing + sectionInsets.bottom))
+            return true
+        }
     }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
@@ -157,7 +286,7 @@ final class WaterfallLayout: UICollectionViewLayout {
     }
 
     override func invalidateLayout() {
-        resetLayoutCache(keepingCapacity: false)
+        resetLayoutCache(keepingCapacity: true)
         super.invalidateLayout()
     }
 
@@ -166,10 +295,17 @@ final class WaterfallLayout: UICollectionViewLayout {
         let widthChanged = cachedWidth < 0 || abs(currentWidth - cachedWidth) > 0.5
         let hasInvalidatedItems = !(context.invalidatedItemIndexPaths?.isEmpty ?? true)
         if context.invalidateEverything
-            || context.invalidateDataSourceCounts
             || hasInvalidatedItems
             || widthChanged {
-            resetLayoutCache(keepingCapacity: false)
+            resetLayoutCache(keepingCapacity: true)
+        } else if context.invalidateDataSourceCounts {
+            if allowPureTailAppendOnce {
+                // Defer to prepare() so explicitly marked pure tail appends extend in O(ΔN).
+                needsIncrementalValidation = true
+            } else {
+                // Any unmarked batch update (middle insert, delete, move, replace) rebuilds cleanly.
+                resetLayoutCache(keepingCapacity: true)
+            }
         }
         super.invalidateLayout(with: context)
     }
@@ -177,9 +313,16 @@ final class WaterfallLayout: UICollectionViewLayout {
     private func resetLayoutCache(keepingCapacity: Bool) {
         cachedWidth = -1
         contentSize = .zero
+        needsIncrementalValidation = false
+        allowPureTailAppendOnce = false
         cachedAttributes.removeAll(keepingCapacity: keepingCapacity)
         attributesByIndexPath.removeAll(keepingCapacity: keepingCapacity)
         attributesByBucket.removeAll(keepingCapacity: keepingCapacity)
+        cachedSectionItemCounts.removeAll(keepingCapacity: keepingCapacity)
+        cachedSectionColumnCounts.removeAll(keepingCapacity: keepingCapacity)
+        cachedSectionFullBleed.removeAll(keepingCapacity: keepingCapacity)
+        cachedLastSectionColumnHeights.removeAll(keepingCapacity: keepingCapacity)
+        cachedLastSectionTop = 0
     }
 
     private func registerAttributes(_ attributes: UICollectionViewLayoutAttributes) {

@@ -731,6 +731,8 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
     private var cachedStyle: UIUserInterfaceStyle?
     private var cachedFramesetter: CTFramesetter?
     private var cachedResolvedAttributed: NSAttributedString?
+    private var cachedDrawFrame: CTFrame?
+    private var cachedDrawFrameSize: CGSize = .zero
     private var linkTapRecognizer: UITapGestureRecognizer?
     private var contextMenuInteraction: UIContextMenuInteraction?
     private var activeMenuHit: ParagraphHit?
@@ -745,6 +747,8 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
             self.cachedStyle = nil
             self.cachedFramesetter = nil
             self.cachedResolvedAttributed = nil
+            self.cachedDrawFrame = nil
+            self.cachedDrawFrameSize = .zero
             self.setNeedsDisplay()
         }
     }
@@ -784,6 +788,8 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
             self.cachedStyle = nil
             self.cachedFramesetter = nil
             self.cachedResolvedAttributed = nil
+            self.cachedDrawFrame = nil
+            self.cachedDrawFrameSize = .zero
             // Always scan links regardless of whether `onTapLink` is currently nil so delayed
             // link-handler binding activates cleanly without needing a contentKey change.
             self.hasLinks = Self.containsLinkAttribute(in: attributedText)
@@ -795,6 +801,8 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
                 self.cachedStyle = nil
                 self.cachedFramesetter = nil
                 self.cachedResolvedAttributed = nil
+                self.cachedDrawFrame = nil
+                self.cachedDrawFrameSize = .zero
                 self.hasLinks = true
                 setNeedsDisplay()
             }
@@ -841,13 +849,21 @@ final class NovelCoreTextDrawView: UIView, UIContextMenuInteractionDelegate, UIG
               let fs = ensureFramesetter() else {
             return nil
         }
+        if let existing = cachedDrawFrame,
+           abs(cachedDrawFrameSize.width - size.width) < 0.5,
+           abs(cachedDrawFrameSize.height - size.height) < 0.5 {
+            return existing
+        }
         // Top of path = size.height (exact UIKit y = 0); extend bottom by 4pt so subpixel rounding
         // never drops the last line (while pagination already guarantees descenders sit inside size.height).
         let path = CGPath(
             rect: CGRect(x: 0, y: -4, width: size.width, height: size.height + 4),
             transform: nil
         )
-        return CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        cachedDrawFrame = frame
+        cachedDrawFrameSize = size
+        return frame
     }
 
     override func draw(_ rect: CGRect) {

@@ -239,17 +239,25 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
         let exportDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("pixap_export_\(UUID().uuidString)", isDirectory: true)
         let fileURL = exportDir.appendingPathComponent(resolvedName, isDirectory: false)
-        do {
-            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
-            shareActivityItems([fileURL]) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+                await MainActor.run {
+                    self.shareActivityItems([fileURL]) {
+                        Task.detached(priority: .utility) {
+                            try? FileManager.default.removeItem(at: fileURL)
+                            try? FileManager.default.removeItem(at: exportDir)
+                        }
+                    }
+                }
+            } catch {
                 try? FileManager.default.removeItem(at: fileURL)
                 try? FileManager.default.removeItem(at: exportDir)
+                await MainActor.run {
+                    NativeHUD.showError(error.localizedDescription)
+                }
             }
-        } catch {
-            try? FileManager.default.removeItem(at: fileURL)
-            try? FileManager.default.removeItem(at: exportDir)
-            NativeHUD.showError(error.localizedDescription)
         }
     }
 
@@ -271,27 +279,25 @@ final class SettingsSystemPresenter: NSObject, UIDocumentPickerDelegate {
             }
             return
         }
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer {
-                if scoped {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
+        Task { @MainActor [weak self] in
             do {
-                let data = try Data(contentsOf: url)
-                await MainActor.run {
-                    guard let self else { return }
-                    let cb = self.pendingImportCompletion
-                    self.pendingImportCompletion = nil
-                    cb?(data)
-                }
+                let data = try await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if scoped {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    return try Data(contentsOf: url)
+                }.value
+                guard let self else { return }
+                let cb = self.pendingImportCompletion
+                self.pendingImportCompletion = nil
+                cb?(data)
             } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    self.pendingImportCompletion = nil
-                    NativeHUD.showError(error.localizedDescription)
-                }
+                guard let self else { return }
+                self.pendingImportCompletion = nil
+                NativeHUD.showError(error.localizedDescription)
             }
         }
     }

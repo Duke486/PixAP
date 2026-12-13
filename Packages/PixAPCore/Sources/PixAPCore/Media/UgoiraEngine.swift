@@ -143,7 +143,7 @@ public enum PureSwiftZipExtractor {
 
                 totalExtractedBytes += outputData.count
                 let destURL = directory.appendingPathComponent(safeName)
-                try outputData.write(to: destURL, options: .atomic)
+                try outputData.write(to: destURL, options: [])
                 extracted[safeName] = destURL
             }
             return extracted
@@ -217,12 +217,28 @@ public enum PureSwiftZipExtractor {
 /// Native Ugoira engine: fetches Pixiv Ugoira metadata + ZIP, extracts frames on disk,
 /// caches extracted frames for smooth playback, and exports true variable-delay animated GIFs.
 public actor UgoiraEngine {
+    private struct InFlightEntry {
+        let token: UUID
+        let globalGeneration: UInt64
+        let generation: UInt64
+        let task: Task<[UgoiraFrameAsset], Error>
+    }
+
+    private struct InvalidationEntry {
+        let token: UUID
+        let task: Task<Void, Never>
+    }
+
     private let locations: StorageLocations
     private let settings: AppSettingsStore
     private let api: PixivAPIClient
     private let network: PixivNetworkEngine
     private let imagePipeline: PixAPImagePipeline?
-    private var inFlight: [Int: Task<[UgoiraFrameAsset], Error>] = [:]
+    private var inFlight: [Int: InFlightEntry] = [:]
+    private var cacheGenerations: [Int: UInt64] = [:]
+    private var globalClearGeneration: UInt64 = 0
+    private var invalidatingTasks: [Int: InvalidationEntry] = [:]
+    private var globalClearingTask: InvalidationEntry?
 
     public init(
         locations: StorageLocations,
@@ -238,7 +254,7 @@ public actor UgoiraEngine {
         self.imagePipeline = imagePipeline
     }
 
-    public func loadFrames(illustId: Int) async throws -> [UgoiraFrameAsset] {
+    public func loadFrames(illustId: Int, forceRefresh: Bool = false) async throws -> [UgoiraFrameAsset] {
         if settings.isDemoMode {
             let demoFrames = await api.demo.ugoiraDemoFrames()
             var resolved: [UgoiraFrameAsset] = []
@@ -259,55 +275,249 @@ public actor UgoiraEngine {
             return resolved
         }
 
-        let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
-        let manifestURL = workDir.appendingPathComponent("frames.json")
-        if let data = try? Data(contentsOf: manifestURL),
-           let cached = try? JSONDecoder().decode([UgoiraFrameAsset].self, from: data),
-           !cached.isEmpty,
-           cached.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
-            let touchPath = manifestURL.path
-            Task.detached(priority: .utility) {
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: touchPath)
-            }
-            return cached
+        // Wait for any in-flight global clear or per-illust invalidation before reading disk cache.
+        while let clear = globalClearingTask {
+            await clear.task.value
+            try Task.checkCancellation()
+        }
+        while let inv = invalidatingTasks[illustId] {
+            await inv.task.value
+            try Task.checkCancellation()
         }
 
-        if let existing = inFlight[illustId] {
-            return try await existing.value
+        let initialGlobalGen = globalClearGeneration
+        let initialGen = cacheGenerations[illustId] ?? 0
+        let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
+        if !forceRefresh {
+            let manifestURL = workDir.appendingPathComponent("frames.json")
+            let cachedFrames: [UgoiraFrameAsset]? = await Task.detached(priority: .userInitiated) {
+                Self.validatedCachedFrames(manifestURL: manifestURL)
+            }.value
+            try Task.checkCancellation()
+            if let cachedFrames,
+               globalClearGeneration == initialGlobalGen,
+               (cacheGenerations[illustId] ?? 0) == initialGen {
+                return cachedFrames
+            }
+
+            // Re-wait if a global clear or per-illust invalidation started while checking disk cache.
+            while let clear = globalClearingTask {
+                await clear.task.value
+                try Task.checkCancellation()
+            }
+            while let inv = invalidatingTasks[illustId] {
+                await inv.task.value
+                try Task.checkCancellation()
+            }
+        }
+
+        let currentGlobalGen = globalClearGeneration
+        let currentGen = cacheGenerations[illustId] ?? 0
+        if let existing = inFlight[illustId],
+           existing.globalGeneration == currentGlobalGen,
+           existing.generation == currentGen {
+            return try await existing.task.value
         }
 
         let api = self.api
         let network = self.network
-        let task: Task<[UgoiraFrameAsset], Error> = Task.detached(priority: .userInitiated) {
+        let taskToken = UUID()
+        let expectedGlobalGen = currentGlobalGen
+        let expectedGen = currentGen
+        let task: Task<[UgoiraFrameAsset], Error> = Task.detached(priority: .userInitiated) { [weak self] in
+            try Task.checkCancellation()
             let meta = try await api.getUgoiraMetadata(illustId: illustId)
+            try Task.checkCancellation()
             guard let zipURL = URL(string: meta.zipUrls.medium) else {
                 throw PixAPTransportError.invalidURL(meta.zipUrls.medium)
             }
             let (req, policy) = await network.prepareImageRequest(for: zipURL, timeout: 60)
+            try Task.checkCancellation()
             let resp = try await network.send(req, policy: policy)
+            try Task.checkCancellation()
             guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
                 throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
             }
-            let files = try PureSwiftZipExtractor.extract(zipData: resp.data, to: workDir)
-            let frames: [UgoiraFrameAsset] = meta.frames.compactMap { frame in
-                guard let url = files[frame.file] else { return nil }
-                return UgoiraFrameAsset(path: url.path, delayMs: max(16, frame.delay))
+            let fm = FileManager.default
+            let parentDir = workDir.deletingLastPathComponent()
+            try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            // Prefix staging dir with `.tmp.` so cache pruning excludes active extractions.
+            let stagingDir = parentDir.appendingPathComponent(".tmp.\(illustId).\(UUID().uuidString)", isDirectory: true)
+            do {
+                let files = try PureSwiftZipExtractor.extract(zipData: resp.data, to: stagingDir)
+                try Task.checkCancellation()
+                var frames: [UgoiraFrameAsset] = []
+                frames.reserveCapacity(meta.frames.count)
+                for frame in meta.frames {
+                    guard let extractedURL = files[frame.file],
+                          Self.isValidExtractedFrameFile(at: extractedURL) else {
+                        throw UgoiraError.invalidZip("Invalid extracted Ugoira frame \(frame.file)")
+                    }
+                    let finalURL = workDir.appendingPathComponent(extractedURL.lastPathComponent)
+                    frames.append(UgoiraFrameAsset(path: finalURL.path, delayMs: max(16, frame.delay)))
+                }
+                guard !frames.isEmpty else { throw UgoiraError.emptyFrames }
+                if let encoded = try? JSONEncoder().encode(frames) {
+                    try encoded.write(to: stagingDir.appendingPathComponent("frames.json"), options: [])
+                }
+                try Task.checkCancellation()
+                guard let self else {
+                    try? fm.removeItem(at: stagingDir)
+                    throw CancellationError()
+                }
+                try await self.commitExtractedFrames(
+                    illustId: illustId,
+                    expectedGlobalGeneration: expectedGlobalGen,
+                    expectedGeneration: expectedGen,
+                    stagingDir: stagingDir,
+                    workDir: workDir
+                )
+                return frames
+            } catch {
+                try? fm.removeItem(at: stagingDir)
+                throw error
             }
-            guard !frames.isEmpty else { throw UgoiraError.emptyFrames }
-            if let encoded = try? JSONEncoder().encode(frames) {
-                try? encoded.write(to: manifestURL, options: .atomic)
-            }
-            return frames
         }
 
-        inFlight[illustId] = task
+        inFlight[illustId] = InFlightEntry(
+            token: taskToken,
+            globalGeneration: expectedGlobalGen,
+            generation: expectedGen,
+            task: task
+        )
         do {
             let result = try await task.value
-            inFlight.removeValue(forKey: illustId)
+            if inFlight[illustId]?.token == taskToken {
+                inFlight.removeValue(forKey: illustId)
+            }
             return result
         } catch {
-            inFlight.removeValue(forKey: illustId)
+            if inFlight[illustId]?.token == taskToken {
+                inFlight.removeValue(forKey: illustId)
+            }
             throw error
+        }
+    }
+
+    /// Actor-serialized commit: only the active generation may move `stagingDir` into `workDir`,
+    /// preventing a cancelled, invalidated, or pre-global-clear download from writing stale frames.
+    func commitExtractedFrames(
+        illustId: Int,
+        expectedGlobalGeneration: UInt64? = nil,
+        expectedGeneration: UInt64,
+        stagingDir: URL,
+        workDir: URL
+    ) throws {
+        let fm = FileManager.default
+        let globalMatches = (expectedGlobalGeneration == nil || expectedGlobalGeneration == globalClearGeneration)
+        guard !Task.isCancelled,
+              globalMatches,
+              (cacheGenerations[illustId] ?? 0) == expectedGeneration else {
+            try? fm.removeItem(at: stagingDir)
+            throw CancellationError()
+        }
+        try fm.createDirectory(at: workDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: workDir.path) {
+            _ = try fm.replaceItemAt(workDir, withItemAt: stagingDir, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: stagingDir, to: workDir)
+        }
+    }
+
+    /// Validates that an extracted frame file is non-empty and carries a readable image header
+    /// before committing `stagingDir` over an existing cached `workDir`.
+    private nonisolated static func isValidExtractedFrameFile(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber,
+              size.int64Value > 0 else {
+            return false
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return false
+        }
+        return CGImageSourceGetCount(source) > 0
+    }
+
+    /// Validates that `frames.json` decodes cleanly AND every single frame file exists on disk.
+    nonisolated static func validatedCachedFrames(manifestURL: URL) -> [UgoiraFrameAsset]? {
+        guard let data = try? Data(contentsOf: manifestURL),
+              let cached = try? JSONDecoder().decode([UgoiraFrameAsset].self, from: data),
+              !cached.isEmpty else {
+            return nil
+        }
+        let fm = FileManager.default
+        guard cached.allSatisfy({ fm.fileExists(atPath: $0.path) }) else {
+            return nil
+        }
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: manifestURL.path)
+        return cached
+    }
+
+    /// Removes the cached Ugoira frame directory under a bumped cache generation so any prior
+    /// in-flight download cannot commit stale frames or clear a newer download's tracking entry.
+    public func invalidateCache(illustId: Int) async {
+        cacheGenerations[illustId, default: 0] &+= 1
+        inFlight[illustId]?.task.cancel()
+        inFlight.removeValue(forKey: illustId)
+        let previousInv = invalidatingTasks[illustId]?.task
+        let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
+        let invToken = UUID()
+        let task = Task.detached(priority: .utility) {
+            await previousInv?.value
+            try? FileManager.default.removeItem(at: workDir)
+        }
+        invalidatingTasks[illustId] = InvalidationEntry(token: invToken, task: task)
+        await task.value
+        if invalidatingTasks[illustId]?.token == invToken {
+            invalidatingTasks.removeValue(forKey: illustId)
+        }
+    }
+
+    /// Cancels all in-flight Ugoira downloads, bumps the global clear generation so no pre-clear
+    /// extraction can commit stale frames afterward, and atomically rotates + removes the cache directory.
+    public func clearAllCache() async {
+        globalClearGeneration &+= 1
+        for entry in inFlight.values {
+            entry.task.cancel()
+        }
+        inFlight.removeAll()
+
+        let pendingPerIllust = invalidatingTasks.values.map(\.task)
+        invalidatingTasks.removeAll()
+        let previousGlobal = globalClearingTask?.task
+
+        let ugoiraDir = locations.ugoiraCacheDirectory
+        let fm = FileManager.default
+        var rotatedTrash: URL?
+        if fm.fileExists(atPath: ugoiraDir.path) {
+            let trash = ugoiraDir.deletingLastPathComponent()
+                .appendingPathComponent(".\(ugoiraDir.lastPathComponent).trash.\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fm.moveItem(at: ugoiraDir, to: trash)
+                rotatedTrash = trash
+            } catch {
+                // If atomic rotation fails, delete synchronously inside actor isolation
+                // before recreating the active directory so no off-actor delete can race new writes.
+                try? fm.removeItem(at: ugoiraDir)
+            }
+        }
+        try? fm.createDirectory(at: ugoiraDir, withIntermediateDirectories: true)
+
+        let clearToken = UUID()
+        let trashToDelete = rotatedTrash
+        let task = Task.detached(priority: .utility) {
+            await previousGlobal?.value
+            for t in pendingPerIllust {
+                await t.value
+            }
+            if let trashToDelete, FileManager.default.fileExists(atPath: trashToDelete.path) {
+                try? FileManager.default.removeItem(at: trashToDelete)
+            }
+        }
+        globalClearingTask = InvalidationEntry(token: clearToken, task: task)
+        await task.value
+        if globalClearingTask?.token == clearToken {
+            globalClearingTask = nil
         }
     }
 

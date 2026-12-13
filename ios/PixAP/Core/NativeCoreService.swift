@@ -274,14 +274,18 @@ final class NativeCoreService: Sendable {
 
     // MARK: - Artwork Detail & Comments
 
-    func fetchUgoiraFrames(illustId: Int) async -> [UgoiraFrameEntry] {
+    func fetchUgoiraFrames(illustId: Int, forceRefresh: Bool = false) async -> [UgoiraFrameEntry] {
         let rt = self.runtime
-        return await fetchUgoiraFrames(illustId: illustId, runtime: rt)
+        return await fetchUgoiraFrames(illustId: illustId, forceRefresh: forceRefresh, runtime: rt)
     }
 
-    private func fetchUgoiraFrames(illustId: Int, runtime rt: PixAPRuntime) async -> [UgoiraFrameEntry] {
+    private func fetchUgoiraFrames(
+        illustId: Int,
+        forceRefresh: Bool = false,
+        runtime rt: PixAPRuntime
+    ) async -> [UgoiraFrameEntry] {
         guard illustId > 0 else { return [] }
-        guard let frames = try? await rt.ugoira.loadFrames(illustId: illustId),
+        guard let frames = try? await rt.ugoira.loadFrames(illustId: illustId, forceRefresh: forceRefresh),
               !frames.isEmpty,
               rt === PixAPRuntime.shared else {
             return []

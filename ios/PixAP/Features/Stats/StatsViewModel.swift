@@ -72,76 +72,6 @@ struct StatsLiquidGlassSegmentedBar: UIViewRepresentable {
     }
 }
 
-// MARK: - Zero-Network Local Author Avatar
-
-/// Strictly offline author avatar view for Statistics: uses only bundled demo assets or existing
-/// local image cache, and renders a refined glass-monogram fallback when uncached (ZERO network).
-struct StatsLocalAuthorAvatarView: View {
-    let authorId: Int
-    let authorName: String
-    let avatarUrl: String
-    let size: CGFloat
-
-    private static let palettes: [(Color, Color)] = [
-        (Color(red: 0.25, green: 0.56, blue: 0.98), Color(red: 0.42, green: 0.36, blue: 0.96)),
-        (Color(red: 0.16, green: 0.72, blue: 0.66), Color(red: 0.22, green: 0.54, blue: 0.88)),
-        (Color(red: 0.96, green: 0.52, blue: 0.24), Color(red: 0.92, green: 0.32, blue: 0.46)),
-        (Color(red: 0.68, green: 0.40, blue: 0.96), Color(red: 0.92, green: 0.44, blue: 0.72)),
-        (Color(red: 0.24, green: 0.68, blue: 0.46), Color(red: 0.18, green: 0.56, blue: 0.72)),
-    ]
-
-    private var cachedImage: UIImage? {
-        guard !avatarUrl.isEmpty else { return nil }
-        if let localPath = DemoAssetBundle.filePath(for: avatarUrl) {
-            return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil, maxPixelDimension: size * 3)
-        }
-        if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: nil, url: avatarUrl, maxPixelDimension: size * 3) {
-            return cached
-        }
-        if let cachedFile = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: avatarUrl) {
-            return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: cachedFile.path, url: nil, maxPixelDimension: size * 3)
-        }
-        if let fallback = DemoGalleryCatalog.fallbackBundledURL(for: avatarUrl) {
-            return NativeArtworkImageLoader.shared.cachedOrLocalImage(path: fallback.path, url: nil, maxPixelDimension: size * 3)
-        }
-        return nil
-    }
-
-    private var monogram: String {
-        let trimmed = authorName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "?" }
-        return String(first).uppercased()
-    }
-
-    var body: some View {
-        let palette = Self.palettes[abs(authorId) % Self.palettes.count]
-        Group {
-            if let image = cachedImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [palette.0, palette.1],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Text(monogram)
-                        .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .overlay(
-            Circle()
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
-        )
-    }
-}
-
 // MARK: - Formatting & Palette Tokens
 
 enum StatsPalette {
@@ -189,10 +119,70 @@ enum StatsFormatters {
         return language == .enUS ? "0m" : "0\(l10n("stats_unit_min_short", language: language, fallback: "分"))"
     }
 
+    private static let formatterLock = NSLock()
+    private static let decimalFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = ","
+        return f
+    }()
+
+    private nonisolated(unsafe) static var weekFormatters: [AppLanguage: DateFormatter] = [:]
+    private nonisolated(unsafe) static var monthFormatters: [AppLanguage: DateFormatter] = [:]
+
+    private static func formatWeekRange(start: Date, end: Date, language: AppLanguage) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        let fmt: DateFormatter
+        if let cached = weekFormatters[language] {
+            fmt = cached
+        } else {
+            let f = DateFormatter()
+            let locale = Locale(identifier: language.localeIdentifier)
+            switch language {
+            case .enUS:
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.dateFormat = "MMM d"
+            case .ko:
+                f.locale = locale
+                f.dateFormat = "M월 d일"
+            default:
+                f.locale = locale
+                f.dateFormat = "M月d日"
+            }
+            weekFormatters[language] = f
+            fmt = f
+        }
+        return "\(fmt.string(from: start)) – \(fmt.string(from: end))"
+    }
+
+    private static func formatMonth(date: Date, language: AppLanguage) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        let fmt: DateFormatter
+        if let cached = monthFormatters[language] {
+            fmt = cached
+        } else {
+            let f = DateFormatter()
+            let locale = Locale(identifier: language.localeIdentifier)
+            switch language {
+            case .enUS:
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.dateFormat = "MMMM yyyy"
+            case .ko:
+                f.locale = locale
+                f.dateFormat = "yyyy년 M월"
+            default:
+                f.locale = locale
+                f.dateFormat = "yyyy年M月"
+            }
+            monthFormatters[language] = f
+            fmt = f
+        }
+        return fmt.string(from: date)
+    }
+
     static func compactCount(_ value: Int, language: AppLanguage) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
         if value >= 100_000 {
             if language == .zhCN || language == .zhTW || language == .ja {
                 let wan = Double(value) / 10_000.0
@@ -201,7 +191,9 @@ enum StatsFormatters {
             let k = Double(value) / 1_000.0
             return String(format: "%.1fK", k)
         }
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return decimalFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 
     static func novelWords(_ words: Int, language: AppLanguage) -> String {
@@ -223,7 +215,6 @@ enum StatsFormatters {
     }
 
     static func periodTitle(scope: StatsTimeScope, anchorDate: Date, language: AppLanguage, calendar: Calendar = .current) -> String {
-        let locale = Locale(identifier: language.localeIdentifier)
         switch scope {
         case .week:
             var cal = calendar
@@ -232,33 +223,9 @@ enum StatsFormatters {
                   let end = cal.date(byAdding: .day, value: 6, to: interval.start) else {
                 return l10n("stats_scope_week", language: language, fallback: "本周")
             }
-            let fmt = DateFormatter()
-            switch language {
-            case .enUS:
-                fmt.locale = Locale(identifier: "en_US_POSIX")
-                fmt.dateFormat = "MMM d"
-            case .ko:
-                fmt.locale = locale
-                fmt.dateFormat = "M월 d일"
-            default:
-                fmt.locale = locale
-                fmt.dateFormat = "M月d日"
-            }
-            return "\(fmt.string(from: interval.start)) – \(fmt.string(from: end))"
+            return formatWeekRange(start: interval.start, end: end, language: language)
         case .month:
-            let fmt = DateFormatter()
-            switch language {
-            case .enUS:
-                fmt.locale = Locale(identifier: "en_US_POSIX")
-                fmt.dateFormat = "MMMM yyyy"
-            case .ko:
-                fmt.locale = locale
-                fmt.dateFormat = "yyyy년 M월"
-            default:
-                fmt.locale = locale
-                fmt.dateFormat = "yyyy年M月"
-            }
-            return fmt.string(from: anchorDate)
+            return formatMonth(date: anchorDate, language: language)
         case .year:
             let year = calendar.component(.year, from: anchorDate)
             switch language {
@@ -347,10 +314,12 @@ final class StatsViewModel: ObservableObject {
     @Published var snapshot: StatsSnapshot?
     @Published var hiddenTags: [StatsHiddenTagRecord] = []
     @Published var isLoading: Bool = false
+    @Published var isClearingStats: Bool = false
 
     private var observers: [NSObjectProtocol] = []
     private var loadTask: Task<Void, Never>?
     private var gateTask: Task<Void, Never>?
+    private var pendingMutationTask: Task<Void, Never>?
     private var scheduledCoalescedReload = false
     private var hasAutoPromptedCurrentVisit = false
     private var isViewVisible = false
@@ -374,11 +343,19 @@ final class StatsViewModel: ObservableObject {
         observers.append(
             nc.addObserver(forName: .pixapAccountDidChange, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: true)
                     guard let self else { return }
                     self.relockImmediately(resetDataState: true)
                     if self.isViewVisible && !self.isAppInBackground {
                         self.handleAppear()
                     }
+                }
+            }
+        )
+        observers.append(
+            nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: true)
                 }
             }
         )
@@ -490,6 +467,10 @@ final class StatsViewModel: ObservableObject {
 
         gateTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            if let pendingMutation = self.pendingMutationTask {
+                await pendingMutation.value
+                guard !Task.isCancelled else { return }
+            }
             let activeAccount = await self.runtime.auth.activeAccount()
             guard !Task.isCancelled else { return }
             let key = BrowsingStatsAccountScope.key(forUserId: activeAccount?.userId)
@@ -649,6 +630,10 @@ final class StatsViewModel: ObservableObject {
 
         loadTask = Task { [weak self] in
             guard let self else { return }
+            if let pendingMutation = self.pendingMutationTask {
+                await pendingMutation.value
+                guard !Task.isCancelled else { return }
+            }
             let activeAccount = await self.runtime.auth.activeAccount()
             let key = BrowsingStatsAccountScope.key(forUserId: activeAccount?.userId)
             let displayName = activeAccount?.name ?? self.l10n("stats_guest_account", fallback: "游客")
@@ -761,46 +746,128 @@ final class StatsViewModel: ObservableObject {
         }
     }
 
+    /// Chains all SQLite write mutations (`hideTag`, `unhideTag`, `clearAccount`, `clearAll`)
+    /// into a single FIFO serial task chain so user actions always execute strictly in click order.
+    private func enqueueSerialMutation(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = pendingMutationTask
+        let mutationId = UUID()
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            await operation()
+            if let self, self.latestMutationID == mutationId {
+                self.pendingMutationTask = nil
+            }
+        }
+        latestMutationID = mutationId
+        pendingMutationTask = task
+    }
+
+    private var latestMutationID = UUID()
+
     func hideTag(_ tagName: String) {
         let key = accountKey
-        try? runtime.activeStatsDisplayStore.hideTag(accountKey: key, tagName: tagName)
+        let store = runtime.activeStatsDisplayStore
         PixAPHaptics.impact(.light)
-        NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        enqueueSerialMutation {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try store.hideTag(accountKey: key, tagName: tagName)
+                }.value
+                NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+            } catch {
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(error.localizedDescription)
+            }
+        }
     }
 
     func unhideTag(_ tagName: String) {
         let key = accountKey
-        try? runtime.activeStatsDisplayStore.unhideTag(accountKey: key, tagName: tagName)
+        let store = runtime.activeStatsDisplayStore
         PixAPHaptics.impact(.light)
-        NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        enqueueSerialMutation {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try store.unhideTag(accountKey: key, tagName: tagName)
+                }.value
+                NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+            } catch {
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(error.localizedDescription)
+            }
+        }
     }
 
     func clearCurrentAccountStats() {
+        guard !isClearingStats else { return }
+        isClearingStats = true
+        loadTask?.cancel()
+        loadTask = nil
         let key = accountKey
-        try? runtime.activeStatsDisplayStore.clearAccount(key)
-        let mockChanged = runtime.settings.debugMockBrowsingStatsEnabled
-        if mockChanged {
-            isUsingMockData = false
-            runtime.settings.debugMockBrowsingStatsEnabled = false
-        }
-        PixAPHaptics.notification(.success)
-        NativeHUD.showSuccess(l10n("stats_cleared_toast", fallback: "已清除统计数据"))
-        if !mockChanged {
-            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        let store = runtime.activeStatsDisplayStore
+
+        enqueueSerialMutation { [weak self] in
+            defer { self?.isClearingStats = false }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try store.clearAccount(key)
+                }.value
+                let mockChanged = PixAPRuntime.shared.settings.debugMockBrowsingStatsEnabled
+                if mockChanged {
+                    self?.isUsingMockData = false
+                    PixAPRuntime.shared.settings.debugMockBrowsingStatsEnabled = false
+                }
+                StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: false)
+                self?.snapshot = nil
+                self?.hiddenTags = []
+                self?.hasAnyStoredData = false
+                PixAPHaptics.notification(.success)
+                NativeHUD.showSuccess(
+                    PixAPL10n.text("stats_cleared_toast", language: PixAPRuntime.shared.settings.language, fallback: "已清除统计数据")
+                )
+                if !mockChanged {
+                    NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+                }
+            } catch {
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 
     func clearAllAccountsStats() {
-        try? runtime.activeStatsDisplayStore.clearAll()
-        let mockChanged = runtime.settings.debugMockBrowsingStatsEnabled
-        if mockChanged {
-            isUsingMockData = false
-            runtime.settings.debugMockBrowsingStatsEnabled = false
-        }
-        PixAPHaptics.notification(.success)
-        NativeHUD.showSuccess(l10n("stats_cleared_toast", fallback: "已清除统计数据"))
-        if !mockChanged {
-            NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+        guard !isClearingStats else { return }
+        isClearingStats = true
+        loadTask?.cancel()
+        loadTask = nil
+        let store = runtime.activeStatsDisplayStore
+
+        enqueueSerialMutation { [weak self] in
+            defer { self?.isClearingStats = false }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try store.clearAll()
+                }.value
+                let mockChanged = PixAPRuntime.shared.settings.debugMockBrowsingStatsEnabled
+                if mockChanged {
+                    self?.isUsingMockData = false
+                    PixAPRuntime.shared.settings.debugMockBrowsingStatsEnabled = false
+                }
+                StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: false)
+                self?.snapshot = nil
+                self?.hiddenTags = []
+                self?.hasAnyStoredData = false
+                PixAPHaptics.notification(.success)
+                NativeHUD.showSuccess(
+                    PixAPL10n.text("stats_cleared_toast", language: PixAPRuntime.shared.settings.language, fallback: "已清除统计数据")
+                )
+                if !mockChanged {
+                    NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
+                }
+            } catch {
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(error.localizedDescription)
+            }
         }
     }
 

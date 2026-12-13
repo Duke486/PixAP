@@ -145,20 +145,24 @@ extension ArtworkDetailViewController {
             captionTextView.attributedText = nil
             return
         }
-        let attributed: NSAttributedString
+        let useTranslation = !showingOriginalTranslation
+            && TranslationService.shared.isFeatureAvailable
+            && (translatedCaption?.isEmpty == false)
         let renderKey: String
-        if !showingOriginalTranslation,
-           TranslationService.shared.isFeatureAvailable,
-           let translated = translatedCaption,
-           !translated.isEmpty {
+        if useTranslation, let translated = translatedCaption {
             renderKey = "tr|\(translated)"
-            attributed = buildPlainTextCaptionAttributedString(from: translated)
         } else {
             renderKey = "orig|\(detail.caption)"
-            attributed = buildRichCaptionAttributedString(fromHTML: detail.caption)
         }
         guard renderKey != lastCaptionRenderedKey else { return }
         lastCaptionRenderedKey = renderKey
+
+        let attributed: NSAttributedString
+        if useTranslation, let translated = translatedCaption {
+            attributed = buildPlainTextCaptionAttributedString(from: translated)
+        } else {
+            attributed = buildRichCaptionAttributedString(fromHTML: detail.caption)
+        }
 
         let applyBlock = {
             self.captionTextView.attributedText = attributed

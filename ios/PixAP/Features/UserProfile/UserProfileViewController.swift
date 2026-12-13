@@ -45,6 +45,7 @@ final class UserProfileViewController: UIViewController,
 
     private let userId: Int
     private let waterfallLayout = WaterfallLayout()
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let refreshControl = UIRefreshControl()
     private let errorStateView = NativeErrorStateView()
@@ -261,6 +262,7 @@ final class UserProfileViewController: UIViewController,
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
         if bioTranslationHandle != nil {
             bioTranslationHandle?.cancel()
             bioTranslationHandle = nil
@@ -384,6 +386,17 @@ final class UserProfileViewController: UIViewController,
         collectionView.selfSizingInvalidation = .disabled
         collectionView.dataSource = self
         collectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self, indexPath.section == 1, self.primaryTab != 2 else { return nil }
+                let list = self.activeArtworks
+                return list.indices.contains(indexPath.item) ? list[indexPath.item] : nil
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        collectionView.prefetchDataSource = prefetcher
 
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         collectionView.refreshControl = refreshControl
@@ -1102,6 +1115,7 @@ final class UserProfileViewController: UIViewController,
         let cursor: String?
         if isManga {
             if reset {
+                artworkPrefetcher?.cancelAll()
                 mangaGeneration += 1
                 isLoadingMoreManga = true
                 mangaNextUrl = nil
@@ -1118,6 +1132,7 @@ final class UserProfileViewController: UIViewController,
             cursor = reset ? nil : mangaNextUrl
         } else {
             if reset {
+                artworkPrefetcher?.cancelAll()
                 illustsGeneration += 1
                 isLoadingMoreIllusts = true
                 illustNextUrl = nil
@@ -1203,6 +1218,7 @@ final class UserProfileViewController: UIViewController,
         let uid = userId
         let bookmarksTab = PrimaryTab.bookmarks.rawValue
         if reset {
+            artworkPrefetcher?.cancelAll()
             bookmarksGeneration += 1
             isLoadingMoreBookmarks = true
             bookmarksNextUrl = nil

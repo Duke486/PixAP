@@ -76,8 +76,15 @@ private final class ProfileBioDetailButton: UIControl {
 final class ProfileHeaderCell: UICollectionViewCell {
     static let reuseIdentifier = "ProfileHeaderCell"
 
+    private static var cachedPreferredHeightKey: (isPad: Bool, category: UIContentSizeCategory)?
+    private static var cachedPreferredHeightValue: CGFloat = 334
+
     static func preferredHeight(forWidth _: CGFloat = 0) -> CGFloat {
         let isPad = UIDevice.current.isPadOrMac
+        let category = UIApplication.shared.preferredContentSizeCategory
+        if let key = cachedPreferredHeightKey, key.isPad == isPad, key.category == category {
+            return cachedPreferredHeightValue
+        }
         let bannerHeight: CGFloat = isPad ? 172 : 154
         let nameFont = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
         let captionFont = UIFont.preferredFont(forTextStyle: .caption1)
@@ -97,7 +104,10 @@ final class ProfileHeaderCell: UICollectionViewCell {
             + 8 // bottom breathing margin
 
         let minimumHeight: CGFloat = isPad ? 364 : 334
-        return max(minimumHeight, computed)
+        let value = max(minimumHeight, computed)
+        cachedPreferredHeightKey = (isPad, category)
+        cachedPreferredHeightValue = value
+        return value
     }
 
     private let centeredColumn = UIView()
@@ -270,7 +280,11 @@ final class ProfileHeaderCell: UICollectionViewCell {
 
         NativeArtworkImageLoader.shared.cancel(bannerToken)
         bannerToken = nil
-        if let cachedBanner = NativeArtworkImageLoader.shared.cachedImage(path: profile.bannerPath, url: profile.bannerUrl) {
+        if let cachedBanner = NativeArtworkImageLoader.shared.cachedImage(
+            path: profile.bannerPath,
+            url: profile.bannerUrl,
+            maxPixelDimension: 1024
+        ) {
             bannerImageView.setArtworkImage(cachedBanner, animated: false)
         } else {
             bannerImageView.image = nil
@@ -278,7 +292,8 @@ final class ProfileHeaderCell: UICollectionViewCell {
             bannerToken = NativeArtworkImageLoader.shared.loadImage(
                 path: profile.bannerPath,
                 url: profile.bannerUrl,
-                priority: true
+                priority: true,
+                maxPixelDimension: 1024
             ) { [weak self] img in
                 guard let self, let img else { return }
                 self.bannerImageView.setArtworkImage(img, animated: true)
@@ -288,13 +303,18 @@ final class ProfileHeaderCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
         let avatarUrl = profile.avatarUrl.isEmpty ? nil : profile.avatarUrl
-        if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(path: profile.avatarPath, url: avatarUrl) {
+        if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
+            path: profile.avatarPath,
+            url: avatarUrl,
+            maxPixelDimension: 256
+        ) {
             avatarImageView.setArtworkImage(cachedAvatar, animated: false)
         } else {
             avatarToken = NativeArtworkImageLoader.shared.loadImage(
                 path: profile.avatarPath,
                 url: avatarUrl,
-                priority: true
+                priority: true,
+                maxPixelDimension: 256
             ) { [weak self] img in
                 guard let self, let img else { return }
                 self.avatarImageView.setArtworkImage(img, animated: true)

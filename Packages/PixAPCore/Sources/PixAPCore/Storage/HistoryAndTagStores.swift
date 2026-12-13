@@ -178,6 +178,10 @@ public final class IllustHistoryStore: @unchecked Sendable {
         return saved
     }
 
+    public func hasAnyData() throws -> Bool {
+        try !db().query("SELECT 1 FROM illustpersist LIMIT 1;").isEmpty
+    }
+
     public func all(newestFirst: Bool = true) throws -> [IllustHistoryRecord] {
         let order = newestFirst ? "DESC" : "ASC"
         let rows = try db().query("SELECT * FROM illustpersist ORDER BY time \(order);")
@@ -638,6 +642,10 @@ public final class NovelHistoryStore: @unchecked Sendable {
             saved.id = Int(rowId)
         }
         return saved
+    }
+
+    public func hasAnyData() throws -> Bool {
+        try !db().query("SELECT 1 FROM Novelpersist LIMIT 1;").isEmpty
     }
 
     public func all() throws -> [NovelHistoryRecord] {

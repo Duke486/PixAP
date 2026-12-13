@@ -376,6 +376,13 @@ public final class BrowsingStatsStore: @unchecked Sendable {
         }
     }
 
+    public func hasAnyDataAcrossAllAccounts() throws -> Bool {
+        let c = try db()
+        if try !c.query("SELECT 1 FROM stats_view_events LIMIT 1;").isEmpty { return true }
+        if try !c.query("SELECT 1 FROM stats_usage_sessions LIMIT 1;").isEmpty { return true }
+        return try !c.query("SELECT 1 FROM stats_hidden_tags LIMIT 1;").isEmpty
+    }
+
     public func hasAnyData(accountKey: String) throws -> Bool {
         let c = try db()
         let hasEvent = try !c.query(

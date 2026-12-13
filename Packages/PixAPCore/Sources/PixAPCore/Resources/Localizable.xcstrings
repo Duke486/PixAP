@@ -3265,6 +3265,108 @@
         }
       }
     },
+    "comic_translation_peek_guide_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap any translated region to peek at the original artwork text, and tap again to restore the translation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点任意译文区域可切换查看原图文字，再次点按即可恢复译文。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點任意譯文區域可切換查看原圖文字，再次點按即可恢復譯文。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任意の翻訳エリアをタップすると元の画像テキストに切り替わり、もう一度タップすると翻訳に戻ります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "번역된 영역을 탭하면 원문 이미지를 확인할 수 있으며, 다시 탭하면 번역으로 돌아갑니다."
+          }
+        }
+      }
+    },
+    "comic_translation_peek_guide_spotlight_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap highlighted translation to view original"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按高亮译文查看原文"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按高亮譯文查看原文"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ハイライトされた翻訳をタップして原文を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "강조된 번역을 탭해 원문 보기"
+          }
+        }
+      }
+    },
+    "comic_translation_peek_guide_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap translation to view original"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按译文即可查看原文"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按譯文即可查看原文"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻訳をタップして原文を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "번역을 탭해 원문 보기"
+          }
+        }
+      }
+    },
     "comment_copied": {
       "localizations": {
         "en": {
@@ -4723,6 +4825,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "적용됨: 다음 DS 이미지 번역 확인 시 실제 검증을 수행합니다"
+          }
+        }
+      }
+    },
+    "debug_reset_comic_translation_peek_guide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Image Translation Peek Guide"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新触发图片翻译查看原文引导"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新觸發圖片翻譯查看原文引導"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像翻訳の原文表示案内をリセット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지 번역 원문 보기 안내 초기화"
+          }
+        }
+      }
+    },
+    "debug_reset_comic_translation_peek_guide_done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image translation peek guide reset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重置图片翻译查看原文引导"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已重設圖片翻譯查看原文引導"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像翻訳の原文表示案内をリセットしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이미지 번역 원문 보기 안내가 초기화되었습니다"
           }
         }
       }

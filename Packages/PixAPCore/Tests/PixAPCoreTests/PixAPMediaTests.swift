@@ -536,4 +536,413 @@ final class PixAPMediaTests: XCTestCase {
         d.append(UInt8((v >> 16) & 0xFF))
         d.append(UInt8((v >> 24) & 0xFF))
     }
+
+    func testUgoiraValidatedCachedFramesRejectsMissingMiddleFrameAndInvalidateRemovesDir() async throws {
+        let suite = "com.duke486.pixap.ugoiratest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let hoster = HosterStore(settings: settings)
+        let net = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let auth = AuthSessionManager(
+            accountStore: AccountStore(locations: locations, credentialVault: InMemoryAccountCredentialVault()),
+            settings: settings,
+            network: net
+        )
+        let api = PixivAPIClient(network: net, auth: auth, settings: settings, demo: DemoCatalog())
+        let engine = UgoiraEngine(locations: locations, settings: settings, api: api, network: net)
+
+        let illustId = 778899
+        let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+        var frames: [UgoiraFrameAsset] = []
+        for idx in 0..<20 {
+            let url = workDir.appendingPathComponent(String(format: "%06d.jpg", idx))
+            try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: url)
+            frames.append(UgoiraFrameAsset(path: url.path, delayMs: 33))
+        }
+        let manifestURL = workDir.appendingPathComponent("frames.json")
+        try JSONEncoder().encode(frames).write(to: manifestURL)
+
+        // All 20 frames intact -> cache validates cleanly.
+        let valid = UgoiraEngine.validatedCachedFrames(manifestURL: manifestURL)
+        XCTAssertEqual(valid?.count, 20)
+
+        // Remove ONLY a middle frame (#10) while first (#0) and last (#19) remain intact.
+        try FileManager.default.removeItem(atPath: frames[10].path)
+        XCTAssertNil(
+            UgoiraEngine.validatedCachedFrames(manifestURL: manifestURL),
+            "Cache validation must reject a missing middle frame even when first and last frames exist"
+        )
+
+        // Verify explicit cache invalidation removes the corrupted directory cleanly.
+        await engine.invalidateCache(illustId: illustId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workDir.path))
+
+        // Generation guard: a stale generation (0) cannot commit frames after invalidateCache bumped generation to 1.
+        let staleStaging = locations.ugoiraCacheDirectory.appendingPathComponent(".\(illustId).staging.stale", isDirectory: true)
+        try FileManager.default.createDirectory(at: staleStaging, withIntermediateDirectories: true)
+        try Data("stale".utf8).write(to: staleStaging.appendingPathComponent("frames.json"))
+        do {
+            try await engine.commitExtractedFrames(
+                illustId: illustId,
+                expectedGeneration: 0,
+                stagingDir: staleStaging,
+                workDir: workDir
+            )
+            XCTFail("Stale generation commit must be rejected with CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workDir.path), "Rejected stale commit must not recreate workDir")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleStaging.path), "Rejected stale staging dir must be cleaned up")
+
+        // Current generation (1) commits atomically into workDir.
+        let freshStaging = locations.ugoiraCacheDirectory.appendingPathComponent(".\(illustId).staging.fresh", isDirectory: true)
+        try FileManager.default.createDirectory(at: freshStaging, withIntermediateDirectories: true)
+        try Data("fresh".utf8).write(to: freshStaging.appendingPathComponent("frames.json"))
+        try await engine.commitExtractedFrames(
+            illustId: illustId,
+            expectedGlobalGeneration: 0,
+            expectedGeneration: 1,
+            stagingDir: freshStaging,
+            workDir: workDir
+        )
+        XCTAssertEqual(try Data(contentsOf: workDir.appendingPathComponent("frames.json")), Data("fresh".utf8))
+
+        // Global clearAllCache() removes the cached directory and rejects any pre-clear global generation (0).
+        await engine.clearAllCache()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workDir.path))
+        let preClearStaging = locations.ugoiraCacheDirectory.appendingPathComponent(".\(illustId).staging.preclear", isDirectory: true)
+        try FileManager.default.createDirectory(at: preClearStaging, withIntermediateDirectories: true)
+        try Data("preclear".utf8).write(to: preClearStaging.appendingPathComponent("frames.json"))
+        do {
+            try await engine.commitExtractedFrames(
+                illustId: illustId,
+                expectedGlobalGeneration: 0,
+                expectedGeneration: 1,
+                stagingDir: preClearStaging,
+                workDir: workDir
+            )
+            XCTFail("Pre-global-clear commit must be rejected with CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workDir.path))
+
+        // Post-global-clear generation (1) commits cleanly.
+        let postClearStaging = locations.ugoiraCacheDirectory.appendingPathComponent(".\(illustId).staging.postclear", isDirectory: true)
+        try FileManager.default.createDirectory(at: postClearStaging, withIntermediateDirectories: true)
+        try Data("postclear".utf8).write(to: postClearStaging.appendingPathComponent("frames.json"))
+        try await engine.commitExtractedFrames(
+            illustId: illustId,
+            expectedGlobalGeneration: 1,
+            expectedGeneration: 1,
+            stagingDir: postClearStaging,
+            workDir: workDir
+        )
+        XCTAssertEqual(try Data(contentsOf: workDir.appendingPathComponent("frames.json")), Data("postclear".utf8))
+    }
+
+    func testImagePipelineClearCacheCancelsInFlightAndPreventsStaleWriteback() async throws {
+        let suite = "com.duke486.pixap.clearrace.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor FetchGate {
+            private var startedContinuation: CheckedContinuation<Void, Never>?
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+            private var hasStarted = false
+            private var isReleased = false
+
+            func markStartedAndWait() async {
+                hasStarted = true
+                startedContinuation?.resume()
+                startedContinuation = nil
+                if isReleased { return }
+                await withCheckedContinuation { cont in
+                    releaseContinuation = cont
+                }
+            }
+
+            func waitUntilStarted() async {
+                if hasStarted { return }
+                await withCheckedContinuation { cont in
+                    startedContinuation = cont
+                }
+            }
+
+            func release() {
+                isReleased = true
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+        }
+
+        let gate = FetchGate()
+        let fakeJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xAA, 0xBB])
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: true, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+        let hoster = HosterStore(settings: settings)
+        let net = PixivNetworkEngine(settings: settings, hoster: hoster)
+
+        let pipeline = PixAPImagePipeline(
+            locations: locations,
+            settings: settings,
+            network: net,
+            demoGalleryFetcher: { _ in
+                await gate.markStartedAndWait()
+                return (fakeJPEG, 200)
+            }
+        )
+
+        let art = DemoGalleryCatalog.artworks[0]
+        let inFlightFetch = Task {
+            try await pipeline.fetchImageFileURL(for: art.primaryURLString)
+        }
+
+        // Wait until the fetch is actively in flight, then clearCache() concurrently.
+        await gate.waitUntilStarted()
+        await pipeline.clearCache()
+        await gate.release()
+
+        do {
+            _ = try await inFlightFetch.value
+            XCTFail("In-flight fetch running across clearCache() must be cancelled")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        // Verify the old fetch did NOT write back a stale file into the newly rotated directory.
+        XCTAssertNil(pipeline.cachedFileURLIfPresent(for: art.primaryURLString))
+        let bytesAfterClear = await pipeline.cacheSizeBytes()
+        XCTAssertEqual(bytesAfterClear, 0)
+
+        // Verify a fresh fetch after clearCache() succeeds cleanly.
+        let freshURL = try await pipeline.fetchImageFileURL(for: art.primaryURLString)
+        XCTAssertEqual(try Data(contentsOf: freshURL), fakeJPEG)
+    }
+
+    func testDemoModeClearCacheNeverDeletesLiveUgoiraCacheAndForceRefreshPreservesOnFailure() async throws {
+        let suite = "com.duke486.pixap.ugoiraisolation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let liveLocations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let demoLocations = StorageLocations(documentsDirectory: tempRoot, demoMode: true, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        XCTAssertNotEqual(liveLocations.ugoiraCacheDirectory.path, demoLocations.ugoiraCacheDirectory.path)
+        XCTAssertEqual(liveLocations.ugoiraCacheDirectory.lastPathComponent, "PixAPUgoira")
+        XCTAssertEqual(demoLocations.ugoiraCacheDirectory.lastPathComponent, "PixAPUgoira_demo")
+
+        let liveSettings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let demoSettings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+        let liveNet = PixivNetworkEngine(settings: liveSettings, hoster: HosterStore(settings: liveSettings))
+        let demoNet = PixivNetworkEngine(settings: demoSettings, hoster: HosterStore(settings: demoSettings))
+        let liveAuth = AuthSessionManager(
+            accountStore: AccountStore(locations: liveLocations, credentialVault: InMemoryAccountCredentialVault()),
+            settings: liveSettings,
+            network: liveNet
+        )
+        let demoAuth = AuthSessionManager(
+            accountStore: AccountStore(locations: demoLocations, credentialVault: InMemoryAccountCredentialVault()),
+            settings: demoSettings,
+            network: demoNet
+        )
+        let liveAPI = PixivAPIClient(network: liveNet, auth: liveAuth, settings: liveSettings, demo: DemoCatalog())
+        let demoAPI = PixivAPIClient(network: demoNet, auth: demoAuth, settings: demoSettings, demo: DemoCatalog())
+
+        let livePipeline = PixAPImagePipeline(locations: liveLocations, settings: liveSettings, network: liveNet)
+        let demoPipeline = PixAPImagePipeline(locations: demoLocations, settings: demoSettings, network: demoNet)
+        let liveUgoira = UgoiraEngine(locations: liveLocations, settings: liveSettings, api: liveAPI, network: liveNet, imagePipeline: livePipeline)
+        let demoUgoira = UgoiraEngine(locations: demoLocations, settings: demoSettings, api: demoAPI, network: demoNet, imagePipeline: demoPipeline)
+
+        // Seed a valid live Ugoira cache entry.
+        let illustId = 665544
+        let liveWorkDir = liveLocations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
+        try FileManager.default.createDirectory(at: liveWorkDir, withIntermediateDirectories: true)
+        let frameURL = liveWorkDir.appendingPathComponent("000000.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: frameURL)
+        let manifestURL = liveWorkDir.appendingPathComponent("frames.json")
+        try JSONEncoder().encode([UgoiraFrameAsset(path: frameURL.path, delayMs: 40)]).write(to: manifestURL)
+
+        // 1) DemoMode clearCache (both UgoiraEngine and ImagePipeline) must NEVER touch live PixAPUgoira.
+        await demoUgoira.clearAllCache()
+        await demoPipeline.clearCache()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: frameURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manifestURL.path))
+
+        // 2) Single-owner guarantee: live ImagePipeline.clearCache() must NOT delete PixAPUgoira.
+        await livePipeline.clearCache()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: frameURL.path))
+
+        // 3) Non-destructive repair: forceRefresh failing (logged-out / offline) must keep existing frames intact.
+        do {
+            _ = try await liveUgoira.loadFrames(illustId: illustId, forceRefresh: true)
+            XCTFail("Unauthenticated forceRefresh must fail")
+        } catch {
+            // Expected failure
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: frameURL.path), "Failed forceRefresh must preserve existing valid frames")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manifestURL.path))
+
+        // 4) Live UgoiraEngine.clearAllCache() cleanly removes live PixAPUgoira.
+        await liveUgoira.clearAllCache()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: liveWorkDir.path))
+    }
+
+    func testDiskCachePruneProtectsActiveUgoiraStagingAndFreshBundlesUnderTightLimit() throws {
+        let imgDir = tempRoot.appendingPathComponent("PruneImages", isDirectory: true)
+        let ugoiraDir = tempRoot.appendingPathComponent("PruneUgoira", isDirectory: true)
+        try FileManager.default.createDirectory(at: imgDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: ugoiraDir, withIntermediateDirectories: true)
+
+        let now = Date()
+        let fm = FileManager.default
+
+        // 1) Active Ugoira staging directory (`.tmp.<id>.<uuid>`), created right now (500 bytes).
+        let activeStaging = ugoiraDir.appendingPathComponent(".tmp.1001.\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: activeStaging, withIntermediateDirectories: true)
+        try Data(repeating: 0xAA, count: 500).write(to: activeStaging.appendingPathComponent("000000.jpg"))
+
+        // 2) Abandoned staging directory older than 2 hours -> should be reaped.
+        let abandonedStaging = ugoiraDir.appendingPathComponent(".tmp.1002.old", isDirectory: true)
+        try fm.createDirectory(at: abandonedStaging, withIntermediateDirectories: true)
+        let oldStagingFile = abandonedStaging.appendingPathComponent("000000.jpg")
+        try Data(repeating: 0xBB, count: 500).write(to: oldStagingFile)
+        let twoHoursAgo = now.addingTimeInterval(-7200)
+        try fm.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: oldStagingFile.path)
+        try fm.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: abandonedStaging.path)
+
+        // 3) Freshly committed Ugoira bundle (5s ago) -> protected from immediate LRU eviction.
+        let freshBundle = ugoiraDir.appendingPathComponent("2001", isDirectory: true)
+        try fm.createDirectory(at: freshBundle, withIntermediateDirectories: true)
+        let freshFile = freshBundle.appendingPathComponent("000000.jpg")
+        try Data(repeating: 0xCC, count: 600).write(to: freshFile)
+
+        // 4) Older completed Ugoira bundle (10 minutes ago) -> eligible for LRU eviction under tiny budget.
+        let oldBundle = ugoiraDir.appendingPathComponent("2002", isDirectory: true)
+        try fm.createDirectory(at: oldBundle, withIntermediateDirectories: true)
+        let oldFile = oldBundle.appendingPathComponent("000000.jpg")
+        try Data(repeating: 0xDD, count: 600).write(to: oldFile)
+        let tenMinutesAgo = now.addingTimeInterval(-600)
+        try fm.setAttributes([.modificationDate: tenMinutesAgo], ofItemAtPath: oldFile.path)
+        try fm.setAttributes([.modificationDate: tenMinutesAgo], ofItemAtPath: oldBundle.path)
+
+        // Run prune with a tiny maxBytes budget (200 bytes).
+        PixAPImagePipeline.performDiskCachePrune(
+            imageCacheDir: imgDir,
+            ugoiraCacheDir: ugoiraDir,
+            maxBytes: 200,
+            maxAge: 24 * 3600,
+            now: now
+        )
+
+        XCTAssertTrue(fm.fileExists(atPath: activeStaging.path), "Active Ugoira staging dir must NEVER be pruned")
+        XCTAssertFalse(fm.fileExists(atPath: abandonedStaging.path), "Abandoned >1h staging dir should be reaped")
+        XCTAssertTrue(fm.fileExists(atPath: freshBundle.path), "Freshly committed Ugoira bundle must be protected")
+        XCTAssertFalse(fm.fileExists(atPath: oldBundle.path), "Older completed Ugoira bundle should be LRU-evicted over budget")
+    }
+
+    func testComicSpotlightSelectsLargestEligibleAndRejectsTinyOrOffscreen() {
+        let viewerBounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+
+        func makeCandidate(
+            index: Int,
+            rect: CGRect,
+            normalizedArea: CGFloat = 0.02,
+            hasText: Bool = true,
+            peeking: Bool = false
+        ) -> ComicSpotlightCandidate {
+            ComicSpotlightCandidate(
+                index: index,
+                center: CGPoint(x: rect.midX, y: rect.midY),
+                size: rect.size,
+                rotationRadians: 0,
+                cornerRadius: 12,
+                boundingRect: rect,
+                normalizedArea: normalizedArea,
+                hasTranslatedText: hasText,
+                isPeekingOriginal: peeking
+            )
+        }
+
+        // 1. Tiny bubbles, empty text, already peeking, tiny normalized speck (even if zoomed large), and offscreen -> all rejected.
+        let rejected = [
+            makeCandidate(index: 0, rect: CGRect(x: 80, y: 200, width: 32, height: 34), normalizedArea: 0.01), // 1088 pt² < 1600
+            makeCandidate(index: 1, rect: CGRect(x: 120, y: 220, width: 100, height: 100), normalizedArea: 0.001), // tiny normalized speck
+            makeCandidate(index: 2, rect: CGRect(x: 120, y: 220, width: 100, height: 100), normalizedArea: 0.04, hasText: false),
+            makeCandidate(index: 3, rect: CGRect(x: 120, y: 220, width: 100, height: 100), normalizedArea: 0.04, peeking: true),
+            makeCandidate(index: 4, rect: CGRect(x: -70, y: 220, width: 100, height: 100), normalizedArea: 0.04), // > 65% clipped offscreen
+        ]
+        XCTAssertNil(ComicSpotlightGeometryEvaluator.selectLargestEligible(from: rejected, in: viewerBounds))
+
+        // 2. Narrow vertical CJK bubble (28x90 = 2520 pt²) qualifies cleanly.
+        let verticalBubble = makeCandidate(index: 10, rect: CGRect(x: 260, y: 180, width: 28, height: 90), normalizedArea: 0.012)
+        let selectedVertical = ComicSpotlightGeometryEvaluator.selectLargestEligible(from: [verticalBubble], in: viewerBounds)
+        XCTAssertEqual(selectedVertical?.candidate.index, 10)
+
+        // 3. Multiple qualifying bubbles -> always selects the single largest on-screen area.
+        let medium = makeCandidate(index: 1, rect: CGRect(x: 40, y: 140, width: 64, height: 90), normalizedArea: 0.025)
+        let largest = makeCandidate(index: 2, rect: CGRect(x: 160, y: 260, width: 110, height: 150), normalizedArea: 0.065)
+        let small = makeCandidate(index: 3, rect: CGRect(x: 30, y: 500, width: 52, height: 52), normalizedArea: 0.01)
+        let selected = ComicSpotlightGeometryEvaluator.selectLargestEligible(from: [medium, largest, small], in: viewerBounds)
+        XCTAssertEqual(selected?.candidate.index, 2)
+    }
+
+    func testComicSpotlightCardPlacementAvoidsCollisionAcrossQuadrants() {
+        let safeRect = CGRect(x: 16, y: 72, width: 358, height: 714)
+        let measure: (CGFloat) -> CGSize = { maxW in
+            CGSize(width: min(maxW, 286), height: 136)
+        }
+
+        // Top-half bubble -> places card below with upward pointer, zero overlap.
+        let topBubble = CGRect(x: 180, y: 120, width: 110, height: 140)
+        let topPlacement = ComicSpotlightGeometryEvaluator.computeCardPlacement(
+            spotlightBoundingRect: topBubble,
+            spotlightCenter: CGPoint(x: topBubble.midX, y: topBubble.midY),
+            safeRect: safeRect,
+            measureCardSize: measure
+        )
+        XCTAssertEqual(topPlacement.pointerDirection, .up)
+        XCTAssertFalse(topPlacement.cardFrame.intersects(topBubble))
+        XCTAssertTrue(safeRect.contains(topPlacement.cardFrame))
+
+        // Bottom-half bubble -> places card above with downward pointer, zero overlap.
+        let bottomBubble = CGRect(x: 90, y: 560, width: 140, height: 150)
+        let bottomPlacement = ComicSpotlightGeometryEvaluator.computeCardPlacement(
+            spotlightBoundingRect: bottomBubble,
+            spotlightCenter: CGPoint(x: bottomBubble.midX, y: bottomBubble.midY),
+            safeRect: safeRect,
+            measureCardSize: measure
+        )
+        XCTAssertEqual(bottomPlacement.pointerDirection, .down)
+        XCTAssertFalse(bottomPlacement.cardFrame.intersects(bottomBubble))
+        XCTAssertTrue(safeRect.contains(bottomPlacement.cardFrame))
+
+        // Tall right-side bubble spanning nearly full height -> places card on the left with rightward pointer.
+        let tallRightBubble = CGRect(x: 270, y: 120, width: 96, height: 610)
+        let sidePlacement = ComicSpotlightGeometryEvaluator.computeCardPlacement(
+            spotlightBoundingRect: tallRightBubble,
+            spotlightCenter: CGPoint(x: tallRightBubble.midX, y: tallRightBubble.midY),
+            safeRect: safeRect,
+            measureCardSize: measure
+        )
+        XCTAssertEqual(sidePlacement.pointerDirection, .right)
+        XCTAssertFalse(sidePlacement.cardFrame.intersects(tallRightBubble))
+        XCTAssertTrue(safeRect.contains(sidePlacement.cardFrame))
+
+        // Giant fallback bubble covering almost entire screen -> card stays 100% inside safeRect.
+        let giantBubble = CGRect(x: 20, y: 90, width: 350, height: 680)
+        let fallbackPlacement = ComicSpotlightGeometryEvaluator.computeCardPlacement(
+            spotlightBoundingRect: giantBubble,
+            spotlightCenter: CGPoint(x: giantBubble.midX, y: giantBubble.midY),
+            safeRect: safeRect,
+            measureCardSize: measure
+        )
+        XCTAssertEqual(fallbackPlacement.pointerDirection, .none)
+        XCTAssertTrue(safeRect.contains(fallbackPlacement.cardFrame))
+    }
 }

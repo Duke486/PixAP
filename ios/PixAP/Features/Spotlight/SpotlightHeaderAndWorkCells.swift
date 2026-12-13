@@ -462,7 +462,8 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         imageToken = nil
         if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: spotlight.thumbnailPath,
-            url: spotlight.thumbnailUrl
+            url: spotlight.thumbnailUrl,
+            maxPixelDimension: 1440
         ) {
             coverImageView.setArtworkImage(cached, animated: false)
         } else {
@@ -471,7 +472,8 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
             imageToken = NativeArtworkImageLoader.shared.loadImage(
                 path: spotlight.thumbnailPath,
                 url: spotlight.thumbnailUrl,
-                priority: true
+                priority: true,
+                maxPixelDimension: 1440
             ) { [weak self] img in
                 guard let self, let img else { return }
                 self.coverImageView.setArtworkImage(img, animated: true)
@@ -512,6 +514,12 @@ final class SpotlightIssueHeaderCell: UICollectionViewCell {
         bottomFadeView.frame = CGRect(x: 0, y: max(0, coverContainer.bounds.height - 96), width: coverContainer.bounds.width, height: min(96, coverContainer.bounds.height))
 
         infoCard.frame = geo.cardFrame
+        if infoCard.bounds.width > 0, infoCard.bounds.height > 0 {
+            let shadowPath = UIBezierPath(roundedRect: infoCard.bounds, cornerRadius: 24).cgPath
+            if infoCard.layer.shadowPath != shadowPath {
+                infoCard.layer.shadowPath = shadowPath
+            }
+        }
         cardAccentStrip.frame = CGRect(x: 22, y: 0, width: max(0, geo.cardFrame.width - 44), height: 3.5)
         badgeRow.frame = geo.badgeFrame
         headlineLabel.frame = geo.headlineFrame

@@ -41,7 +41,7 @@ final class SearchViewController: UIViewController,
 
     // MARK: - Snapshot & Suggestion Models
 
-    private struct SearchUpdate: Codable {
+    private struct SearchUpdate: Codable, Sendable {
         let title: String?
         let placeholder: String?
         let trendTags: [TrendTagItem]?
@@ -57,7 +57,7 @@ final class SearchViewController: UIViewController,
         let filesTitle: String?
     }
 
-    struct SearchSuggestionItem: Codable, Hashable {
+    struct SearchSuggestionItem: Codable, Hashable, Sendable {
         let tag: String
         let translatedName: String?
 
@@ -729,27 +729,40 @@ final class SearchViewController: UIViewController,
     /// as the user scrolls down, fading out the large "搜索" title with zero leftover gap.
     private func updatePhoneChromePosition() {
         guard !isPad else { return }
+        let targetTitleTop: CGFloat
+        let targetSearchTop: CGFloat
+        let targetTitleAlpha: CGFloat
         if isSearching {
-            phoneTitleLabel.alpha = 0
-            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop - 44
-            searchRowTopConstraint?.constant = Self.phoneCapsuleCollapsedTop
-            return
-        }
-        let scrolled = collectionView.contentOffset.y + collectionView.contentInset.top
-        let travel = Self.phoneCapsuleExpandedTop - Self.phoneCapsuleCollapsedTop // 46pt
-        if scrolled <= 0 {
-            // Pulling down for refresh: keep header moving naturally with the pull-down
-            // so the refresh control appears cleanly above the grid.
-            let pull = min(max(-scrolled, 0), 70)
-            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop + pull * 0.45
-            phoneTitleLabel.alpha = 1
-            searchRowTopConstraint?.constant = Self.phoneCapsuleExpandedTop + pull * 0.45
+            targetTitleAlpha = 0
+            targetTitleTop = Self.phoneTitleExpandedTop - 44
+            targetSearchTop = Self.phoneCapsuleCollapsedTop
         } else {
-            let clamped = min(scrolled, travel)
-            let progress = clamped / travel
-            phoneTitleTopConstraint?.constant = Self.phoneTitleExpandedTop - clamped
-            phoneTitleLabel.alpha = max(0, 1 - progress * 1.45)
-            searchRowTopConstraint?.constant = Self.phoneCapsuleExpandedTop - clamped
+            let scrolled = collectionView.contentOffset.y + collectionView.contentInset.top
+            let travel = Self.phoneCapsuleExpandedTop - Self.phoneCapsuleCollapsedTop // 46pt
+            if scrolled <= 0 {
+                // Pulling down for refresh: keep header moving naturally with the pull-down
+                // so the refresh control appears cleanly above the grid.
+                let pull = min(max(-scrolled, 0), 70)
+                targetTitleTop = Self.phoneTitleExpandedTop + pull * 0.45
+                targetTitleAlpha = 1
+                targetSearchTop = Self.phoneCapsuleExpandedTop + pull * 0.45
+            } else {
+                let clamped = min(scrolled, travel)
+                let progress = clamped / travel
+                targetTitleTop = Self.phoneTitleExpandedTop - clamped
+                targetTitleAlpha = max(0, 1 - progress * 1.45)
+                targetSearchTop = Self.phoneCapsuleExpandedTop - clamped
+            }
+        }
+        // Guard against redundant Auto Layout constraint writes at 120Hz once clamped past travel.
+        if let c = phoneTitleTopConstraint, abs(c.constant - targetTitleTop) > 0.25 {
+            c.constant = targetTitleTop
+        }
+        if let c = searchRowTopConstraint, abs(c.constant - targetSearchTop) > 0.25 {
+            c.constant = targetSearchTop
+        }
+        if abs(phoneTitleLabel.alpha - targetTitleAlpha) > 0.005 {
+            phoneTitleLabel.alpha = targetTitleAlpha
         }
     }
 

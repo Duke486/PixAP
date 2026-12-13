@@ -55,6 +55,8 @@ final class QuickViewViewController: UIViewController,
             }
         }
 
+        var hasFilterBar: Bool { self != .watchlist }
+
         var filterTitles: [String] {
             let lang = PixAPRuntime.shared.settings.language
             let pub = PixAPL10n.text("public", language: lang, fallback: "公开")
@@ -117,11 +119,12 @@ final class QuickViewViewController: UIViewController,
 
     private weak var activePager: ArtworkPagerViewController?
     private var activeArtistZoomID: Int?
+    private var artworkPrefetcher: ArtworkFeedPrefetcher?
 
     // MARK: - Local Disk Snapshot Models (0ms Cold-Start Hydration)
 
     // 用户决策：QuickView 冷启必须保留 NativeFeedDiskCache 本地磁盘快照水合，先秒开展示再静默刷新，严禁重构时误删。
-    private struct CachedWatchlistSeriesItem: Codable {
+    private struct CachedWatchlistSeriesItem: Codable, Sendable {
         let id: Int
         let title: String
         let latestContentId: Int
@@ -165,14 +168,14 @@ final class QuickViewViewController: UIViewController,
         }
     }
 
-    private struct CachedUserPreviewItem: Codable {
+    private struct CachedUserPreviewItem: Codable, Sendable {
         let id: Int
         let name: String
         let account: String
         let avatarPath: String?
         let avatarUrl: String?
         let isFollowed: Bool
-        let illusts: [ArtworkCardItem]
+        var illusts: [ArtworkCardItem]
 
         init(item: UserPreviewItem) {
             self.id = item.id
@@ -197,11 +200,26 @@ final class QuickViewViewController: UIViewController,
         }
     }
 
-    private struct QuickViewDiskSnapshot: Codable {
-        let artworks: [ArtworkCardItem]?
+    private struct QuickViewDiskSnapshot: Codable, Sendable, FeedSnapshotFilterable {
+        var artworks: [ArtworkCardItem]?
         let series: [CachedWatchlistSeriesItem]?
-        let users: [CachedUserPreviewItem]?
+        var users: [CachedUserPreviewItem]?
         let config: FeedDisplayConfig
+
+        mutating func reapplyLiveContentFilter(allowAI: Bool) {
+            if let artworks {
+                self.artworks = NativeFeedDiskCache.reapplyLiveContentFilter(to: artworks, allowAI: allowAI)
+            }
+            if var users {
+                for idx in users.indices {
+                    users[idx].illusts = NativeFeedDiskCache.reapplyLiveContentFilter(
+                        to: users[idx].illusts,
+                        allowAI: allowAI
+                    )
+                }
+                self.users = users
+            }
+        }
     }
 
     private static let allDiskCacheSlots: [String] = [
@@ -386,6 +404,11 @@ final class QuickViewViewController: UIViewController,
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkPrefetcher?.cancelAll()
+    }
+
     private func syncNsfwModeFromDefaults() {
         let saved = PixAPRuntime.shared.settings.nsfwDisplayMode.rawValue
         guard saved != config.effectiveNsfwMode else { return }
@@ -496,6 +519,7 @@ final class QuickViewViewController: UIViewController,
     }
 
     func refreshForAccountChange() {
+        artworkPrefetcher?.cancelAll()
         clearDiskSnapshots()
         loadedTabs.removeAll()
         bookmarkItems = []
@@ -532,6 +556,17 @@ final class QuickViewViewController: UIViewController,
         artworkCollectionView.alwaysBounceVertical = true
         artworkCollectionView.dataSource = self
         artworkCollectionView.delegate = self
+        let prefetcher = ArtworkFeedPrefetcher(
+            itemProvider: { [weak self] indexPath in
+                guard let self else { return nil }
+                let list = self.activeArtworks
+                return list.indices.contains(indexPath.item) ? list[indexPath.item] : nil
+            },
+            nsfwModeProvider: { [weak self] in self?.config.effectiveNsfwMode ?? "mask" },
+            columnsProvider: { [weak self] in self?.config.columns ?? 2 }
+        )
+        artworkPrefetcher = prefetcher
+        artworkCollectionView.prefetchDataSource = prefetcher
         artworkCollectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
         artworkCollectionView.translatesAutoresizingMaskIntoConstraints = false
         artworkRefresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
@@ -937,7 +972,7 @@ final class QuickViewViewController: UIViewController,
                     self.filterRow.transform = hiddenTransform
                 } completion: { _ in
                     guard self.filterBarAnimationToken == token else { return }
-                    if self.isFilterBarHidden || self.currentTab.filterTitles.isEmpty {
+                    if self.isFilterBarHidden || !self.currentTab.hasFilterBar {
                         self.filterRow.isHidden = true
                     }
                 }
@@ -954,7 +989,7 @@ final class QuickViewViewController: UIViewController,
         guard !UIDevice.current.isPadOrMac,
               scrollFilterUpdateSuppressionDepth == 0,
               loggedIn,
-              !currentTab.filterTitles.isEmpty,
+              currentTab.hasFilterBar,
               scrollView.bounds.height > 0 else {
             return
         }
@@ -1274,6 +1309,9 @@ final class QuickViewViewController: UIViewController,
         requestTokens[tab] = token
 
         if reset {
+            if tab == .bookmark || tab == .activity {
+                artworkPrefetcher?.cancelAll()
+            }
             tabErrors[tab] = nil
             if tab == currentTab {
                 updateEmptyState()
@@ -1329,30 +1367,43 @@ final class QuickViewViewController: UIViewController,
                 return
             }
 
+            var appendedArtworkCount = 0
+            var oldArtworkCount = 0
+            var appendedListCount = 0
+            var oldListCount = 0
             switch tab {
             case .bookmark:
                 self.bookmarkNextUrl = snapshot.nextUrl
                 if reset {
                     self.bookmarkItems = snapshot.artworks
                 } else {
+                    oldArtworkCount = self.bookmarkItems.count
                     let seen = Set(self.bookmarkItems.map(\.id))
-                    self.bookmarkItems.append(contentsOf: snapshot.artworks.filter { !seen.contains($0.id) })
+                    let added = snapshot.artworks.filter { !seen.contains($0.id) }
+                    appendedArtworkCount = added.count
+                    self.bookmarkItems.append(contentsOf: added)
                 }
             case .activity:
                 self.activityNextUrl = snapshot.nextUrl
                 if reset {
                     self.activityItems = snapshot.artworks
                 } else {
+                    oldArtworkCount = self.activityItems.count
                     let seen = Set(self.activityItems.map(\.id))
-                    self.activityItems.append(contentsOf: snapshot.artworks.filter { !seen.contains($0.id) })
+                    let added = snapshot.artworks.filter { !seen.contains($0.id) }
+                    appendedArtworkCount = added.count
+                    self.activityItems.append(contentsOf: added)
                 }
             case .watchlist:
                 self.watchlistNextUrl = snapshot.nextUrl
                 if reset {
                     self.watchlistItems = snapshot.series
                 } else {
+                    oldListCount = self.watchlistItems.count
                     let seen = Set(self.watchlistItems.map(\.id))
-                    self.watchlistItems.append(contentsOf: snapshot.series.filter { !seen.contains($0.id) })
+                    let added = snapshot.series.filter { !seen.contains($0.id) }
+                    appendedListCount = added.count
+                    self.watchlistItems.append(contentsOf: added)
                 }
                 self.refreshWatchlistNsfwHintsFromCache(for: snapshot.series)
             case .following:
@@ -1360,8 +1411,11 @@ final class QuickViewViewController: UIViewController,
                 if reset {
                     self.followingItems = snapshot.users
                 } else {
+                    oldListCount = self.followingItems.count
                     let seen = Set(self.followingItems.map(\.id))
-                    self.followingItems.append(contentsOf: snapshot.users.filter { !seen.contains($0.id) })
+                    let added = snapshot.users.filter { !seen.contains($0.id) }
+                    appendedListCount = added.count
+                    self.followingItems.append(contentsOf: added)
                 }
             }
 
@@ -1373,11 +1427,40 @@ final class QuickViewViewController: UIViewController,
                 if reset {
                     self.updateActiveListVisibility()
                 } else if tab == .bookmark || tab == .activity {
-                    self.waterfallLayout.defaultColumns = max(1, self.config.columns)
-                    self.waterfallLayout.invalidateLayout()
-                    self.artworkCollectionView.reloadData()
-                } else {
-                    self.listCollectionView.reloadData()
+                    let targetColumns = max(1, self.config.columns)
+                    let columnsChanged = self.waterfallLayout.defaultColumns != targetColumns
+                    self.waterfallLayout.defaultColumns = targetColumns
+                    if !columnsChanged,
+                       appendedArtworkCount > 0,
+                       oldArtworkCount > 0,
+                       self.artworkCollectionView.numberOfItems(inSection: 0) == oldArtworkCount {
+                        let newPaths = (oldArtworkCount..<(oldArtworkCount + appendedArtworkCount)).map {
+                            IndexPath(item: $0, section: 0)
+                        }
+                        UIView.performWithoutAnimation {
+                            self.waterfallLayout.markNextUpdateAsPureTailAppend()
+                            self.artworkCollectionView.performBatchUpdates {
+                                self.artworkCollectionView.insertItems(at: newPaths)
+                            }
+                        }
+                    } else if appendedArtworkCount > 0 || columnsChanged {
+                        self.waterfallLayout.invalidateLayout()
+                        self.artworkCollectionView.reloadData()
+                    }
+                } else if appendedListCount > 0 {
+                    if oldListCount > 0,
+                       self.listCollectionView.numberOfItems(inSection: 0) == oldListCount {
+                        let newPaths = (oldListCount..<(oldListCount + appendedListCount)).map {
+                            IndexPath(item: $0, section: 0)
+                        }
+                        UIView.performWithoutAnimation {
+                            self.listCollectionView.performBatchUpdates {
+                                self.listCollectionView.insertItems(at: newPaths)
+                            }
+                        }
+                    } else {
+                        self.listCollectionView.reloadData()
+                    }
                 }
                 if (tab == .bookmark || tab == .activity), self.activeArtistZoomID == nil {
                     self.activePager?.updateItems(self.activeArtworks)

@@ -230,7 +230,9 @@ public final class AccountStore: @unchecked Sendable {
             if !isDemo {
                 _ = ensurePreMigrationBackupLocked()
             }
-            let conn = try SQLiteConnection(path: path)
+            // Critical account store keeps classic rollback journal + FULL durability so single-file
+            // pre-migration backups and crash recovery never depend on `-wal`/`-shm` sidecars.
+            let conn = try SQLiteConnection(path: path, journalPolicy: .rollbackFull)
             try conn.migrate(to: 1) { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS \(Self.table) (

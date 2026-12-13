@@ -31,6 +31,10 @@ enum NativeHUD {
         show(message, kind: "info", actions: [], in: target) { _ in }
     }
 
+    static func dismiss() {
+        finish?(nil)
+    }
+
     static func show(_ message: String, kind: String, actions: [String], in window: UIWindow,
                      completion: @escaping (Int?) -> Void) {
         finish?(nil)

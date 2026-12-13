@@ -66,17 +66,24 @@ enum LocalTextFilter {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
-        // Strip URLs and @handles before analyzing linguistic signal.
-        var cleaned = urlRegex.stringByReplacingMatches(
-            in: trimmed,
-            range: NSRange(location: 0, length: (trimmed as NSString).length),
-            withTemplate: " "
-        )
-        cleaned = handleOrNumericTagRegex.stringByReplacingMatches(
-            in: cleaned,
-            range: NSRange(location: 0, length: (cleaned as NSString).length),
-            withTemplate: " "
-        )
+        // Strip URLs and @handles before analyzing linguistic signal, short-circuiting regexes
+        // when the input contains no URL/handle marker characters.
+        var cleaned = trimmed
+        if cleaned.contains("://")
+            || cleaned.range(of: "www.", options: .caseInsensitive) != nil {
+            cleaned = urlRegex.stringByReplacingMatches(
+                in: cleaned,
+                range: NSRange(location: 0, length: (cleaned as NSString).length),
+                withTemplate: " "
+            )
+        }
+        if cleaned.contains("@") || cleaned.contains("#") {
+            cleaned = handleOrNumericTagRegex.stringByReplacingMatches(
+                in: cleaned,
+                range: NSRange(location: 0, length: (cleaned as NSString).length),
+                withTemplate: " "
+            )
+        }
         cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return false }
 

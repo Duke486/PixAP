@@ -7,8 +7,17 @@ import UIKit
 ///
 /// 100% Apple native — zero Flutter, zero Dart, zero Rust.
 class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
+    private var isMoreLoaded = false
+    private var isHomeLoaded = false
+    private var isRankingLoaded = false
+    private var isQuickViewLoaded = false
+    private var isSearchLoaded = false
+    private var currentRailInset: CGFloat = 0
+    private var lastAppliedAppearanceSignature: (seedARGB: Int, themeMode: Int, language: AppLanguage)?
+
     let moreModel = MoreSettingsModel()
     private lazy var more: UIHostingController<MoreRootView> = {
+        isMoreLoaded = true
         let hc = UIHostingController(
             rootView: MoreRootView(model: moreModel, pad: UIDevice.current.isPadOrMac)
         )
@@ -18,10 +27,39 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
         hc.view.backgroundColor = .pixapGroupedBackground
         return hc
     }()
-    private let homeFeed = HomeFeedViewController()
-    let rankingFeed = RankingViewController()
-    let quickViewFeed = QuickViewViewController()
-    let searchFeed = SearchViewController()
+    private lazy var homeFeed: HomeFeedViewController = {
+        isHomeLoaded = true
+        let vc = HomeFeedViewController()
+        vc.railInset = currentRailInset
+        vc.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
+        }
+        return vc
+    }()
+    lazy var rankingFeed: RankingViewController = {
+        isRankingLoaded = true
+        let vc = RankingViewController()
+        vc.railInset = currentRailInset
+        vc.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
+        }
+        return vc
+    }()
+    lazy var quickViewFeed: QuickViewViewController = {
+        isQuickViewLoaded = true
+        let vc = QuickViewViewController()
+        vc.railInset = currentRailInset
+        vc.onRequestLogin = { [weak self] in
+            self?.presentNativeLogin()
+        }
+        return vc
+    }()
+    lazy var searchFeed: SearchViewController = {
+        isSearchLoaded = true
+        let vc = SearchViewController()
+        vc.railInset = currentRailInset
+        return vc
+    }()
     private lazy var searchNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: searchFeed)
         nav.navigationBar.prefersLargeTitles = true
@@ -41,27 +79,26 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
 
     init() {
         super.init(nibName: nil, bundle: nil)
-        homeFeed.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
-        rankingFeed.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
-        quickViewFeed.onRequestLogin = { [weak self] in
-            self?.presentNativeLogin()
-        }
         delegate = self
         mode = .tabBar
         tabBarMinimizeBehavior = .automatic
 
         let symbols = ["house", "chart.bar", "heart", "magnifyingglass", "ellipsis"]
         let labels = PixAPL10n.tabLabels(language: PixAPRuntime.shared.settings.language)
-        let rootVCs: [UIViewController] = [homeFeed, rankingFeed, quickViewFeed, searchNav, more]
 
+        // Genuinely lazy viewControllerProvider per tab so cold launch constructs ONLY
+        // the initial tab rather than eagerly decoding all 5 tabs + SwiftUI MoreRootView.
         for (index, symbol) in symbols.enumerated() {
-            let vc = rootVCs[index]
             let title = labels.indices.contains(index) ? labels[index] : ""
-            let provider: (UITab) -> UIViewController = { _ in vc }
+            let provider: (UITab) -> UIViewController = { [unowned self] _ in
+                switch index {
+                case 0: return self.homeFeed
+                case 1: return self.rankingFeed
+                case 2: return self.quickViewFeed
+                case 3: return self.searchNav
+                default: return self.more
+                }
+            }
             let tab: UITab
             if index == 3 {
                 let search = UISearchTab(viewControllerProvider: provider)
@@ -143,21 +180,40 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     private func syncMoreTabAppearance(style: UIUserInterfaceStyle? = nil) {
+        guard isMoreLoaded else { return }
         let resolved = style ?? Self.resolvedInterfaceStyle(for: PixAPRuntime.shared.settings.themeMode)
         if more.overrideUserInterfaceStyle != resolved {
             more.overrideUserInterfaceStyle = resolved
         }
-        more.view.backgroundColor = .pixapGroupedBackground
+        more.viewIfLoaded?.backgroundColor = .pixapGroupedBackground
     }
 
     func applySettingsFromCore() {
         let settings = PixAPRuntime.shared.settings
-        let labels = PixAPL10n.tabLabels(language: settings.language)
+        let lang = settings.language
+        let seedARGB = settings.seedColorARGB
+        let themeMode = settings.themeMode
+        let sig = (seedARGB: seedARGB, themeMode: themeMode, language: lang)
+        if let last = lastAppliedAppearanceSignature,
+           last.seedARGB == sig.seedARGB,
+           last.themeMode == sig.themeMode,
+           last.language == sig.language {
+            if let window = view.window {
+                let appearance = Self.resolvedInterfaceStyle(for: themeMode)
+                if window.overrideUserInterfaceStyle != appearance {
+                    window.overrideUserInterfaceStyle = appearance
+                }
+            }
+            return
+        }
+        lastAppliedAppearanceSignature = sig
+
+        let labels = PixAPL10n.tabLabels(language: lang)
         for (tab, title) in zip(destinations, labels) where tab.title != title {
             tab.title = title
         }
 
-        let rgb = UInt32(truncatingIfNeeded: settings.seedColorARGB)
+        let rgb = UInt32(truncatingIfNeeded: seedARGB)
         view.tintColor = UIColor(
             red: CGFloat((rgb >> 16) & 255) / 255,
             green: CGFloat((rgb >> 8) & 255) / 255,
@@ -165,7 +221,7 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             alpha: 1
         )
 
-        let appearance = Self.resolvedInterfaceStyle(for: settings.themeMode)
+        let appearance = Self.resolvedInterfaceStyle(for: themeMode)
         overrideUserInterfaceStyle = appearance
         syncMoreTabAppearance(style: appearance)
         view.window?.overrideUserInterfaceStyle = appearance
@@ -204,8 +260,11 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
             self?.applySettingsFromCore()
         }
         add(.pixapAccountDidChange) { [weak self] _ in
-            self?.quickViewFeed.refreshForAccountChange()
-            self?.updateAccountChrome()
+            guard let self else { return }
+            if self.isQuickViewLoaded {
+                self.quickViewFeed.refreshForAccountChange()
+            }
+            self.updateAccountChrome()
         }
         add(PixAPNavigationBus.routeRequested) { [weak self] note in
             guard let self,
@@ -466,12 +525,13 @@ class PhoneTabShellController: UITabBarController, UITabBarControllerDelegate {
     }
 
     func reserveRailSpace(_ width: CGFloat) {
+        currentRailInset = width
         if moreModel.wide != usesFloatingRail { moreModel.wide = usesFloatingRail }
         if moreModel.railInset != width { moreModel.railInset = width }
-        if homeFeed.railInset != width { homeFeed.railInset = width }
-        if rankingFeed.railInset != width { rankingFeed.railInset = width }
-        if quickViewFeed.railInset != width { quickViewFeed.railInset = width }
-        if searchFeed.railInset != width { searchFeed.railInset = width }
+        if isHomeLoaded, homeFeed.railInset != width { homeFeed.railInset = width }
+        if isRankingLoaded, rankingFeed.railInset != width { rankingFeed.railInset = width }
+        if isQuickViewLoaded, quickViewFeed.railInset != width { quickViewFeed.railInset = width }
+        if isSearchLoaded, searchFeed.railInset != width { searchFeed.railInset = width }
     }
 
     // MARK: - Tab Selection

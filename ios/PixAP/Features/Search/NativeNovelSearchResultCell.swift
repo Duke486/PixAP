@@ -268,16 +268,22 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         if replaces {
             coverView.image = nil
         } else {
-            let (covPath, covUrl) = NativeCoreService.shared.resolveLocalOrRemote(novel.imageUrls.medium)
-            if let cached = NativeArtworkImageLoader.shared.cachedImage(path: covPath, url: covUrl, blurred: blurred) {
+            let covRaw = novel.imageUrls.medium
+            if let cached = NativeArtworkImageLoader.shared.cachedImage(
+                path: nil,
+                url: covRaw,
+                blurred: blurred,
+                maxPixelDimension: 512
+            ) {
                 coverView.setArtworkImage(cached, animated: false)
             } else {
                 coverView.image = nil
                 coverView.alpha = 0
                 coverToken = NativeArtworkImageLoader.shared.loadImage(
-                    path: covPath,
-                    url: covUrl,
-                    blurred: blurred
+                    path: nil,
+                    url: covRaw,
+                    blurred: blurred,
+                    maxPixelDimension: 512
                 ) { [weak self] img in
                     guard let self, self.generation == gen, let img else { return }
                     self.coverView.setArtworkImage(img, animated: true)
@@ -286,12 +292,20 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         }
 
         NativeArtworkImageLoader.shared.cancel(avatarToken)
-        let (avPath, avUrl) = NativeCoreService.shared.resolveLocalOrRemote(novel.user.profileImageUrls.medium)
-        if let cachedAv = NativeArtworkImageLoader.shared.cachedImage(path: avPath, url: avUrl) {
+        let avRaw = novel.user.profileImageUrls.medium
+        if let cachedAv = NativeArtworkImageLoader.shared.cachedImage(
+            path: nil,
+            url: avRaw,
+            maxPixelDimension: 128
+        ) {
             avatarView.image = cachedAv
         } else {
             avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-            avatarToken = NativeArtworkImageLoader.shared.loadImage(path: avPath, url: avUrl) { [weak self] img in
+            avatarToken = NativeArtworkImageLoader.shared.loadImage(
+                path: nil,
+                url: avRaw,
+                maxPixelDimension: 128
+            ) { [weak self] img in
                 guard let self, self.generation == gen, let img else { return }
                 self.avatarView.image = img
             }

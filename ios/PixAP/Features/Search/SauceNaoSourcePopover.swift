@@ -1425,6 +1425,10 @@ private final class SauceMatchCardCell: UICollectionViewCell {
     private var token: UUID?
     private var representedKey: String?
 
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(token)
+    }
+
     var transitionImageView: UIImageView { imageView }
 
     override init(frame: CGRect) {
@@ -1589,7 +1593,8 @@ private final class SauceMatchCardCell: UICollectionViewCell {
         if let cached = NativeArtworkImageLoader.shared.cachedImage(
             path: entry.thumbnailPath,
             url: entry.thumbnailUrl,
-            blurred: blurred
+            blurred: blurred,
+            maxPixelDimension: 512
         ) {
             imageView.setArtworkImage(cached, animated: false)
         } else if entry.thumbnailPath != nil || (entry.thumbnailUrl?.isEmpty == false) {
@@ -1599,7 +1604,8 @@ private final class SauceMatchCardCell: UICollectionViewCell {
                 path: entry.thumbnailPath,
                 url: entry.thumbnailUrl,
                 blurred: blurred,
-                priority: true
+                priority: true,
+                maxPixelDimension: 512
             ) { [weak self] img in
                 guard let self, self.representedKey == key, let img else { return }
                 self.imageView.setArtworkImage(img, animated: true)

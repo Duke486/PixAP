@@ -184,9 +184,9 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     private let backgroundCacheCountLimit = 40
 
     /// Deterministic quantization buckets for ImageIO thumbnail downsampling so
-    /// feed/detail cards share high cache hit rates while never polluting the
-    /// full-resolution zoom viewer cache (`nil` bucket).
-    private static let downsampleBuckets: [Int] = [256, 512, 768, 1024, 1440, 1920, 2560]
+    /// feed/detail cards and unzoomed viewer display share high cache hit rates
+    /// while never polluting the full-resolution zoomed cache (`nil` bucket).
+    private static let downsampleBuckets: [Int] = [256, 512, 768, 1024, 1440, 1920, 2560, 3072, 4096]
 
     static func quantizedPixelBucket(for maxPixelDimension: CGFloat?) -> Int? {
         guard let raw = maxPixelDimension, raw.isFinite, raw > 0 else { return nil }
@@ -330,6 +330,125 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             return cache.object(forKey: dsKey as NSString)
         }
         return nil
+    }
+
+    /// Strictly reads ONLY the quantized downsampled RAM bucket without substituting a full-resolution
+    /// entry, so memory-warning downgrades genuinely drop from full-res to the screen-native bucket.
+    func cachedExactDownsampledImage(
+        path: String?,
+        url: String?,
+        maxPixelDimension: CGFloat
+    ) -> UIImage? {
+        guard let bucket = Self.quantizedPixelBucket(for: maxPixelDimension) else { return nil }
+        let baseKey = cacheKey(path: path, url: url)
+        let dsKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+        return cache.object(forKey: dsKey as NSString)
+    }
+
+    /// Reads only the image header (zero pixel decoding) from a local or disk-cached asset
+    /// to obtain the exact source long-edge pixel dimension for accurate full-resolution checks.
+    func localSourceLongPixelDimension(path: String?, url: String?) -> Int? {
+        let resolvedPath: String? = {
+            if let path, !path.isEmpty {
+                if FileManager.default.fileExists(atPath: path) {
+                    return path
+                }
+                if let demoPath = DemoAssetBundle.filePath(for: path) {
+                    return demoPath
+                }
+            }
+            if let url, !url.isEmpty {
+                if let demoPath = DemoAssetBundle.filePath(for: url) {
+                    return demoPath
+                }
+                if let diskURL = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: url) {
+                    return diskURL.path
+                }
+            }
+            return nil
+        }()
+        guard let resolvedPath else { return nil }
+        let fileURL = URL(fileURLWithPath: resolvedPath)
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else {
+            return nil
+        }
+        return max(w, h)
+    }
+
+    /// Resolves a strictly downsampled bitmap from RAM or local disk cache ONLY (zero network)
+    /// without substituting an already-resident full-resolution image.
+    @discardableResult
+    func loadLocalDownsampledImage(
+        path: String?,
+        url: String?,
+        maxPixelDimension: CGFloat,
+        completion: @escaping (UIImage?) -> Void
+    ) -> UUID? {
+        guard let bucket = Self.quantizedPixelBucket(for: maxPixelDimension) else {
+            DispatchQueue.main.async { completion(nil) }
+            return nil
+        }
+        if let exact = cachedExactDownsampledImage(path: path, url: url, maxPixelDimension: maxPixelDimension) {
+            DispatchQueue.main.async { completion(exact) }
+            return nil
+        }
+        let resolvedLocalPath: String? = {
+            if let path, !path.isEmpty {
+                if FileManager.default.fileExists(atPath: path) {
+                    return path
+                }
+                if let demoPath = DemoAssetBundle.filePath(for: path) {
+                    return demoPath
+                }
+            }
+            if let url, !url.isEmpty {
+                if let demoPath = DemoAssetBundle.filePath(for: url) {
+                    return demoPath
+                }
+                if let diskURL = PixAPRuntime.shared.imagePipeline.cachedFileURLIfPresent(for: url) {
+                    return diskURL.path
+                }
+                if let fallback = DemoGalleryCatalog.fallbackBundledURL(for: url) {
+                    return fallback.path
+                }
+            }
+            return nil
+        }()
+        guard let localPath = resolvedLocalPath else {
+            DispatchQueue.main.async { completion(nil) }
+            return nil
+        }
+        let baseKey = cacheKey(path: path, url: url)
+        let storageKey = storageCacheKey(baseKey: baseKey, bucket: bucket)
+        let coalescingKey = RequestCoalescingKey(
+            storageKey: storageKey,
+            blurred: false,
+            maxPixelBucket: bucket
+        )
+        let (token, request, shouldStart) = enrollSubscriber(
+            for: coalescingKey,
+            priority: false,
+            maxPixelDimension: maxPixelDimension,
+            associatedViewBox: nil,
+            onProgress: nil,
+            completion: completion
+        )
+        if shouldStart {
+            enqueueLocalDecode(
+                for: request,
+                localPath: localPath,
+                baseKey: baseKey,
+                storageKey: storageKey,
+                maxPixelBucket: bucket,
+                blurred: false,
+                priority: false
+            )
+        }
+        return token
     }
 
     /// Returns the highest-resolution representation already resident in RAM
@@ -1882,8 +2001,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             let fileURL = URL(fileURLWithPath: resolvedPath)
             let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
             if let source = CGImageSourceCreateWithURL(fileURL as CFURL, sourceOptions as CFDictionary),
-               let downsampled = downsampleImageSource(source, maxPixelBucket: bucket) {
-                return downsampled
+               let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) {
+                return img
             }
         }
         return UIImage(contentsOfFile: resolvedPath)
@@ -1893,8 +2012,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         if let bucket = maxPixelBucket {
             let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
             if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
-               let downsampled = downsampleImageSource(source, maxPixelBucket: bucket) {
-                return downsampled
+               let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) {
+                return img
             }
         }
         return UIImage(data: data)
@@ -1902,13 +2021,22 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
 
     /// True ImageIO downsampling: decodes 4000x3000 JPEGs/PNGs directly into a
     /// bounded thumbnail without ever allocating the full 48MB uncompressed bitmap.
-    /// Returns `nil` when the source is already <= `maxPixelBucket` so callers fall
-    /// back to native decode without upscaling.
-    private func downsampleImageSource(_ source: CGImageSource, maxPixelBucket: Int) -> UIImage? {
+    /// When the source already fits `maxPixelBucket` with standard `.up` orientation,
+    /// decodes directly from the already-opened `CGImageSource` without re-opening the file.
+    private func decodeOrDownsampleImageSource(_ source: CGImageSource, maxPixelBucket: Int) -> UIImage? {
         if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let pxW = props[kCGImagePropertyPixelWidth] as? Int,
            let pxH = props[kCGImagePropertyPixelHeight] as? Int,
            max(pxW, pxH) <= maxPixelBucket {
+            let rawOrientation = (props[kCGImagePropertyOrientation] as? UInt32) ?? 1
+            if rawOrientation == 1,
+               let cgImage = CGImageSourceCreateImageAtIndex(
+                   source,
+                   0,
+                   [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+               ) {
+                return UIImage(cgImage: cgImage)
+            }
             return nil
         }
         let options: [CFString: Any] = [

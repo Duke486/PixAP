@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import Security
 
 /// Exact Pixiv OAuth protocol constants (PERMANENT PROTOCOL WHITELIST — required by Pixiv API).
@@ -16,16 +17,65 @@ public enum PixivProtocolConstants {
     public static let apiAppOSVersion = "Android 10.0"
     public static let appVersion = "5.0.166"
 
+    private static let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+    private static let cachedClientTimeHash = OSAllocatedUnfairLock<(epochSecond: Int64, time: String, hash: String)>(
+        initialState: (Int64.min, "", "")
+    )
+
     // 用户决策：X-Client-Time 必须强制使用 UTC 时区，防止非标准时区下鉴权签名失效。
     public static func clientTimeAndHash(date: Date = Date()) -> (time: String, hash: String) {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'+00:00'"
-        let time = formatter.string(from: date)
-        let digest = Insecure.MD5.hash(data: Data((time + hashSalt).utf8))
-        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        let epochSecond = Int64(floor(date.timeIntervalSince1970))
+        if let hit: (String, String) = cachedClientTimeHash.withLock({ state in
+            state.epochSecond == epochSecond ? (state.time, state.hash) : nil
+        }) {
+            return hit
+        }
+
+        var t = time_t(epochSecond)
+        var utc = tm()
+        gmtime_r(&t, &utc)
+        let year = Int(utc.tm_year) + 1900
+        let month = Int(utc.tm_mon) + 1
+        let day = Int(utc.tm_mday)
+        let hour = Int(utc.tm_hour)
+        let minute = Int(utc.tm_min)
+        let second = Int(utc.tm_sec)
+        let zero: UInt8 = 48
+        var timeBytes: [UInt8] = [
+            zero + UInt8((year / 1000) % 10),
+            zero + UInt8((year / 100) % 10),
+            zero + UInt8((year / 10) % 10),
+            zero + UInt8(year % 10),
+            45, // '-'
+            zero + UInt8(month / 10),
+            zero + UInt8(month % 10),
+            45, // '-'
+            zero + UInt8(day / 10),
+            zero + UInt8(day % 10),
+            84, // 'T'
+            zero + UInt8(hour / 10),
+            zero + UInt8(hour % 10),
+            58, // ':'
+            zero + UInt8(minute / 10),
+            zero + UInt8(minute % 10),
+            58, // ':'
+            zero + UInt8(second / 10),
+            zero + UInt8(second % 10),
+            43, 48, 48, 58, 48, 48, // "+00:00"
+        ]
+        let time = String(decoding: timeBytes, as: UTF8.self)
+        timeBytes.append(contentsOf: hashSalt.utf8)
+        let digest = Insecure.MD5.hash(data: timeBytes)
+        var hashBytes: [UInt8] = []
+        hashBytes.reserveCapacity(32)
+        for byte in digest {
+            hashBytes.append(hexChars[Int(byte >> 4)])
+            hashBytes.append(hexChars[Int(byte & 0x0F)])
+        }
+        let hash = String(decoding: hashBytes, as: UTF8.self)
+        cachedClientTimeHash.withLock { state in
+            state = (epochSecond, time, hash)
+        }
         return (time, hash)
     }
 

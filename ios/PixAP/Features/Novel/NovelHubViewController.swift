@@ -243,8 +243,7 @@ final class NovelHubViewModel: ObservableObject {
         }
         guard historyLockState != .authenticating else { return }
 
-        let records = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
-        let hasData = !records.isEmpty
+        let hasData = (try? PixAPRuntime.shared.novelHistoryStore.hasAnyData()) ?? false
         hasStoredNovelHistory = hasData
 
         // 无小说浏览历史数据时无需验证直接进入。
@@ -258,7 +257,7 @@ final class NovelHubViewModel: ObservableObject {
         let context = LAContext()
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
-            historyRecords = records
+            historyRecords = (try? PixAPRuntime.shared.novelHistoryStore.all()) ?? []
             historyLockStatusMessage = nil
             historyLockState = .unlocked
             return

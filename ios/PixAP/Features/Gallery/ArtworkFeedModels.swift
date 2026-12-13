@@ -173,8 +173,8 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
             return true
         }
         return tags.contains {
-            let upper = $0.uppercased()
-            return upper.hasPrefix("R-18") || upper == "R18"
+            $0.range(of: "R-18", options: [.caseInsensitive, .anchored]) != nil
+                || $0.caseInsensitiveCompare("R18") == .orderedSame
         }
     }
 
@@ -263,8 +263,8 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
     /// a stricter live `fallbackNsfwMode` (`"mask"` / `"replace"`).
     func effectiveOverlayMode(fallbackNsfwMode: String) -> String {
         if let maskMode, !maskMode.isEmpty {
-            if effectiveIsR18 && !effectiveIsR18G
-                && Self.overlaySeverityRank(fallbackNsfwMode) > Self.overlaySeverityRank(maskMode) {
+            if Self.overlaySeverityRank(fallbackNsfwMode) > Self.overlaySeverityRank(maskMode),
+               effectiveIsR18 && !effectiveIsR18G {
                 return fallbackNsfwMode
             }
             return maskMode
@@ -397,6 +397,10 @@ struct FeedDisplayConfig: Codable, Hashable, Sendable {
 /// 3. Fully serialized read/write/delete on a single private `ioQueue` (zero async-save vs clear race);
 /// 4. Live 4-dimension content filter & mute re-evaluation upon hydration.
 // 用户决策：QuickView 及主列表冷启必须保留本地磁盘快照水合以消除白屏等待，同时严格按账号隔离并按实时内容过滤规则重算。
+protocol FeedSnapshotFilterable {
+    mutating func reapplyLiveContentFilter(allowAI: Bool)
+}
+
 enum NativeFeedDiskCache {
     static let liveContentFilterAllowAIUserInfoKey = CodingUserInfoKey(
         rawValue: "com.duke486.pixap.feedDiskCache.liveContentFilterAllowAI"
@@ -626,12 +630,12 @@ enum NativeFeedDiskCache {
         return dir.appendingPathComponent(filename, isDirectory: false)
     }
 
-    static func save<T: Encodable>(_ value: T, slot: String) {
-        guard let url = cacheURL(for: slot),
-              let data = try? JSONEncoder().encode(value) else {
+    static func save<T: Encodable & Sendable>(_ value: T, slot: String) {
+        guard let url = cacheURL(for: slot) else {
             return
         }
         ioQueue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
             try? data.write(to: url, options: [.atomic])
         }
     }
@@ -662,6 +666,20 @@ enum NativeFeedDiskCache {
                let decodedCards = try? JSONDecoder().decode([ArtworkCardItem].self, from: data) {
                 let filtered = reapplyLiveContentFilter(to: decodedCards, allowAI: allowAI)
                 return filtered as? T
+            }
+
+            // Fast single-pass typed path: avoids 6-round JSONSerialization/JSONDecoder cloning.
+            if type is any FeedSnapshotFilterable.Type {
+                guard var decoded = try? JSONDecoder().decode(type, from: data),
+                      var filterable = decoded as? any FeedSnapshotFilterable else {
+                    return nil
+                }
+                filterable.reapplyLiveContentFilter(allowAI: allowAI)
+                if let typed = filterable as? T {
+                    decoded = typed
+                    return decoded
+                }
+                return nil
             }
 
             let effectiveData: Data

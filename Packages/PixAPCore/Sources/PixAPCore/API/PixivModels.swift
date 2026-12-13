@@ -1651,35 +1651,52 @@ public enum PixivAIDetector {
         "(ai)", "(ai生成)", "(aiイラスト)", "_ai生成", "-ai生成",
     ]
 
+    private static let aiTagPrefixesByFirstChar: [Character: [String]] = {
+        Dictionary(grouping: aiTagPrefixes, by: { $0.first! })
+    }()
+
+    private static let aiTagSuffixesByLastChar: [Character: [String]] = {
+        Dictionary(grouping: aiTagSuffixes, by: { $0.last! })
+    }()
+
     /// Evaluates official AI flag, creation tools, and tags/translated tags.
     public static func isAI(officialAIType: Int, tags: [PixivTag], tools: [String] = []) -> Bool {
         if officialAIType == 2 {
             return true
         }
-        if tools.contains(where: isAITool(_:)) {
+        if !tools.isEmpty, tools.contains(where: isAITool(_:)) {
             return true
         }
-        return tags.contains { tag in
+        for tag in tags {
             let normalizedName = normalize(tag.name)
-            if !normalizedName.isEmpty && containsAntiAIMarker(normalizedName) {
-                return false
+            if !normalizedName.isEmpty && matchesAIPattern(normalizedName, isTranslated: false) {
+                if !containsAntiAIMarker(normalizedName) {
+                    return true
+                }
+                continue
             }
-            if isAITag(tag.name, isTranslated: false) {
-                return true
+            if let translated = tag.translatedName, !translated.isEmpty {
+                let normalizedTranslated = normalize(translated)
+                if !normalizedTranslated.isEmpty && matchesAIPattern(normalizedTranslated, isTranslated: true) {
+                    if !normalizedName.isEmpty && containsAntiAIMarker(normalizedName) {
+                        continue
+                    }
+                    if !containsAntiAIMarker(normalizedTranslated) {
+                        return true
+                    }
+                }
             }
-            if let translated = tag.translatedName, isAITag(translated, isTranslated: true) {
-                return true
-            }
-            return false
         }
+        return false
     }
 
     public static func isAITool(_ rawTool: String) -> Bool {
         let norm = normalize(rawTool)
         guard !norm.isEmpty else { return false }
-        if containsAntiAIMarker(norm) { return false }
-        if aiToolExactNames.contains(norm) { return true }
-        return aiToolSubstrings.contains { norm.contains($0) }
+        if aiToolExactNames.contains(norm) || aiToolSubstrings.contains(where: { norm.contains($0) }) {
+            return !containsAntiAIMarker(norm)
+        }
+        return false
     }
 
     public static func isAITag(_ rawTag: String) -> Bool {
@@ -1689,15 +1706,27 @@ public enum PixivAIDetector {
     public static func isAITag(_ rawTag: String, isTranslated: Bool) -> Bool {
         let norm = normalize(rawTag)
         guard !norm.isEmpty else { return false }
-        if containsAntiAIMarker(norm) { return false }
+        guard matchesAIPattern(norm, isTranslated: isTranslated) else { return false }
+        return !containsAntiAIMarker(norm)
+    }
+
+    private static func matchesAIPattern(_ norm: String, isTranslated: Bool) -> Bool {
         if aiExactTags.contains(norm) {
             if isTranslated && ambiguousTranslatedExactTags.contains(norm) {
                 return false
             }
             return true
         }
-        if aiTagPrefixes.contains(where: { norm.hasPrefix($0) }) { return true }
-        if aiTagSuffixes.contains(where: { norm.hasSuffix($0) }) { return true }
+        if let first = norm.first,
+           let prefixes = aiTagPrefixesByFirstChar[first],
+           prefixes.contains(where: { norm.hasPrefix($0) }) {
+            return true
+        }
+        if let last = norm.last,
+           let suffixes = aiTagSuffixesByLastChar[last],
+           suffixes.contains(where: { norm.hasSuffix($0) }) {
+            return true
+        }
         return false
     }
 
@@ -1705,10 +1734,46 @@ public enum PixivAIDetector {
         antiAIMarkers.contains { normalized.contains($0) }
     }
 
-    /// Converts fullwidth ASCII (`U+FF01...U+FF5E`), ideographic space (`U+3000`), and NBSP (`U+00A0`)
-    /// to ASCII, strips leading `#`, lowercases, and collapses runs of whitespace — while preserving
+    /// Converts fullwidth ASCII (`U+FF01...U+FF5E`) and all Unicode whitespace to ASCII,
+    /// strips leading `#`, lowercases, and collapses runs of whitespace — while preserving
     /// Japanese Katakana/Hiragana/Kanji untouched.
-    private static func normalize(_ raw: String) -> String {
+    internal static func normalize(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        // Fast path: already normalized string (no leading/trailing whitespace, no leading `#`,
+        // no uppercase/titlecase scalars that change on lowercasing, no fullwidth ASCII,
+        // no non-ASCII whitespace, and no consecutive ASCII spaces).
+        var needsSlowPath = false
+        var prevWasSpace = false
+        var idx = 0
+        let scalars = raw.unicodeScalars
+        let total = scalars.count
+        for scalar in scalars {
+            let v = scalar.value
+            if v < 0x80 {
+                if (idx == 0 && (v == 0x23 || v == 0x20))
+                    || (idx == total - 1 && v == 0x20)
+                    || (v >= 0x41 && v <= 0x5A) // ASCII A-Z
+                    || (v >= 0x09 && v <= 0x0D) // ASCII control whitespace (\t, \n, \v, \f, \r)
+                    || (v == 0x20 && prevWasSpace) {
+                    needsSlowPath = true
+                    break
+                }
+                prevWasSpace = (v == 0x20)
+            } else {
+                if (v >= 0xFF01 && v <= 0xFF5E) // Fullwidth ASCII
+                    || scalar.properties.isWhitespace // All Unicode whitespace (NBSP, U+2000...U+200A, U+2028/29, U+202F, U+205F, U+3000, etc.)
+                    || scalar.properties.changesWhenLowercased {
+                    needsSlowPath = true
+                    break
+                }
+                prevWasSpace = false
+            }
+            idx += 1
+        }
+        if !needsSlowPath {
+            return raw
+        }
+
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
 
@@ -1718,7 +1783,7 @@ public enum PixivAIDetector {
             let v = scalar.value
             if v >= 0xFF01 && v <= 0xFF5E, let ascii = UnicodeScalar(v - 0xFEE0) {
                 converted.append(ascii)
-            } else if v == 0x3000 || v == 0x00A0 {
+            } else if scalar.properties.isWhitespace {
                 converted.append(Unicode.Scalar(UInt8(0x20)))
             } else {
                 converted.append(scalar)
@@ -1730,7 +1795,7 @@ public enum PixivAIDetector {
             s.removeFirst()
         }
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.contains("  ") || s.contains("\t") || s.contains("\n") || s.contains("\r") {
+        if s.contains("  ") {
             s = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         return s

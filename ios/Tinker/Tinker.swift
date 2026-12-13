@@ -23,15 +23,16 @@ struct Provider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            completion(cachedEntry(from: AppWidgetDBManager.fetch(), displaySize: displaySize) ?? placeHolderEntry)
+            let (_, entry) = resolveCachedEntry(displaySize: displaySize)
+            completion(entry ?? placeHolderEntry)
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            let illusts = AppWidgetDBManager.fetch()
-            var entry = cachedEntry(from: illusts, displaySize: displaySize)
+            let (illusts, cached) = resolveCachedEntry(displaySize: displaySize)
+            var entry = cached
             if entry == nil {
                 entry = await downloadedEntry(from: illusts, displaySize: displaySize)
             }
@@ -40,25 +41,46 @@ struct Provider: TimelineProvider {
         }
     }
 
-    private func cachedEntry(from illusts: [AppWidgetIllust], displaySize: CGSize) -> SimpleEntry? {
-        for illust in illusts {
-            if let data = illust.thumbnail,
-               let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let image = thumbnail(from: source, displaySize: displaySize) {
-                return illust.toSimple(uiImage: image)
+    private static let sourceOptions: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
+
+    private static let ephemeralSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 4
+        return URLSession(configuration: cfg)
+    }()
+
+    private func resolveCachedEntry(displaySize: CGSize) -> ([AppWidgetIllust], SimpleEntry?) {
+        let (illusts, dbEntry): ([AppWidgetIllust], SimpleEntry?) = AppWidgetDBManager.withReadSession { illusts, readThumbnail in
+            for illust in illusts {
+                if let found: SimpleEntry = autoreleasepool(invoking: {
+                    guard let data = readThumbnail(illust),
+                          let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
+                          let image = thumbnail(from: source, displaySize: displaySize) else {
+                        return nil
+                    }
+                    return illust.toSimple(uiImage: image)
+                }) {
+                    return (illusts, found)
+                }
             }
+            return (illusts, nil)
         }
-        guard let folder = AppWidgetDBManager.illustFolder() else { return nil }
+        if let dbEntry {
+            return (illusts, dbEntry)
+        }
+        guard let folder = AppWidgetDBManager.illustFolder() else { return (illusts, nil) }
         for illust in illusts {
             let url = illust.largeUrl ?? illust.pictureUrl
             let suffix = url.split(separator: ".").last ?? "png"
             let path = folder.appendingPathComponent("\(illust.id).\(suffix)")
-            if let source = CGImageSourceCreateWithURL(path as CFURL, nil),
+            if let source = CGImageSourceCreateWithURL(path as CFURL, Self.sourceOptions),
                let image = thumbnail(from: source, displaySize: displaySize) {
-                return illust.toSimple(uiImage: image)
+                return (illusts, illust.toSimple(uiImage: image))
             }
         }
-        return nil
+        return (illusts, nil)
     }
 
     private func downloadedEntry(from illusts: [AppWidgetIllust], displaySize: CGSize) async -> SimpleEntry? {
@@ -68,10 +90,10 @@ struct Provider: TimelineProvider {
             var request = URLRequest(url: url, timeoutInterval: 4)
             request.setValue("https://app-api.pixiv.net/", forHTTPHeaderField: "Referer")
             request.setValue("PixivIOSApp/5.8.0", forHTTPHeaderField: "User-Agent")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
+            guard let (data, response) = try? await Self.ephemeralSession.data(for: request),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
                   let image = thumbnail(from: source, displaySize: displaySize)
             else { continue }
             return illust.toSimple(uiImage: image)
@@ -89,6 +111,7 @@ struct Provider: TimelineProvider {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCache: false,
+            kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil

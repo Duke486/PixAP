@@ -76,9 +76,31 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         onTapArtwork = nil
     }
 
+    private var lastShadowBounds: CGRect = .zero
+    private var lastFollowState: (followed: Bool, language: AppLanguage)?
+
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        for token in thumbTokens {
+            NativeArtworkImageLoader.shared.cancel(token)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds != lastShadowBounds, bounds.width > 0, bounds.height > 0 {
+            lastShadowBounds = bounds
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 22).cgPath
+        }
+    }
+
     private func updateCardBorderAndShadow() {
         let isDark = traitCollection.userInterfaceStyle == .dark
         layer.shadowOpacity = isDark ? 0.22 : 0.08
+        if bounds.width > 0, bounds.height > 0, bounds != lastShadowBounds {
+            lastShadowBounds = bounds
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 22).cgPath
+        }
         outerCard.layer.borderColor = UIColor.separator.withAlphaComponent(isDark ? 0.42 : 0.30).cgColor
         avatarView.layer.borderColor = UIColor.separator.withAlphaComponent(0.28).cgColor
     }
@@ -244,14 +266,16 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         if let cachedAvatar = NativeArtworkImageLoader.shared.cachedImage(
             path: artist.avatarPath,
-            url: artist.avatarUrl
+            url: artist.avatarUrl,
+            maxPixelDimension: 256
         ) {
             avatarView.image = cachedAvatar
         } else {
             avatarView.image = UIImage(systemName: "person.crop.circle.fill")
             avatarToken = NativeArtworkImageLoader.shared.loadImage(
                 path: artist.avatarPath,
-                url: artist.avatarUrl
+                url: artist.avatarUrl,
+                maxPixelDimension: 256
             ) { [weak self] image in
                 guard let self, self.generation == gen, let image else { return }
                 self.avatarView.image = image
@@ -285,7 +309,8 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
                 if let cached = NativeArtworkImageLoader.shared.cachedImage(
                     path: art.imagePath,
                     url: art.imageUrl,
-                    blurred: needsBlur
+                    blurred: needsBlur,
+                    maxPixelDimension: 512
                 ) {
                     iv.setArtworkImage(cached, animated: false)
                 } else {
@@ -294,7 +319,8 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
                     thumbTokens[idx] = NativeArtworkImageLoader.shared.loadImage(
                         path: art.imagePath,
                         url: art.imageUrl,
-                        blurred: needsBlur
+                        blurred: needsBlur,
+                        maxPixelDimension: 512
                     ) { [weak self] image in
                         guard let self, self.generation == gen, let image else { return }
                         iv.setArtworkImage(image, animated: true)
@@ -317,8 +343,16 @@ final class NativeArtistPreviewCell: UICollectionViewCell {
         return thumbImageViews[idx]
     }
 
+    func updateFollowed(_ isFollowed: Bool) {
+        updateFollowButton(isFollowed: isFollowed)
+    }
+
     private func updateFollowButton(isFollowed: Bool) {
         let lang = PixAPRuntime.shared.settings.language
+        if let last = lastFollowState, last.followed == isFollowed, last.language == lang {
+            return
+        }
+        lastFollowState = (isFollowed, lang)
         var cfg = isFollowed ? UIButton.Configuration.tinted() : UIButton.Configuration.filled()
         cfg.cornerStyle = .capsule
         cfg.title = isFollowed

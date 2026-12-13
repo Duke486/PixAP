@@ -71,6 +71,7 @@ public struct StorageLocations: Sendable, Equatable {
     }
 
     public var ugoiraCacheDirectory: URL {
-        cachesDirectory.appendingPathComponent("PixAPUgoira", isDirectory: true)
+        let folder = demoMode ? "PixAPUgoira_demo" : "PixAPUgoira"
+        return cachesDirectory.appendingPathComponent(folder, isDirectory: true)
     }
 }

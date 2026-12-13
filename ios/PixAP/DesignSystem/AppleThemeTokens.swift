@@ -9,6 +9,20 @@ enum AppleThemeTokens {
 // MARK: - Global Haptic Feedback Helper (honors `AppSettingsStore.hapticFeedback`)
 
 enum PixAPHaptics {
+    @MainActor private static var impactGenerators: [Int: UIImpactFeedbackGenerator] = [:]
+    @MainActor private static let notificationGenerator = UINotificationFeedbackGenerator()
+    @MainActor private static let selectionGenerator = UISelectionFeedbackGenerator()
+
+    @MainActor
+    private static func impactGenerator(for style: UIImpactFeedbackGenerator.FeedbackStyle) -> UIImpactFeedbackGenerator {
+        if let existing = impactGenerators[style.rawValue] {
+            return existing
+        }
+        let gen = UIImpactFeedbackGenerator(style: style)
+        impactGenerators[style.rawValue] = gen
+        return gen
+    }
+
     static var isEnabled: Bool {
         PixAPRuntime.shared.settings.hapticFeedback
     }
@@ -17,11 +31,11 @@ enum PixAPHaptics {
         guard isEnabled else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                UIImpactFeedbackGenerator(style: style).impactOccurred()
+                impactGenerator(for: style).impactOccurred()
             }
         } else {
             DispatchQueue.main.async {
-                UIImpactFeedbackGenerator(style: style).impactOccurred()
+                impactGenerator(for: style).impactOccurred()
             }
         }
     }
@@ -30,11 +44,11 @@ enum PixAPHaptics {
         guard isEnabled else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                UINotificationFeedbackGenerator().notificationOccurred(type)
+                notificationGenerator.notificationOccurred(type)
             }
         } else {
             DispatchQueue.main.async {
-                UINotificationFeedbackGenerator().notificationOccurred(type)
+                notificationGenerator.notificationOccurred(type)
             }
         }
     }
@@ -43,11 +57,11 @@ enum PixAPHaptics {
         guard isEnabled else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated {
-                UISelectionFeedbackGenerator().selectionChanged()
+                selectionGenerator.selectionChanged()
             }
         } else {
             DispatchQueue.main.async {
-                UISelectionFeedbackGenerator().selectionChanged()
+                selectionGenerator.selectionChanged()
             }
         }
     }
@@ -59,35 +73,26 @@ enum PixAPHaptics {
 extension UIColor {
     /// Primary canvas background: pure OLED `#000000` in Dark mode,
     /// native `.systemGroupedBackground` in Light mode.
-    static var pixapGroupedBackground: UIColor {
-        UIColor { trait in
-            if trait.userInterfaceStyle == .dark {
-                return .black
-            }
-            return UIColor.systemGroupedBackground.resolvedColor(with: trait)
+    static let pixapGroupedBackground: UIColor = UIColor { trait in
+        if trait.userInterfaceStyle == .dark {
+            return .black
         }
+        return UIColor.systemGroupedBackground.resolvedColor(with: trait)
     }
 
     /// Elevated card / grouped list row background: deep charcoal `#131315` in OLED Dark mode,
     /// native `.secondarySystemGroupedBackground` in Light mode.
-    static var pixapCardBackground: UIColor {
-        UIColor { trait in
-            if trait.userInterfaceStyle == .dark {
-                return UIColor(red: 0.075, green: 0.075, blue: 0.082, alpha: 1)
-            }
-            return UIColor.secondarySystemGroupedBackground.resolvedColor(with: trait)
+    static let pixapCardBackground: UIColor = UIColor { trait in
+        if trait.userInterfaceStyle == .dark {
+            return UIColor(red: 0.075, green: 0.075, blue: 0.082, alpha: 1)
         }
+        return UIColor.secondarySystemGroupedBackground.resolvedColor(with: trait)
     }
 }
 
 extension Color {
-    static var pixapGroupedBackground: Color {
-        Color(uiColor: .pixapGroupedBackground)
-    }
-
-    static var pixapCardBackground: Color {
-        Color(uiColor: .pixapCardBackground)
-    }
+    static let pixapGroupedBackground = Color(uiColor: .pixapGroupedBackground)
+    static let pixapCardBackground = Color(uiColor: .pixapCardBackground)
 }
 
 // MARK: - Elegant Non-Linear Horizontal Loading Bar

@@ -934,7 +934,8 @@ struct StatsPosterRenderableView: View {
                                         authorId: author.authorId,
                                         authorName: author.authorName,
                                         avatarUrl: author.avatarUrl,
-                                        size: 38
+                                        size: 38,
+                                        allowSyncDiskLookup: true
                                     )
                                     Text(author.authorName)
                                         .font(.caption.weight(.semibold))

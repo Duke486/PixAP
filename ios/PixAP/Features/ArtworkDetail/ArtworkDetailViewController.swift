@@ -96,6 +96,7 @@ final class ArtworkDetailViewController: UIViewController,
 
     // Per-page tracking for viewport-windowed progressive loading, dynamic aspect ratios, and eviction
     var renderedPages: [ArtworkDetailPayload.PageImage] = []
+    var virtualizedPagesHost: VirtualizedMangaPagesHostView?
     var pageImageViews: [UIImageView] = []
     var pageContainers: [Int: UIView] = [:]
     var pageAspectConstraints: [Int: NSLayoutConstraint] = [:]
@@ -127,6 +128,7 @@ final class ArtworkDetailViewController: UIViewController,
     var loadedUgoiraFrames: [ArtworkDetailPayload.UgoiraFrame] = []
     var ugoiraFetchTask: Task<Void, Never>?
     var isFetchingUgoiraFrames = false
+    var didAttemptUgoiraAutoRepair = false
     var ugoiraPlaying = true
     weak var ugoiraPlayBadge: UIButton?
     private var lifecycleObservers: [NSObjectProtocol] = []
@@ -426,7 +428,10 @@ final class ArtworkDetailViewController: UIViewController,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.ugoiraPlayer?.handleMemoryWarning()
+            MainActor.assumeIsolated {
+                self?.ugoiraPlayer?.handleMemoryWarning()
+                self?.evictOffscreenPageBitmapsForMemoryWarning()
+            }
         }
         lifecycleObservers = [resignObs, bgObs, activeObs, memObs]
     }
@@ -462,6 +467,7 @@ final class ArtworkDetailViewController: UIViewController,
             NativeArtworkImageLoader.shared.cancel(avatarImageToken)
             avatarImageToken = nil
             pageImageViews.forEach { $0.image = nil }
+            virtualizedPagesHost?.clearAllMountedSlots()
         }
     }
 
@@ -742,6 +748,7 @@ final class ArtworkDetailViewController: UIViewController,
             detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 16, bottom: 112, trailing: 16)
             bottomEdgeReflectionView?.isHidden = true
             bottomEdgeVisibleHeightConstraint?.constant = 0
+            virtualizedPagesHost?.setShowsBottomReflection(false)
 
             padLeftScroll.addSubview(mediaStack)
             padRightScroll.addSubview(detailsStack)
@@ -777,6 +784,7 @@ final class ArtworkDetailViewController: UIViewController,
             detailsStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 112, trailing: 12)
             bottomEdgeReflectionView?.isHidden = false
             bottomEdgeVisibleHeightConstraint?.constant = 42
+            virtualizedPagesHost?.setShowsBottomReflection(true)
             applyLandscapeTopSafeInsetIfNeeded()
             phoneContentStack.addArrangedSubview(mediaStack)
             phoneContentStack.addArrangedSubview(detailsStack)
@@ -2129,6 +2137,10 @@ final class ArtworkDetailViewController: UIViewController,
         let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
         let viewportTop = activeScroll.contentOffset.y
         let viewportCenterY = viewportTop + max(activeScroll.bounds.height, 200) * 0.45
+        if let host = virtualizedPagesHost {
+            let localCenterY = host.convert(CGPoint(x: 0, y: viewportCenterY), from: activeScroll).y
+            return min(max(0, host.pageIndexClosest(toY: localCenterY)), max(0, detail.pages.count - 1))
+        }
         var bestIndex = 0
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for idx in 0..<renderedPages.count {
@@ -2569,7 +2581,7 @@ final class ArtworkDetailViewController: UIViewController,
     private func resolvePageImage(at pageIndex: Int, preferOriginal: Bool) async -> UIImage? {
         let pages = detail.pages
         guard !pages.isEmpty else {
-            return pageImageViews.first?.image
+            return mediaPageImageView(at: 0)?.image
         }
         let safeIndex = min(max(0, pageIndex), pages.count - 1)
         let page = pages[safeIndex]
@@ -2585,7 +2597,7 @@ final class ArtworkDetailViewController: UIViewController,
                 return fetchedOriginal
             }
         }
-        if pageImageViews.indices.contains(safeIndex), let displayed = pageImageViews[safeIndex].image {
+        if let displayed = mediaPageImageView(at: safeIndex)?.image {
             return displayed
         }
         if let cachedPreview = NativeArtworkImageLoader.shared.cachedImage(
@@ -2723,14 +2735,20 @@ final class ArtworkDetailViewController: UIViewController,
     /// Scrolls the active artwork media scroll view so page `index` is visibly framed on screen
     /// when returning from full-screen zoom after swiping to a different page.
     private func scrollToMediaPage(at index: Int, animated: Bool) {
-        guard renderedPages.indices.contains(index),
-              let container = pageContainers[index] else { return }
+        guard renderedPages.indices.contains(index) else { return }
         let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
         activeScroll.layoutIfNeeded()
         guard activeScroll.bounds.height > 20 else { return }
 
-        let hostView = (index == renderedPages.count - 1) ? (container.superview ?? container) : container
-        let pageFrame = hostView.convert(hostView.bounds, to: activeScroll)
+        let pageFrame: CGRect
+        if let host = virtualizedPagesHost, let localFrame = host.frameForPage(at: index) {
+            pageFrame = host.convert(localFrame, to: activeScroll)
+        } else if let container = pageContainers[index] {
+            let hostView = (index == renderedPages.count - 1) ? (container.superview ?? container) : container
+            pageFrame = hostView.convert(hostView.bounds, to: activeScroll)
+        } else {
+            return
+        }
         guard pageFrame.height > 1 else { return }
 
         let visibleRect = CGRect(origin: activeScroll.contentOffset, size: activeScroll.bounds.size)
@@ -2767,6 +2785,9 @@ final class ArtworkDetailViewController: UIViewController,
         // 用户决策：全屏大图直接自动播放 Ugoira 动图并配备液态玻璃风格帧进度条，不做倍速控制。
         // 用户决策：默认关闭「大图查看漫画时向右翻页」开关；开启后查看多页漫画大图采用右滑进入下一页，且每次打开漫画大图均显示「漫画右滑翻页」轻量提示。
         pauseUgoiraForLifecycle()
+        // Release Detail's 72MB Ugoira decoded frame cache while Zoom owns playback so
+        // peak memory never doubles (Zoom will re-use the already-extracted disk frames).
+        ugoiraPlayer?.handleMemoryWarning()
         let viewer = ArtworkZoomViewController(
             pages: detail.pages,
             initialIndex: safeIndex,
@@ -2802,18 +2823,17 @@ final class ArtworkDetailViewController: UIViewController,
             )
         )
         viewerRef = viewer
-        viewer.onCurrentPageChanged = { [weak self] pageIdx in
-            self?.scrollToMediaPage(at: pageIdx, animated: false)
-        }
+        // Do not call `scrollToMediaPage` while the full-screen viewer completely occludes Detail:
+        // `resolveZoomSourceView` below scrolls and seeds the target image right when dismissal begins,
+        // preventing occluded Detail decodes from starving the visible Zoom viewer's 3-slot decode queue.
         viewer.modalPresentationStyle = .fullScreen
         let resolveZoomSourceView: () -> UIView? = { [weak self, weak viewerRef, weak tappedContainer] in
             guard let self else { return tappedContainer }
             let rawIdx = viewerRef?.currentPageIndex ?? safeIndex
-            let targetIndex = min(max(0, rawIdx), max(0, self.pageImageViews.count - 1))
+            let targetIndex = min(max(0, rawIdx), max(0, self.renderedPages.count - 1))
             self.scrollToMediaPage(at: targetIndex, animated: false)
 
-            if self.pageImageViews.indices.contains(targetIndex) {
-                let iv = self.pageImageViews[targetIndex]
+            if let iv = self.mediaPageImageView(at: targetIndex) {
                 if iv.image == nil {
                     let page = self.renderedPages.indices.contains(targetIndex) ? self.renderedPages[targetIndex] : nil
                     let seed = viewerRef?.currentDisplayedImage
@@ -2834,7 +2854,10 @@ final class ArtworkDetailViewController: UIViewController,
                     return container
                 }
             }
-            return tappedContainer
+            if let tappedContainer, !tappedContainer.isHidden, tappedContainer.window != nil {
+                return tappedContainer
+            }
+            return nil
         }
         viewer.zoomSourceViewProvider = resolveZoomSourceView
         let zoomOptions = viewer.makeZoomOptions()

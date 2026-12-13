@@ -242,22 +242,28 @@ final class PadBottomGlassSheetPresentationController: UIPresentationController,
                 } else {
                     clampedH = largeH + (proposedH - largeH) * 0.22
                 }
+                if presentedView.transform != .identity {
+                    presentedView.transform = .identity
+                }
                 presentedView.frame = CGRect(
                     x: presentedView.frame.minX,
                     y: bounds.height - clampedH,
                     width: presentedView.frame.width,
                     height: clampedH
                 )
-                presentedView.transform = .identity
             } else {
                 // Keep medium height and slide downward toward bottom edge to dismiss.
+                // Reset frame only once before applying non-identity transform to avoid UIKit geometry jitter.
                 let drop = mediumH - proposedH
-                presentedView.frame = CGRect(
-                    x: presentedView.frame.minX,
-                    y: bounds.height - mediumH,
-                    width: presentedView.frame.width,
-                    height: mediumH
-                )
+                if abs(presentedView.bounds.height - mediumH) > 0.5 {
+                    presentedView.transform = .identity
+                    presentedView.frame = CGRect(
+                        x: presentedView.frame.minX,
+                        y: bounds.height - mediumH,
+                        width: presentedView.frame.width,
+                        height: mediumH
+                    )
+                }
                 presentedView.transform = CGAffineTransform(translationX: 0, y: max(0, drop))
                 let fadeProgress = min(1, max(0, drop / (mediumH * 0.65)))
                 dimmingView.alpha = 1 - fadeProgress * 0.8

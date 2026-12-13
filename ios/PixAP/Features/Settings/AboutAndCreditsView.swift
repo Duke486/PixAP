@@ -557,6 +557,13 @@ struct UpstreamCreditsView: View {
 
 private struct CreditAvatarView: View {
     let source: String
+    @State private var localImage: UIImage?
+    @State private var loadedSource: String = ""
+
+    private var resolvedLocalPath: String? {
+        guard !source.hasPrefix("sf:"), !source.hasPrefix("http") else { return nil }
+        return DemoAssetBundle.filePath(for: source) ?? source
+    }
 
     var body: some View {
         Group {
@@ -568,12 +575,14 @@ private struct CreditAvatarView: View {
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
-            } else if let localPath = DemoAssetBundle.filePath(for: source),
-               let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else if !source.hasPrefix("http"),
-                      let image = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: source, url: nil) {
-                Image(uiImage: image).resizable().scaledToFill()
+            } else if let localPath = resolvedLocalPath {
+                if let img = (loadedSource == source ? localImage : nil)
+                    ?? NativeArtworkImageLoader.shared.cachedImage(path: localPath, url: nil, maxPixelDimension: 120) {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 AsyncImage(url: URL(string: source)) { phase in
                     if let image = phase.image {
@@ -586,6 +595,20 @@ private struct CreditAvatarView: View {
         }
         .frame(width: 40, height: 40)
         .clipShape(Circle())
+        .task(id: source) {
+            guard let localPath = resolvedLocalPath else { return }
+            if let hit = NativeArtworkImageLoader.shared.cachedImage(path: localPath, url: nil, maxPixelDimension: 120) {
+                localImage = hit
+                loadedSource = source
+                return
+            }
+            let decoded: UIImage? = await Task.detached(priority: .utility) {
+                NativeArtworkImageLoader.shared.cachedOrLocalImage(path: localPath, url: nil, maxPixelDimension: 120)
+            }.value
+            guard !Task.isCancelled else { return }
+            localImage = decoded
+            loadedSource = source
+        }
     }
 }
 

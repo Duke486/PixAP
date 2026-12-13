@@ -342,7 +342,7 @@ struct StatsRootView: View {
                     }
                 } else {
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 14) {
+                        LazyVStack(spacing: 14) {
                             if !viewModel.deviceHasPasscode {
                                 passcodeAdvisoryBanner
                             }

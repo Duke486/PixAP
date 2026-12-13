@@ -8,7 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        PixAPRuntime.shared.bootstrap()
+        PixAPRuntime.shared.bootstrapBackground()
         Task { @MainActor in
             MacFinderSaveManager.shared.syncDownloadManagerHook()
         }

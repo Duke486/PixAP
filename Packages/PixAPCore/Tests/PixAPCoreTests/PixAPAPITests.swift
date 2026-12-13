@@ -1429,4 +1429,29 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertEqual(lossyIllust.id, 9988)
         XCTAssertNil(lossyIllust.series)
     }
+
+    func testAIDetectorNormalizesExoticUnicodeWhitespaceAndUppercase() {
+        // Exotic Unicode spaces (EN SPACE U+2002, EM SPACE U+2003, THIN SPACE U+2009,
+        // NARROW NBSP U+202F, MEDIUM MATH SPACE U+205F, IDEOGRAPHIC SPACE U+3000, NBSP U+00A0, NEL U+0085)
+        XCTAssertEqual(PixivAIDetector.normalize("\u{2002}#AI生成\u{2009}"), "ai生成")
+        XCTAssertEqual(PixivAIDetector.normalize("stable\u{2003}diffusion"), "stable diffusion")
+        XCTAssertEqual(PixivAIDetector.normalize("stable\u{202F}\u{205F}diffusion"), "stable diffusion")
+        XCTAssertEqual(PixivAIDetector.normalize("\u{0085}ai\u{2028}art\u{3000}"), "ai art")
+        XCTAssertEqual(PixivAIDetector.normalize("ＡＩイラスト"), "aiイラスト")
+
+        // Non-ASCII uppercase letters beyond Latin-1 (Greek, Cyrillic, Latin Extended)
+        XCTAssertEqual(PixivAIDetector.normalize("Élan"), "élan")
+        XCTAssertEqual(PixivAIDetector.normalize("ΩMEGA"), "ωmega")
+        XCTAssertEqual(PixivAIDetector.normalize("ПРИВЕТ"), "привет")
+
+        // Already-normalized strings stay untouched on fast path
+        XCTAssertEqual(PixivAIDetector.normalize("ai生成"), "ai生成")
+        XCTAssertEqual(PixivAIDetector.normalize("stable diffusion"), "stable diffusion")
+        XCTAssertEqual(PixivAIDetector.normalize("女の子"), "女の子")
+
+        // End-to-end AI tag recognition with exotic whitespace + leading #
+        XCTAssertTrue(PixivAIDetector.isAITag("\u{2003}#AI\u{2009}generated\u{202F}"))
+        XCTAssertTrue(PixivAIDetector.isAITag("Stable\u{2002}Diffusion"))
+        XCTAssertFalse(PixivAIDetector.isAITag("\u{2002}no\u{2003}ai\u{2009}"))
+    }
 }
