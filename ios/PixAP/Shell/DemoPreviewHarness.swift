@@ -262,7 +262,6 @@ extension PhoneTabShellController {
                         sheet.detents = [.medium(), .large()]
                         sheet.prefersGrabberVisible = true
                         sheet.prefersScrollingExpandsWhenScrolledToEdge = true
-                        sheet.preferredCornerRadius = 28
                     }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {

@@ -70,6 +70,7 @@
 		A50100022700000200000001 /* QuickViewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewViewController.swift */; };
 		A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
 		A60100022700000200000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
+		A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
 		A70100022700000100000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
 		A70100022700000200000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
 		A70100022700000300000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
@@ -128,6 +129,7 @@
 		B10400012700001B00000001 /* QuickViewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50100012700000200000001 /* QuickViewViewController.swift */; };
 		B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000100000001 /* SpotlightArticleViewController.swift */; };
 		B10400012700001D00000001 /* HistoryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100012700000200000001 /* HistoryViewController.swift */; };
+		B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6010001270000A100000001 /* HistoryNovelListView.swift */; };
 		B10400012700001E00000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000100000001 /* TranslationModels.swift */; };
 		B10400012700001F00000001 /* TranslationKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000200000001 /* TranslationKeychain.swift */; };
 		B10400012700002000000001 /* LocalTextFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70100012700000300000001 /* LocalTextFilter.swift */; };
@@ -182,6 +184,16 @@
 		B10C00032700000600000001 /* NovelPaginationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000600000001 /* NovelPaginationEngine.swift */; };
 		B10C00022700000700000001 /* NovelNonCurlStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000700000001 /* NovelNonCurlStageView.swift */; };
 		B10C00032700000700000001 /* NovelNonCurlStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000700000001 /* NovelNonCurlStageView.swift */; };
+		B10C00022700000B00000001 /* NovelEditorialUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000B00000001 /* NovelEditorialUI.swift */; };
+		B10C00032700000B00000001 /* NovelEditorialUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000B00000001 /* NovelEditorialUI.swift */; };
+		B10C00022700000C00000001 /* NovelDetailAndSeriesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000C00000001 /* NovelDetailAndSeriesViews.swift */; };
+		B10C00032700000C00000001 /* NovelDetailAndSeriesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10C00012700000C00000001 /* NovelDetailAndSeriesViews.swift */; };
+		B10D00022700000D00000001 /* NovelSeriesDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10D00012700000D00000001 /* NovelSeriesDetailView.swift */; };
+		B10D00032700000D00000001 /* NovelSeriesDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10D00012700000D00000001 /* NovelSeriesDetailView.swift */; };
+		B10E00022700000E00000001 /* NovelStateCoordinators.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10E00012700000E00000001 /* NovelStateCoordinators.swift */; };
+		B10E00032700000E00000001 /* NovelStateCoordinators.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10E00012700000E00000001 /* NovelStateCoordinators.swift */; };
+		B10F00022700000F00000001 /* NovelSearchResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10F00012700000F00000001 /* NovelSearchResultView.swift */; };
+		B10F00032700000F00000001 /* NovelSearchResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10F00012700000F00000001 /* NovelSearchResultView.swift */; };
 		B10900022700000200000001 /* StatsChartCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000200000001 /* StatsChartCards.swift */; };
 		B10900032700000200000001 /* StatsChartCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000200000001 /* StatsChartCards.swift */; };
 		B10900022700000300000001 /* StatsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900012700000300000001 /* StatsRootView.swift */; };
@@ -323,6 +335,7 @@
 		A50100012700000200000001 /* QuickViewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuickViewViewController.swift; path = Features/QuickView/QuickViewViewController.swift; sourceTree = "<group>"; };
 		A60100012700000100000001 /* SpotlightArticleViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpotlightArticleViewController.swift; path = Features/Spotlight/SpotlightArticleViewController.swift; sourceTree = "<group>"; };
 		A60100012700000200000001 /* HistoryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryViewController.swift; path = Features/History/HistoryViewController.swift; sourceTree = "<group>"; };
+		A6010001270000A100000001 /* HistoryNovelListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HistoryNovelListView.swift; path = Features/History/HistoryNovelListView.swift; sourceTree = "<group>"; };
 		A70100012700000100000001 /* TranslationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationModels.swift; path = Features/Translation/TranslationModels.swift; sourceTree = "<group>"; };
 		A70100012700000200000001 /* TranslationKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranslationKeychain.swift; path = Features/Translation/TranslationKeychain.swift; sourceTree = "<group>"; };
 		A70100012700000300000001 /* LocalTextFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalTextFilter.swift; path = Features/Translation/LocalTextFilter.swift; sourceTree = "<group>"; };
@@ -356,6 +369,11 @@
 		B10C00012700000A00000001 /* AboutDebugMenuSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AboutDebugMenuSheetView.swift; path = Features/Settings/AboutDebugMenuSheetView.swift; sourceTree = "<group>"; };
 		B10C00012700000600000001 /* NovelPaginationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelPaginationEngine.swift; path = Features/Novel/NovelPaginationEngine.swift; sourceTree = "<group>"; };
 		B10C00012700000700000001 /* NovelNonCurlStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelNonCurlStageView.swift; path = Features/Novel/NovelNonCurlStageView.swift; sourceTree = "<group>"; };
+		B10C00012700000B00000001 /* NovelEditorialUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelEditorialUI.swift; path = Features/Novel/NovelEditorialUI.swift; sourceTree = "<group>"; };
+		B10C00012700000C00000001 /* NovelDetailAndSeriesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelDetailAndSeriesViews.swift; path = Features/Novel/NovelDetailAndSeriesViews.swift; sourceTree = "<group>"; };
+		B10D00012700000D00000001 /* NovelSeriesDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelSeriesDetailView.swift; path = Features/Novel/NovelSeriesDetailView.swift; sourceTree = "<group>"; };
+		B10E00012700000E00000001 /* NovelStateCoordinators.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelStateCoordinators.swift; path = Features/Novel/NovelStateCoordinators.swift; sourceTree = "<group>"; };
+		B10F00012700000F00000001 /* NovelSearchResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NovelSearchResultView.swift; path = Features/Novel/NovelSearchResultView.swift; sourceTree = "<group>"; };
 		B10900012700000200000001 /* StatsChartCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsChartCards.swift; path = Features/Stats/StatsChartCards.swift; sourceTree = "<group>"; };
 		B10900012700000300000001 /* StatsRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsRootView.swift; path = Features/Stats/StatsRootView.swift; sourceTree = "<group>"; };
 		B10900012700000400000001 /* StatsReplayStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatsReplayStoryView.swift; path = Features/Stats/StatsReplayStoryView.swift; sourceTree = "<group>"; };
@@ -495,6 +513,7 @@
 				A50100012700000200000001 /* QuickViewViewController.swift */,
 				A60100012700000100000001 /* SpotlightArticleViewController.swift */,
 				A60100012700000200000001 /* HistoryViewController.swift */,
+				A6010001270000A100000001 /* HistoryNovelListView.swift */,
 				A70100012700000100000001 /* TranslationModels.swift */,
 				A70100012700000200000001 /* TranslationKeychain.swift */,
 				A70100012700000300000001 /* LocalTextFilter.swift */,
@@ -532,6 +551,11 @@
 				B10C00012700000A00000001 /* AboutDebugMenuSheetView.swift */,
 				B10C00012700000600000001 /* NovelPaginationEngine.swift */,
 				B10C00012700000700000001 /* NovelNonCurlStageView.swift */,
+				B10C00012700000B00000001 /* NovelEditorialUI.swift */,
+				B10C00012700000C00000001 /* NovelDetailAndSeriesViews.swift */,
+				B10D00012700000D00000001 /* NovelSeriesDetailView.swift */,
+				B10E00012700000E00000001 /* NovelStateCoordinators.swift */,
+				B10F00012700000F00000001 /* NovelSearchResultView.swift */,
 				B10900012700000200000001 /* StatsChartCards.swift */,
 				B10900012700000300000001 /* StatsRootView.swift */,
 				B10900012700000400000001 /* StatsReplayStoryView.swift */,
@@ -776,6 +800,7 @@
 				A50100022700000200000001 /* QuickViewViewController.swift in Sources */,
 				A60100022700000100000001 /* SpotlightArticleViewController.swift in Sources */,
 				A60100022700000200000001 /* HistoryViewController.swift in Sources */,
+				A6010002270000A100000001 /* HistoryNovelListView.swift in Sources */,
 				A70100022700000100000001 /* TranslationModels.swift in Sources */,
 				A70100022700000200000001 /* TranslationKeychain.swift in Sources */,
 				A70100022700000300000001 /* LocalTextFilter.swift in Sources */,
@@ -813,6 +838,11 @@
 				B10C00022700000A00000001 /* AboutDebugMenuSheetView.swift in Sources */,
 				B10C00022700000600000001 /* NovelPaginationEngine.swift in Sources */,
 				B10C00022700000700000001 /* NovelNonCurlStageView.swift in Sources */,
+				B10C00022700000B00000001 /* NovelEditorialUI.swift in Sources */,
+				B10C00022700000C00000001 /* NovelDetailAndSeriesViews.swift in Sources */,
+				B10D00022700000D00000001 /* NovelSeriesDetailView.swift in Sources */,
+				B10E00022700000E00000001 /* NovelStateCoordinators.swift in Sources */,
+				B10F00022700000F00000001 /* NovelSearchResultView.swift in Sources */,
 				B10900022700000200000001 /* StatsChartCards.swift in Sources */,
 				B10900022700000300000001 /* StatsRootView.swift in Sources */,
 				B10900022700000400000001 /* StatsReplayStoryView.swift in Sources */,
@@ -895,6 +925,7 @@
 				B10400012700001B00000001 /* QuickViewViewController.swift in Sources */,
 				B10400012700001C00000001 /* SpotlightArticleViewController.swift in Sources */,
 				B10400012700001D00000001 /* HistoryViewController.swift in Sources */,
+				B1040001270000A100000001 /* HistoryNovelListView.swift in Sources */,
 				B10400012700001E00000001 /* TranslationModels.swift in Sources */,
 				B10400012700001F00000001 /* TranslationKeychain.swift in Sources */,
 				B10400012700002000000001 /* LocalTextFilter.swift in Sources */,
@@ -932,6 +963,11 @@
 				B10C00032700000A00000001 /* AboutDebugMenuSheetView.swift in Sources */,
 				B10C00032700000600000001 /* NovelPaginationEngine.swift in Sources */,
 				B10C00032700000700000001 /* NovelNonCurlStageView.swift in Sources */,
+				B10C00032700000B00000001 /* NovelEditorialUI.swift in Sources */,
+				B10C00032700000C00000001 /* NovelDetailAndSeriesViews.swift in Sources */,
+				B10D00032700000D00000001 /* NovelSeriesDetailView.swift in Sources */,
+				B10E00032700000E00000001 /* NovelStateCoordinators.swift in Sources */,
+				B10F00032700000F00000001 /* NovelSearchResultView.swift in Sources */,
 				B10900032700000200000001 /* StatsChartCards.swift in Sources */,
 				B10900032700000300000001 /* StatsRootView.swift in Sources */,
 				B10900032700000400000001 /* StatsReplayStoryView.swift in Sources */,

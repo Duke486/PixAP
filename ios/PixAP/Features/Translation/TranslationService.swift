@@ -274,7 +274,7 @@ final class TranslationService {
     /// resetting its TTL (e.g. 14 days) and lazily pruning any expired novel memories.
     func touchNovelMemory(novelId: Int, seriesId: Int?) {
         let config = settings.snapshot
-        guard config.isFeatureAvailable else { return }
+        guard config.isFeatureAvailable, config.novelAdvancedTranslationEnabled else { return }
         let scopeKey = NovelMemoryStore.scopeKey(
             novelId: novelId,
             seriesId: seriesId,
@@ -567,6 +567,68 @@ final class TranslationService {
 
         guard !Task.isCancelled else { return nil }
         return result.hasAny ? result : nil
+    }
+
+    /// Batch-resolves locally cached translations (L1 memory + L2 SQLite, zero network) for a list of
+    /// titles/texts so local History search can match translated titles alongside original titles.
+    func lookupCachedTranslationsBatch(for texts: [String]) async -> [String: String] {
+        let config = settings.snapshot
+        guard config.isEnabled, !texts.isEmpty else { return [:] }
+        let targetLang = config.targetLanguage
+        let includeDisk = !config.usesDemoMock
+        let tiers: [TranslationSourceTier]
+        if config.usesDemoMock {
+            tiers = [.demoMemory]
+        } else {
+            var ordered: [TranslationSourceTier] = [config.preferredSourceTier]
+            for fallback: TranslationSourceTier in [.ai, .appleOffline, .legacy] where !ordered.contains(fallback) {
+                ordered.append(fallback)
+            }
+            tiers = ordered
+        }
+
+        let planTask = Task.detached(priority: .userInitiated) { () -> ([(text: String, keys: [String])], [String]) in
+            var seenText = Set<String>()
+            var uniqueKeysSet = Set<String>()
+            var uniqueKeys: [String] = []
+            var pairs: [(text: String, keys: [String])] = []
+            for raw in texts {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, seenText.insert(trimmed).inserted else { continue }
+                var keys: [String] = []
+                keys.reserveCapacity(tiers.count)
+                for tier in tiers {
+                    let key = TranslationCacheStore.cacheKey(text: trimmed, targetLanguage: targetLang, sourceTier: tier)
+                    keys.append(key)
+                    if uniqueKeysSet.insert(key).inserted {
+                        uniqueKeys.append(key)
+                    }
+                }
+                pairs.append((trimmed, keys))
+            }
+            return (pairs, uniqueKeys)
+        }
+        let (pairs, uniqueKeys) = await withTaskCancellationHandler {
+            await planTask.value
+        } onCancel: {
+            planTask.cancel()
+        }
+        if Task.isCancelled || uniqueKeys.isEmpty { return [:] }
+
+        let hits = await cache.lookupPositiveBatch(keys: uniqueKeys, includeDisk: includeDisk)
+        if Task.isCancelled || hits.isEmpty { return [:] }
+
+        var resolved: [String: String] = [:]
+        resolved.reserveCapacity(hits.count)
+        for pair in pairs {
+            for key in pair.keys {
+                if let translated = hits[key], !translated.isEmpty {
+                    resolved[pair.text] = translated
+                    break
+                }
+            }
+        }
+        return resolved
     }
 
     /// Translates novel prose blocks using either fast concurrent streaming (standard) or

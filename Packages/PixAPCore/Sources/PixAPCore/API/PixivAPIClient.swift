@@ -990,70 +990,35 @@ public actor PixivAPIClient {
     }
 
     public func getUserNovels(userId: Int, nextURL: String? = nil) async throws -> PixivNovelListResponse {
-        if settings.isDemoMode {
-            return await demo.userNovels(userId: userId)
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
-        return try await getJSON(
-            path: "/v1/user/novels",
-            query: ["filter": "for_android", "user_id": String(userId)]
-        )
+        if settings.isDemoMode { return await demo.userNovels(userId: userId) }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
+        return try await getJSON(path: "/v1/user/novels", query: ["filter": "for_android", "user_id": String(userId)])
     }
 
     public func getNovelTrendTags() async throws -> [PixivNovelTrendTag] {
-        if settings.isDemoMode {
-            return await demo.novelTrendTags()
-        }
-        let resp: PixivNovelTrendTagsResponse = try await getJSON(
-            path: "/v1/trending-tags/novel",
-            query: ["filter": "for_android"]
-        )
+        if settings.isDemoMode { return await demo.novelTrendTags() }
+        let resp: PixivNovelTrendTagsResponse = try await getJSON(path: "/v1/trending-tags/novel", query: ["filter": "for_android"])
         return resp.trendTags
     }
 
     public func searchNovels(
-        word: String,
-        sort: String = "date_desc",
-        searchTarget: String = "partial_match_for_tags",
-        searchAIType: Int = 0,
-        startDate: Date? = nil,
-        endDate: Date? = nil,
-        nextURL: String? = nil
+        word: String, sort: String = "date_desc", searchTarget: String = "partial_match_for_tags",
+        searchAIType: Int = 0, startDate: Date? = nil, endDate: Date? = nil, nextURL: String? = nil
     ) async throws -> PixivNovelListResponse {
-        if settings.isDemoMode {
-            return await demo.searchNovels(word: word, sort: sort, searchAIType: searchAIType)
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
-        let q = Self.searchNovelQueryParameters(
-            word: word,
-            sort: sort,
-            searchTarget: searchTarget,
-            searchAIType: searchAIType,
-            startDate: startDate,
-            endDate: endDate
-        )
+        if settings.isDemoMode { return await demo.searchNovels(word: word, sort: sort, searchAIType: searchAIType) }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
+        let q = Self.searchNovelQueryParameters(word: word, sort: sort, searchTarget: searchTarget, searchAIType: searchAIType, startDate: startDate, endDate: endDate)
         return try await getJSON(path: "/v1/search/novel", query: q)
     }
 
     public func getNovelDetail(id: Int) async throws -> PixivNovel {
-        if settings.isDemoMode {
-            return await demo.buildNovel(id: id)
-        }
-        let envelope: PixivNovelDetailEnvelope = try await getJSON(
-            path: "/v2/novel/detail",
-            query: ["novel_id": String(id)]
-        )
+        if settings.isDemoMode { return await demo.buildNovel(id: id) }
+        let envelope: PixivNovelDetailEnvelope = try await getJSON(path: "/v2/novel/detail", query: ["novel_id": String(id)])
         return envelope.novel
     }
 
     public func getNovelWebData(id: Int) async throws -> PixivNovelWebResponse {
-        if settings.isDemoMode {
-            return await demo.novelWebData(id: id)
-        }
+        if settings.isDemoMode { return await demo.novelWebData(id: id) }
         // Primary: Pixiv webview v2 novel HTML containing full embedded `novel: { ... }` JSON
         // (includes uploaded inline images, embedded pixivimage metadata, and series navigation).
         if var comps = URLComponents(string: Self.baseURL + "/webview/v2/novel") {
@@ -1069,72 +1034,62 @@ public actor PixivAPIClient {
                     }
                 } catch let apiErr as PixivAPIError {
                     switch apiErr {
-                    case .notLoggedIn:
-                        throw apiErr
-                    case .apiError(let code, _) where code == 429 || code == 401 || code == 403:
-                        // Never hammer `/v1/novel/text` when Pixiv is rate-limiting or rejecting auth.
-                        throw apiErr
-                    default:
-                        break
+                    case .notLoggedIn: throw apiErr
+                    case .apiError(let code, _) where code == 429 || code == 401 || code == 403: throw apiErr
+                    default: break
                     }
-                } catch {
-                    // Fall through to `/v1/novel/text` for transient webview parse/format mismatches
-                }
+                } catch {}
             }
         }
-        // Fallback: App API `/v1/novel/text`
-        let fallback: PixivNovelTextFallbackResponse = try await getJSON(
-            path: "/v1/novel/text",
-            query: ["novel_id": String(id)]
-        )
+        let fallback: PixivNovelTextFallbackResponse = try await getJSON(path: "/v1/novel/text", query: ["novel_id": String(id)])
         let nav = PixivNovelSeriesNavigation(
-            prevNovel: fallback.seriesPrev.flatMap {
-                guard $0.id > 0 else { return nil }
-                return PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
-            },
-            nextNovel: fallback.seriesNext.flatMap {
-                guard $0.id > 0 else { return nil }
-                return PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium)
-            }
+            prevNovel: fallback.seriesPrev.flatMap { $0.id > 0 ? PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium) : nil },
+            nextNovel: fallback.seriesNext.flatMap { $0.id > 0 ? PixivNovelNavLink(id: $0.id, viewable: true, contentOrder: "", title: $0.title, coverUrl: $0.imageUrls.medium) : nil }
         )
-        return PixivNovelWebResponse(
-            id: String(id),
-            title: "",
-            text: fallback.novelText,
-            seriesNavigation: nav
-        )
+        return PixivNovelWebResponse(id: String(id), title: "", text: fallback.novelText, seriesNavigation: nav)
     }
 
     public func getNovelSeries(seriesId: Int, nextURL: String? = nil) async throws -> PixivNovelSeriesResponse {
-        if settings.isDemoMode {
-            return await demo.novelSeries(seriesId: seriesId)
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
+        if settings.isDemoMode { return await demo.novelSeries(seriesId: seriesId) }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
         return try await getJSON(path: "/v2/novel/series", query: ["series_id": String(seriesId)])
     }
 
     public func getWatchlistNovel(nextURL: String? = nil) async throws -> PixivNovelWatchlistResponse {
-        if settings.isDemoMode {
-            return await demo.novelWatchlist()
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
+        if settings.isDemoMode { return await demo.novelWatchlist() }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
         return try await getJSON(path: "/v1/watchlist/novel", query: [:])
     }
 
-    public func toggleWatchlistNovel(seriesId: Int, add: Bool) async throws {
+    private func verifyExpectedWriteScopeIfNeeded(_ expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot?) throws {
+        guard let expectedScope else { return }
+        let live = auth.activeScopeSnapshot
+        guard live.matchesActiveSession(expectedScope), settings.isDemoMode == expectedScope.isDemoMode else {
+            throw CancellationError()
+        }
+    }
+
+    public func toggleWatchlistNovel(
+        seriesId: Int,
+        add: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode {
             await demo.setNovelWatchlist(seriesId: seriesId, add: add)
             return
         }
         let path = add ? "/v1/watchlist/novel/add" : "/v1/watchlist/novel/delete"
-        _ = try await postForm(path: path, form: ["series_id": String(seriesId)])
+        _ = try await postForm(path: path, form: ["series_id": String(seriesId)], expectedScope: expectedScope)
     }
 
-    public func setNovelBookmark(novelId: Int, bookmarked: Bool, restrict: String = "public") async throws {
+    public func setNovelBookmark(
+        novelId: Int,
+        bookmarked: Bool,
+        restrict: String = "public",
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode {
             await demo.setNovelBookmark(novelId: novelId, bookmarked: bookmarked)
             return
@@ -1142,78 +1097,71 @@ public actor PixivAPIClient {
         if bookmarked {
             _ = try await postForm(
                 path: "/v2/novel/bookmark/add",
-                form: ["novel_id": String(novelId), "restrict": restrict]
+                form: ["novel_id": String(novelId), "restrict": restrict],
+                expectedScope: expectedScope
             )
         } else {
             _ = try await postForm(
                 path: "/v1/novel/bookmark/delete",
-                form: ["novel_id": String(novelId)]
+                form: ["novel_id": String(novelId)],
+                expectedScope: expectedScope
             )
         }
     }
 
     public func getNovelMarkers(nextURL: String? = nil) async throws -> PixivNovelMarkersResponse {
-        if settings.isDemoMode {
-            return await demo.novelMarkers()
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
+        if settings.isDemoMode { return await demo.novelMarkers() }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
         return try await getJSON(path: "/v2/novel/markers", query: [:])
     }
 
-    public func addNovelMarker(novelId: Int, page: Int) async throws {
+    public func addNovelMarker(
+        novelId: Int,
+        page: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode {
             await demo.setNovelMarker(novelId: novelId, page: max(1, page))
             return
         }
         _ = try await postForm(
             path: "/v1/novel/marker/add",
-            form: ["novel_id": String(novelId), "page": String(max(1, page))]
+            form: ["novel_id": String(novelId), "page": String(max(1, page))],
+            expectedScope: expectedScope
         )
     }
 
-    public func deleteNovelMarker(novelId: Int) async throws {
+    public func deleteNovelMarker(
+        novelId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         if settings.isDemoMode {
             await demo.deleteNovelMarker(novelId: novelId)
             return
         }
         _ = try await postForm(
             path: "/v1/novel/marker/delete",
-            form: ["novel_id": String(novelId)]
+            form: ["novel_id": String(novelId)],
+            expectedScope: expectedScope
         )
     }
 
     public func getNovelComments(novelId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
-        if settings.isDemoMode {
-            return PixivCommentsResponse(comments: await demo.novelComments(for: novelId), nextUrl: nil)
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
+        if settings.isDemoMode { return PixivCommentsResponse(comments: await demo.novelComments(for: novelId), nextUrl: nil) }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
         return try await getJSON(path: "/v3/novel/comments", query: ["novel_id": String(novelId)])
     }
 
     public func getNovelCommentReplies(commentId: Int, nextURL: String? = nil) async throws -> PixivCommentsResponse {
-        if settings.isDemoMode {
-            return await demo.commentReplies(for: commentId)
-        }
-        if let nextURL, !nextURL.isEmpty {
-            return try await getNext(nextURL)
-        }
+        if settings.isDemoMode { return await demo.commentReplies(for: commentId) }
+        if let nextURL, !nextURL.isEmpty { return try await getNext(nextURL) }
         return try await getJSON(path: "/v2/novel/comment/replies", query: ["comment_id": String(commentId)])
     }
 
-    public func addNovelComment(
-        novelId: Int,
-        comment: String,
-        parentCommentId: Int? = nil,
-        stampId: Int? = nil
-    ) async throws {
-        if settings.isDemoMode {
-            await demo.postNovelComment(novelId: novelId, text: comment, parentCommentId: parentCommentId, stampId: stampId)
-            return
-        }
+    public func addNovelComment(novelId: Int, comment: String, parentCommentId: Int? = nil, stampId: Int? = nil) async throws {
+        if settings.isDemoMode { await demo.postNovelComment(novelId: novelId, text: comment, parentCommentId: parentCommentId, stampId: stampId); return }
         var form: [String: String] = ["novel_id": String(novelId), "comment": comment]
         if let parentCommentId { form["parent_comment_id"] = String(parentCommentId) }
         if let stampId { form["stamp_id"] = String(stampId) }
@@ -1222,36 +1170,20 @@ public actor PixivAPIClient {
 
     // MARK: - Core HTTP + Single-Flight Token Refresh Execution
 
-    private func getJSON<T: Decodable>(
-        path: String,
-        query: [String: String],
-        requiresAuth: Bool = true
-    ) async throws -> T {
-        guard var comps = URLComponents(string: Self.baseURL + path) else {
-            throw PixAPTransportError.invalidURL(path)
-        }
+    private func getJSON<T: Decodable>(path: String, query: [String: String], requiresAuth: Bool = true) async throws -> T {
+        guard var comps = URLComponents(string: Self.baseURL + path) else { throw PixAPTransportError.invalidURL(path) }
         if !query.isEmpty {
             comps.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
         }
-        guard let url = comps.url else {
-            throw PixAPTransportError.invalidURL(path)
-        }
+        guard let url = comps.url else { throw PixAPTransportError.invalidURL(path) }
         let data = try await sendAuthorized(method: "GET", url: url, body: nil, contentType: nil, requiresAuth: requiresAuth)
         return try decode(T.self, from: data)
     }
 
-    private func postForm(path: String, form: [String: String]) async throws -> Data {
-        guard let url = URL(string: Self.baseURL + path) else {
-            throw PixAPTransportError.invalidURL(path)
-        }
+    private func postForm(path: String, form: [String: String], expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil) async throws -> Data {
+        guard let url = URL(string: Self.baseURL + path) else { throw PixAPTransportError.invalidURL(path) }
         let encoded = AuthSessionManager.formURLEncoded(form)
-        return try await sendAuthorized(
-            method: "POST",
-            url: url,
-            body: Data(encoded.utf8),
-            contentType: "application/x-www-form-urlencoded",
-            requiresAuth: true
-        )
+        return try await sendAuthorized(method: "POST", url: url, body: Data(encoded.utf8), contentType: "application/x-www-form-urlencoded", requiresAuth: true, expectedScope: expectedScope)
     }
 
     private func sendAuthorized(
@@ -1259,8 +1191,10 @@ public actor PixivAPIClient {
         url: URL,
         body: Data?,
         contentType: String?,
-        requiresAuth: Bool
+        requiresAuth: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> Data {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         let accountKey = await syncAccountContext()
 
         if let until = rateLimitedUntil {
@@ -1307,7 +1241,8 @@ public actor PixivAPIClient {
             url: url,
             body: body,
             contentType: contentType,
-            requiresAuth: requiresAuth
+            requiresAuth: requiresAuth,
+            expectedScope: expectedScope
         )
     }
 
@@ -1316,15 +1251,17 @@ public actor PixivAPIClient {
         url: URL,
         body: Data?,
         contentType: String?,
-        requiresAuth: Bool
+        requiresAuth: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> Data {
         var didRefreshToken = false
         var transientRetries = 0
         let isIdempotentGET = (method.uppercased() == "GET")
-        var originUserId: String?
+        var originUserId: String? = expectedScope?.userId
 
         while true {
             try Task.checkCancellation()
+            try verifyExpectedWriteScopeIfNeeded(expectedScope)
             var headers = PixivProtocolConstants.baseAPIHeaders(acceptLanguage: settings.language.acceptLanguage)
             if let contentType {
                 headers["Content-Type"] = contentType
@@ -1333,6 +1270,9 @@ public actor PixivAPIClient {
             if requiresAuth {
                 guard let account = await auth.activeAccount(), !account.accessToken.isEmpty else {
                     throw PixivAPIError.notLoggedIn
+                }
+                if let expectedScope, account.userId != expectedScope.userId {
+                    throw CancellationError()
                 }
                 if let originUserId, account.userId != originUserId {
                     throw CancellationError()
@@ -1346,6 +1286,8 @@ public actor PixivAPIClient {
 
             let req = PixAPHTTPRequest(method: method, url: url, headers: headers, body: body, timeout: 25)
             let policy = await network.policyForPixivHost(url.host ?? PixivHosts.appApi, mode: settings.networkMode)
+            try Task.checkCancellation()
+            try verifyExpectedWriteScopeIfNeeded(expectedScope)
 
             let resp: PixAPHTTPResponse
             do {

@@ -132,10 +132,10 @@ public actor WidgetTimelinePublisher {
         case .allowR18G:
             break
         }
-        if ill.isSpoiler && spoilerRule != .show && spoilerRule != .only {
+        if ill.isSpoiler && spoilerRule != .show {
             return false
         }
-        if ill.isAI && (banAI || (aiRule != .show && aiRule != .only)) {
+        if ill.isAI && (banAI || aiRule != .show) {
             return false
         }
         return true

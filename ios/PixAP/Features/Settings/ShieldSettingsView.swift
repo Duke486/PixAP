@@ -12,7 +12,8 @@ struct ShieldSettingsView: View {
     @State private var newNovelKeywordInput = ""
     @State private var pendingDeleteNovelKeyword: String?
 
-    private static let orderedFilterRules: [ContentFilterRule] = [.show, .mask, .replace, .hide, .only]
+    // 用户决策：移除「仅显示」选项，仅保留正常显示、星尘模糊、替换隐藏图与完全屏蔽四档。
+    private static let orderedFilterRules: [ContentFilterRule] = [.show, .mask, .replace, .hide]
     private static let orderedWidgetNsfwPolicies: [WidgetNsfwPolicy] = [.never, .allowR18, .allowR18G]
 
     private func widgetNsfwPolicyLabel(_ policy: WidgetNsfwPolicy) -> String {
@@ -36,8 +37,6 @@ struct ShieldSettingsView: View {
             return model.l10n("content_filter_rule_replace", fallback: "替换隐藏图")
         case .hide:
             return model.l10n("content_filter_rule_hide", fallback: "完全屏蔽")
-        case .only:
-            return model.l10n("content_filter_rule_only", fallback: "仅显示")
         }
     }
 
@@ -94,6 +93,24 @@ struct ShieldSettingsView: View {
                         set: { model.triggerHaptic(); s.aiFilterRule = $0; model.bumpRevision() }
                     )
                 )
+                // 用户决策：内容分级与过滤中「桌面小组件」上方新增「过滤历史记录」开关（默认关闭），开启后对历史记录卡片应用上述规则。
+                Toggle(
+                    isOn: Binding(
+                        get: { s.filterHistoryEnabled },
+                        set: {
+                            model.triggerHaptic()
+                            s.filterHistoryEnabled = $0
+                            model.bumpRevision()
+                        }
+                    )
+                ) {
+                    SettingsRowLabel(
+                        title: model.l10n("filter_history_title", fallback: "过滤历史记录"),
+                        symbol: "clock.arrow.circlepath"
+                    )
+                }
+                .settingsRowBackground()
+                .accessibilityIdentifier("shield-filter-history-toggle")
                 #if !targetEnvironment(macCatalyst)
                 // 用户决策：屏蔽页新增「桌面小组件」独立三档策略（永不显示 NSFW（推荐）/ 允许 R-18 / 允许 R-18 怪诞）。
                 Picker(

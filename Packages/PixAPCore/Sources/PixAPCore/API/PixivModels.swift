@@ -350,30 +350,7 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
         aiRule: ContentFilterRule,
         allowAI: Bool = false
     ) -> ContentFilterDecision {
-        // 1) `.only` constraints: if any active dimension is set to `.only`, the artwork must match at least one `.only` category.
-        var hasOnlyConstraint = false
-        var matchesOnlyConstraint = false
-        if r18Rule == .only {
-            hasOnlyConstraint = true
-            if isR18Only { matchesOnlyConstraint = true }
-        }
-        if r18gRule == .only {
-            hasOnlyConstraint = true
-            if isR18G { matchesOnlyConstraint = true }
-        }
-        if spoilerRule == .only {
-            hasOnlyConstraint = true
-            if isSpoiler { matchesOnlyConstraint = true }
-        }
-        if !allowAI && aiRule == .only {
-            hasOnlyConstraint = true
-            if isAI { matchesOnlyConstraint = true }
-        }
-        if hasOnlyConstraint && !matchesOnlyConstraint {
-            return .hide
-        }
-
-        // 2) Apply per-category hide/replace/mask rules (most restrictive wins: hide > replace > mask > show)
+        // Apply per-category hide/replace/mask rules (most restrictive wins: hide > replace > mask > show)
         var decision: ContentFilterDecision = .show
         func escalate(_ rule: ContentFilterRule) {
             switch rule {
@@ -383,7 +360,7 @@ public struct PixivIllust: Codable, Equatable, Sendable, Identifiable {
                 if decision != .hide { decision = .replace }
             case .mask:
                 if decision == .show { decision = .mask }
-            case .show, .only:
+            case .show:
                 break
             }
         }

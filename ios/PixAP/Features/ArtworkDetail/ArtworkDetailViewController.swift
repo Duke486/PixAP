@@ -27,6 +27,7 @@ final class ArtworkDetailViewController: UIViewController,
     UIScrollViewDelegate,
     UITextViewDelegate,
     UIAdaptivePresentationControllerDelegate,
+    UIContextMenuInteractionDelegate,
     ArtworkZoomSourceProviding {
 
     enum RelatedLoadState {
@@ -1150,25 +1151,13 @@ final class ArtworkDetailViewController: UIViewController,
         }
     }
 
+    // 用户决策：精简作品详情右上角三点菜单，移除已由底栏承载的保存全部原图/分享及与分享重复的复制链接；
+    // 仅保留多图导出 PDF、复制原图、复制作品信息及屏蔽操作。
     private func rebuildMoreMenu() {
         let isMultiPage = effectivePageCount > 1 && !detail.isUgoira
         var primaryItems: [UIMenuElement] = []
 
-        if detail.isUgoira {
-            let saveUgoira = UIAction(
-                title: l10n("save_ugoira_gif", fallback: "保存动图 GIF"),
-                image: UIImage(systemName: "arrow.down.circle")
-            ) { [weak self] _ in
-                self?.performSave(pageIndex: 0)
-            }
-            primaryItems.append(saveUgoira)
-        } else if isMultiPage {
-            let saveAll = UIAction(
-                title: l10n("save_all_pages", fallback: "保存全部原图"),
-                image: UIImage(systemName: "square.and.arrow.down.on.square")
-            ) { [weak self] _ in
-                self?.performSaveAllPages()
-            }
+        if isMultiPage {
             let exportPDF = UIAction(
                 title: l10n("export_as_pdf", fallback: "导出为 PDF"),
                 image: UIImage(systemName: "doc.richtext")
@@ -1176,16 +1165,7 @@ final class ArtworkDetailViewController: UIViewController,
                 guard let self else { return }
                 self.exportAllPagesAsPDF(sourceView: self.moreButton)
             }
-            primaryItems.append(saveAll)
             primaryItems.append(exportPDF)
-        } else {
-            let saveSingle = UIAction(
-                title: l10n("save_original_image", fallback: "保存原图"),
-                image: UIImage(systemName: "arrow.down.circle")
-            ) { [weak self] _ in
-                self?.performSave(pageIndex: 0)
-            }
-            primaryItems.append(saveSingle)
         }
 
         let copyImage = UIAction(
@@ -1195,14 +1175,6 @@ final class ArtworkDetailViewController: UIViewController,
             guard let self else { return }
             self.copyPageImageToPasteboard(pageIndex: self.currentVisibleMediaPageIndex())
         }
-        let copyLink = UIAction(
-            title: l10n("copy_artwork_link", fallback: "复制作品链接"),
-            image: UIImage(systemName: "link")
-        ) { [weak self] _ in
-            guard let self else { return }
-            UIPasteboard.general.string = "https://www.pixiv.net/artworks/\(self.artworkID)"
-            NativeHUD.showSuccess(self.l10n("link_copied", fallback: "已复制链接"))
-        }
         let copyInfo = UIAction(
             title: l10n("copy_artwork_info", fallback: "复制作品信息"),
             image: UIImage(systemName: "doc.on.doc")
@@ -1210,13 +1182,6 @@ final class ArtworkDetailViewController: UIViewController,
             guard let self else { return }
             UIPasteboard.general.string = "\(self.detail.title) - \(self.detail.authorName) (https://www.pixiv.net/artworks/\(self.artworkID))"
             NativeHUD.showSuccess(self.l10n("info_copied", fallback: "已复制作品信息"))
-        }
-        let shareAction = UIAction(
-            title: l10n("share", fallback: "分享"),
-            image: UIImage(systemName: "square.and.arrow.up")
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.presentShareSheet(from: self.moreButton, pageIndex: self.currentVisibleMediaPageIndex())
         }
 
         let muteWork = UIAction(
@@ -1244,7 +1209,7 @@ final class ArtworkDetailViewController: UIViewController,
             self.onDismiss()
         }
         let dangerMenu = UIMenu(options: .displayInline, children: [muteWork, muteAuthor])
-        primaryItems.append(contentsOf: [copyImage, copyInfo, shareAction, copyLink, dangerMenu])
+        primaryItems.append(contentsOf: [copyImage, copyInfo, dangerMenu])
         moreButton.menu = UIMenu(title: "", children: primaryItems)
     }
 
@@ -1263,9 +1228,8 @@ final class ArtworkDetailViewController: UIViewController,
         bookmarkButton.showsMenuAsPrimaryAction = false
         rebuildBookmarkMenu()
 
+        // 用户决策：底栏保存按钮与分享按钮均不设置长按操作；保存按钮点击永远保存全部，单张保存请点开大图再存。
         configureBottomButton(saveButton, symbol: "arrow.down.circle", label: l10n("save_original_image", fallback: "保存原图"), action: #selector(handleSaveTap))
-        let longSave = UILongPressGestureRecognizer(target: self, action: #selector(handleSaveLongPress(_:)))
-        saveButton.addGestureRecognizer(longSave)
 
         commentBarButton.translatesAutoresizingMaskIntoConstraints = false
         commentBarButton.accessibilityLabel = l10n("comments", fallback: "评论")
@@ -2187,92 +2151,72 @@ final class ArtworkDetailViewController: UIViewController,
         }
     }
 
-    private func presentSaveConfirmationAlert(pageIndex: Int, offerAllPages: Bool) {
-        let pageCount = max(1, detail.pages.count)
-        let safePage = min(max(0, pageIndex), pageCount - 1)
-        let title = l10n("save_original_image", fallback: "保存原图")
-        let message: String
-        if detail.isUgoira {
-            message = l10n("confirm_save_ugoira_message", fallback: "确认导出并保存此动图 GIF？")
-        } else if pageCount > 1 {
-            message = "\(l10n("confirm_save_page_message", fallback: "确认保存原图？")) (\(safePage + 1) / \(pageCount))"
-        } else {
-            message = l10n("confirm_save_artwork_message", fallback: "确认保存此作品原图？")
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        let primaryTitle = (pageCount > 1 && !detail.isUgoira)
-            ? l10n("save_current_page", fallback: "保存当前页")
-            : l10n("save", fallback: "保存")
-        alert.addAction(UIAlertAction(title: primaryTitle, style: .default) { [weak self] _ in
-            self?.performSave(pageIndex: safePage)
-        })
-        if offerAllPages && pageCount > 1 && !detail.isUgoira {
-            alert.addAction(UIAlertAction(title: l10n("save_all_pages", fallback: "保存全部原图"), style: .default) { [weak self] _ in
-                self?.performSaveAllPages()
-            })
-        }
-        alert.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
-        present(alert, animated: true)
-    }
-
-    @objc func handleMediaPageLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, let container = gesture.view else { return }
-        let pageIndex = container.tag
-        PixAPHaptics.impact(.medium)
-        if PixAPRuntime.shared.settings.longPressSaveConfirm {
-            presentSaveConfirmationAlert(pageIndex: pageIndex, offerAllPages: detail.pages.count > 1 && !detail.isUgoira)
-        } else {
-            performSave(pageIndex: pageIndex)
-        }
-    }
-
+    // 用户决策：详情页保存统一直接执行不弹确认框；底栏保存按钮无长按，点击永远保存全部（想保存单张自己点开大图再存）。
     @objc private func handleSaveTap() {
-        let settings = PixAPRuntime.shared.settings
-        let currentPage = currentVisibleMediaPageIndex()
-        let isMultiPage = detail.pages.count > 1 && !detail.isUgoira
-
-        if settings.illustDetailSaveSkipLongPress || !isMultiPage {
-            PixAPHaptics.impact(.medium)
-            performSave(pageIndex: currentPage)
-            return
-        }
-
-        PixAPHaptics.selection()
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        let currentPageTitle = "\(l10n("save_current_page", fallback: "保存当前页")) (\(currentPage + 1) / \(detail.pages.count))"
-        sheet.addAction(UIAlertAction(title: currentPageTitle, style: .default) { [weak self] _ in
-            PixAPHaptics.impact(.medium)
-            self?.performSave(pageIndex: currentPage)
-        })
-        sheet.addAction(UIAlertAction(title: l10n("save_all_pages", fallback: "保存全部原图"), style: .default) { [weak self] _ in
-            PixAPHaptics.impact(.medium)
-            self?.performSaveAllPages()
-        })
-        sheet.addAction(UIAlertAction(title: l10n("export_as_pdf", fallback: "导出为 PDF"), style: .default) { [weak self] _ in
-            guard let self else { return }
-            PixAPHaptics.impact(.medium)
-            self.exportAllPagesAsPDF(sourceView: self.saveButton)
-        })
-        sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = saveButton
-            pop.sourceRect = saveButton.bounds
-        }
-        present(sheet, animated: true)
-    }
-
-    @objc private func handleSaveLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
         PixAPHaptics.impact(.medium)
-        let currentPage = currentVisibleMediaPageIndex()
-        let isMultiPage = detail.pages.count > 1 && !detail.isUgoira
-
-        if PixAPRuntime.shared.settings.longPressSaveConfirm {
-            presentSaveConfirmationAlert(pageIndex: currentPage, offerAllPages: isMultiPage)
-        } else if isMultiPage {
+        if effectivePageCount > 1 && !detail.isUgoira {
             performSaveAllPages()
         } else {
-            performSave(pageIndex: currentPage)
+            performSave(pageIndex: 0)
+        }
+    }
+
+    // MARK: - Media Page Long-Press Context Menu (Aligned with Photo Viewer, without Translate)
+
+    // 用户决策：作品详情页长按某张图，行为与大图查看页长按一致（保存原图 / 复制原图 / 以图搜图），不含翻译图片项。
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let targetView = interaction.view else { return nil }
+        let pageIndex = targetView.tag
+        guard !detail.pages.isEmpty else { return nil }
+        let safeIndex = min(max(0, pageIndex), detail.pages.count - 1)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let saveAction = UIAction(
+                title: self.l10n("save_original_image", fallback: "保存原图"),
+                image: UIImage(systemName: "arrow.down.circle")
+            ) { [weak self] _ in
+                self?.performSave(pageIndex: safeIndex)
+            }
+            let copyAction = UIAction(
+                title: self.l10n("copy_original_image", fallback: "复制原图"),
+                image: UIImage(systemName: "photo.on.rectangle")
+            ) { [weak self] _ in
+                self?.copyPageImageToPasteboard(pageIndex: safeIndex)
+            }
+            let reverseSearchAction = UIAction(
+                title: self.l10n("reverse_image_search", fallback: "以图搜图"),
+                image: UIImage(systemName: "photo.badge.magnifyingglass")
+            ) { [weak self] _ in
+                self?.reverseSearchPage(at: safeIndex)
+            }
+            return UIMenu(title: "", children: [saveAction, copyAction, reverseSearchAction])
+        }
+    }
+
+    private func reverseSearchPage(at pageIndex: Int) {
+        if let displayed = mediaPageImageView(at: pageIndex)?.image {
+            presentReverseImageSearch(with: displayed, from: self)
+            return
+        }
+        guard renderedPages.indices.contains(pageIndex) else { return }
+        let page = renderedPages[pageIndex]
+        if let cached = NativeArtworkImageLoader.shared.cachedOrLocalImage(path: page.previewPath, url: page.previewUrl)
+            ?? NativeArtworkImageLoader.shared.cachedOrLocalImage(path: page.originalPath, url: page.originalUrl) {
+            presentReverseImageSearch(with: cached, from: self)
+            return
+        }
+        let targetPath = page.previewPath ?? page.originalPath
+        let targetUrl = page.previewUrl ?? page.originalUrl
+        NativeArtworkImageLoader.shared.loadImage(path: targetPath, url: targetUrl, priority: true) { [weak self] image in
+            guard let self else { return }
+            if let image {
+                self.presentReverseImageSearch(with: image, from: self)
+            } else {
+                NativeHUD.showError(self.l10n("load_failed", fallback: "加载图片失败"))
+            }
         }
     }
 
@@ -2500,7 +2444,7 @@ final class ArtworkDetailViewController: UIViewController,
                 sheet.detents = [.medium(), .large()]
                 sheet.prefersGrabberVisible = true
                 sheet.prefersScrollingExpandsWhenScrolledToEdge = true
-                sheet.preferredCornerRadius = 28
+                // 用户决策：iOS 26 手机端半高弹窗不硬编码 preferredCornerRadius，交由系统按屏幕硬件圆角同心契合，消除底部边缘缝隙。
             }
         }
         present(nav, animated: true)

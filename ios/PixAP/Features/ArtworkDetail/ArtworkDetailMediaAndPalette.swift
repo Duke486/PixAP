@@ -130,8 +130,7 @@ extension ArtworkDetailViewController {
                 guard let self else { return }
                 let tap = UITapGestureRecognizer(target: self, action: #selector(self.handleImageTap(_:)))
                 slot.addGestureRecognizer(tap)
-                let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.handleMediaPageLongPress(_:)))
-                slot.addGestureRecognizer(longPress)
+                slot.addInteraction(UIContextMenuInteraction(delegate: self))
             }
             host.onLayoutWidthDidChange = { [weak self] in
                 DispatchQueue.main.async { [weak self] in
@@ -276,8 +275,7 @@ extension ArtworkDetailViewController {
 
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:)))
             container.addGestureRecognizer(tap)
-            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleMediaPageLongPress(_:)))
-            container.addGestureRecognizer(longPress)
+            container.addInteraction(UIContextMenuInteraction(delegate: self))
             pageImageViews.append(imageView)
 
             if isLastPage {
@@ -986,7 +984,8 @@ extension ArtworkDetailViewController {
         imageView.setArtworkImage(img, animated: animated, duration: 0.20)
         updatePageAspectRatioIfNeeded(at: index, for: img)
 
-        if index == renderedPages.count - 1, tier >= 3 {
+        // 用户决策：最后一张图只要有任何已加载图像（含缩略图/预览图）即刻展示底部模糊，无需等待高清版。
+        if index == renderedPages.count - 1 {
             refreshBottomEdgeReflectionIfNeeded(animated: animated)
         }
         if index == 0 {
@@ -998,24 +997,21 @@ extension ArtworkDetailViewController {
         }
     }
 
-    /// Computes the bottom-edge reflection bitmap at most once for the final-resolution
-    /// last page (or on 2-column -> 1-column rotation when previously skipped), using a
-    /// tier-independent cache key so progressive swaps never repeat convolution work.
+    /// 用户决策：最后一张图只要有可用图像即刻渲染底部模糊延伸，不必等到最高清版本。
+    /// Tier 1 (thumbnail/seed) uses a temporary key so Tier 2+ can upgrade once if the thumb was cropped,
+    /// while Tier 2 and Tier 3 share a single key so final-res swaps never repeat blur work.
     func refreshBottomEdgeReflectionIfNeeded(animated: Bool) {
         guard !isTwoColumnActive,
               let edgeView = bottomEdgeReflectionView,
               let lastIndex = renderedPages.indices.last,
-              let lastImageView = mediaPageImageView(at: lastIndex) else {
+              let lastImageView = mediaPageImageView(at: lastIndex),
+              let sourceImage = lastImageView.image else {
             return
         }
         let lastTier = pageLoadedTiers[lastIndex] ?? 0
-        guard lastTier >= 3 || pageFailedIndices.contains(lastIndex) else {
-            return
-        }
-        guard let sourceImage = lastImageView.image else {
-            return
-        }
-        let cacheKey = "prog4-\(artworkID)-\(lastIndex)"
+        let cacheKey = lastTier >= 2
+            ? "prog4-\(artworkID)-\(lastIndex)"
+            : "prog4-t1-\(artworkID)-\(lastIndex)"
         if bottomEdgeReflectionAppliedKey == cacheKey && edgeView.image != nil {
             return
         }

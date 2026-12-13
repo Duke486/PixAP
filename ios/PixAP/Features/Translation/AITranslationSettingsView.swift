@@ -90,28 +90,10 @@ struct AITranslationSettingsView: View {
         }
     }
 
-    private var activeEngineSummary: String {
-        if settings.hasAPIKey {
-            if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
-                return l10n(
-                    "translation_engine_summary_custom_with_offline",
-                    fallback: "当前：AI 翻译 + 离线翻译备用"
-                )
-            }
-            return l10n("translation_engine_summary_custom", fallback: "当前：自定义 AI")
-        }
-        if settings.appleNativeFallbackEnabled && settings.hasInstalledAppleOfflinePack {
-            return l10n("translation_engine_summary_apple_offline", fallback: "当前：Apple 系统离线翻译")
-        }
-        if settings.isDemoMode {
-            return l10n("translation_engine_summary_demo", fallback: "当前：演示模式")
-        }
-        return l10n("translation_engine_summary_unconfigured", fallback: "请下载离线语言包或填写 AI 密钥")
-    }
-
     var body: some View {
         List {
             // MARK: - Section 1: Master Switch
+            // 用户决策：启用翻译开关下方不显示「当前：自定义 AI」等引擎状态副文案，仅在熔断警告或关闭状态展示说明。
             Section {
                 Toggle(isOn: $settings.isEnabled) {
                     Label(l10n("translation_enable", fallback: "启用翻译"), systemImage: "translate")
@@ -124,8 +106,6 @@ struct AITranslationSettingsView: View {
                         .foregroundStyle(.orange)
                 } else if !settings.isEnabled {
                     Text(l10n("translation_enable_footer", fallback: "自动翻译外语标题、简介、评论与小说"))
-                } else {
-                    Text(activeEngineSummary)
                 }
             }
 
@@ -240,7 +220,7 @@ struct AITranslationSettingsView: View {
                     Text(
                         l10n(
                             "translation_system_offline_footer",
-                            fallback: "可离线翻译，自定义 AI 不可用时自动切换。"
+                            fallback: "AI 不可用时使用"
                         )
                     )
                 }
@@ -367,9 +347,9 @@ struct AITranslationSettingsView: View {
                     }
                     .listRowBackground(Color.pixapCardBackground)
                 } header: {
-                    Text(l10n("translation_custom_ai_section", fallback: "自定义 AI"))
+                    Text(l10n("translation_custom_ai_section", fallback: "AI翻译"))
                 } footer: {
-                    Text(l10n("translation_custom_ai_footer", fallback: "填写后优先使用，密钥仅保存在本机。"))
+                    Text(l10n("translation_custom_ai_footer", fallback: "优先级高于离线翻译"))
                 }
 
                 // MARK: - Section 4: Translation Scope
@@ -399,7 +379,7 @@ struct AITranslationSettingsView: View {
                                         Text(
                                             l10n(
                                                 "translation_translate_images_subtitle",
-                                                fallback: "大图右上角菜单可用"
+                                                fallback: "查看大图时，底部显示翻译按钮"
                                             )
                                         )
                                         .font(.caption)
@@ -448,28 +428,19 @@ struct AITranslationSettingsView: View {
                             }
 
                             // 用户决策：开启「翻译图片」后在其内部无横向分割线内联两个无图标子项：
-                            // 「自动图片翻译」开关与「预先翻译页数」（无 / 1~5）下拉菜单，文字左侧与带图标设置项严格对齐，且后者依赖前者开启（未开启时置灰禁用）。
+                            // 「翻页自动翻译」开关（不加副文案）与「预先翻译页数」（无 / 1~5）下拉菜单，文字左侧与带图标设置项严格对齐，且后者依赖前者开启（未开启时置灰禁用）。
                             if settings.translateImages {
-                                VStack(alignment: .leading, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 16) {
                                     Toggle(isOn: $settings.autoTranslateImagesOnSwipe) {
                                         Label {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(l10n("translation_auto_translate_images", fallback: "自动图片翻译"))
-                                                Text(
-                                                    l10n(
-                                                        "translation_auto_translate_images_subtitle",
-                                                        fallback: "翻译图片后，左右翻页时自动翻译"
-                                                    )
-                                                )
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                            }
+                                            Text(l10n("translation_auto_translate_images", fallback: "翻页自动翻译"))
                                         } icon: {
                                             Image(systemName: "text.viewfinder")
                                                 .hidden()
                                                 .accessibilityHidden(true)
                                         }
                                     }
+                                    .padding(.vertical, 4)
                                     .accessibilityIdentifier("ai-translation-auto-images-toggle")
 
                                     HStack(alignment: .center, spacing: 12) {
@@ -506,7 +477,8 @@ struct AITranslationSettingsView: View {
                                     .disabled(!settings.autoTranslateImagesOnSwipe)
                                     .opacity(settings.autoTranslateImagesOnSwipe ? 1.0 : 0.45)
                                 }
-                                .padding(.top, 4)
+                                .padding(.top, 8)
+                                .padding(.bottom, 2)
                             }
                         }
                         .listRowBackground(Color.pixapCardBackground)
@@ -526,26 +498,27 @@ struct AITranslationSettingsView: View {
                         .listRowBackground(Color.pixapCardBackground)
                         .accessibilityIdentifier("ai-translation-novel-advanced-toggle")
 
-                        if settings.novelAdvancedTranslationEnabled {
-                            let daysFormat = l10n("translation_retention_days_format", fallback: "%d 天")
-                            Picker(selection: $settings.novelMemoryRetentionDays) {
-                                Text(String(format: daysFormat, 7)).tag(7)
-                                Text(String(format: daysFormat, 14)).tag(14)
-                                Text(String(format: daysFormat, 30)).tag(30)
-                                Text(String(format: daysFormat, 90)).tag(90)
-                                Text(l10n("translation_retention_forever", fallback: "永久")).tag(0)
-                            } label: {
-                                Label(
-                                    l10n("translation_memory_retention", fallback: "记忆保留时长"),
-                                    systemImage: "clock.arrow.circlepath"
-                                )
-                            }
-                            .listRowBackground(Color.pixapCardBackground)
-                            .accessibilityIdentifier("ai-translation-novel-retention-picker")
-                            .onChange(of: settings.novelMemoryRetentionDays) { _, newDays in
-                                Task {
-                                    await NovelMemoryStore.shared.pruneExpired(retentionDays: newDays)
-                                }
+                        // 用户决策：「小说上下文缓存」仅控制小说上下文增强写入的专属记忆（NovelMemoryStore），未开启「小说上下文增强」时保持展示但置灰禁用。
+                        let daysFormat = l10n("translation_retention_days_format", fallback: "%d 天")
+                        Picker(selection: $settings.novelMemoryRetentionDays) {
+                            Text(String(format: daysFormat, 7)).tag(7)
+                            Text(String(format: daysFormat, 14)).tag(14)
+                            Text(String(format: daysFormat, 30)).tag(30)
+                            Text(String(format: daysFormat, 90)).tag(90)
+                            Text(l10n("translation_retention_forever", fallback: "永久")).tag(0)
+                        } label: {
+                            Label(
+                                l10n("translation_memory_retention", fallback: "小说上下文缓存"),
+                                systemImage: "clock.arrow.circlepath"
+                            )
+                        }
+                        .disabled(!settings.novelAdvancedTranslationEnabled)
+                        .opacity(settings.novelAdvancedTranslationEnabled ? 1.0 : 0.45)
+                        .listRowBackground(Color.pixapCardBackground)
+                        .accessibilityIdentifier("ai-translation-novel-retention-picker")
+                        .onChange(of: settings.novelMemoryRetentionDays) { _, newDays in
+                            Task {
+                                await NovelMemoryStore.shared.pruneExpired(retentionDays: newDays)
                             }
                         }
                     }

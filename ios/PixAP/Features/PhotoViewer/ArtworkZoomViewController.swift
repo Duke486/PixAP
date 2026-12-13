@@ -167,6 +167,7 @@ final class ArtworkZoomViewController: UIViewController,
     private let bottomStack = UIStackView()
     private let saveButton = UIButton(type: .system)
     private let bookmarkButton = UIButton(type: .system)
+    private let translateButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
 
     var chromeVisible = true
@@ -428,27 +429,29 @@ final class ArtworkZoomViewController: UIViewController,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            if !self.isImageTranslationAvailable {
-                self.pageTranslationCache.removeAll()
-                if self.isOCROverlayActive || self.ocrTask != nil || self.isAutoTranslateSessionActive {
-                    self.clearOCROverlay(endAutoSession: true)
-                } else {
-                    self.rebuildTopMoreMenu()
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.isImageTranslationAvailable {
+                    self.pageTranslationCache.removeAll()
+                    if self.isOCROverlayActive || self.ocrTask != nil || self.isAutoTranslateSessionActive {
+                        self.clearOCROverlay(endAutoSession: true)
+                    } else {
+                        self.updateTranslateButtonAppearance()
+                    }
+                    return
                 }
-                return
+                let targetLang = self.currentTranslationTargetLanguage
+                if self.pageTranslationCache.values.contains(where: { $0.targetLanguage != targetLang }) {
+                    self.pageTranslationCache.removeAll()
+                }
+                if !TranslationSettingsStore.shared.autoTranslateImagesOnSwipe {
+                    self.isAutoTranslateSessionActive = false
+                    self.cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: true)
+                } else if self.isAutoTranslateSessionActive && self.isOCROverlayActive && self.ocrTask == nil {
+                    self.schedulePrefetchUpcomingPages()
+                }
+                self.updateTranslateButtonAppearance()
             }
-            let targetLang = self.currentTranslationTargetLanguage
-            if self.pageTranslationCache.values.contains(where: { $0.targetLanguage != targetLang }) {
-                self.pageTranslationCache.removeAll()
-            }
-            if !TranslationSettingsStore.shared.autoTranslateImagesOnSwipe {
-                self.isAutoTranslateSessionActive = false
-                self.cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: true)
-            } else if self.isAutoTranslateSessionActive && self.isOCROverlayActive && self.ocrTask == nil {
-                self.schedulePrefetchUpcomingPages()
-            }
-            self.rebuildTopMoreMenu()
         }
     }
 
@@ -997,11 +1000,15 @@ final class ArtworkZoomViewController: UIViewController,
 
         configureActionButton(saveButton, symbol: "arrow.down.circle", label: l10n("save_original_image", fallback: "保存原图"), action: #selector(handleSave))
         configureActionButton(bookmarkButton, symbol: "heart", label: l10n("bookmark", fallback: "收藏"), action: #selector(handleBookmark))
+        // 用户决策：开启图片翻译功能后，在大图浏览底部工具栏的收藏（爱心）与分享按钮之间展示无对话气泡的纯净「文A」图标入口。
+        // 保留单入口直达底栏（不重复堆回右上角菜单）：4 按钮总宽仅 228pt（4×46 + 3×8 + 20），在 375pt 小屏也留有充足余量，且加载菊花/高亮/引导防误触均由 `updateTranslateButtonAppearance()` 统一同步。
+        configureActionButton(translateButton, symbol: "translate", label: l10n("ocr_translate_image", fallback: "翻译图片文字"), action: #selector(handleTranslateButtonTap))
         configureActionButton(shareButton, symbol: "square.and.arrow.up", label: l10n("share", fallback: "分享"), action: nil)
         shareButton.showsMenuAsPrimaryAction = true
         rebuildShareMenu()
 
-        [saveButton, bookmarkButton, shareButton].forEach { bottomStack.addArrangedSubview($0) }
+        [saveButton, bookmarkButton, translateButton, shareButton].forEach { bottomStack.addArrangedSubview($0) }
+        updateTranslateButtonAppearance()
 
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -1030,8 +1037,11 @@ final class ArtworkZoomViewController: UIViewController,
         if let action {
             button.addTarget(self, action: action, for: .touchUpInside)
         }
+        // Priority 999 prevents horizontal `UIStackView` hidden-view zero-width constraint conflicts when `translateButton` is hidden.
+        let widthConstraint = button.widthAnchor.constraint(equalToConstant: 46)
+        widthConstraint.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 46),
+            widthConstraint,
             button.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
@@ -1425,21 +1435,6 @@ final class ArtworkZoomViewController: UIViewController,
     }
 
     private func rebuildTopMoreMenu() {
-        var actions: [UIAction] = []
-        if isImageTranslationAvailable {
-            let ocrTitle = isOCROverlayActive
-                ? l10n("ocr_hide_translation", fallback: "隐藏图片翻译")
-                : l10n("ocr_translate_image", fallback: "翻译图片文字")
-            let ocrSymbol = isOCROverlayActive ? "eye.slash" : "text.viewfinder"
-            let ocrAction = UIAction(
-                title: ocrTitle,
-                image: UIImage(systemName: ocrSymbol),
-                state: isOCROverlayActive ? .on : .off
-            ) { [weak self] _ in
-                self?.handleToggleOCRTranslation()
-            }
-            actions.append(ocrAction)
-        }
         let reverseSearchAction = UIAction(
             title: l10n("reverse_image_search", fallback: "以图搜图"),
             image: UIImage(systemName: "photo.badge.magnifyingglass")
@@ -1452,9 +1447,7 @@ final class ArtworkZoomViewController: UIViewController,
         ) { [weak self] _ in
             self?.handleCopyImage()
         }
-        actions.append(reverseSearchAction)
-        actions.append(copyAction)
-        moreButton.menu = UIMenu(title: "", children: actions)
+        moreButton.menu = UIMenu(title: "", children: [reverseSearchAction, copyAction])
     }
 
     private func rebuildShareMenu() {
@@ -1493,6 +1486,28 @@ final class ArtworkZoomViewController: UIViewController,
         )
         config?.baseForegroundColor = isBookmarked ? .systemPink : .white
         bookmarkButton.configuration = config
+    }
+
+    private func updateTranslateButtonAppearance() {
+        let available = isImageTranslationAvailable
+        translateButton.isHidden = !available
+        guard available else { return }
+        let isTranslatingNow = ocrTask != nil
+        var config = translateButton.configuration ?? UIButton.Configuration.plain()
+        config.showsActivityIndicator = isTranslatingNow
+        config.image = isTranslatingNow
+            ? nil
+            : PixAPTranslateIcon.uiImage(size: 22, lineWidth: 1.9)
+        config.baseForegroundColor = isOCROverlayActive ? AppleThemeTokens.pixivBlue : .white
+        translateButton.configuration = config
+        translateButton.accessibilityLabel = isOCROverlayActive
+            ? l10n("ocr_hide_translation", fallback: "隐藏图片翻译")
+            : l10n("ocr_translate_image", fallback: "翻译图片文字")
+    }
+
+    @objc private func handleTranslateButtonTap() {
+        guard !isBlockingInteractionForComicTranslationGuide else { return }
+        handleToggleOCRTranslation()
     }
 
     private func toggleChrome() {
@@ -1586,7 +1601,7 @@ final class ArtworkZoomViewController: UIViewController,
         for child in pageVC.viewControllers ?? [] {
             (child as? ZoomableImagePageController)?.clearOCRBubbles()
         }
-        rebuildTopMoreMenu()
+        updateTranslateButtonAppearance()
     }
 
     private func cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: Bool) {
@@ -1624,7 +1639,7 @@ final class ArtworkZoomViewController: UIViewController,
         ocrPrefetchTask?.cancel()
         ocrPrefetchTask = nil
         isOCROverlayActive = true
-        rebuildTopMoreMenu()
+        updateTranslateButtonAppearance()
 
         // Fast path: reuse cached translation for this page immediately (zero latency & zero duplicate token spend).
         if let cached = pageTranslationCache[targetPageIndex], cached.targetLanguage == targetLang {
@@ -1680,6 +1695,7 @@ final class ArtworkZoomViewController: UIViewController,
                 return
             }
             self.ocrTask = nil
+            self.updateTranslateButtonAppearance()
 
             switch outcome {
             case .cancelled:
@@ -1714,6 +1730,7 @@ final class ArtworkZoomViewController: UIViewController,
                 self.presentOCRTranslationError(error)
             }
         }
+        updateTranslateButtonAppearance()
     }
 
     private func schedulePrefetchUpcomingPages() {

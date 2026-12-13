@@ -125,8 +125,11 @@ struct NovelAsyncImageView: View {
     var contentMode: ContentMode = .fill
     var cornerRadius: CGFloat = 0
     var placeholderMinHeight: CGFloat = 140
+    var blurred: Bool = false
+    var onImageLoaded: ((UIImage) -> Void)? = nil
     @State private var image: UIImage?
     @State private var loadedSource: String?
+    @State private var loadedBlurred = false
     @State private var token: UUID?
     @State private var loadToken: UInt64 = 0
     @State private var demoDecodeTask: Task<Void, Never>?
@@ -166,6 +169,7 @@ struct NovelAsyncImageView: View {
         }
         .onAppear { load() }
         .onChange(of: source) { _, _ in load() }
+        .onChange(of: blurred) { _, _ in load() }
         .onDisappear {
             loadToken &+= 1
             demoDecodeTask?.cancel()
@@ -178,50 +182,50 @@ struct NovelAsyncImageView: View {
     }
 
     private func load() {
-        if loadedSource == source && image != nil && source != nil {
+        if loadedSource == source, loadedBlurred == blurred, let existing = image, source != nil {
+            onImageLoaded?(existing)
             return
         }
         loadToken &+= 1
         let expectedToken = loadToken
+        let wantBlurred = blurred
         demoDecodeTask?.cancel()
         demoDecodeTask = nil
-        if let token {
-            NativeArtworkImageLoader.shared.cancel(token)
-            self.token = nil
-        }
-        if loadedSource != source {
+        if let token { NativeArtworkImageLoader.shared.cancel(token); self.token = nil }
+        if loadedSource != source || loadedBlurred != wantBlurred {
             image = nil
             loadedSource = nil
         }
-        guard let source, !source.isEmpty else {
-            image = nil
-            loadedSource = nil
-            return
-        }
-        let isDemoLocal = DemoAssetBundle.extractIndex(from: source) != nil
-            || source.hasPrefix("assets/")
+        guard let source, !source.isEmpty else { image = nil; loadedSource = nil; return }
+        let isDemoLocal = DemoAssetBundle.extractIndex(from: source) != nil || source.hasPrefix("assets/")
         if isDemoLocal, let filePath = DemoAssetBundle.filePath(for: source) {
             let capturedSource = source
-            demoDecodeTask = Task {
-                let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-                    UIImage(contentsOfFile: filePath)
-                }.value
-                guard !Task.isCancelled, self.loadToken == expectedToken else { return }
-                self.image = decoded
-                self.loadedSource = capturedSource
+            if wantBlurred {
+                token = NativeArtworkImageLoader.shared.loadImage(path: filePath, url: nil, blurred: true) { loaded in
+                    guard self.loadToken == expectedToken else { return }
+                    self.image = loaded; self.loadedSource = capturedSource; self.loadedBlurred = true
+                    if let loaded { self.onImageLoaded?(loaded) }
+                }
+            } else {
+                // Hold the detached task directly so `demoDecodeTask?.cancel()` propagates immediately to image decoding.
+                demoDecodeTask = Task.detached(priority: .userInitiated) {
+                    guard !Task.isCancelled else { return }
+                    let decoded = UIImage(contentsOfFile: filePath)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        guard self.loadToken == expectedToken else { return }
+                        self.image = decoded; self.loadedSource = capturedSource; self.loadedBlurred = false
+                        if let decoded { self.onImageLoaded?(decoded) }
+                    }
+                }
             }
             return
         }
-        let localPath = isDemoLocal ? source : nil
-        let remoteURL = isDemoLocal ? nil : source
         let capturedSource = source
-        token = NativeArtworkImageLoader.shared.loadImage(
-            path: localPath,
-            url: remoteURL
-        ) { loaded in
+        token = NativeArtworkImageLoader.shared.loadImage(path: isDemoLocal ? source : nil, url: isDemoLocal ? nil : source, blurred: wantBlurred) { loaded in
             guard self.loadToken == expectedToken else { return }
-            self.image = loaded
-            self.loadedSource = capturedSource
+            self.image = loaded; self.loadedSource = capturedSource; self.loadedBlurred = wantBlurred
+            if let loaded { self.onImageLoaded?(loaded) }
         }
     }
 }
@@ -2290,9 +2294,13 @@ struct NovelCardRowView: View {
 
     @State private var translatedTitle: String?
     @State private var translatedSeriesTitle: String?
+    @State private var translatedExcerpt: String?
+    @State private var translatedTags: [String: String] = [:]
     @State private var showingOriginal = false
     @State private var titleHandle: TranslationHandle?
     @State private var seriesHandle: TranslationHandle?
+    @State private var excerptHandle: TranslationHandle?
+    @State private var tagHandles: [TranslationHandle] = []
     @State private var translationRequestToken: UInt64 = 0
 
     private var hasTranslatedTitle: Bool {
@@ -2315,221 +2323,94 @@ struct NovelCardRowView: View {
         return tr != orig
     }
 
+    private var hasTranslatedExcerpt: Bool {
+        guard TranslationService.shared.isFeatureAvailable,
+              let tr = translatedExcerpt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tr.isEmpty else {
+            return false
+        }
+        let orig = NovelTextMetadataHelper.cleanExcerpt(from: novel.caption)
+        return !orig.isEmpty && tr != orig
+    }
+
     private var hasAnyTranslation: Bool {
-        hasTranslatedTitle || hasTranslatedSeries
+        hasTranslatedTitle || hasTranslatedSeries || hasTranslatedExcerpt || !translatedTags.isEmpty
     }
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 14) {
-                let coverMaskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
-                ZStack(alignment: .topLeading) {
-                    ZStack {
-                        NovelAsyncImageView(
-                            source: coverMaskMode == "replace" ? nil : novel.imageUrls.medium,
-                            contentMode: .fill
-                        )
-                        if coverMaskMode != "show" {
-                            NovelNsfwStarMaskOverlay(mode: coverMaskMode, seed: novel.id)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .frame(width: 82, height: 112)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    )
+        let coverMaskMode = NovelContentFilter.coverMaskMode(for: novel, allowAI: allowAI)
+        let resolvedTitle = (!showingOriginal && hasTranslatedTitle ? translatedTitle : nil) ?? novel.title
+        let resolvedSeries: String? = {
+            guard let stitle = novel.series.title, !stitle.isEmpty else { return nil }
+            return (!showingOriginal && hasTranslatedSeries ? translatedSeriesTitle : nil) ?? stitle
+        }()
+        let origExcerpt = NovelTextMetadataHelper.cleanExcerpt(from: novel.caption)
+        let resolvedExcerpt = (!showingOriginal && hasTranslatedExcerpt ? translatedExcerpt : nil) ?? origExcerpt
 
-                    if novel.isR18 || novel.isAI {
-                        HStack(spacing: 3) {
-                            if novel.isR18 {
-                                Text("R-18")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(Color.red.opacity(0.86), in: Capsule())
-                            }
-                            if novel.isAI {
-                                Text("AI")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.65), in: Capsule())
-                            }
-                        }
-                        .padding(6)
-                    }
+        // Avoid wrapping nested interactive `Button`s inside an outer `Button` (preserves VoiceOver & `.contextMenu`).
+        NovelEditorialCardContent(
+            novel: novel,
+            coverMaskMode: coverMaskMode,
+            displayTitle: resolvedTitle,
+            displaySeriesTitle: resolvedSeries,
+            displayExcerpt: resolvedExcerpt,
+            translatedTags: translatedTags,
+            hasAnyTranslation: hasAnyTranslation,
+            showingOriginal: showingOriginal,
+            onToggleOriginal: {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    showingOriginal.toggle()
                 }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text((!showingOriginal && hasTranslatedTitle ? translatedTitle : nil) ?? novel.title)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-
-                            if hasAnyTranslation {
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.18)) {
-                                        showingOriginal.toggle()
-                                    }
-                                } label: {
-                                    Image(systemName: "translate")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(showingOriginal ? Color.accentColor : Color(uiColor: .tertiaryLabel))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            showingOriginal ? Color.accentColor.opacity(0.12) : Color.clear,
-                                            in: Capsule()
-                                        )
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(
-                                    showingOriginal
-                                        ? novelSharedL10n("novel_show_translation", fallback: "显示译文")
-                                        : novelSharedL10n("novel_show_original", fallback: "显示原文")
-                                )
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        // 用户决策：小说卡片单点心形收藏遵循「默认私密收藏」设置，长按菜单保留显式公开/私密选项。
-                        Button {
-                            onToggleBookmark(PixAPRuntime.shared.settings.defaultPrivateLike)
-                        } label: {
-                            Image(systemName: novel.isBookmarked ? "heart.fill" : "heart")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(novel.isBookmarked ? .pink : .secondary)
-                                .frame(width: 32, height: 32)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                onToggleBookmark(false)
-                            } label: {
-                                Label(
-                                    novel.isBookmarked
-                                        ? novelSharedL10n("unbookmark", fallback: "取消收藏")
-                                        : novelSharedL10n("public_bookmark", fallback: "公开收藏"),
-                                    systemImage: novel.isBookmarked ? "heart.slash" : "heart"
-                                )
-                            }
-                            if !novel.isBookmarked {
-                                Button {
-                                    onToggleBookmark(true)
-                                } label: {
-                                    Label(novelSharedL10n("private_bookmark", fallback: "私密收藏"), systemImage: "lock")
-                                }
-                            }
-                        }
-                    }
-
-                    Button(action: onTapAuthor) {
-                        HStack(spacing: 6) {
-                            NovelAsyncImageView(source: novel.user.profileImageUrls.medium, contentMode: .fill)
-                                .frame(width: 18, height: 18)
-                                .clipShape(Circle())
-                            Text(novel.user.name)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.plain)
-
-                    if let sid = novel.series.id, sid > 0, let stitle = novel.series.title, !stitle.isEmpty {
-                        let displaySeries = (!showingOriginal && hasTranslatedSeries ? translatedSeriesTitle : nil) ?? stitle
-                        Button {
-                            onTapSeries(sid)
-                        } label: {
-                            Label(displaySeries, systemImage: "books.vertical")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
-                                .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor.opacity(0.10), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    HStack(spacing: 10) {
-                        Label(novelSharedL10nFormat("novel_word_count_format", fallback: "%d 字", novel.textLength), systemImage: "text.alignleft")
-                        Label("\(novel.totalBookmarks)", systemImage: "heart")
-                        if novel.pageCount > 1 {
-                            Label(novelSharedL10nFormat("novel_page_count_format", fallback: "%d 页", novel.pageCount), systemImage: "doc.plaintext")
-                        }
-                    }
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-
-                    if !novel.tags.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                ForEach(Array(novel.tags.prefix(5).enumerated()), id: \.offset) { _, tag in
-                                    let displayTag = (TranslationService.shared.isFeatureAvailable && !(tag.translatedName?.isEmpty ?? true))
-                                        ? (tag.translatedName ?? tag.name)
-                                        : tag.name
-                                    Text("#\(displayTag)")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.pixapCardBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(.plain)
+            },
+            onTapAuthor: onTapAuthor,
+            onTapSeries: onTapSeries,
+            onToggleBookmark: onToggleBookmark
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture(perform: onTap)
         .onAppear { triggerTranslations() }
-        .onChange(of: novel.id) { _, _ in
-            translatedTitle = nil
-            translatedSeriesTitle = nil
-            showingOriginal = false
-            triggerTranslations()
-        }
+        .onChange(of: novel.id) { _, _ in resetAndRetranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationStateDidChange)) { _ in resetAndRetranslate() }
+        .onReceive(NotificationCenter.default.publisher(for: .pixapTranslationCacheDidClear)) { _ in resetAndRetranslate() }
         .onDisappear {
-            translationRequestToken &+= 1
-            titleHandle?.cancel()
-            titleHandle = nil
-            seriesHandle?.cancel()
-            seriesHandle = nil
+            cancelAllTranslations()
         }
     }
 
-    private func triggerTranslations() {
+    private func resetAndRetranslate() {
+        translatedTitle = nil
+        translatedSeriesTitle = nil
+        translatedExcerpt = nil
+        translatedTags = [:]
+        showingOriginal = false
+        triggerTranslations()
+    }
+
+    private func cancelAllTranslations() {
         translationRequestToken &+= 1
-        let requestToken = translationRequestToken
         titleHandle?.cancel()
         titleHandle = nil
         seriesHandle?.cancel()
         seriesHandle = nil
+        excerptHandle?.cancel()
+        excerptHandle = nil
+        for h in tagHandles { h.cancel() }
+        tagHandles.removeAll()
+    }
+
+    private func triggerTranslations() {
+        cancelAllTranslations()
+        let requestToken = translationRequestToken
         guard TranslationService.shared.canTranslate else { return }
 
-        let ctx = TranslationContext(artworkTitle: nil, knownTags: [], isR18: novel.isR18)
-
+        let targetLang = TranslationSettingsStore.shared.snapshot.targetLanguage
         let origTitle = novel.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ctx = TranslationContext(
+            artworkTitle: origTitle.isEmpty ? nil : origTitle,
+            knownTags: novel.tags.map(\.name),
+            isR18: novel.isR18
+        )
+
         if !origTitle.isEmpty {
             titleHandle = TranslationService.shared.translate(
                 text: origTitle,
@@ -2559,6 +2440,46 @@ struct NovelCardRowView: View {
                 }
             }
         }
+
+        // 用户决策：小说卡片简介与标签同步接入翻译并走 TranslationService L1/L2 缓存；简介仅截取前 260 字节省 Token。
+        let origExcerpt = NovelTextMetadataHelper.cleanExcerpt(from: novel.caption)
+        if !origExcerpt.isEmpty {
+            let excerptSnippet = String(origExcerpt.prefix(260))
+            excerptHandle = TranslationService.shared.translate(
+                text: excerptSnippet,
+                priority: .normal,
+                context: ctx,
+                debounceMs: 40
+            ) { result in
+                guard self.translationRequestToken == requestToken else { return }
+                if case .translated(let out, _) = result, out != excerptSnippet {
+                    translatedExcerpt = out
+                }
+            }
+        }
+
+        var seenTagNames = Set<String>()
+        for tag in novel.tags.prefix(10) {
+            let rawName = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawName.isEmpty, seenTagNames.insert(rawName).inserted else { continue }
+            if let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !official.isEmpty,
+               !LocalTextFilter.shouldTranslate(official, targetLanguage: targetLang) {
+                continue
+            }
+            let handle = TranslationService.shared.translate(
+                text: rawName,
+                priority: .normal,
+                context: ctx,
+                debounceMs: 40
+            ) { result in
+                guard self.translationRequestToken == requestToken else { return }
+                if case .translated(let out, _) = result, out != rawName {
+                    translatedTags[rawName] = out
+                }
+            }
+            tagHandles.append(handle)
+        }
     }
 }
 
@@ -2570,33 +2491,103 @@ final class NovelPreloadCache {
     static let shared = NovelPreloadCache()
 
     struct Entry {
-        let novel: PixivNovel
+        var novel: PixivNovel
         let webData: PixivNovelWebResponse
         let storedAt: TimeInterval
     }
+    struct MutationToken: Equatable { let generation: UInt64; let version: UInt64 }
+    private struct CacheKey: Hashable { let scopeKey: String; let novelId: Int }
+    private struct BookmarkMutation { let bookmarked: Bool; let version: UInt64; let updatedAt: TimeInterval }
 
     private let maxEntries = 3
+    private let maxMutationEntries = 64
     private let ttl: TimeInterval = 10 * 60
-    private var entries: [Int: Entry] = [:]
-    private var order: [Int] = []
+    private var cacheGeneration: UInt64 = 0
+    private var entries: [CacheKey: Entry] = [:]
+    private var order: [CacheKey] = []
+    private var bookmarkMutations: [CacheKey: BookmarkMutation] = [:]
+    private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
 
-    private init() {}
+    private init() {
+        let nc = NotificationCenter.default
+        let acctObs = nc.addObserver(forName: .pixapAccountDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clear() }
+        }
+        let demoObs = nc.addObserver(forName: .pixapDemoModeRestartRequested, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clear() }
+        }
+        let bookmarkObs = nc.addObserver(forName: .pixapNovelBookmarkDidChange, object: nil, queue: .main) { [weak self] note in
+            guard let nid = note.userInfo?["novelId"] as? Int, let bookmarked = note.userInfo?["bookmarked"] as? Bool else { return }
+            MainActor.assumeIsolated { self?.syncBookmark(novelId: nid, bookmarked: bookmarked) }
+        }
+        let filterObs = nc.addObserver(forName: .pixapSettingsDidChange, object: nil, queue: .main) { [weak self] note in
+            guard AppSettingsStore.changeCategory(from: note).contains(.contentFilter) else { return }
+            MainActor.assumeIsolated { self?.clear() }
+        }
+        let muteObs = nc.addObserver(forName: .pixapMuteDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clear() }
+        }
+        observers = [acctObs, demoObs, bookmarkObs, filterObs, muteObs]
+    }
+
+    private func syncBookmark(novelId: Int, bookmarked: Bool, now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let scopeKey = activeScopeKey() else { return }
+        let key = CacheKey(scopeKey: scopeKey, novelId: novelId)
+        let nextVer = (bookmarkMutations[key]?.version ?? 0) &+ 1
+        bookmarkMutations[key] = BookmarkMutation(bookmarked: bookmarked, version: nextVer, updatedAt: now)
+        if bookmarkMutations.count > maxMutationEntries,
+           let oldestKey = bookmarkMutations.min(by: { $0.value.updatedAt < $1.value.updatedAt })?.key {
+            bookmarkMutations.removeValue(forKey: oldestKey)
+        }
+        guard var entry = entries[key], entry.novel.isBookmarked != bookmarked else { return }
+        entry.novel.isBookmarked = bookmarked
+        entry.novel.totalBookmarks = max(0, entry.novel.totalBookmarks + (bookmarked ? 1 : -1))
+        entries[key] = entry
+    }
+
+    func currentMutationToken(for novelId: Int, scope: AuthSessionManager.ActiveAccountScopeSnapshot) -> MutationToken {
+        guard scope.accountStoreReadable else { return MutationToken(generation: cacheGeneration, version: 0) }
+        let ver = bookmarkMutations[CacheKey(scopeKey: scope.scopeKey, novelId: novelId)]?.version ?? 0
+        return MutationToken(generation: cacheGeneration, version: ver)
+    }
+
+    private func activeScopeKey() -> String? {
+        let snap = PixAPRuntime.shared.auth.activeScopeSnapshot
+        guard snap.accountStoreReadable else { return nil }
+        return snap.scopeKey
+    }
 
     func contains(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
         pruneExpired(now: now)
-        return entries[novelId] != nil
+        guard let scopeKey = activeScopeKey() else { return false }
+        return entries[CacheKey(scopeKey: scopeKey, novelId: novelId)] != nil
     }
 
     func store(
         novelId: Int,
         novel: PixivNovel,
         webData: PixivNovelWebResponse,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        expectedMutationToken: MutationToken? = nil,
         now: TimeInterval = Date().timeIntervalSince1970
     ) {
         pruneExpired(now: now)
-        entries[novelId] = Entry(novel: novel, webData: webData, storedAt: now)
-        order.removeAll { $0 == novelId }
-        order.append(novelId)
+        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        guard liveScope.accountStoreReadable else { return }
+        if let expectedScope, !liveScope.matchesActiveSession(expectedScope) { return }
+        let key = CacheKey(scopeKey: liveScope.scopeKey, novelId: novelId)
+        if let token = expectedMutationToken,
+           (cacheGeneration != token.generation || (bookmarkMutations[key]?.version ?? 0) != token.version) {
+            return
+        }
+        var reconciled = novel
+        if expectedMutationToken == nil, let latest = bookmarkMutations[key], reconciled.isBookmarked != latest.bookmarked {
+            reconciled.isBookmarked = latest.bookmarked
+            reconciled.totalBookmarks = max(0, reconciled.totalBookmarks + (latest.bookmarked ? 1 : -1))
+        }
+        entries[key] = Entry(novel: reconciled, webData: webData, storedAt: now)
+        order.removeAll { $0 == key }
+        order.append(key)
         while order.count > maxEntries {
             let evicted = order.removeFirst()
             entries.removeValue(forKey: evicted)
@@ -2605,26 +2596,28 @@ final class NovelPreloadCache {
 
     func take(novelId: Int, now: TimeInterval = Date().timeIntervalSince1970) -> Entry? {
         pruneExpired(now: now)
-        guard let entry = entries.removeValue(forKey: novelId) else { return nil }
-        order.removeAll { $0 == novelId }
+        guard let scopeKey = activeScopeKey() else { return nil }
+        let key = CacheKey(scopeKey: scopeKey, novelId: novelId)
+        guard let entry = entries.removeValue(forKey: key) else { return nil }
+        order.removeAll { $0 == key }
         return entry
     }
 
     func clear() {
+        cacheGeneration &+= 1
         entries.removeAll()
         order.removeAll()
+        bookmarkMutations.removeAll()
     }
 
     private func pruneExpired(now: TimeInterval) {
-        let expiredIDs = entries.compactMap { id, entry in
-            (now - entry.storedAt) > ttl ? id : nil
+        let expiredKeys = entries.compactMap { (now - $0.value.storedAt) > ttl ? $0.key : nil }
+        if !expiredKeys.isEmpty {
+            for key in expiredKeys { entries.removeValue(forKey: key) }
+            let expiredSet = Set(expiredKeys)
+            order.removeAll { expiredSet.contains($0) }
         }
-        guard !expiredIDs.isEmpty else { return }
-        for id in expiredIDs {
-            entries.removeValue(forKey: id)
-        }
-        let expiredSet = Set(expiredIDs)
-        order.removeAll { expiredSet.contains($0) }
+        bookmarkMutations = bookmarkMutations.filter { (now - $0.value.updatedAt) <= ttl }
     }
 }
 

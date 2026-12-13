@@ -301,12 +301,7 @@ enum TranslationRevealAnimator {
         var config = UIButton.Configuration.plain()
         config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
-        let symConfig = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
-        config.preferredSymbolConfigurationForImage = symConfig
-        let symbolName = "translate"
-        let fallbackName = "character.book.closed"
-        config.image = UIImage(systemName: symbolName, withConfiguration: symConfig)
-            ?? UIImage(systemName: fallbackName, withConfiguration: symConfig)
+        config.image = PixAPTranslateIcon.uiImage(size: 13.5, lineWidth: 1.3)
         config.baseForegroundColor = showingOriginal ? .tintColor : .tertiaryLabel
         button.configuration = config
         button.imageView?.contentMode = .scaleAspectFit

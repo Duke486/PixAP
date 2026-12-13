@@ -100,10 +100,10 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(spoiler.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .mask, aiRule: .show), .mask)
         XCTAssertEqual(ai.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .show, aiRule: .hide), .hide)
         XCTAssertEqual(ai.evaluateContentFilter(r18Rule: .show, r18gRule: .show, spoilerRule: .show, aiRule: .hide, allowAI: true), .show)
+        XCTAssertEqual(normal.evaluateContentFilter(r18Rule: .show, r18gRule: .hide, spoilerRule: .mask, aiRule: .hide), .show)
 
-        // `.only` mode keeps matching works and hides non-matching works
-        XCTAssertEqual(normal.evaluateContentFilter(r18Rule: .only, r18gRule: .show, spoilerRule: .show, aiRule: .show), .hide)
-        XCTAssertEqual(r18.evaluateContentFilter(r18Rule: .only, r18gRule: .show, spoilerRule: .show, aiRule: .show), .show)
+        // Legacy persisted `"only"` value normalizes cleanly to `.show`.
+        XCTAssertEqual(ContentFilterRule.fromPersistedRawValue("only"), .show)
     }
 
     func testFourDimensionFilterSettingsAreIndependent() {
@@ -126,11 +126,25 @@ final class PixAPStorageTests: XCTestCase {
         // Changing R-18G, Spoiler, or AI independently must not affect the others.
         settings.r18gFilterRule = .hide
         settings.spoilerFilterRule = .mask
-        settings.aiFilterRule = .only
+        settings.aiFilterRule = .replace
         XCTAssertEqual(settings.r18FilterRule, .show)
         XCTAssertEqual(settings.r18gFilterRule, .hide)
         XCTAssertEqual(settings.spoilerFilterRule, .mask)
-        XCTAssertEqual(settings.aiFilterRule, .only)
+        XCTAssertEqual(settings.aiFilterRule, .replace)
+
+        // Legacy `"only"` persisted values migrate automatically to `.show`.
+        let legacySuite = "com.duke486.pixap.legacy.only.\(UUID().uuidString)"
+        let legacyDefaults = UserDefaults(suiteName: legacySuite)!
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        legacyDefaults.set("only", forKey: "pixap.filter_rule_r18")
+        legacyDefaults.set("only", forKey: "pixap.filter_rule_r18g")
+        legacyDefaults.set("only", forKey: "pixap.filter_rule_spoiler")
+        legacyDefaults.set("only", forKey: "pixap.filter_rule_ai")
+        let migrated = AppSettingsStore(defaults: legacyDefaults, appGroupDefaults: legacyDefaults, isDemoMode: false)
+        XCTAssertEqual(migrated.r18FilterRule, .show)
+        XCTAssertEqual(migrated.r18gFilterRule, .show)
+        XCTAssertEqual(migrated.spoilerFilterRule, .show)
+        XCTAssertEqual(migrated.aiFilterRule, .show)
     }
 
     func testFreshInstallDefaultsR18ToMaskAndR18GToHide() {
@@ -569,13 +583,23 @@ final class PixAPStorageTests: XCTestCase {
             // v2.0 Settings, Translation, Reverse Search, Search & Novel keys
             "general",
             "other",
-            "manga_entry_subtitle",
-            "novel_entry_subtitle",
+            "artwork_column_count",
+            "portrait_column_count",
+            "landscape_column_count",
+            "novel_read_minutes_format",
+            "novel_stats_words",
+            "novel_stats_read_time",
+            "novel_stats_bookmarks",
+            "novel_stats_views",
+            "novel_synopsis_title",
+            "novel_series_sort_asc",
+            "novel_series_sort_desc",
+            "novel_series_ongoing",
+            "novel_series_last_read",
             "translation_title",
             "content_filter_and_shield",
             "data_and_about",
             "manga_zoom_rtl",
-            "manga_zoom_rtl_description",
             "manga_zoom_rtl_tip",
             "artwork_right_edge_back",
             "app_lock_title",
@@ -717,11 +741,11 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(PixAPL10n.rankingModeTitle(key: "week_r18g", language: .ko), "🆁18 그로테스크")
 
         // Verify distinct v2.0 5-language translations resolve cleanly without jargon
-        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .enUS), "Japanese manga reading order")
-        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .zhCN), "日漫阅读习惯")
-        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .zhTW), "日漫閱讀習慣")
-        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ja), "日本の漫画の読み方向")
-        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl_description", language: .ko), "일본 만화 읽기 방향")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl", language: .enUS), "Right-Swipe Manga")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl", language: .zhCN), "漫画向右翻页")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl", language: .zhTW), "漫畫向右翻頁")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl", language: .ja), "マンガ右スワイプ送り")
+        XCTAssertEqual(PixAPL10n.text("manga_zoom_rtl", language: .ko), "만화 오른쪽 스와이프 넘기기")
 
         XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .enUS), "Swipe back from the right edge")
         XCTAssertEqual(PixAPL10n.text("artwork_right_edge_back", language: .zhCN), "允许从右侧滑动返回")
@@ -1048,7 +1072,7 @@ final class PixAPStorageTests: XCTestCase {
         srcSettings.r18FilterRule = .hide
         srcSettings.r18gFilterRule = .replace
         srcSettings.spoilerFilterRule = .mask
-        srcSettings.aiFilterRule = .only
+        srcSettings.aiFilterRule = .replace
         srcSettings.mangaZoomRTL = true
         srcSettings.novelBilingualMode = true
         srcSettings.novelFontSize = 21.5
@@ -1087,7 +1111,7 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(dstSettings.r18FilterRule, .hide)
         XCTAssertEqual(dstSettings.r18gFilterRule, .replace)
         XCTAssertEqual(dstSettings.spoilerFilterRule, .mask)
-        XCTAssertEqual(dstSettings.aiFilterRule, .only)
+        XCTAssertEqual(dstSettings.aiFilterRule, .replace)
         XCTAssertTrue(dstSettings.mangaZoomRTL)
         XCTAssertTrue(dstSettings.novelBilingualMode)
         XCTAssertEqual(dstSettings.novelFontSize, 21.5, accuracy: 0.01)
@@ -3031,12 +3055,18 @@ final class PixAPStorageTests: XCTestCase {
 
         // User decision: translation settings copy avoids parenthetical clutter.
         let noParenKeys = [
-            "translation_engine_summary_custom_with_offline",
+            "translation_custom_ai_section",
+            "translation_custom_ai_footer",
+            "translation_system_offline_footer",
+            "translation_auto_translate_images",
+            "translation_memory_retention",
             "translation_api_key_placeholder",
             "translation_translate_images_subtitle",
             "translation_test_success_vision_format",
             "translation_test_success_text_only_format",
             "translation_test_success_simple_format",
+            "novel_series_sort_asc",
+            "novel_series_sort_desc",
         ]
         for key in noParenKeys {
             for lang in AppLanguage.allCases {
@@ -3543,5 +3573,374 @@ final class PixAPStorageTests: XCTestCase {
             reader.thumbnail(rowId: oldRowId, illustId: oldMeta.illustId, type: oldMeta.type)
         }
         XCTAssertEqual(recovered, thumb2, "Stale positive rowId must fall back to (type, illust_id) offline")
+    }
+
+    func testDownloadJobSnapshotPropagatesSanityLevelAndMediumURL() async throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: true, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        // Seed a legacy v3 `task1.db` (without `x_restrict`) before opening `DownloadTaskStore` to verify migration.
+        let legacyDBPath = locations.databasePath(named: DownloadTaskStore.filename)
+        let legacyConn = try SQLiteConnection(path: legacyDBPath)
+        try legacyConn.execute("""
+        CREATE TABLE task (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            sanity_level INTEGER,
+            illust_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            status INTEGER NOT NULL,
+            file_name TEXT NOT NULL,
+            medium TEXT
+        );
+        """)
+        try legacyConn.execute("PRAGMA user_version = 3;")
+        try legacyConn.execute("""
+        INSERT INTO task (title, user_name, url, sanity_level, illust_id, user_id, status, file_name, medium)
+        VALUES ('Legacy Mild', 'U', 'https://i.pximg.net/img-original/img/2025/01/01/00/00/00/900_p0.jpg', 4, 900, 1, 2, '900_p0.jpg', 'https://i.pximg.net/c/540x540_70/img-master/img/2025/01/01/00/00/00/900_p0_master1200.jpg');
+        """)
+        legacyConn.close()
+
+        let suiteName = "pixap.test.download.snapshot.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+        let hoster = HosterStore(settings: settings)
+        let taskStore = DownloadTaskStore(locations: locations)
+        defer { taskStore.close() }
+        let network = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: network)
+        let manager = DownloadManager(taskStore: taskStore, settings: settings, network: network, imagePipeline: pipeline)
+
+        let normalIllust = PixivIllust(
+            id: 1001,
+            title: "Safe Art",
+            imageUrls: PixivImageUrls(
+                squareMedium: "https://i.pximg.net/c/360x360_70/img-master/img/2026/01/01/00/00/00/1001_p0_square1200.jpg",
+                medium: "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/1001_p0_master1200.jpg",
+                large: "https://i.pximg.net/img-master/img/2026/01/01/00/00/00/1001_p0_master1200.jpg"
+            ),
+            user: PixivUser(id: 10, name: "A"),
+            sanityLevel: 2,
+            xRestrict: 0
+        )
+        let restrictedIllust = PixivIllust(
+            id: 1002,
+            title: "Restricted Art",
+            imageUrls: PixivImageUrls(
+                squareMedium: "https://i.pximg.net/c/360x360_70/img-master/img/2026/01/01/00/00/00/1002_p0_square1200.jpg",
+                medium: "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/1002_p0_master1200.jpg",
+                large: "https://i.pximg.net/img-master/img/2026/01/01/00/00/00/1002_p0_master1200.jpg"
+            ),
+            user: PixivUser(id: 10, name: "A"),
+            sanityLevel: 4,
+            xRestrict: 1
+        )
+        let gIllust = PixivIllust(
+            id: 1003,
+            title: "Restricted G Art",
+            imageUrls: PixivImageUrls(
+                squareMedium: "https://i.pximg.net/c/360x360_70/img-master/img/2026/01/01/00/00/00/1003_p0_square1200.jpg",
+                medium: "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/1003_p0_master1200.jpg",
+                large: "https://i.pximg.net/img-master/img/2026/01/01/00/00/00/1003_p0_master1200.jpg"
+            ),
+            user: PixivUser(id: 10, name: "A"),
+            sanityLevel: 6,
+            xRestrict: 2
+        )
+
+        _ = try await manager.enqueue(illust: normalIllust)
+        _ = try await manager.enqueue(illust: restrictedIllust)
+        _ = try await manager.enqueue(illust: gIllust)
+
+        let jobs = await manager.jobs(asc: true)
+        XCTAssertEqual(jobs.count, 4)
+        // Legacy v3 row preserves raw sanity_level = 4 and leaves xRestrict == nil so UI enforces legacy fallback protection.
+        XCTAssertEqual(jobs[0].illustId, 900)
+        XCTAssertEqual(jobs[0].sanityLevel, 4)
+        XCTAssertNil(jobs[0].xRestrict)
+        // New v4 rows preserve untouched raw `sanityLevel` AND independent `xRestrict` tier (0/1/2).
+        XCTAssertEqual(jobs[1].sanityLevel, 2)
+        XCTAssertEqual(jobs[1].xRestrict, 0)
+        XCTAssertEqual(jobs[1].mediumUrl, normalIllust.imageUrls.medium)
+        XCTAssertEqual(jobs[2].sanityLevel, 4)
+        XCTAssertEqual(jobs[2].xRestrict, 1)
+        XCTAssertEqual(jobs[2].mediumUrl, restrictedIllust.imageUrls.medium)
+        XCTAssertEqual(jobs[3].sanityLevel, 6)
+        XCTAssertEqual(jobs[3].xRestrict, 2)
+        XCTAssertEqual(jobs[3].mediumUrl, gIllust.imageUrls.medium)
+
+        // Multi-page comic: saving page 1 must persist page 1's medium URL rather than page 0's cover.
+        let p0Medium = "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/1004_p0_master1200.jpg"
+        let p1Medium = "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/1004_p1_master1200.jpg"
+        let comicIllust = PixivIllust(
+            id: 1004,
+            title: "Multi Page Comic",
+            imageUrls: PixivImageUrls(squareMedium: p0Medium, medium: p0Medium, large: p0Medium),
+            user: PixivUser(id: 10, name: "A"),
+            pageCount: 2,
+            sanityLevel: 2,
+            xRestrict: 0,
+            metaPages: [
+                PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p0Medium, medium: p0Medium, large: p0Medium, original: "https://i.pximg.net/img-original/img/2026/01/01/00/00/00/1004_p0.jpg")),
+                PixivMetaPage(imageUrls: PixivImageUrls(squareMedium: p1Medium, medium: p1Medium, large: p1Medium, original: "https://i.pximg.net/img-original/img/2026/01/01/00/00/00/1004_p1.jpg")),
+            ]
+        )
+        _ = try await manager.enqueue(illust: comicIllust, pageIndex: 1)
+        let jobsAfterComic = await manager.jobs(asc: true)
+        XCTAssertEqual(jobsAfterComic.last?.illustId, 1004)
+        XCTAssertEqual(jobsAfterComic.last?.mediumUrl, p1Medium)
+    }
+
+    func testAuthSessionManagerActiveScopeSnapshotTracksAccountMutations() async throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let suiteName = "pixap.test.auth.scope.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        defer { accountStore.close() }
+        let hoster = HosterStore(settings: settings)
+        let network = PixivNetworkEngine(settings: settings, hoster: hoster)
+
+        let accA = try accountStore.insert(AccountRecord(
+            accessToken: "ta", refreshToken: "ra", deviceToken: "",
+            userId: "1001", userImage: "", name: "User A", account: "user_a", mailAddress: "a@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let accB = try accountStore.insert(AccountRecord(
+            accessToken: "tb", refreshToken: "rb", deviceToken: "",
+            userId: "2002", userImage: "", name: "User B", account: "user_b", mailAddress: "b@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: network)
+
+        let snap0 = auth.activeScopeSnapshot
+        XCTAssertTrue(snap0.accountStoreReadable)
+        XCTAssertEqual(snap0.accountCount, 2)
+        XCTAssertEqual(snap0.userId, "1001")
+        XCTAssertEqual(snap0.scopeKey, "live:1001")
+
+        await auth.selectAccount(at: 1)
+        let snap1 = auth.activeScopeSnapshot
+        XCTAssertEqual(snap1.userId, "2002")
+        XCTAssertEqual(snap1.scopeKey, "live:2002")
+        XCTAssertGreaterThan(snap1.epoch, snap0.epoch)
+
+        try await auth.deleteAccount(id: try XCTUnwrap(accB.id))
+        let snap2 = auth.activeScopeSnapshot
+        XCTAssertEqual(snap2.accountCount, 1)
+        XCTAssertEqual(snap2.userId, "1001")
+        XCTAssertGreaterThan(snap2.epoch, snap1.epoch)
+
+        try await auth.deleteAccount(id: try XCTUnwrap(accA.id))
+        let snap3 = auth.activeScopeSnapshot
+        XCTAssertEqual(snap3.accountCount, 0)
+        XCTAssertNil(snap3.userId)
+        XCTAssertEqual(snap3.scopeKey, "live:guest")
+        XCTAssertGreaterThan(snap3.epoch, snap2.epoch)
+    }
+
+    func testAuthSessionManagerPreservesActiveEpochOnInactiveAccountDeleteAndReselect() async throws {
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let suiteName = "com.duke486.pixap.authscope.preserve.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        defer { accountStore.close() }
+        let network = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+
+        let accA = try accountStore.insert(AccountRecord(
+            accessToken: "ta", refreshToken: "ra", deviceToken: "",
+            userId: "1001", userImage: "", name: "User A", account: "user_a", mailAddress: "a@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let accB = try accountStore.insert(AccountRecord(
+            accessToken: "tb", refreshToken: "rb", deviceToken: "",
+            userId: "2002", userImage: "", name: "User B", account: "user_b", mailAddress: "b@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tc", refreshToken: "rc", deviceToken: "",
+            userId: "3003", userImage: "", name: "User C", account: "user_c", mailAddress: "c@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: network)
+
+        await auth.selectAccount(at: 1)
+        let snapB = auth.activeScopeSnapshot
+        XCTAssertEqual(snapB.userId, "2002")
+        XCTAssertEqual(snapB.accountCount, 3)
+
+        // Re-selecting the already active account must NOT bump epoch or invalidate active sessions.
+        await auth.selectAccount(at: 1)
+        let snapReselect = auth.activeScopeSnapshot
+        XCTAssertEqual(snapReselect.epoch, snapB.epoch)
+        XCTAssertTrue(snapReselect.matchesActiveSession(snapB))
+
+        // Deleting an earlier INACTIVE account (accA at index 0) must adjust accountSelectIndex so User B stays active without bumping epoch.
+        try await auth.deleteAccount(id: try XCTUnwrap(accA.id))
+        let snapAfterInactiveDelete = auth.activeScopeSnapshot
+        XCTAssertEqual(snapAfterInactiveDelete.userId, "2002")
+        XCTAssertEqual(snapAfterInactiveDelete.accountCount, 2)
+        XCTAssertEqual(snapAfterInactiveDelete.epoch, snapB.epoch)
+        XCTAssertTrue(snapAfterInactiveDelete.matchesActiveSession(snapB))
+
+        // Deleting the ACTIVE account (accB) switches to User C and increments epoch, invalidating snapB.
+        try await auth.deleteAccount(id: try XCTUnwrap(accB.id))
+        let snapC = auth.activeScopeSnapshot
+        XCTAssertEqual(snapC.userId, "3003")
+        XCTAssertGreaterThan(snapC.epoch, snapB.epoch)
+        XCTAssertFalse(snapC.matchesActiveSession(snapB))
+
+        try await auth.logoutAll()
+        let snapLoggedOut = auth.activeScopeSnapshot
+        XCTAssertNil(snapLoggedOut.userId)
+        XCTAssertGreaterThan(snapLoggedOut.epoch, snapC.epoch)
+    }
+
+    func testNovelSeriesResumeStoreAccountIsolationEpochDeletionAndFlushOrdering() throws {
+        let suiteName = "com.duke486.pixap.novelresume.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefix = "test.novel_resume."
+        let store = NovelSeriesResumeStore(defaults: defaults, keyPrefix: prefix, maxEntries: 3)
+
+        let scopeA = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "1001", accountCount: 2, accountStoreReadable: true, epoch: 1
+        )
+        let scopeAUpdatedCount = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "1001", accountCount: 1, accountStoreReadable: true, epoch: 1
+        )
+        let scopeB = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "2002", accountCount: 2, accountStoreReadable: true, epoch: 2
+        )
+        let scopeDemo = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: true, userId: "1001", accountCount: 1, accountStoreReadable: true, epoch: 3
+        )
+        let scopeUnreadable = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: nil, accountCount: 0, accountStoreReadable: false, epoch: 4
+        )
+
+        // 1) Unreadable account store must refuse writes and reads (never falling back to guest).
+        XCTAssertFalse(store.record(seriesId: 10, novelId: 101, liveScope: scopeUnreadable))
+        XCTAssertNil(store.lastReadEntry(forSeriesId: 10, scope: scopeUnreadable))
+
+        // 2) Account & DemoMode isolation + inactive-account-delete `matchesActiveSession` compatibility.
+        let clearA0 = store.currentClearEpoch(for: scopeA)
+        let del101_0 = store.currentNovelDeletionVersion(novelId: 101, for: scopeA)
+        XCTAssertTrue(store.record(
+            seriesId: 10, novelId: 101, liveScope: scopeAUpdatedCount,
+            expectedScope: scopeA, expectedClearEpoch: clearA0, expectedNovelDeletionVersion: del101_0, updatedAtMs: 1_000
+        ))
+        XCTAssertTrue(store.record(seriesId: 10, novelId: 202, liveScope: scopeB, updatedAtMs: 1_100))
+        XCTAssertTrue(store.record(seriesId: 10, novelId: 303, liveScope: scopeDemo, updatedAtMs: 1_200))
+
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeA)?.novelId, 101)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeB)?.novelId, 202)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeDemo)?.novelId, 303)
+
+        // Cross-account delayed callback from A after switching to B must be rejected.
+        XCTAssertFalse(store.record(seriesId: 10, novelId: 199, liveScope: scopeB, expectedScope: scopeA, updatedAtMs: 2_000))
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeB)?.novelId, 202)
+
+        // 3) Single-novel deletion synchronously updates disk, bumps per-novel version, and does NOT block other series!
+        let del102_0 = store.currentNovelDeletionVersion(novelId: 102, for: scopeA)
+        store.removeNovel(novelId: 101, scope: scopeA)
+        store.flushPendingWritesForTesting()
+        XCTAssertNil(store.lastReadEntry(forSeriesId: 10, scope: scopeA))
+        XCTAssertFalse(store.isSessionValid(
+            expectedScope: scopeA, liveScope: scopeA, expectedClearEpoch: clearA0, novelId: 101, expectedNovelDeletionVersion: del101_0
+        ))
+        // Delayed reader callback for deleted novel 101 is blocked even with a newer timestamp:
+        XCTAssertFalse(store.record(
+            seriesId: 10, novelId: 101, liveScope: scopeA,
+            expectedScope: scopeA, expectedClearEpoch: clearA0, expectedNovelDeletionVersion: del101_0, updatedAtMs: 9_999
+        ))
+        // Unrelated series/novel captured before novel 101's deletion STILL succeeds!
+        XCTAssertTrue(store.record(
+            seriesId: 20, novelId: 102, liveScope: scopeA,
+            expectedScope: scopeA, expectedClearEpoch: clearA0, expectedNovelDeletionVersion: del102_0, updatedAtMs: 3_000
+        ))
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 20, scope: scopeA)?.novelId, 102)
+
+        // 4) Conditional `removeSeries(expectedNovelId:)` preserves newer episode visits.
+        store.removeSeries(seriesId: 20, scope: scopeA, expectedNovelId: 999)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 20, scope: scopeA)?.novelId, 102)
+        store.removeSeries(seriesId: 20, scope: scopeA, expectedNovelId: 102)
+        XCTAssertNil(store.lastReadEntry(forSeriesId: 20, scope: scopeA))
+
+        // 5) Monotonic timestamp + `maxEntries = 3` pruning + cold reload from disk.
+        XCTAssertTrue(store.record(seriesId: 1, novelId: 11, liveScope: scopeA, updatedAtMs: 1_000))
+        XCTAssertFalse(store.record(seriesId: 1, novelId: 10, liveScope: scopeA, updatedAtMs: 900))
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 1, scope: scopeA)?.novelId, 11)
+        XCTAssertTrue(store.record(seriesId: 2, novelId: 22, liveScope: scopeA, updatedAtMs: 2_000))
+        XCTAssertTrue(store.record(seriesId: 3, novelId: 33, liveScope: scopeA, updatedAtMs: 3_000))
+        XCTAssertTrue(store.record(seriesId: 4, novelId: 44, liveScope: scopeA, updatedAtMs: 4_000))
+        store.flushPendingWritesForTesting()
+
+        let reloaded = NovelSeriesResumeStore(defaults: defaults, keyPrefix: prefix, maxEntries: 3)
+        XCTAssertNil(reloaded.lastReadEntry(forSeriesId: 1, scope: scopeA), "Oldest series must be evicted past maxEntries=3")
+        XCTAssertEqual(reloaded.lastReadEntry(forSeriesId: 4, scope: scopeA)?.novelId, 44)
+
+        // 6) `clearAll` wipes ONLY Account A (leaving Account B & Demo intact) and blocks pre-clear delayed writes.
+        store.clearAll(for: scopeA)
+        XCTAssertNil(store.lastReadEntry(forSeriesId: 4, scope: scopeA))
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeB)?.novelId, 202)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 10, scope: scopeDemo)?.novelId, 303)
+        XCTAssertFalse(store.record(
+            seriesId: 4, novelId: 44, liveScope: scopeA,
+            expectedScope: scopeA, expectedClearEpoch: clearA0, updatedAtMs: 50_000
+        ))
+    }
+
+    func testNovelSeriesResumeStoreFullBackupRoundTripAndMonotonicAccountMerge() throws {
+        let suiteName = "com.duke486.pixap.tests.seriesBackup.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefix = "pixap.test.series_backup"
+        let store = NovelSeriesResumeStore(defaults: defaults, keyPrefix: prefix, maxEntries: 5)
+        let scopeA = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "1001", accountCount: 2, accountStoreReadable: true, epoch: 1
+        )
+        let scopeB = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false, userId: "2002", accountCount: 2, accountStoreReadable: true, epoch: 2
+        )
+
+        XCTAssertFalse(store.hasAnyEntries(for: scopeA))
+        XCTAssertTrue(store.record(seriesId: 100, novelId: 1001, liveScope: scopeA, updatedAtMs: 5_000))
+        XCTAssertTrue(store.record(seriesId: 200, novelId: 2001, liveScope: scopeA, updatedAtMs: 6_000))
+        XCTAssertTrue(store.record(seriesId: 900, novelId: 9001, liveScope: scopeB, updatedAtMs: 7_000))
+        XCTAssertTrue(store.hasAnyEntries(for: scopeA))
+
+        let baseBackup = try JSONSerialization.data(withJSONObject: ["version": 2, "novelHistory": []])
+        // Legacy backup without `novelSeriesResume` must gracefully no-op.
+        XCTAssertFalse(store.mergeFromBackupJSONIfPresent(baseBackup, scope: scopeA))
+
+        let exportedData = store.attachToFullBackupJSON(baseBackup, scope: scopeA)
+        // Simulate local changes on Account A: series 100 read further (newer timestamp), series 200 wiped.
+        store.clearAll(for: scopeA)
+        XCTAssertTrue(store.record(seriesId: 100, novelId: 1005, liveScope: scopeA, updatedAtMs: 8_000))
+        XCTAssertTrue(store.record(seriesId: 200, novelId: 2000, liveScope: scopeA, updatedAtMs: 2_000))
+
+        // Import backup into Account A:
+        // - series 100 keeps newer local 1005 (8_000 >= 5_000)
+        // - series 200 upgrades from older local 2000 (2_000) to backup 2001 (6_000)
+        // - Account B remains completely untouched!
+        XCTAssertTrue(store.mergeFromBackupJSONIfPresent(exportedData, scope: scopeA))
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 100, scope: scopeA)?.novelId, 1005)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 200, scope: scopeA)?.novelId, 2001)
+        XCTAssertEqual(store.lastReadEntry(forSeriesId: 900, scope: scopeB)?.novelId, 9001)
+
+        // Re-importing the exact same backup is idempotent (`didMutate == false`).
+        XCTAssertFalse(store.mergeFromBackupJSONIfPresent(exportedData, scope: scopeA))
     }
 }

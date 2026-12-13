@@ -89,18 +89,17 @@ struct QualitySettingsView: View {
                 privacySection(s: s)
 
                 Section(header: Text(model.l10n("browsing_gestures"))) {
-                    settingsToggle(id: "long_press_save_confirm", title: model.l10n("long_press_save_confirm"), keyPath: \.longPressSaveConfirm)
+                    // 用户决策：移除冗余的「长按保存时确认」与「详情页保存无需确认」开关，保存直接执行，多图全部保存与导出 PDF 统一收口至详情页右上角三点菜单。
                     // 用户决策：左右滑动切换作品与允许从右侧滑动返回通过边缘热区与中间安全区共存，互不冲突。
                     settingsToggle(id: "swipe_change_artwork", title: model.l10n("swipe_to_switch_artworks"), keyPath: \.swipeChangeArtwork)
                     settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), keyPath: \.artworkRightEdgeBack)
-                    // 用户决策：默认关闭「大图查看漫画时向右翻页」开关，供漫画用户按需开启。
-                    settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "大图查看漫画时向右翻页"), detail: model.l10n("manga_zoom_rtl_description", fallback: "日漫阅读习惯"), keyPath: \.mangaZoomRTL)
+                    // 用户决策：默认关闭「漫画向右翻页」开关，文案极简无副标题。
+                    settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "漫画向右翻页"), keyPath: \.mangaZoomRTL)
                     settingsToggle(id: "haptic_feedback", title: model.l10n("haptic_feedback"), get: { s.hapticFeedback }) { enabled in
                         s.hapticFeedback = enabled
                         if enabled { PixAPHaptics.impact(.light) }
                         model.bumpRevision()
                     }
-                    settingsToggle(id: "illust_detail_save_skip_confirm", title: model.l10n("illust_detail_save_skip_confirm"), keyPath: \.illustDetailSaveSkipLongPress)
                     settingsToggle(id: "feed_ai_badge", title: model.l10n("show_feed_ai_badge"), keyPath: \.feedAIBadge)
                 }
 
@@ -403,11 +402,31 @@ struct QualitySettingsView: View {
                 .accessibilityIdentifier("settings-quality-pad_portrait_layout")
             }
 
-            // 用户决策：自适应列宽滑块直接内联在「布局」分组对应列数选择器下方，避免在页面底部重复出现第二个「布局」分组。
-            columnCountControls(pickerId: "cross_portrait", sliderId: "portraitWidth", symbol: "rectangle.portrait", adaptiveTitle: adaptiveColumnTitle, adaptKeyPath: \.crossAdapt, countKeyPath: \.crossCount, widthKeyPath: \.crossAdaptWidth)
+            // 用户决策：自适应列宽滑块直接内联在「布局」分组对应列数选择器下方；iPhone 显示「作品列数」，iPad/Mac 分别显示「竖屏列数」与「横屏列数」。
+            columnCountControls(
+                pickerId: "cross_portrait",
+                sliderId: "portraitWidth",
+                title: isPhone
+                    ? model.l10n("artwork_column_count", fallback: "作品列数")
+                    : model.l10n("portrait_column_count", fallback: "竖屏列数"),
+                symbol: "rectangle.portrait",
+                adaptiveTitle: adaptiveColumnTitle,
+                adaptKeyPath: \.crossAdapt,
+                countKeyPath: \.crossCount,
+                widthKeyPath: \.crossAdaptWidth
+            )
 
             if !isPhone {
-                columnCountControls(pickerId: "cross_landscape", sliderId: "landscapeWidth", symbol: "rectangle", adaptiveTitle: adaptiveColumnTitle, adaptKeyPath: \.hCrossAdapt, countKeyPath: \.hCrossCount, widthKeyPath: \.hCrossAdaptWidth)
+                columnCountControls(
+                    pickerId: "cross_landscape",
+                    sliderId: "landscapeWidth",
+                    title: model.l10n("landscape_column_count", fallback: "横屏列数"),
+                    symbol: "rectangle",
+                    adaptiveTitle: adaptiveColumnTitle,
+                    adaptKeyPath: \.hCrossAdapt,
+                    countKeyPath: \.hCrossCount,
+                    widthKeyPath: \.hCrossAdaptWidth
+                )
             }
 
             qualityPicker(
@@ -449,6 +468,7 @@ struct QualitySettingsView: View {
     private func columnCountControls(
         pickerId: String,
         sliderId: String,
+        title: String,
         symbol: String,
         adaptiveTitle: String,
         adaptKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Bool>,
@@ -458,7 +478,7 @@ struct QualitySettingsView: View {
         let s = model.settings
         qualityPicker(
             id: pickerId,
-            title: model.l10n("crosscount"),
+            title: title,
             symbol: symbol,
             options: ["2", "3", "4", adaptiveTitle],
             selection: Binding(
@@ -510,6 +530,10 @@ struct QualitySettingsView: View {
                 .accessibilityIdentifier("settings-quality-app_lock_timeout")
             }
 
+            // 用户决策：偏好设置 → 隐私与安全 → 应用锁下方提供「历史与统计锁」，默认开启（老用户升级无感），关闭前若设备支持锁屏验证则先验证身份。
+            settingsToggle(id: "history_stats_lock", title: model.l10n("history_stats_lock_title", fallback: "历史与统计锁"), get: { s.historyStatsLockEnabled }, set: handleHistoryStatsLockToggle)
+                .disabled(isAuthenticatingAppLockChange)
+
             settingsToggle(id: "nsfw_mask", title: model.l10n("recent_screen_mask"), keyPath: \.nsfwAppSwitcherMask)
         }
     }
@@ -558,7 +582,7 @@ struct QualitySettingsView: View {
             .id("settings-quality-anonymous_user_count-row")
             .settingsRowBackground()
 
-            settingsToggle(id: "demo_mode", title: model.l10n("demo_mode_title"), detail: model.l10n("demo_mode_hint", fallback: "仅展示本地示例内容"), get: { s.isDemoMode }, set: { model.toggleDemoMode($0) })
+            settingsToggle(id: "demo_mode", title: model.l10n("demo_mode_title"), get: { s.isDemoMode }, set: { model.toggleDemoMode($0) })
         }
     }
 
@@ -577,6 +601,52 @@ struct QualitySettingsView: View {
         case .enUS: return "Authenticate to turn off App Lock"
         case .ja: return "アプリロックをオフにするため認証してください"
         case .ko: return "앱 잠금을 끄려면 인증해 주세요"
+        }
+    }
+
+    private func historyStatsLockDisableAuthReason(language: AppLanguage) -> String {
+        switch language {
+        case .zhCN: return "验证身份以关闭历史与统计锁"
+        case .zhTW: return "驗證身分以關閉歷史與統計鎖"
+        case .enUS: return "Authenticate to turn off History & Stats Lock"
+        case .ja: return "履歴と統計ロックをオフにするため認証してください"
+        case .ko: return "기록 및 통계 잠금을 끄려면 인증해 주세요"
+        }
+    }
+
+    private func handleHistoryStatsLockToggle(_ enabled: Bool) {
+        let s = model.settings
+        guard enabled != s.historyStatsLockEnabled else { return }
+        guard !isAuthenticatingAppLockChange else {
+            model.bumpRevision()
+            return
+        }
+        if enabled {
+            model.triggerHaptic()
+            s.historyStatsLockEnabled = true
+            model.bumpRevision()
+            return
+        }
+        let context = LAContext()
+        var authError: NSError?
+        if isSimulatorDemoAuthBypass || !context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) {
+            model.triggerHaptic()
+            s.historyStatsLockEnabled = false
+            model.bumpRevision()
+            return
+        }
+        isAuthenticatingAppLockChange = true
+        model.bumpRevision()
+        let reason = historyStatsLockDisableAuthReason(language: s.language)
+        Task { @MainActor in
+            defer {
+                isAuthenticatingAppLockChange = false
+                model.bumpRevision()
+            }
+            if let authenticated = try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason), authenticated {
+                PixAPHaptics.notification(.success)
+                model.settings.historyStatsLockEnabled = false
+            }
         }
     }
 

@@ -843,3 +843,98 @@ private struct PixAPExternalLinkShape: Shape {
         return path
     }
 }
+
+// MARK: - Bubbleless Typographic `文A` Translation Icon
+
+// 用户决策：大图查看页、评论区、小说卡片与阅读器内的翻译按钮统一采用不带对话气泡的纯净「文A」矢量图标，避免气泡造型显得局促冗余。
+struct PixAPTranslateIcon: View {
+    var size: CGFloat = 14
+    var lineWidth: CGFloat = 1.35
+
+    var body: some View {
+        PixAPTranslateGlyphShape()
+            .stroke(
+                style: StrokeStyle(
+                    lineWidth: lineWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
+    @MainActor
+    static func uiImage(size: CGFloat = 18, lineWidth: CGFloat = 1.65) -> UIImage {
+        let pad = max(1, ceil(lineWidth * 0.55))
+        let canvas = CGSize(width: size + pad * 2, height: size + pad * 2)
+        let drawRect = CGRect(x: pad, y: pad, width: size, height: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: canvas, format: format)
+        let image = renderer.image { ctx in
+            let cgPath = PixAPTranslateGlyphShape().path(in: drawRect).cgPath
+            ctx.cgContext.addPath(cgPath)
+            ctx.cgContext.setStrokeColor(UIColor.black.cgColor)
+            ctx.cgContext.setLineWidth(lineWidth)
+            ctx.cgContext.setLineCap(.round)
+            ctx.cgContext.setLineJoin(.round)
+            ctx.cgContext.strokePath()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
+    @MainActor
+    private static var inlineSpacerCache: [Int: UIImage] = [:]
+
+    /// Transparent 1pt-tall spacer image for exact first-line character-like indent in SwiftUI `Text`,
+    /// keeping line 2 flush-left at `x = 0` while reserving an exact leading slot for the inline icon button.
+    @MainActor
+    static func inlineIndentSpacer(width: CGFloat) -> UIImage {
+        let key = max(1, Int(width.rounded()))
+        if let cached = inlineSpacerCache[key] {
+            return cached
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = 1
+        let img = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(key), height: 1), format: format).image { _ in }
+        inlineSpacerCache[key] = img
+        return img
+    }
+}
+
+private struct PixAPTranslateGlyphShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height)
+        let ox = rect.midX - s * 0.5
+        let oy = rect.midY - s * 0.5
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+
+        var path = Path()
+        // 「文」in top-left quadrant (fuller optical footprint matching SF Symbols weight, zero bubbles)
+        path.move(to: pt(0.31, 0.04))
+        path.addLine(to: pt(0.31, 0.19))
+
+        path.move(to: pt(0.04, 0.21))
+        path.addLine(to: pt(0.58, 0.21))
+
+        path.move(to: pt(0.46, 0.22))
+        path.addQuadCurve(to: pt(0.08, 0.65), control: pt(0.38, 0.49))
+
+        path.move(to: pt(0.18, 0.28))
+        path.addQuadCurve(to: pt(0.52, 0.61), control: pt(0.31, 0.47))
+
+        // 「A」in bottom-right quadrant (bolder balanced height, clean separation from 「文」)
+        path.move(to: pt(0.46, 0.95))
+        path.addLine(to: pt(0.70, 0.37))
+        path.addLine(to: pt(0.95, 0.95))
+
+        path.move(to: pt(0.54, 0.77))
+        path.addLine(to: pt(0.86, 0.77))
+
+        return path
+    }
+}

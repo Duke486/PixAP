@@ -630,7 +630,9 @@ final class MoreSettingsModel: ObservableObject {
             }
             if includeNovelHistory {
                 let hasNovel = (try? rt.novelHistoryStore.hasAnyData()) ?? true
-                if hasNovel { return true }
+                if hasNovel || NovelSeriesResumeStore.shared.hasAnyEntries(for: rt.auth.activeScopeSnapshot) {
+                    return true
+                }
             }
             if includeBrowsingStats {
                 let hasStats = (try? rt.browsingStatsStore.hasAnyDataAcrossAllAccounts()) ?? true
@@ -769,7 +771,7 @@ final class MoreSettingsModel: ObservableObject {
             do {
                 let (data, fileName): (Data, String) = try await Task.detached(priority: .userInitiated) {
                     let iso = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                    let payload = try rt.settings.exportFullBackupJSON(
+                    var payload = try rt.settings.exportFullBackupJSON(
                         muteStore: rt.muteStore,
                         tagHistoryStore: rt.tagHistoryStore,
                         illustHistoryStore: rt.historyStore,
@@ -777,6 +779,12 @@ final class MoreSettingsModel: ObservableObject {
                         browsingStatsStore: rt.browsingStatsStore,
                         options: options
                     )
+                    if options.includeNovelHistory {
+                        payload = NovelSeriesResumeStore.shared.attachToFullBackupJSON(
+                            payload,
+                            scope: rt.auth.activeScopeSnapshot
+                        )
+                    }
                     return (payload, "pixap_full_backup_\(iso).json")
                 }.value
                 guard rt === self.runtime else { return }
@@ -800,8 +808,9 @@ final class MoreSettingsModel: ObservableObject {
                 guard let self else { return }
                 defer { self.isPerformingBackupTransfer = false }
                 do {
+                    let activeScope = rt.auth.activeScopeSnapshot
                     let summary = try await Task.detached(priority: .userInitiated) {
-                        try rt.settings.importFullBackupJSON(
+                        let res = try rt.settings.importFullBackupJSON(
                             data,
                             muteStore: rt.muteStore,
                             tagHistoryStore: rt.tagHistoryStore,
@@ -809,6 +818,8 @@ final class MoreSettingsModel: ObservableObject {
                             novelHistoryStore: rt.novelHistoryStore,
                             browsingStatsStore: rt.browsingStatsStore
                         )
+                        _ = NovelSeriesResumeStore.shared.mergeFromBackupJSONIfPresent(data, scope: activeScope)
+                        return res
                     }.value
                     guard rt === self.runtime else { return }
 
@@ -1320,15 +1331,14 @@ struct MoreMenuListView: View {
                 }
             }
 
-            // 用户决策：漫画与小说上移至「更多」顶部，以两个并排大方块卡片展示；如有更新，在其下方展示更新长卡片。
+            // 用户决策：漫画与小说位于「更多」顶部并排大方块，移除冗余副标题，采用克制局部徽章辉光与光学高光边框。
             Section {
                 VStack(spacing: 12) {
                     HStack(spacing: 12) {
                         featuredEntryCard(
                             title: model.l10n("manga"),
-                            subtitle: model.l10n("manga_entry_subtitle", fallback: "漫画推荐"),
                             symbol: "book.fill",
-                            tint: .orange
+                            tint: Color(red: 0.96, green: 0.48, blue: 0.12)
                         ) {
                             model.openMangaFeed()
                         }
@@ -1336,9 +1346,8 @@ struct MoreMenuListView: View {
 
                         featuredEntryCard(
                             title: model.l10n("novel"),
-                            subtitle: model.l10n("novel_entry_subtitle", fallback: "轻小说"),
                             symbol: "text.book.closed.fill",
-                            tint: .blue
+                            tint: Color(red: 0.08, green: 0.52, blue: 0.98)
                         ) {
                             model.openNovel()
                         }
@@ -1358,7 +1367,7 @@ struct MoreMenuListView: View {
                     }
                 }
                 .animation(.spring(duration: 0.28, bounce: 0.1), value: updateManager.bannerUpdateInfo?.tagName)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -1434,6 +1443,7 @@ struct MoreMenuListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(12)
         .scrollContentBackground(.hidden)
         .background(Color.pixapGroupedBackground.ignoresSafeArea())
         .accessibilityIdentifier("settings-page-more")
@@ -1564,53 +1574,17 @@ struct MoreMenuListView: View {
 
     private func featuredEntryCard(
         title: String,
-        subtitle: String,
         symbol: String,
         tint: Color,
         action: @escaping () -> Void
     ) -> some View {
-        let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .frame(width: 34, height: 34)
-                        .background(
-                            tint.opacity(0.14),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 4)
-                }
-
-                Spacer(minLength: 6)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: split ? 96 : 100, maxHeight: split ? 96 : 100, alignment: .leading)
-            .background(Color.pixapCardBackground, in: cardShape)
-            .overlay(
-                cardShape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
-            )
-            .contentShape(cardShape)
-        }
-        .buttonStyle(.plain)
+        PixAPMorePortalEntryCard(
+            title: title,
+            symbol: symbol,
+            tint: tint,
+            height: split ? 90 : 94,
+            action: action
+        )
     }
 
     private func actionRow(title: String, detail: String? = nil, symbol: String, action: @escaping () -> Void) -> some View {

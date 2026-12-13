@@ -141,6 +141,7 @@ final class ProfileHeaderCell: UICollectionViewCell {
     private var avatarToken: UUID?
     private var onSelectPrimary: ((Int) -> Void)?
     private var onToggleFollow: (() -> Void)?
+    private var onPrivateFollow: (() -> Void)?
     private var onTapFollowing: (() -> Void)?
     private var onTapDetail: (() -> Void)?
 
@@ -168,11 +169,13 @@ final class ProfileHeaderCell: UICollectionViewCell {
         primaryTab: Int,
         onSelectPrimary: @escaping (Int) -> Void,
         onToggleFollow: @escaping () -> Void,
+        onPrivateFollow: @escaping () -> Void,
         onTapFollowing: @escaping () -> Void,
         onTapDetail: @escaping () -> Void
     ) {
         self.onSelectPrimary = onSelectPrimary
         self.onToggleFollow = onToggleFollow
+        self.onPrivateFollow = onPrivateFollow
         self.onTapFollowing = onTapFollowing
         self.onTapDetail = onTapDetail
 
@@ -264,6 +267,29 @@ final class ProfileHeaderCell: UICollectionViewCell {
             return out
         }
         followButton.configuration = followCfg
+        // 用户决策（书面批准）：画师主页关注按钮支持长按菜单进行悄悄关注（单点维持公开关注/取消关注）。
+        if profile.isMe {
+            followButton.menu = nil
+        } else {
+            let isFollowed = profile.isFollowed
+            let publicAction = UIAction(
+                title: isFollowed
+                    ? PixAPL10n.text("unfollow", language: lang, fallback: "取消关注")
+                    : PixAPL10n.text("public_follow", language: lang, fallback: "公开关注"),
+                image: UIImage(systemName: isFollowed ? "person.badge.minus" : "person.badge.plus"),
+                attributes: isFollowed ? .destructive : []
+            ) { [weak self] _ in
+                self?.onToggleFollow?()
+            }
+            let privateAction = UIAction(
+                title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
+                image: UIImage(systemName: "lock")
+            ) { [weak self] _ in
+                self?.onPrivateFollow?()
+            }
+            followButton.menu = UIMenu(title: "", children: [publicAction, privateAction])
+            followButton.showsMenuAsPrimaryAction = false
+        }
 
         let primaryTitles = [
             PixAPL10n.text("illust", language: lang, fallback: "插画"),

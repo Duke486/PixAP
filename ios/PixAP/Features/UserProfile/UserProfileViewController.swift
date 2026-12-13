@@ -59,10 +59,9 @@ final class UserProfileViewController: UIViewController,
     private var contentErrorTopConstraint: NSLayoutConstraint?
     private var tabErrors: [Int: String] = [:]
 
-    // Floating top bar (3 uniform 44x44 circular Liquid Glass buttons)
+    // Floating top bar (2 uniform 44x44 circular Liquid Glass buttons: back + more; 用户决策移除独立分享圆形按钮)
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
-    private let shareButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
 
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
@@ -71,8 +70,6 @@ final class UserProfileViewController: UIViewController,
     )
     private var isShowingPinnedSegmented = false
     private var isNarrowTopBarLayout = false
-    private var pinnedTrailingToShareConstraint: NSLayoutConstraint?
-    private var pinnedTrailingToMoreConstraint: NSLayoutConstraint?
 
     // 用户决策：收藏界面的「公开 / 非公开」直达胶囊（及收藏标签筛选）以底部悬浮液态玻璃条呈现，
     // 上滑浏览时消失，一旦轻微下滑、位于顶部或回到顶部时重新展示。
@@ -588,12 +585,7 @@ final class UserProfileViewController: UIViewController,
         )
         backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
 
-        shareButton.configurePixAPCircleGlass(
-            symbol: "square.and.arrow.up",
-            label: PixAPL10n.text("share", language: lang, fallback: "分享")
-        )
-        shareButton.addTarget(self, action: #selector(handleShare), for: .touchUpInside)
-
+        // 用户决策：移除右上角独立分享悬浮圆形按钮，分享收纳为右上角三点菜单第一项。
         moreButton.configurePixAPCircleGlass(
             symbol: "ellipsis",
             label: PixAPL10n.text("more", language: lang, fallback: "更多")
@@ -618,18 +610,11 @@ final class UserProfileViewController: UIViewController,
 
         topBar.addSubview(backButton)
         topBar.addSubview(pinnedSegmented)
-        topBar.addSubview(shareButton)
         topBar.addSubview(moreButton)
 
         let safe = view.safeAreaLayoutGuide
         let pinnedCenterX = pinnedSegmented.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
         pinnedCenterX.priority = .defaultLow
-        let trailingToShare = pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: shareButton.leadingAnchor, constant: -6)
-        let trailingToMore = pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -6)
-        pinnedTrailingToShareConstraint = trailingToShare
-        pinnedTrailingToMoreConstraint = trailingToMore
-        trailingToShare.isActive = !initialNarrow
-        trailingToMore.isActive = initialNarrow
 
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6),
@@ -647,13 +632,9 @@ final class UserProfileViewController: UIViewController,
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
 
-            shareButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
-            shareButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            shareButton.widthAnchor.constraint(equalToConstant: 44),
-            shareButton.heightAnchor.constraint(equalToConstant: 44),
-
             pinnedSegmented.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             pinnedSegmented.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 6),
+            pinnedSegmented.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -6),
             pinnedCenterX,
             pinnedSegmented.heightAnchor.constraint(equalToConstant: 38),
         ])
@@ -664,9 +645,6 @@ final class UserProfileViewController: UIViewController,
         let narrow = width > 0 ? (width < 440) : !UIDevice.current.isPadOrMac
         let changed = narrow != isNarrowTopBarLayout
         isNarrowTopBarLayout = narrow
-
-        pinnedTrailingToShareConstraint?.isActive = !narrow
-        pinnedTrailingToMoreConstraint?.isActive = narrow
 
         let targetPadding: CGFloat = narrow ? 6 : (UIDevice.current.isPadOrMac ? 12 : 9)
         let targetFontSize: CGFloat = narrow ? 12.5 : 13
@@ -694,23 +672,14 @@ final class UserProfileViewController: UIViewController,
 
     private func applyPinnedBarVisualState(showPinned: Bool, animated: Bool) {
         isShowingPinnedSegmented = showPinned
-        let shouldHideShare = showPinned && isNarrowTopBarLayout
 
         if showPinned {
             pinnedSegmented.isHidden = false
         }
-        if !shouldHideShare {
-            shareButton.isHidden = false
-        }
         pinnedSegmented.isUserInteractionEnabled = showPinned
-        shareButton.isUserInteractionEnabled = !shouldHideShare
 
         let changes = {
             self.pinnedSegmented.alpha = showPinned ? 1 : 0
-            self.shareButton.alpha = shouldHideShare ? 0 : 1
-            self.shareButton.transform = shouldHideShare
-                ? CGAffineTransform(scaleX: 0.85, y: 0.85)
-                : .identity
         }
 
         if animated && !UIAccessibility.isReduceMotionEnabled {
@@ -725,14 +694,10 @@ final class UserProfileViewController: UIViewController,
                 if !self.isShowingPinnedSegmented {
                     self.pinnedSegmented.isHidden = true
                 }
-                if self.isShowingPinnedSegmented && self.isNarrowTopBarLayout {
-                    self.shareButton.isHidden = true
-                }
             }
         } else {
             changes()
             pinnedSegmented.isHidden = !showPinned
-            shareButton.isHidden = shouldHideShare
         }
     }
 
@@ -960,26 +925,21 @@ final class UserProfileViewController: UIViewController,
         fetchBookmarks(reset: true)
     }
 
+    // 用户决策：画师主页右上角三点菜单移除「画师详情」，将「分享」置于第一项。
     private func rebuildMoreMenu() {
         let lang = PixAPRuntime.shared.settings.language
         let isMe = profile.isMe
-        let viewDetail = UIAction(
-            title: PixAPL10n.text("profile_detail_title", language: lang, fallback: "画师详情"),
-            image: UIImage(systemName: "person.text.rectangle")
+        let shareAction = UIAction(
+            title: PixAPL10n.text("share", language: lang, fallback: "分享"),
+            image: UIImage(systemName: "square.and.arrow.up")
         ) { [weak self] _ in
-            self?.presentProfileDetailSheet()
+            self?.handleShare()
         }
         let relatedArtists = UIAction(
             title: PixAPL10n.text("related_artists", language: lang, fallback: "相关画师"),
             image: UIImage(systemName: "person.2")
         ) { [weak self] _ in
             self?.openRelatedArtistsList()
-        }
-        let shareAction = UIAction(
-            title: PixAPL10n.text("share", language: lang, fallback: "分享"),
-            image: UIImage(systemName: "square.and.arrow.up")
-        ) { [weak self] _ in
-            self?.handleShare()
         }
         let copyInfo = UIAction(
             title: PixAPL10n.text("profile_copy_info", language: lang, fallback: "复制画师信息"),
@@ -992,7 +952,7 @@ final class UserProfileViewController: UIViewController,
             NativeHUD.showSuccess(PixAPL10n.text("copied", language: lang, fallback: "已复制"))
         }
 
-        var children: [UIMenuElement] = [viewDetail, relatedArtists, shareAction]
+        var children: [UIMenuElement] = [shareAction, relatedArtists]
         if !isMe {
             let privateFollow = UIAction(
                 title: PixAPL10n.text("profile_private_follow", language: lang, fallback: "悄悄关注"),
@@ -1525,9 +1485,8 @@ final class UserProfileViewController: UIViewController,
         let url = URL(string: "https://www.pixiv.net/users/\(userId)")!
         let vc = UIActivityViewController(activityItems: [profile.name, url], applicationActivities: nil)
         if let pop = vc.popoverPresentationController {
-            let anchor: UIView = (shareButton.isHidden || shareButton.alpha < 0.05) ? moreButton : shareButton
-            pop.sourceView = anchor
-            pop.sourceRect = anchor.bounds
+            pop.sourceView = moreButton
+            pop.sourceRect = moreButton.bounds
         }
         present(vc, animated: true)
     }
@@ -1745,7 +1704,7 @@ final class UserProfileViewController: UIViewController,
 
     private func configureHeaderCell(_ cell: ProfileHeaderCell) {
         let bio = (!showingOriginalBio && TranslationService.shared.isFeatureAvailable && (translatedBio?.isEmpty == false)) ? (translatedBio ?? profile.comment) : profile.comment
-        cell.configure(profile: profile, bioPreviewText: bio, primaryTab: primaryTab, onSelectPrimary: { [weak self] in self?.switchPrimaryTab(to: $0) }, onToggleFollow: { [weak self] in self?.toggleFollow() }, onTapFollowing: { [weak self] in self?.openFollowingList() }, onTapDetail: { [weak self] in self?.presentProfileDetailSheet() })
+        cell.configure(profile: profile, bioPreviewText: bio, primaryTab: primaryTab, onSelectPrimary: { [weak self] in self?.switchPrimaryTab(to: $0) }, onToggleFollow: { [weak self] in self?.toggleFollow() }, onPrivateFollow: { [weak self] in self?.toggleFollow(isPrivate: true) }, onTapFollowing: { [weak self] in self?.openFollowingList() }, onTapDetail: { [weak self] in self?.presentProfileDetailSheet() })
     }
 
     private func reconfigureVisibleHeaderCell() {

@@ -19,6 +19,9 @@ public struct DownloadJobSnapshot: Codable, Equatable, Sendable, Identifiable {
     public let url: String
     public let status: Int
     public let progress: Double?
+    public let sanityLevel: Int?
+    public let xRestrict: Int?
+    public let mediumUrl: String?
 
     public init(
         id: Int,
@@ -29,7 +32,10 @@ public struct DownloadJobSnapshot: Codable, Equatable, Sendable, Identifiable {
         fileName: String,
         url: String,
         status: Int,
-        progress: Double? = nil
+        progress: Double? = nil,
+        sanityLevel: Int? = nil,
+        xRestrict: Int? = nil,
+        mediumUrl: String? = nil
     ) {
         self.id = id
         self.illustId = illustId
@@ -40,6 +46,9 @@ public struct DownloadJobSnapshot: Codable, Equatable, Sendable, Identifiable {
         self.url = url
         self.status = status
         self.progress = progress
+        self.sanityLevel = sanityLevel
+        self.xRestrict = xRestrict
+        self.mediumUrl = mediumUrl
     }
 }
 
@@ -196,6 +205,10 @@ public actor DownloadManager {
             if let existing, let eid = existing.id {
                 try taskStore.delete(id: eid)
             }
+            // Preserve raw `sanity_level` semantics for album routing and store content restriction independently in `x_restrict`.
+            // Store page-specific `medium` URL (`detailURL(pageIndex:quality:0)`) so multi-page comic tasks never show page 0 for page N.
+            let ratingTier = illust.isR18G ? 2 : (illust.isR18Only ? 1 : 0)
+            let pageMediumURL = illust.detailURL(pageIndex: pageIndex, quality: 0)
             let rec = try taskStore.insert(DownloadTaskRecord(
                 title: illust.title,
                 userName: illust.user.name,
@@ -205,7 +218,8 @@ public actor DownloadManager {
                 userId: illust.user.id,
                 status: DownloadTaskStatus.completed.rawValue,
                 fileName: fileName,
-                medium: illust.imageUrls.medium
+                medium: pageMediumURL,
+                xRestrict: ratingTier
             ))
             _ = rec
             return .demoSimulated
@@ -225,6 +239,8 @@ public actor DownloadManager {
             }
         }
 
+        let ratingTier = illust.isR18G ? 2 : (illust.isR18Only ? 1 : 0)
+        let pageMediumURL = illust.detailURL(pageIndex: pageIndex, quality: 0)
         let record = try taskStore.insert(DownloadTaskRecord(
             title: illust.title,
             userName: illust.user.name,
@@ -234,7 +250,8 @@ public actor DownloadManager {
             userId: illust.user.id,
             status: DownloadTaskStatus.queued.rawValue,
             fileName: fileName,
-            medium: illust.imageUrls.medium
+            medium: pageMediumURL,
+            xRestrict: ratingTier
         ))
         pendingQueue.append(record)
         pumpQueue()
@@ -274,7 +291,10 @@ public actor DownloadManager {
                 fileName: rec.fileName,
                 url: rec.url,
                 status: effectiveStatus,
-                progress: isRunning ? (progressByTaskId[id] ?? 0.0) : nil
+                progress: isRunning ? (progressByTaskId[id] ?? 0.0) : nil,
+                sanityLevel: rec.sanityLevel,
+                xRestrict: rec.xRestrict,
+                mediumUrl: rec.medium
             ))
         }
         return snapshots

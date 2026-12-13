@@ -1454,4 +1454,76 @@ final class PixAPAPITests: XCTestCase {
         XCTAssertTrue(PixivAIDetector.isAITag("Stable\u{2002}Diffusion"))
         XCTAssertFalse(PixivAIDetector.isAITag("\u{2002}no\u{2003}ai\u{2009}"))
     }
+
+    func testPixivAPIClientAbortsCrossAccountNovelWritesBeforeExecution() async throws {
+        // 1) Live multi-account session: switching from Account A to Account B must abort stale writes with CancellationError before network I/O.
+        let liveSuite = "test.api.writeguard.live.\(UUID().uuidString)"
+        let liveDefaults = try XCTUnwrap(UserDefaults(suiteName: liveSuite))
+        defer { liveDefaults.removePersistentDomain(forName: liveSuite) }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("writeguard_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let liveSettings = AppSettingsStore(defaults: liveDefaults, appGroupDefaults: liveDefaults, isDemoMode: false)
+        let liveNet = PixivNetworkEngine(settings: liveSettings, hoster: HosterStore(settings: liveSettings))
+        let liveLocs = StorageLocations(documentsDirectory: tempDir, demoMode: false, appGroupDirectory: tempDir, cachesDirectory: tempDir)
+        let accountStore = AccountStore(locations: liveLocs, credentialVault: InMemoryAccountCredentialVault())
+        defer { accountStore.close() }
+
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "token_a", refreshToken: "ref_a", deviceToken: "",
+            userId: "1001", userImage: "", name: "A", account: "a", mailAddress: "a@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "token_b", refreshToken: "ref_b", deviceToken: "",
+            userId: "2002", userImage: "", name: "B", account: "b", mailAddress: "b@example.com",
+            isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let liveAuth = AuthSessionManager(accountStore: accountStore, settings: liveSettings, network: liveNet)
+        let liveAPI = PixivAPIClient(network: liveNet, auth: liveAuth, settings: liveSettings, demo: DemoCatalog())
+
+        let staleScopeA = liveAuth.activeScopeSnapshot
+        await liveAuth.selectAccount(at: 1) // Active account is now User B ("2002")
+
+        let writeOperations: [@Sendable () async throws -> Void] = [
+            { try await liveAPI.setNovelBookmark(novelId: 501, bookmarked: true, expectedScope: staleScopeA) },
+            { try await liveAPI.addNovelMarker(novelId: 501, page: 3, expectedScope: staleScopeA) },
+            { try await liveAPI.deleteNovelMarker(novelId: 501, expectedScope: staleScopeA) },
+            { try await liveAPI.toggleWatchlistNovel(seriesId: 201, add: true, expectedScope: staleScopeA) },
+        ]
+        for op in writeOperations {
+            do {
+                try await op()
+                XCTFail("Stale account write must throw CancellationError before hitting network")
+            } catch is CancellationError {
+                // Expected: aborted cleanly before dispatching request under Account B's token.
+            }
+        }
+
+        // 2) DemoMode verification: stale scope leaves DemoCatalog untouched, whereas matching scope mutates cleanly.
+        let demoSuite = "test.api.writeguard.demo.\(UUID().uuidString)"
+        let demoDefaults = try XCTUnwrap(UserDefaults(suiteName: demoSuite))
+        defer { demoDefaults.removePersistentDomain(forName: demoSuite) }
+        let demoSettings = AppSettingsStore(defaults: demoDefaults, appGroupDefaults: demoDefaults, isDemoMode: true)
+        let demoNet = PixivNetworkEngine(settings: demoSettings, hoster: HosterStore(settings: demoSettings))
+        let demoLocs = StorageLocations(documentsDirectory: tempDir, demoMode: true, appGroupDirectory: tempDir, cachesDirectory: tempDir)
+        let demoAccountStore = AccountStore(locations: demoLocs, credentialVault: InMemoryAccountCredentialVault())
+        defer { demoAccountStore.close() }
+        let demoAuth = AuthSessionManager(accountStore: demoAccountStore, settings: demoSettings, network: demoNet)
+        let demoCatalog = DemoCatalog()
+        let demoAPI = PixivAPIClient(network: demoNet, auth: demoAuth, settings: demoSettings, demo: demoCatalog)
+
+        do {
+            try await demoAPI.addNovelMarker(novelId: 501, page: 7, expectedScope: staleScopeA)
+            XCTFail("Mismatched scope in DemoMode must throw CancellationError")
+        } catch is CancellationError {}
+        let markersBefore = await demoCatalog.novelMarkers().markedNovels
+        XCTAssertFalse(markersBefore.contains { $0.novel.id == 501 && $0.novelMarker.page == 7 })
+
+        let validDemoScope = demoAuth.activeScopeSnapshot
+        try await demoAPI.addNovelMarker(novelId: 501, page: 7, expectedScope: validDemoScope)
+        let markersAfter = await demoCatalog.novelMarkers().markedNovels
+        XCTAssertTrue(markersAfter.contains { $0.novel.id == 501 && $0.novelMarker.page == 7 })
+    }
 }

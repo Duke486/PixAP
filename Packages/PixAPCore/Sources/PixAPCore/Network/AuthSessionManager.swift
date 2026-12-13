@@ -146,11 +146,38 @@ public enum AuthError: Error, LocalizedError, Sendable {
 /// Actor managing Pixiv accounts, PKCE OAuth login, refresh-token login, and single-flight
 /// concurrent token refresh backed directly by `AccountStore` (`account.db`).
 public actor AuthSessionManager {
+    public struct ActiveAccountScopeSnapshot: Equatable, Sendable {
+        public let isDemoMode: Bool
+        public let userId: String?
+        public let accountCount: Int
+        public let accountStoreReadable: Bool
+        public let epoch: UInt64
+
+        public var scopeKey: String {
+            let uid = (userId?.isEmpty == false) ? userId! : "guest"
+            return "\(isDemoMode ? "demo" : "live"):\(uid)"
+        }
+
+        /// Compares effective active session ownership (`accountStoreReadable`, `isDemoMode`, `userId`, `epoch`),
+        /// intentionally ignoring background `accountCount` changes when an inactive secondary account is added/deleted.
+        public func matchesActiveSession(_ other: ActiveAccountScopeSnapshot) -> Bool {
+            accountStoreReadable
+                && other.accountStoreReadable
+                && isDemoMode == other.isDemoMode
+                && userId == other.userId
+                && epoch == other.epoch
+        }
+    }
+
     private let accountStore: AccountStore
     private let settings: AppSettingsStore
     private let network: PixivNetworkEngine
 
     private var cachedAccounts: [AccountRecord] = []
+    private var accountStoreReadable = true
+    private var scopeEpoch: UInt64 = 0
+    private let scopeLock = NSLock()
+    private nonisolated(unsafe) var _activeScopeSnapshot: ActiveAccountScopeSnapshot
     private var activeCodeVerifier: String?
     private var inFlightRefreshes: [String: Task<AccountRecord, Error>] = [:]
     private var lastRefreshDate: Date?
@@ -162,10 +189,67 @@ public actor AuthSessionManager {
         self.accountStore = accountStore
         self.settings = settings
         self.network = network
+        let initialAccounts: [AccountRecord]
+        let readable: Bool
         if settings.isDemoMode {
-            self.cachedAccounts = Self.demoAccounts()
+            initialAccounts = Self.demoAccounts()
+            readable = true
+        } else if let loaded = try? accountStore.allAccounts() {
+            initialAccounts = loaded
+            readable = true
         } else {
-            self.cachedAccounts = (try? accountStore.allAccounts()) ?? []
+            initialAccounts = []
+            readable = false
+        }
+        self.cachedAccounts = initialAccounts
+        self.accountStoreReadable = readable
+        let initialUid: String?
+        if !initialAccounts.isEmpty {
+            let idx = min(max(0, settings.accountSelectIndex), initialAccounts.count - 1)
+            initialUid = initialAccounts[idx].userId
+        } else {
+            initialUid = nil
+        }
+        self._activeScopeSnapshot = ActiveAccountScopeSnapshot(
+            isDemoMode: settings.isDemoMode,
+            userId: initialUid,
+            accountCount: initialAccounts.count,
+            accountStoreReadable: readable,
+            epoch: 0
+        )
+    }
+
+    /// Lock-protected synchronous snapshot of the currently active account identity and epoch,
+    /// avoiding async actor hops or index-clamping races when capturing account ownership for persistence.
+    public nonisolated var activeScopeSnapshot: ActiveAccountScopeSnapshot {
+        scopeLock.withLock { _activeScopeSnapshot }
+    }
+
+    private func publishScopeSnapshot(incrementEpoch: Bool = true, forceEpochIncrement: Bool = false) {
+        let nextIsDemo = settings.isDemoMode
+        let uid: String?
+        if !cachedAccounts.isEmpty {
+            let idx = min(max(0, settings.accountSelectIndex), cachedAccounts.count - 1)
+            uid = cachedAccounts[idx].userId
+        } else {
+            uid = nil
+        }
+        let prev = scopeLock.withLock { _activeScopeSnapshot }
+        let identityChanged = nextIsDemo != prev.isDemoMode
+            || uid != prev.userId
+            || accountStoreReadable != prev.accountStoreReadable
+        if incrementEpoch && (forceEpochIncrement || identityChanged) {
+            scopeEpoch &+= 1
+        }
+        let snap = ActiveAccountScopeSnapshot(
+            isDemoMode: nextIsDemo,
+            userId: uid,
+            accountCount: cachedAccounts.count,
+            accountStoreReadable: accountStoreReadable,
+            epoch: scopeEpoch
+        )
+        scopeLock.withLock {
+            _activeScopeSnapshot = snap
         }
     }
 
@@ -190,10 +274,13 @@ public actor AuthSessionManager {
     public func selectAccount(at index: Int) {
         guard cachedAccounts.indices.contains(index) else { return }
         settings.accountSelectIndex = index
+        publishScopeSnapshot()
         NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
     public func deleteAccount(id: Int) throws {
+        let previousActiveUserId = activeAccount()?.userId
+        let removedActiveAccount = cachedAccounts.contains { $0.id == id && $0.userId == previousActiveUserId }
         let removedKeys = cachedAccounts
             .filter { $0.id == id }
             .map { Self.refreshIsolationKey(for: $0) }
@@ -205,22 +292,32 @@ public actor AuthSessionManager {
         } else {
             try accountStore.delete(id: id)
             cachedAccounts = try accountStore.allAccounts()
+            accountStoreReadable = true
         }
-        if settings.accountSelectIndex >= cachedAccounts.count {
+        if !removedActiveAccount,
+           let previousActiveUserId,
+           let preservedIdx = cachedAccounts.firstIndex(where: { $0.userId == previousActiveUserId }) {
+            // Preserve the active account's index if an earlier inactive account was deleted above it.
+            settings.accountSelectIndex = preservedIdx
+        } else if settings.accountSelectIndex >= cachedAccounts.count {
             settings.accountSelectIndex = max(0, cachedAccounts.count - 1)
         }
+        publishScopeSnapshot(forceEpochIncrement: removedActiveAccount)
         NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
     public func logoutAll() throws {
+        let hadAccounts = !cachedAccounts.isEmpty || activeScopeSnapshot.userId != nil
         inFlightRefreshes.removeAll()
         if settings.isDemoMode {
             cachedAccounts = []
         } else {
             try accountStore.deleteAll()
             cachedAccounts = []
+            accountStoreReadable = true
         }
         settings.accountSelectIndex = 0
+        publishScopeSnapshot(forceEpochIncrement: hadAccounts)
         NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
     }
 
@@ -338,6 +435,8 @@ public actor AuthSessionManager {
             if stillExists {
                 try accountStore.update(refreshed)
                 cachedAccounts = try accountStore.allAccounts()
+                accountStoreReadable = true
+                publishScopeSnapshot(incrementEpoch: false)
                 NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             }
         }
@@ -406,14 +505,17 @@ public actor AuthSessionManager {
             cachedAccounts.removeAll { $0.userId == record.userId }
             cachedAccounts.append(next)
             settings.accountSelectIndex = cachedAccounts.count - 1
+            publishScopeSnapshot()
             NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             return next
         }
         let saved = try accountStore.upsertByUserId(record)
         cachedAccounts = try accountStore.allAccounts()
+        accountStoreReadable = true
         if let idx = cachedAccounts.firstIndex(where: { $0.userId == saved.userId }) {
             settings.accountSelectIndex = idx
         }
+        publishScopeSnapshot()
         NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
         return saved
     }

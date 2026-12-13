@@ -5,11 +5,12 @@ import UIKit
 
 final class NativeNovelSearchResultCell: UICollectionViewCell {
     static let reuseIdentifier = "NativeNovelSearchResultCell"
-    static let preferredHeight: CGFloat = 142
+    static let preferredHeight: CGFloat = 188
 
     private let cardView = UIView()
     private let coverContainer = UIView()
     private let coverView = UIImageView()
+    private let spineHighlight = UIView()
     private let nsfwOverlay = NsfwStarMaskView()
     private let badgeStack = UIStackView()
     private let r18Badge = UILabel()
@@ -20,13 +21,26 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
     private let avatarView = UIImageView()
     private let authorLabel = UILabel()
     private let metaLabel = UILabel()
+    private let excerptLabel = UILabel()
     private let tagsLabel = UILabel()
 
     private var coverToken: UUID?
     private var avatarToken: UUID?
+    private var translationHandles: [TranslationHandle] = []
+    private var translatedTags: [String: String] = [:]
+    private var currentTags: [PixivTag] = []
+    private var currentNovel: PixivNovel?
+    private var currentExcerpt: String = ""
+    private var hasDispatchedTranslation = false
     private var generation = 0
 
     var onToggleBookmark: (() -> Void)?
+
+    deinit {
+        NativeArtworkImageLoader.shared.cancel(coverToken)
+        NativeArtworkImageLoader.shared.cancel(avatarToken)
+        for h in translationHandles { h.cancel() }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,12 +62,37 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         coverToken = nil
         NativeArtworkImageLoader.shared.cancel(avatarToken)
         avatarToken = nil
+        cancelTranslation()
+        translatedTags.removeAll()
+        currentTags.removeAll()
+        currentNovel = nil
+        currentExcerpt = ""
+        titleLabel.text = nil
+        authorLabel.text = nil
+        metaLabel.text = nil
+        excerptLabel.text = nil
+        excerptLabel.isHidden = true
+        tagsLabel.text = nil
+        tagsLabel.isHidden = true
+        r18Badge.isHidden = true
+        aiBadge.isHidden = true
         coverView.image = nil
         coverView.isHidden = false
         coverView.alpha = 1
         nsfwOverlay.reset()
         avatarView.image = UIImage(systemName: "person.crop.circle.fill")
         onToggleBookmark = nil
+    }
+
+    func cancelTranslation() {
+        for h in translationHandles { h.cancel() }
+        translationHandles.removeAll()
+        hasDispatchedTranslation = false
+    }
+
+    func ensureTranslationIfNeeded() {
+        guard !hasDispatchedTranslation, let novel = currentNovel, TranslationService.shared.canTranslate else { return }
+        startTranslations(for: novel, excerpt: currentExcerpt, gen: generation)
     }
 
     private func updateBorder() {
@@ -89,6 +128,11 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         nsfwOverlay.translatesAutoresizingMaskIntoConstraints = false
         coverContainer.addSubview(nsfwOverlay)
 
+        spineHighlight.backgroundColor = UIColor.white.withAlphaComponent(0.24)
+        spineHighlight.isUserInteractionEnabled = false
+        spineHighlight.translatesAutoresizingMaskIntoConstraints = false
+        coverContainer.addSubview(spineHighlight)
+
         badgeStack.axis = .horizontal
         badgeStack.spacing = 3
         badgeStack.translatesAutoresizingMaskIntoConstraints = false
@@ -121,6 +165,7 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         titleLabel.textColor = .label
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(titleLabel)
 
@@ -149,16 +194,26 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         authorRow.addArrangedSubview(authorLabel)
         cardView.addSubview(authorRow)
 
-        metaLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        metaLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
         metaLabel.textColor = .tertiaryLabel
         metaLabel.numberOfLines = 1
+        metaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(metaLabel)
 
-        tagsLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        excerptLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        excerptLabel.textColor = .secondaryLabel
+        excerptLabel.numberOfLines = 2
+        excerptLabel.lineBreakMode = .byTruncatingTail
+        excerptLabel.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+        excerptLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(excerptLabel)
+
+        tagsLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
         tagsLabel.textColor = .secondaryLabel
-        tagsLabel.numberOfLines = 1
+        tagsLabel.numberOfLines = 2
         tagsLabel.lineBreakMode = .byTruncatingTail
+        tagsLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         tagsLabel.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(tagsLabel)
 
@@ -183,6 +238,11 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
             nsfwOverlay.trailingAnchor.constraint(equalTo: coverContainer.trailingAnchor),
             nsfwOverlay.bottomAnchor.constraint(equalTo: coverContainer.bottomAnchor),
 
+            spineHighlight.topAnchor.constraint(equalTo: coverContainer.topAnchor),
+            spineHighlight.leadingAnchor.constraint(equalTo: coverContainer.leadingAnchor, constant: 4),
+            spineHighlight.widthAnchor.constraint(equalToConstant: 1),
+            spineHighlight.bottomAnchor.constraint(equalTo: coverContainer.bottomAnchor),
+
             badgeStack.topAnchor.constraint(equalTo: coverContainer.topAnchor, constant: 5),
             badgeStack.leadingAnchor.constraint(equalTo: coverContainer.leadingAnchor, constant: 5),
             r18Badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 32),
@@ -206,11 +266,15 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
             authorRow.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             authorRow.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
 
-            metaLabel.topAnchor.constraint(equalTo: authorRow.bottomAnchor, constant: 6),
+            metaLabel.topAnchor.constraint(equalTo: authorRow.bottomAnchor, constant: 5),
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             metaLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
 
-            tagsLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
+            excerptLabel.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 5),
+            excerptLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            excerptLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
+
+            tagsLabel.topAnchor.constraint(equalTo: excerptLabel.bottomAnchor, constant: 5),
             tagsLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             tagsLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
             tagsLabel.bottomAnchor.constraint(lessThanOrEqualTo: cardView.bottomAnchor, constant: -10),
@@ -229,23 +293,26 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
 
         let lang = PixAPRuntime.shared.settings.language
         let wordsText = "\(novel.textLength) \(PixAPL10n.text("novel_word_unit", language: lang, fallback: "字"))"
-        let likesText = "♥ \(novel.totalBookmarks)"
+        let readMin = NovelTextMetadataHelper.estimatedReadMinutes(textLength: novel.textLength)
+        let readText = String(format: PixAPL10n.text("novel_read_minutes_format", language: lang, fallback: "%d 分钟"), readMin)
+        let likesText = "♥ \(NovelTextMetadataHelper.formattedCount(novel.totalBookmarks))"
         if novel.pageCount > 1 {
             let pagesText = "\(novel.pageCount) \(PixAPL10n.text("novel_page_unit", language: lang, fallback: "页"))"
-            metaLabel.text = "\(wordsText)  \(likesText)  \(pagesText)"
+            metaLabel.text = "\(wordsText) · \(readText) · \(likesText) · \(pagesText)"
         } else {
-            metaLabel.text = "\(wordsText)  \(likesText)"
+            metaLabel.text = "\(wordsText) · \(readText) · \(likesText)"
         }
 
-        let showTranslated = TranslationService.shared.isFeatureAvailable
-        let tagStrings = novel.tags.prefix(5).map { tag -> String in
-            if showTranslated, let tr = tag.translatedName, !tr.isEmpty {
-                return "#\(tr)"
-            }
-            return "#\(tag.name)"
-        }
-        tagsLabel.text = tagStrings.joined(separator: "  ")
-        tagsLabel.isHidden = tagStrings.isEmpty
+        let excerpt = NovelTextMetadataHelper.cleanExcerpt(from: novel.caption)
+        excerptLabel.text = excerpt.isEmpty ? nil : excerpt
+        excerptLabel.isHidden = excerpt.isEmpty
+
+        cancelTranslation()
+        translatedTags.removeAll()
+        currentNovel = novel
+        currentExcerpt = excerpt
+        currentTags = Array(novel.tags.prefix(8))
+        refreshTagsLabel()
 
         let heartSymbol = novel.isBookmarked ? "heart.fill" : "heart"
         bookmarkButton.setImage(
@@ -254,7 +321,8 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
         )
         bookmarkButton.tintColor = novel.isBookmarked ? .systemPink : .secondaryLabel
 
-        let effectiveMode = isNsfw ? nsfwMode : "show"
+        // `nsfwMode` is evaluated per-novel via `NovelContentFilter.coverMaskMode` (covering R-18/R-18G/Spoiler/AI).
+        let effectiveMode = nsfwMode
         let replaces = effectiveMode == "replace"
         let blurred = effectiveMode == "mask"
         coverView.isHidden = replaces
@@ -262,6 +330,10 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
 
         generation += 1
         let gen = generation
+
+        if TranslationService.shared.canTranslate {
+            startTranslations(for: novel, excerpt: excerpt, gen: gen)
+        }
 
         NativeArtworkImageLoader.shared.cancel(coverToken)
         coverToken = nil
@@ -310,6 +382,73 @@ final class NativeNovelSearchResultCell: UICollectionViewCell {
                 self.avatarView.image = img
             }
         }
+    }
+
+    private func startTranslations(for novel: PixivNovel, excerpt: String, gen: Int) {
+        hasDispatchedTranslation = true
+        let isNsfw = novel.isR18 || novel.xRestrict > 0 || novel.isXRestricted
+        let targetLang = TranslationSettingsStore.shared.snapshot.targetLanguage
+        let origTitle = novel.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ctx = TranslationContext(
+            artworkTitle: origTitle.isEmpty ? nil : origTitle,
+            knownTags: novel.tags.map(\.name),
+            isR18: isNsfw
+        )
+        if !origTitle.isEmpty {
+            let h = TranslationService.shared.translate(text: origTitle, priority: .normal, context: ctx, debounceMs: 30) { [weak self] result in
+                guard let self, self.generation == gen else { return }
+                if case .translated(let out, _) = result, out != origTitle {
+                    self.titleLabel.text = out
+                }
+            }
+            translationHandles.append(h)
+        }
+        if !excerpt.isEmpty {
+            let snippet = String(excerpt.prefix(260))
+            let h = TranslationService.shared.translate(text: snippet, priority: .normal, context: ctx, debounceMs: 40) { [weak self] result in
+                guard let self, self.generation == gen else { return }
+                if case .translated(let out, _) = result, out != snippet {
+                    self.excerptLabel.text = out
+                }
+            }
+            translationHandles.append(h)
+        }
+        var seen = Set<String>()
+        for tag in currentTags {
+            let raw = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty, seen.insert(raw).inserted else { continue }
+            if let official = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !official.isEmpty,
+               !LocalTextFilter.shouldTranslate(official, targetLanguage: targetLang) {
+                continue
+            }
+            let h = TranslationService.shared.translate(text: raw, priority: .normal, context: ctx, debounceMs: 40) { [weak self] result in
+                guard let self, self.generation == gen else { return }
+                if case .translated(let out, _) = result, out != raw {
+                    self.translatedTags[raw] = out
+                    self.refreshTagsLabel()
+                }
+            }
+            translationHandles.append(h)
+        }
+    }
+
+    private func refreshTagsLabel() {
+        let showTranslated = TranslationService.shared.isFeatureAvailable
+        let tagStrings = currentTags.map { tag -> String in
+            let raw = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if showTranslated {
+                if let ai = translatedTags[raw], !ai.isEmpty {
+                    return "#\(ai)"
+                }
+                if let tr = tag.translatedName?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+                    return "#\(tr)"
+                }
+            }
+            return "#\(tag.name)"
+        }
+        tagsLabel.text = tagStrings.joined(separator: "  ")
+        tagsLabel.isHidden = tagStrings.isEmpty
     }
 
     @objc private func handleBookmarkTap() {

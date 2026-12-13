@@ -492,15 +492,8 @@ final class StatsViewModel: ObservableObject {
             let canAuthenticate = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
             self.deviceHasPasscode = canAuthenticate
 
-            // 无数据时无需 Face ID / 屏锁验证，直接进入。
-            if !hasData {
-                self.lockState = .unlocked
-                self.reload()
-                return
-            }
-
-            // 有统计数据时（包括已暂停状态）强制走屏锁/面容 ID 门控；仅在设备本身未设锁屏密码时放行并提示。
-            if !canAuthenticate {
+            // 用户决策：当「历史与统计锁」关闭、无统计数据或设备未设密码时直接放行。
+            if !self.runtime.settings.historyStatsLockEnabled || !hasData || !canAuthenticate {
                 self.lockState = .unlocked
                 self.reload()
                 return
@@ -546,7 +539,7 @@ final class StatsViewModel: ObservableObject {
         if resetDataState {
             hasAnyStoredData = false
             lockState = .checking
-        } else if hasAnyStoredData && deviceHasPasscode {
+        } else if runtime.settings.historyStatsLockEnabled && hasAnyStoredData && deviceHasPasscode {
             lockState = .locked
         } else {
             lockState = .checking

@@ -300,14 +300,10 @@ final class RelatedMasonryGridView: UIView {
             tapButton.addTarget(self, action: #selector(handleCardTap), for: .touchUpInside)
             addSubview(tapButton)
 
-            // Subtle bottom-right circular bookmark heart button (zero per-card blur passes).
+            // 用户决策：相关推荐卡片右下角爱心移除圆形底色并略微放大，采用预渲染多向阴影（类 YouTube 字幕边缘阴影）凸显轮廓且 0 滚动开销。
             bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
-            bookmarkButton.backgroundColor = UIColor.black.withAlphaComponent(0.46)
-            bookmarkButton.layer.cornerRadius = 15
-            bookmarkButton.layer.cornerCurve = .continuous
-            bookmarkButton.layer.borderWidth = 0.5
-            bookmarkButton.layer.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
-            bookmarkButton.clipsToBounds = true
+            bookmarkButton.backgroundColor = .clear
+            bookmarkButton.clipsToBounds = false
             bookmarkButton.addTarget(self, action: #selector(handleBookmarkTap), for: .touchUpInside)
             addSubview(bookmarkButton)
 
@@ -319,10 +315,10 @@ final class RelatedMasonryGridView: UIView {
                 pageBadgeLabel.topAnchor.constraint(equalTo: pageBadge.topAnchor, constant: 2),
                 pageBadgeLabel.bottomAnchor.constraint(equalTo: pageBadge.bottomAnchor, constant: -2),
 
-                bookmarkButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-                bookmarkButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-                bookmarkButton.widthAnchor.constraint(equalToConstant: 30),
-                bookmarkButton.heightAnchor.constraint(equalToConstant: 30),
+                bookmarkButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
+                bookmarkButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+                bookmarkButton.widthAnchor.constraint(equalToConstant: 36),
+                bookmarkButton.heightAnchor.constraint(equalToConstant: 36),
             ])
         }
 
@@ -351,15 +347,53 @@ final class RelatedMasonryGridView: UIView {
             setBookmarked(item.isBookmarked, animated: false)
         }
 
+        private static let shadowedHeartOutline: UIImage = renderMultiShadowHeart(filled: false)
+        private static let shadowedHeartFilled: UIImage = renderMultiShadowHeart(filled: true)
+
+        private static func renderMultiShadowHeart(filled: Bool) -> UIImage {
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            let baseColor: UIColor = filled ? .systemPink : .white
+            guard let raw = UIImage(
+                systemName: filled ? "heart.fill" : "heart",
+                withConfiguration: symbolConfig
+            )?.withTintColor(baseColor, renderingMode: .alwaysOriginal) else {
+                return UIImage()
+            }
+            let pad: CGFloat = 6
+            let canvas = CGSize(width: raw.size.width + pad * 2, height: raw.size.height + pad * 2)
+            let drawRect = CGRect(origin: CGPoint(x: pad, y: pad), size: raw.size)
+            let offscreenShift: CGFloat = 200
+            let offscreenRect = drawRect.offsetBy(dx: 0, dy: -offscreenShift)
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: canvas, format: format).image { ctx in
+                let cg = ctx.cgContext
+                // Cast shadows only (drawing the source off-canvas so foreground anti-aliased edges never double-stack).
+                let passes: [(CGSize, CGFloat, CGFloat)] = [
+                    (CGSize(width: 1.2, height: 1.6), 2.6, 0.36),
+                    (CGSize(width: 0.0, height: 0.3), 1.5, 0.14),
+                ]
+                for (offset, blur, alpha) in passes {
+                    cg.saveGState()
+                    cg.setShadow(
+                        offset: CGSize(width: offset.width, height: offset.height + offscreenShift),
+                        blur: blur,
+                        color: UIColor.black.withAlphaComponent(alpha).cgColor
+                    )
+                    raw.draw(in: offscreenRect)
+                    cg.restoreGState()
+                }
+                // Single crisp foreground heart glyph
+                raw.draw(in: drawRect)
+            }.withRenderingMode(.alwaysOriginal)
+        }
+
         func setBookmarked(_ isBookmarked: Bool, animated: Bool) {
             bookmarked = isBookmarked
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            let img = UIImage(
-                systemName: isBookmarked ? "heart.fill" : "heart",
-                withConfiguration: symbolConfig
+            bookmarkButton.setImage(
+                isBookmarked ? Self.shadowedHeartFilled : Self.shadowedHeartOutline,
+                for: .normal
             )
-            bookmarkButton.setImage(img, for: .normal)
-            bookmarkButton.tintColor = isBookmarked ? .systemPink : UIColor.white.withAlphaComponent(0.92)
             let lang = PixAPRuntime.shared.settings.language
             bookmarkButton.accessibilityLabel = isBookmarked
                 ? PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")

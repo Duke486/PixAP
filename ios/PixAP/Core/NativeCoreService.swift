@@ -746,7 +746,7 @@ final class NativeCoreService: Sendable {
 
     func fetchHistory(query: String = "") async -> HistorySnapshot {
         let rt = self.runtime
-        let records = (try? rt.historyStore.search(query, newestFirst: true)) ?? []
+        let records = await Self.filteredIllustHistoryRecords(query: query, store: rt.historyStore)
         let items: [HistoryEntry] = records.map { rec in
             let (p, u) = resolveLocalOrRemote(rec.pictureUrl, runtime: rt)
             return HistoryEntry(
@@ -776,8 +776,8 @@ final class NativeCoreService: Sendable {
         }
     }
 
-    func clearHistory() {
-        try? runtime.historyStore.deleteAll()
+    func clearHistory() throws {
+        try runtime.historyStore.deleteAll()
     }
 
     // MARK: - Reverse Image Search (SauceNAO / Ascii2D / Trace.moe)

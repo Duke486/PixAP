@@ -78,14 +78,17 @@ public enum NsfwDisplayMode: String, Codable, CaseIterable, Sendable {
     case show = "show"
 }
 
-/// 4-dimension content display / filtering rule pairing standard show/hide/only modes
-/// with PixAP's native `NsfwStarMaskView` (`mask` starry blur & `replace` placeholder).
+/// 用户决策：移除「仅显示」选项，老用户旧配置或旧备份中的 `"only"` 自动归一化为 `.show`。
 public enum ContentFilterRule: String, Codable, CaseIterable, Sendable {
-    case show = "show"
-    case mask = "mask"
-    case replace = "replace"
-    case hide = "hide"
-    case only = "only"
+    case show = "show", mask = "mask", replace = "replace", hide = "hide"
+    public static func fromPersistedRawValue(_ raw: String) -> ContentFilterRule? { raw == "only" ? .show : ContentFilterRule(rawValue: raw) }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer(); let raw = try c.decode(String.self)
+        guard let mapped = Self.fromPersistedRawValue(raw) else {
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid ContentFilterRule: \(raw)")
+        }
+        self = mapped
+    }
 }
 
 // 用户决策：屏蔽页新增「桌面小组件」独立三档 NSFW 策略，默认永不显示 NSFW（推荐），可选允许 R-18 或允许 R-18 怪诞。
@@ -352,7 +355,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         isDemoMode ? "pixap.demo.novel.reader.\(suffix)" : "pixap.novel.reader.\(suffix)"
     }
 
-    private func notifyChange(_ category: AppSettingsChangeCategory = .other) {
+    func notifyChange(_ category: AppSettingsChangeCategory = .other) {
         guard notifySuppressionCount.withLock({ $0 == 0 }) else { return }
         NotificationCenter.default.postOnMain(
             name: .pixapSettingsDidChange,
@@ -563,6 +566,12 @@ public final class AppSettingsStore: @unchecked Sendable {
                     let initialR18G: ContentFilterRule = hasLegacyNsfwSetting ? legacyRule : .hide
                     defaults.set(initialR18G.rawValue, forKey: k("filter_rule_r18g"))
                 }
+            }
+
+            // 4) Migrate legacy `"only"` (仅显示) content-filter rules to `.show` (正常显示).
+            for filterKey in ["filter_rule_r18", "filter_rule_r18g", "filter_rule_spoiler", "filter_rule_ai"] where defaults.string(forKey: k(filterKey)) == "only" {
+                defaults.set(ContentFilterRule.show.rawValue, forKey: k(filterKey))
+                if filterKey == "filter_rule_r18" { defaults.set(NsfwDisplayMode.show.rawValue, forKey: k("nsfw_display_mode")) }
             }
         }
     }
@@ -1052,7 +1061,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         get {
             lock.withLock {
                 if let raw = defaults.string(forKey: k("filter_rule_r18")),
-                   let rule = ContentFilterRule(rawValue: raw) {
+                   let rule = ContentFilterRule.fromPersistedRawValue(raw) {
                     return rule
                 }
                 // Migrate smoothly from legacy `nsfwDisplayMode`
@@ -1074,7 +1083,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                     mirroredMode = .mask
                 case .replace, .hide:
                     mirroredMode = .replace
-                case .show, .only:
+                case .show:
                     mirroredMode = .show
                 }
                 // 用户决策：演示模式严格隔离，仅写入当前模式前缀键 `k("nsfw_display_mode")`，严禁在 DemoMode 下写入真实模式键 `pixap.nsfw_display_mode`。
@@ -1091,7 +1100,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         get {
             lock.withLock {
                 if let raw = defaults.string(forKey: k("filter_rule_r18g")),
-                   let rule = ContentFilterRule(rawValue: raw) {
+                   let rule = ContentFilterRule.fromPersistedRawValue(raw) {
                     return rule
                 }
                 return .hide
@@ -1110,7 +1119,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         get {
             lock.withLock {
                 if let raw = defaults.string(forKey: k("filter_rule_spoiler")),
-                   let rule = ContentFilterRule(rawValue: raw) {
+                   let rule = ContentFilterRule.fromPersistedRawValue(raw) {
                     return rule
                 }
                 return .show
@@ -1129,7 +1138,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         get {
             lock.withLock {
                 if let raw = defaults.string(forKey: k("filter_rule_ai")),
-                   let rule = ContentFilterRule(rawValue: raw) {
+                   let rule = ContentFilterRule.fromPersistedRawValue(raw) {
                     return rule
                 }
                 return defaults.bool(forKey: k("ban_ai_illust")) ? .hide : .show
@@ -1173,7 +1182,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func r18FilterRuleUnlocked() -> ContentFilterRule {
         if let raw = defaults.string(forKey: k("filter_rule_r18")),
-           let rule = ContentFilterRule(rawValue: raw) {
+           let rule = ContentFilterRule.fromPersistedRawValue(raw) {
             return rule
         }
         switch nsfwDisplayModeUnlocked() {
@@ -1185,7 +1194,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func r18gFilterRuleUnlocked() -> ContentFilterRule {
         if let raw = defaults.string(forKey: k("filter_rule_r18g")),
-           let rule = ContentFilterRule(rawValue: raw) {
+           let rule = ContentFilterRule.fromPersistedRawValue(raw) {
             return rule
         }
         return .hide
@@ -1193,7 +1202,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func spoilerFilterRuleUnlocked() -> ContentFilterRule {
         if let raw = defaults.string(forKey: k("filter_rule_spoiler")),
-           let rule = ContentFilterRule(rawValue: raw) {
+           let rule = ContentFilterRule.fromPersistedRawValue(raw) {
             return rule
         }
         return .show
@@ -1201,7 +1210,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     private func aiFilterRuleUnlocked() -> ContentFilterRule {
         if let raw = defaults.string(forKey: k("filter_rule_ai")),
-           let rule = ContentFilterRule(rawValue: raw) {
+           let rule = ContentFilterRule.fromPersistedRawValue(raw) {
             return rule
         }
         return defaults.bool(forKey: k("ban_ai_illust")) ? .hide : .show
@@ -1231,28 +1240,6 @@ public final class AppSettingsStore: @unchecked Sendable {
         }
         let isR18Only = isR18 && !isR18G
 
-        var hasOnlyConstraint = false
-        var matchesOnlyConstraint = false
-        if r18Rule == .only {
-            hasOnlyConstraint = true
-            if isR18Only { matchesOnlyConstraint = true }
-        }
-        if r18gRule == .only {
-            hasOnlyConstraint = true
-            if isR18G { matchesOnlyConstraint = true }
-        }
-        if spoilerRule == .only {
-            hasOnlyConstraint = true
-            if isSpoiler { matchesOnlyConstraint = true }
-        }
-        if !allowAI && aiRule == .only {
-            hasOnlyConstraint = true
-            if isAI { matchesOnlyConstraint = true }
-        }
-        if hasOnlyConstraint && !matchesOnlyConstraint {
-            return .hide
-        }
-
         var decision: ContentFilterDecision = .show
         func escalate(_ rule: ContentFilterRule) {
             switch rule {
@@ -1262,7 +1249,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 if decision != .hide { decision = .replace }
             case .mask:
                 if decision == .show { decision = .mask }
-            case .show, .only:
+            case .show:
                 break
             }
         }
@@ -1278,6 +1265,11 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var appLockEnabled: Bool {
         get { defaults.bool(forKey: k("app_lock_enabled")) }
         set { defaults.set(newValue, forKey: k("app_lock_enabled")); notifyChange() }
+    }
+    // 用户决策：偏好设置 → 隐私与安全 → 应用锁下方提供「历史与统计锁」，默认开启（老用户升级无感）。
+    public var historyStatsLockEnabled: Bool {
+        get { defaults.object(forKey: k("history_stats_lock_enabled")) == nil ? true : defaults.bool(forKey: k("history_stats_lock_enabled")) }
+        set { defaults.set(newValue, forKey: k("history_stats_lock_enabled")); notifyChange() }
     }
 
     /// Re-lock grace period in seconds after entering background (`0` = immediate, `60` = 1m, `300` = 5m).
@@ -1343,11 +1335,11 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: k("auto_tag_when_star")); notifyChange() }
     }
 
+    // Legacy backup-compatibility fields (UI toggles removed by user decision; retained solely for legacy backup decode).
     public var longPressSaveConfirm: Bool {
         get { defaults.bool(forKey: k("long_press_save_confirm")) }
         set { defaults.set(newValue, forKey: k("long_press_save_confirm")); notifyChange() }
     }
-
     public var illustDetailSaveSkipLongPress: Bool {
         get { defaults.bool(forKey: k("illust_detail_save_skip_long_press")) }
         set { defaults.set(newValue, forKey: k("illust_detail_save_skip_long_press")); notifyChange() }
@@ -2030,11 +2022,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var oauthNetworkMode: String
         public var rawPictureSource: String
         public var nsfwAppSwitcherMask: Bool
-        public var r18FilterRule: String
-        public var r18gFilterRule: String
-        public var spoilerFilterRule: String
-        public var aiFilterRule: String
+        public var r18FilterRule, r18gFilterRule, spoilerFilterRule, aiFilterRule: String
+        public var filterHistoryEnabled: Bool?
         public var appLockEnabled: Bool
+        public var historyStatsLockEnabled: Bool?
         public var appLockTimeoutSeconds: Int
         public var maxRunningTask: Int?
         public var imageCacheLimitMB: Int?
@@ -2106,11 +2097,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             case oauthNetworkMode
             case rawPictureSource
             case nsfwAppSwitcherMask
-            case r18FilterRule
-            case r18gFilterRule
-            case spoilerFilterRule
-            case aiFilterRule
-            case appLockEnabled
+            case r18FilterRule, r18gFilterRule, spoilerFilterRule, aiFilterRule, filterHistoryEnabled
+            case appLockEnabled, historyStatsLockEnabled
             case appLockTimeoutSeconds
             case maxRunningTask
             case imageCacheLimitMB
@@ -2187,7 +2175,9 @@ public final class AppSettingsStore: @unchecked Sendable {
             r18gFilterRule: String,
             spoilerFilterRule: String,
             aiFilterRule: String,
+            filterHistoryEnabled: Bool? = nil,
             appLockEnabled: Bool,
+            historyStatsLockEnabled: Bool? = nil,
             appLockTimeoutSeconds: Int,
             maxRunningTask: Int? = nil,
             imageCacheLimitMB: Int? = nil,
@@ -2258,11 +2248,11 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.oauthNetworkMode = oauthNetworkMode
             self.rawPictureSource = rawPictureSource
             self.nsfwAppSwitcherMask = nsfwAppSwitcherMask
-            self.r18FilterRule = r18FilterRule
-            self.r18gFilterRule = r18gFilterRule
-            self.spoilerFilterRule = spoilerFilterRule
-            self.aiFilterRule = aiFilterRule
+            self.r18FilterRule = r18FilterRule; self.r18gFilterRule = r18gFilterRule
+            self.spoilerFilterRule = spoilerFilterRule; self.aiFilterRule = aiFilterRule
+            self.filterHistoryEnabled = filterHistoryEnabled
             self.appLockEnabled = appLockEnabled
+            self.historyStatsLockEnabled = historyStatsLockEnabled
             self.appLockTimeoutSeconds = appLockTimeoutSeconds
             self.maxRunningTask = maxRunningTask
             self.imageCacheLimitMB = imageCacheLimitMB
@@ -2357,7 +2347,9 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.r18gFilterRule = try c.decodeIfPresent(String.self, forKey: .r18gFilterRule) ?? ContentFilterRule.hide.rawValue
             self.spoilerFilterRule = try c.decodeIfPresent(String.self, forKey: .spoilerFilterRule) ?? ContentFilterRule.show.rawValue
             self.aiFilterRule = try c.decodeIfPresent(String.self, forKey: .aiFilterRule) ?? ContentFilterRule.show.rawValue
+            self.filterHistoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .filterHistoryEnabled)
             self.appLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .appLockEnabled) ?? false
+            self.historyStatsLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .historyStatsLockEnabled)
             self.appLockTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .appLockTimeoutSeconds) ?? 0
             self.maxRunningTask = try c.decodeIfPresent(Int.self, forKey: .maxRunningTask)
             self.imageCacheLimitMB = try c.decodeIfPresent(Int.self, forKey: .imageCacheLimitMB)
@@ -2456,7 +2448,9 @@ public final class AppSettingsStore: @unchecked Sendable {
             r18gFilterRule: r18gFilterRule.rawValue,
             spoilerFilterRule: spoilerFilterRule.rawValue,
             aiFilterRule: aiFilterRule.rawValue,
+            filterHistoryEnabled: filterHistoryEnabled,
             appLockEnabled: appLockEnabled,
+            historyStatsLockEnabled: historyStatsLockEnabled,
             appLockTimeoutSeconds: appLockTimeoutSeconds,
             maxRunningTask: maxRunningTask,
             imageCacheLimitMB: imageCacheLimitMB,
@@ -2554,10 +2548,11 @@ public final class AppSettingsStore: @unchecked Sendable {
                 networkMode = NetworkMode(rawValue: full.networkMode) ?? .standard
                 rawPictureSource = full.rawPictureSource
                 nsfwAppSwitcherMask = full.nsfwAppSwitcherMask
-                if let r = ContentFilterRule(rawValue: full.r18FilterRule) { r18FilterRule = r }
-                if let r = ContentFilterRule(rawValue: full.r18gFilterRule) { r18gFilterRule = r }
-                if let r = ContentFilterRule(rawValue: full.spoilerFilterRule) { spoilerFilterRule = r }
-                if let r = ContentFilterRule(rawValue: full.aiFilterRule) { aiFilterRule = r }
+                if let r = ContentFilterRule.fromPersistedRawValue(full.r18FilterRule) { r18FilterRule = r }
+                if let r = ContentFilterRule.fromPersistedRawValue(full.r18gFilterRule) { r18gFilterRule = r }
+                if let r = ContentFilterRule.fromPersistedRawValue(full.spoilerFilterRule) { spoilerFilterRule = r }
+                if let r = ContentFilterRule.fromPersistedRawValue(full.aiFilterRule) { aiFilterRule = r }
+                if let fHist = full.filterHistoryEnabled { filterHistoryEnabled = fHist }
                 if let rawPolicy = full.widgetNsfwPolicy, let p = WidgetNsfwPolicy(rawValue: rawPolicy) {
                     widgetNsfwPolicy = p
                 }
@@ -2572,6 +2567,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 } else {
                     appLockEnabled = false
                 }
+                if let hLock = full.historyStatsLockEnabled { historyStatsLockEnabled = hLock }
                 appLockTimeoutSeconds = full.appLockTimeoutSeconds
                 if let maxTasks = full.maxRunningTask { maxRunningTask = maxTasks }
                 if let cacheLimitMB = full.imageCacheLimitMB { imageCacheLimitMB = cacheLimitMB }

@@ -17,6 +17,11 @@ final class HistoryViewController: UIViewController,
     UITextFieldDelegate,
     ArtworkZoomSourceProviding {
 
+    private enum HistoryCategory: Int {
+        case illust = 0
+        case novel = 1
+    }
+
     private struct HistoryGroup {
         let title: String
         let items: [HistoryEntry]
@@ -24,25 +29,37 @@ final class HistoryViewController: UIViewController,
     }
 
     private var collectionView: UICollectionView!
+    let novelListModel = HistoryNovelListModel()
+    private var novelHostingController: UIHostingController<HistoryNovelListView>!
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = UITextField()
+    // 用户决策：历史记录搜索框下方提供「插画 / 小说」单层液态玻璃小胶囊，统一承载插画与小说浏览历史；下滑内容时隐藏，上滑或回顶立即浮现。
+    let categorySegmented = LiquidGlassSegmentedControl(items: [])
     // 用户决策：历史记录锁定界面移除背景卡片，极简呈现图标、单行提示与液态玻璃解锁按钮。
     private let lockStack = UIStackView()
     private var didApplyInitialOffset = false
     private var lastSafeAreaInsets: UIEdgeInsets = .zero
+    private var lastCollectionWidth: CGFloat = 0
     private var privacyOverlayView: UIView?
+    var isCategoryCapsuleHidden = false
+    var scrollTrackingY: CGFloat = 0
+    var scrollDirectionAnchorY: CGFloat = 0
 
+    private var selectedCategory: HistoryCategory = .illust
     private var lastHistoryItems: [HistoryEntry] = []
+    var allNovelHistoryRecords: [NovelHistoryRecord] = []
+    private var hasAnyIllustHistory: Bool = false
+    var hasAnyNovelHistory: Bool = false
     private var groups: [HistoryGroup] = []
     private var flatCards: [ArtworkCardItem] = []
     private var bookmarkedOverrides: [Int: Bool] = [:]
     private var pendingBookmarkIds: Set<Int> = []
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
-    private var searchQuery: String = ""
+    var searchQuery: String = ""
     private var searchDebounce: DispatchWorkItem?
     private var fetchGeneration: Int = 0
     // Requirement #13: ALWAYS start locked (fail-closed) until Face ID / biometric auth succeeds!
-    private var isUnlocked: Bool = false
+    var isUnlocked: Bool = false
     private var isAuthenticating: Bool = false
     private var isShowingAuthFailedHint: Bool = false
     private let lockHintLabel = UILabel()
@@ -50,10 +67,10 @@ final class HistoryViewController: UIViewController,
 
     var onCanClearChanged: ((Bool) -> Void)?
     var canClearHistory: Bool {
-        isUnlocked && !flatCards.isEmpty
+        isUnlocked && (hasAnyIllustHistory || hasAnyNovelHistory)
     }
 
-    private func notifyCanClearChanged() {
+    func notifyCanClearChanged() {
         onCanClearChanged?(canClearHistory)
     }
 
@@ -80,10 +97,15 @@ final class HistoryViewController: UIViewController,
         super.viewDidLoad()
         view.backgroundColor = .pixapGroupedBackground
         buildCollectionView()
+        buildNovelHistoryList()
         buildSearchHeader()
         buildBiometricLockCard()
         applyLocalizedChrome()
-        lockHistory(clearData: true)
+        if isHistoryLockRequired {
+            lockHistory(clearData: true)
+        } else {
+            unlockAndLoad()
+        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -125,14 +147,22 @@ final class HistoryViewController: UIViewController,
         )
     }
 
-    private func l10n(_ key: String, fallback: String? = nil) -> String {
+    func l10n(_ key: String, fallback: String? = nil) -> String {
         PixAPL10n.text(key, language: PixAPRuntime.shared.settings.language, fallback: fallback)
+    }
+
+    private var isHistoryLockRequired: Bool {
+        PixAPRuntime.shared.settings.historyStatsLockEnabled
     }
 
     @objc private func handleSettingsDidChange() {
         guard isViewLoaded else { return }
         config = NativeCoreService.shared.currentDisplayConfig(containerSize: view.bounds.size)
         applyLocalizedChrome()
+        if !isHistoryLockRequired && !isUnlocked {
+            unlockAndLoad()
+            return
+        }
         if isUnlocked {
             rebuildGroups(from: lastHistoryItems)
             updateEmptyState()
@@ -142,7 +172,18 @@ final class HistoryViewController: UIViewController,
     }
 
     private func applyLocalizedChrome() {
+        let lang = PixAPRuntime.shared.settings.language
+        novelListModel.language = lang
         searchField.placeholder = l10n("history_search_placeholder", fallback: "搜索标题、画师或作品")
+        let titles = [
+            l10n("illust", fallback: "插画"),
+            l10n("novel", fallback: "小说"),
+        ]
+        if categorySegmented.titles != titles {
+            categorySegmented.configure(titles: titles, selectedIndex: selectedCategory.rawValue)
+        } else {
+            categorySegmented.setSelectedIndex(selectedCategory.rawValue, animated: false)
+        }
         lockHintLabel.text = isShowingAuthFailedHint
             ? l10n("lock_minimal_failed", fallback: "验证未通过，请重试")
             : l10n("lock_minimal_hint", fallback: "使用屏锁即可查看")
@@ -174,8 +215,10 @@ final class HistoryViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         applyScrollInsets()
-        if lastSafeAreaInsets != view.safeAreaInsets {
+        let currentWidth = collectionView.bounds.width
+        if lastSafeAreaInsets != view.safeAreaInsets || abs(currentWidth - lastCollectionWidth) > 1 {
             lastSafeAreaInsets = view.safeAreaInsets
+            lastCollectionWidth = currentWidth
             collectionView.collectionViewLayout.invalidateLayout()
         }
         if !didApplyInitialOffset && collectionView.contentInset.top > 0 {
@@ -187,7 +230,13 @@ final class HistoryViewController: UIViewController,
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setContentScrollView(collectionView, for: .all)
-        if isUnlocked {
+        if !isHistoryLockRequired {
+            if isUnlocked {
+                fetchHistory(word: searchQuery)
+            } else {
+                unlockAndLoad()
+            }
+        } else if isUnlocked {
             fetchHistory(word: searchQuery)
         } else {
             authenticateBiometrics()
@@ -197,15 +246,15 @@ final class HistoryViewController: UIViewController,
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // Re-lock whenever the user navigates away from History (but keep unlocked
-        // while presenting an artwork detail modal on top of History).
-        if presentedViewController == nil {
+        // while presenting an artwork detail modal on top of History or when lock is disabled).
+        if isHistoryLockRequired && presentedViewController == nil {
             removeTemporaryPrivacyBlur()
             lockHistory(clearData: true)
         }
     }
 
     @objc private func handleAppWillResignActive() {
-        guard isUnlocked, !isAuthenticating else { return }
+        guard isHistoryLockRequired, isUnlocked, !isAuthenticating else { return }
         installTemporaryPrivacyBlur()
     }
 
@@ -215,6 +264,7 @@ final class HistoryViewController: UIViewController,
 
     @objc private func handleAppDidEnterBackground() {
         removeTemporaryPrivacyBlur()
+        guard isHistoryLockRequired else { return }
         // Dismiss any presented artwork pager / artist profile immediately so
         // returning from background can never resume browsing unlocked history.
         if let presented = presentedViewController {
@@ -244,7 +294,8 @@ final class HistoryViewController: UIViewController,
     private func applyScrollInsets() {
         guard isViewLoaded else { return }
         let safe = view.safeAreaInsets
-        let target = UIEdgeInsets(top: safe.top + 58, left: 0, bottom: safe.bottom + 18, right: 0)
+        let headerBelowSafe: CGFloat = 98
+        let target = UIEdgeInsets(top: safe.top + headerBelowSafe, left: 0, bottom: safe.bottom + 18, right: 0)
         if collectionView.contentInset != target {
             let wasAtTop = abs(collectionView.contentOffset.y + collectionView.contentInset.top) < 4
             collectionView.contentInset = target
@@ -253,11 +304,44 @@ final class HistoryViewController: UIViewController,
             }
         }
         collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(
-            top: safe.top + 54,
-            left: safe.left,
+            top: safe.top + headerBelowSafe - 4,
+            left: 0,
             bottom: safe.bottom,
-            right: safe.right
+            right: 0
         )
+        if abs(novelListModel.topInset - headerBelowSafe) > 0.5 {
+            novelListModel.topInset = headerBelowSafe
+        }
+    }
+
+    private func buildNovelHistoryList() {
+        let host = UIHostingController(
+            rootView: HistoryNovelListView(
+                model: novelListModel,
+                onOpenNovel: { [weak self] novelId in
+                    self?.openNovelHistoryItem(novelId: novelId)
+                },
+                onDeleteNovel: { [weak self] novelId in
+                    self?.deleteNovelHistoryItem(novelId: novelId)
+                },
+                onScrollOffsetChanged: { [weak self] y in
+                    self?.handleContentScroll(normalizedY: y)
+                }
+            )
+        )
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        host.view.backgroundColor = .clear
+        host.view.isHidden = true
+        addChild(host)
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        host.didMove(toParent: self)
+        novelHostingController = host
     }
 
     private func buildSearchHeader() {
@@ -283,6 +367,16 @@ final class HistoryViewController: UIViewController,
         searchCapsule.contentView.addSubview(searchField)
         view.addSubview(searchCapsule)
 
+        categorySegmented.translatesAutoresizingMaskIntoConstraints = false
+        categorySegmented.preferredControlHeight = 34
+        categorySegmented.horizontalItemPadding = 16
+        categorySegmented.apportionsSegmentWidthsByContent = true
+        categorySegmented.titleFont = .systemFont(ofSize: 13.5, weight: .medium)
+        categorySegmented.selectedTitleFont = .systemFont(ofSize: 13.5, weight: .semibold)
+        categorySegmented.accessibilityIdentifier = "history-category-segmented"
+        categorySegmented.addTarget(self, action: #selector(handleCategoryChanged), for: .valueChanged)
+        view.addSubview(categorySegmented)
+
         NSLayoutConstraint.activate([
             searchCapsule.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             searchCapsule.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
@@ -298,25 +392,28 @@ final class HistoryViewController: UIViewController,
             searchField.trailingAnchor.constraint(equalTo: searchCapsule.contentView.trailingAnchor, constant: -12),
             searchField.topAnchor.constraint(equalTo: searchCapsule.contentView.topAnchor),
             searchField.bottomAnchor.constraint(equalTo: searchCapsule.contentView.bottomAnchor),
+
+            categorySegmented.topAnchor.constraint(equalTo: searchCapsule.bottomAnchor, constant: 8),
+            categorySegmented.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            categorySegmented.heightAnchor.constraint(equalToConstant: 34),
         ])
     }
 
     private func buildCollectionView() {
         let layout = UICollectionViewCompositionalLayout { [weak self] _, env in
+            // Collection view is pinned horizontally to `safeAreaLayoutGuide`, so `effectiveContentSize.width`
+            // already equals the exact detail-column width on iPad SplitView without double-counting `safe.left`.
             let width = env.container.effectiveContentSize.width
-            let safe = self?.view.safeAreaInsets ?? .zero
             let isPad = UIDevice.current.isPadOrMac
-            let baseHorizontalInset: CGFloat = 14
-            let leadingInset = baseHorizontalInset + safe.left
-            let trailingInset = baseHorizontalInset + safe.right
-            let usableWidth = max(120, width - leadingInset - trailingInset)
+            let horizontalInset: CGFloat = 14
+            let usableWidth = max(120, width - horizontalInset * 2)
             let cols: Int
-            if usableWidth >= 852 {
+            if usableWidth >= 820 {
                 cols = 4
-            } else if usableWidth >= 552 {
+            } else if usableWidth >= 520 {
                 cols = 3
             } else {
-                cols = isPad ? 3 : 2
+                cols = 2
             }
             let spacing: CGFloat = isPad ? 14 : 10
             let available = max(120, usableWidth - CGFloat(cols - 1) * spacing)
@@ -337,12 +434,13 @@ final class HistoryViewController: UIViewController,
             group.interItemSpacing = .fixed(spacing)
 
             let section = NSCollectionLayoutSection(group: group)
+            section.contentInsetsReference = .none
             section.interGroupSpacing = spacing
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: 6,
-                leading: leadingInset,
+                leading: horizontalInset,
                 bottom: 18,
-                trailing: trailingInset
+                trailing: horizontalInset
             )
 
             let headerSize = NSCollectionLayoutSize(
@@ -384,8 +482,8 @@ final class HistoryViewController: UIViewController,
 
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -434,15 +532,22 @@ final class HistoryViewController: UIViewController,
         isUnlocked = false
         isShowingAuthFailedHint = false
         collectionView.isHidden = true
+        novelHostingController?.view.isHidden = true
         searchCapsule.isHidden = true
+        categorySegmented.isHidden = true
         searchField.resignFirstResponder()
         applyLocalizedChrome()
         lockStack.isHidden = false
         contentUnavailableConfiguration = nil
+        novelListModel.isUnlocked = false
         if clearData {
             lastHistoryItems = []
+            allNovelHistoryRecords = []
+            hasAnyIllustHistory = false
+            hasAnyNovelHistory = false
             groups = []
             flatCards = []
+            novelListModel.records = []
             bookmarkedOverrides.removeAll()
             pendingBookmarkIds.removeAll()
             collectionView.reloadData()
@@ -504,53 +609,62 @@ final class HistoryViewController: UIViewController,
         isUnlocked = true
         lockStack.isHidden = true
         searchCapsule.isHidden = false
-        collectionView.isHidden = false
+        categorySegmented.isHidden = false
+        resetCategoryCapsuleVisibility()
+        novelListModel.isUnlocked = true
+        syncActiveCategorySurfaceVisibility()
         notifyCanClearChanged()
         fetchHistory(word: searchQuery)
     }
 
-    func confirmClearAll() {
-        guard isUnlocked, !flatCards.isEmpty else { return }
-        let sheet = UIAlertController(
-            title: l10n("history_clear_title", fallback: "清空历史记录"),
-            message: l10n("history_clear_message", fallback: "确定要删除本地保存的全部浏览记录吗？此操作无法撤销。"),
-            preferredStyle: .actionSheet
-        )
-        sheet.addAction(UIAlertAction(title: l10n("history_clear_confirm", fallback: "清空全部记录"), style: .destructive) { [weak self] _ in
-            guard let self else { return }
-            NativeCoreService.shared.clearHistory()
-            PixAPHaptics.notification(.success)
-            self.fetchHistory(word: self.searchQuery)
-        })
-        sheet.addAction(UIAlertAction(title: l10n("cancel", fallback: "取消"), style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            let navBarInWindow = navigationController?.navigationBar.window != nil
-            if navBarInWindow,
-               let trailingBarItem = parent?.navigationItem.rightBarButtonItems?.first
-                   ?? navigationItem.rightBarButtonItems?.first {
-                pop.barButtonItem = trailingBarItem
-            } else {
-                pop.sourceView = view
-                let navBarMaxY = navigationController?.navigationBar.frame.maxY ?? view.safeAreaInsets.top
-                let anchorY = max(16, min(navBarMaxY, max(view.safeAreaInsets.top, 44)))
-                let anchorX = max(16, view.bounds.width - view.safeAreaInsets.right - 32)
-                pop.sourceRect = CGRect(x: anchorX, y: anchorY, width: 1, height: 1)
-                pop.permittedArrowDirections = [.up]
-            }
+    private func syncActiveCategorySurfaceVisibility() {
+        guard isUnlocked else {
+            collectionView.isHidden = true
+            novelHostingController?.view.isHidden = true
+            return
         }
-        present(sheet, animated: true)
+        let showIllust = (selectedCategory == .illust)
+        collectionView.isHidden = !showIllust
+        novelHostingController?.view.isHidden = showIllust
+        updateEmptyState()
     }
 
-    private func fetchHistory(word: String) {
+    @objc private func handleCategoryChanged() {
+        guard let next = HistoryCategory(rawValue: categorySegmented.selectedSegmentIndex),
+              next != selectedCategory else { return }
+        selectedCategory = next
+        PixAPHaptics.selection()
+        resetCategoryCapsuleVisibility()
+        syncActiveCategorySurfaceVisibility()
+        if isUnlocked {
+            fetchHistory(word: searchQuery)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView, isUnlocked, selectedCategory == .illust else { return }
+        handleContentScroll(normalizedY: scrollView.contentOffset.y + scrollView.contentInset.top)
+    }
+
+    func fetchHistory(word: String) {
         guard isUnlocked else { return }
         fetchGeneration &+= 1
         let generation = fetchGeneration
         Task { @MainActor [weak self] in
             guard let self, self.isUnlocked else { return }
-            let snapshot = await NativeCoreService.shared.fetchHistory(query: word)
+            async let illustSnapshotTask = NativeCoreService.shared.fetchHistory(query: word)
+            async let novelFilteredTask = self.loadFilteredNovelHistory(word: word)
+            let snapshot = await illustSnapshotTask
+            let novelResult = await novelFilteredTask
+            let anyIllust = (try? PixAPRuntime.shared.historyStore.hasAnyData()) ?? !snapshot.items.isEmpty
             guard self.isUnlocked, self.fetchGeneration == generation else { return }
+            self.allNovelHistoryRecords = novelResult.allRecords
+            self.hasAnyNovelHistory = !novelResult.allRecords.isEmpty
+            self.novelListModel.searchQuery = word
+            self.novelListModel.records = novelResult.filteredRecords
             self.config = snapshot.config
             self.lastHistoryItems = snapshot.items
+            self.hasAnyIllustHistory = anyIllust
             self.rebuildGroups(from: snapshot.items)
             self.updateEmptyState()
             self.collectionView.reloadData()
@@ -577,9 +691,33 @@ final class HistoryViewController: UIViewController,
         var earlierItems: [HistoryEntry] = []
         var earlierCards: [ArtworkCardItem] = []
 
+        let settings = PixAPRuntime.shared.settings
+        let shouldFilter = settings.filterHistoryEnabled
+
         for item in items {
+            let maskMode: String
+            if shouldFilter {
+                let decision = settings.evaluateContentFilter(
+                    isR18: item.xRestrict >= 1,
+                    isR18G: item.xRestrict >= 2,
+                    isSpoiler: HistoryEntry.hasSpoilerKeyword(item.title),
+                    isAI: item.illustAIType == 2
+                )
+                switch decision {
+                case .hide:
+                    continue
+                case .replace:
+                    maskMode = "replace"
+                case .mask:
+                    maskMode = "mask"
+                case .show:
+                    maskMode = "show"
+                }
+            } else {
+                maskMode = "show"
+            }
             let visitedMs = Int64(item.visitedAtMs)
-            let card = item.asCardItem(isBookmarked: bookmarkedOverrides[item.id] ?? false)
+            let card = item.asCardItem(isBookmarked: bookmarkedOverrides[item.id] ?? false, maskMode: maskMode)
             if visitedMs >= todayStartMs {
                 todayItems.append(item)
                 todayCards.append(card)
@@ -662,12 +800,13 @@ final class HistoryViewController: UIViewController,
         for ip in updatedIndexPaths {
             if let cell = collectionView.cellForItem(at: ip) as? ArtworkGridCell {
                 let card = groups[ip.section].cards[ip.item]
-                // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示全部历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
+                // 用户决策：默认不对历史记录卡片叠加遮罩；仅当开启「内容分级与过滤 → 过滤历史记录」时应用上述过滤与遮罩规则。
+                let cellNsfwMode = PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show"
                 cell.configure(
                     with: card,
                     pureImageMode: false,
                     showAIBadge: config.showAIBadge,
-                    nsfwMode: "show",
+                    nsfwMode: cellNsfwMode,
                     translationPriority: .high,
                     translationDebounceMs: 25
                 ) { [weak self] in
@@ -678,7 +817,7 @@ final class HistoryViewController: UIViewController,
     }
 
     private func updateEmptyState() {
-        if groups.isEmpty && isUnlocked {
+        if selectedCategory == .illust && groups.isEmpty && isUnlocked {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.image = UIImage(systemName: searchQuery.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass")
             empty.text = searchQuery.isEmpty
@@ -709,12 +848,13 @@ final class HistoryViewController: UIViewController,
             withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
             for: indexPath
         ) as! ArtworkGridCell
-        // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示全部历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
+        // 用户决策：默认不对历史记录卡片叠加遮罩；仅当开启「内容分级与过滤 → 过滤历史记录」时应用上述过滤与遮罩规则。
+        let cellNsfwMode = PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show"
         cell.configure(
             with: card,
             pureImageMode: false,
             showAIBadge: config.showAIBadge,
-            nsfwMode: "show",
+            nsfwMode: cellNsfwMode,
             translationPriority: .high,
             translationDebounceMs: 25
         ) { [weak self] in
@@ -745,7 +885,7 @@ final class HistoryViewController: UIViewController,
         let pager = ArtworkPagerViewController(
             items: flatCards,
             initialIndex: flatIdx,
-            nsfwMode: "show",
+            nsfwMode: PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show",
             zoomSource: self
         )
         pager.modalPresentationStyle = .fullScreen
@@ -808,9 +948,12 @@ final class HistoryViewController: UIViewController,
                 attributes: .destructive
             ) { _ in
                 guard let self else { return }
-                _ = NativeCoreService.shared.deleteHistoryItem(illustId: raw.id)
-                PixAPHaptics.notification(.success)
-                self.fetchHistory(word: self.searchQuery)
+                if NativeCoreService.shared.deleteHistoryItem(illustId: raw.id) {
+                    PixAPHaptics.notification(.success)
+                    self.fetchHistory(word: self.searchQuery)
+                } else {
+                    NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
+                }
             }
             actions.append(deleteAction)
             return UIMenu(title: "", children: actions)
@@ -851,137 +994,4 @@ final class HistoryViewController: UIViewController,
     }
 
     func requestMoreArtworksForPager() {}
-}
-
-private extension HistoryEntry {
-    var asCardItem: ArtworkCardItem {
-        asCardItem(isBookmarked: false)
-    }
-
-    func asCardItem(isBookmarked: Bool) -> ArtworkCardItem {
-        let isNsfw = xRestrict > 0
-        let isR18G = xRestrict >= 2
-        let isAI = illustAIType == 2
-        // 用户决策：历史记录页本身已受面容 ID / 屏锁保护，解锁进入后直接展示历史作品，不再叠加 NSFW / AI 模糊或替换遮罩。
-        return ArtworkCardItem(
-            id: id,
-            title: title.isEmpty ? "#\(id)" : title,
-            authorName: authorName,
-            authorId: authorId,
-            imagePath: imagePath,
-            imageUrl: imageUrl.isEmpty ? nil : imageUrl,
-            width: 1000,
-            height: 1080,
-            pageCount: 1,
-            isBookmarked: isBookmarked,
-            isAI: isAI,
-            isUgoira: false,
-            isMuted: false,
-            isNsfw: isNsfw,
-            tags: [],
-            maskMode: "show",
-            isR18G: isR18G
-        )
-    }
-}
-
-private final class HistorySectionHeaderView: UICollectionReusableView {
-    static let reuseIdentifier = "HistorySectionHeaderView"
-    private let label = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        label.font = .systemFont(ofSize: 14, weight: .semibold)
-        label.textColor = .secondaryLabel
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(title: String) {
-        label.text = title
-    }
-}
-
-/// SwiftUI wrapper so `HistoryViewController` mounts natively inside
-/// `MoreRootView`'s `NavigationStack` (on iPhone) and `NavigationSplitView`
-/// secondary column (on iPad) with a clean toolbar Clear button.
-struct NativeHistoryContainerView: View {
-    let title: String
-    @State private var controllerRef = WeakBox<HistoryViewController>()
-    @State private var language: AppLanguage = PixAPRuntime.shared.settings.language
-    @State private var canClearHistory: Bool = false
-
-    var body: some View {
-        HistoryControllerRepresentable(box: controllerRef, canClearHistory: $canClearHistory)
-            .ignoresSafeArea()
-            .background(Color.pixapGroupedBackground.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) {
-                        controllerRef.value?.confirmClearAll()
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .disabled(!canClearHistory)
-                    .accessibilityLabel(
-                        PixAPL10n.text("history_clear_title", language: language, fallback: "清空历史记录")
-                    )
-                }
-            }
-            .onAppear {
-                language = PixAPRuntime.shared.settings.language
-                canClearHistory = controllerRef.value?.canClearHistory ?? false
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .pixapSettingsDidChange)) { _ in
-                language = PixAPRuntime.shared.settings.language
-            }
-            .environment(\.locale, Locale(identifier: language.localeIdentifier))
-    }
-}
-
-private final class WeakBox<T: AnyObject> {
-    weak var value: T?
-}
-
-private struct HistoryControllerRepresentable: UIViewControllerRepresentable {
-    let box: WeakBox<HistoryViewController>
-    @Binding var canClearHistory: Bool
-
-    func makeUIViewController(context: Context) -> HistoryViewController {
-        let vc = HistoryViewController()
-        box.value = vc
-        vc.onCanClearChanged = { canClear in
-            DispatchQueue.main.async {
-                if canClearHistory != canClear {
-                    canClearHistory = canClear
-                }
-            }
-        }
-        return vc
-    }
-
-    func updateUIViewController(_ uiViewController: HistoryViewController, context: Context) {
-        box.value = uiViewController
-        uiViewController.onCanClearChanged = { canClear in
-            DispatchQueue.main.async {
-                if canClearHistory != canClear {
-                    canClearHistory = canClear
-                }
-            }
-        }
-    }
 }

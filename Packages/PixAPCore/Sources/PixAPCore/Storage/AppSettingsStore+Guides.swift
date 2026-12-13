@@ -9,4 +9,14 @@ extension AppSettingsStore {
             defaults.set(newValue, forKey: k("did_show_comic_translation_peek_guide"))
         }
     }
+
+    /// 用户决策：内容分级与过滤中「桌面小组件」上方提供「过滤历史记录」开关（默认关闭），开启后对历史记录卡片应用上述内容过滤规则。
+    public var filterHistoryEnabled: Bool {
+        get { defaults.bool(forKey: k("filter_history_enabled")) }
+        set {
+            guard newValue != filterHistoryEnabled else { return }
+            defaults.set(newValue, forKey: k("filter_history_enabled"))
+            notifyChange([.contentFilter, .layout])
+        }
+    }
 }

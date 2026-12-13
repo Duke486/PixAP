@@ -8,7 +8,7 @@ public enum DownloadTaskStatus: Int, Codable, Sendable {
     case allFilter = 10
 }
 
-/// 1:1 schema-compatible record for `task1.db` (`table: task`, v2).
+/// 1:1 schema-compatible record for `task1.db` (`table: task`, v4).
 public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: Int?
     public var title: String
@@ -20,6 +20,8 @@ public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
     public var status: Int
     public var fileName: String
     public var medium: String?
+    /// Independent content restriction tier (`0` safe, `1` R-18, `2` R-18G); `nil` marks legacy v1–v3 rows.
+    public var xRestrict: Int?
 
     public init(
         id: Int? = nil,
@@ -31,7 +33,8 @@ public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
         userId: Int,
         status: Int = DownloadTaskStatus.queued.rawValue,
         fileName: String,
-        medium: String? = nil
+        medium: String? = nil,
+        xRestrict: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -43,6 +46,7 @@ public struct DownloadTaskRecord: Codable, Equatable, Sendable, Identifiable {
         self.status = status
         self.fileName = fileName
         self.medium = medium
+        self.xRestrict = xRestrict
     }
 }
 
@@ -60,7 +64,7 @@ public final class DownloadTaskStore: @unchecked Sendable {
         try connLock.withLock {
             if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 3, onCreate: { db in
+            try c.migrate(to: 4, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS task (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,7 +76,8 @@ public final class DownloadTaskStore: @unchecked Sendable {
                     user_id INTEGER NOT NULL,
                     status INTEGER NOT NULL,
                     file_name TEXT NOT NULL,
-                    medium TEXT
+                    medium TEXT,
+                    x_restrict INTEGER
                 );
                 """)
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_task_status_id ON task(status, id);")
@@ -87,6 +92,9 @@ public final class DownloadTaskStore: @unchecked Sendable {
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_task_url ON task(url);")
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_task_illust_id ON task(illust_id);")
                 }
+                if oldVersion < 4, try !db.hasColumn(table: "task", column: "x_restrict") {
+                    try db.execute("ALTER TABLE task ADD x_restrict INTEGER;")
+                }
             })
             connection = c
             return c
@@ -99,8 +107,8 @@ public final class DownloadTaskStore: @unchecked Sendable {
         var saved = record
         if let id = record.id {
             try c.execute("""
-            INSERT OR REPLACE INTO task (id, title, user_name, url, sanity_level, illust_id, user_id, status, file_name, medium)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT OR REPLACE INTO task (id, title, user_name, url, sanity_level, illust_id, user_id, status, file_name, medium, x_restrict)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, params: [
                 .int(id),
                 .text(record.title),
@@ -112,11 +120,12 @@ public final class DownloadTaskStore: @unchecked Sendable {
                 .int(record.status),
                 .text(record.fileName),
                 .optionalText(record.medium),
+                .optionalInt(record.xRestrict),
             ])
         } else {
             let rowId = try c.execute("""
-            INSERT OR REPLACE INTO task (title, user_name, url, sanity_level, illust_id, user_id, status, file_name, medium)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT OR REPLACE INTO task (title, user_name, url, sanity_level, illust_id, user_id, status, file_name, medium, x_restrict)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, params: [
                 .text(record.title),
                 .text(record.userName),
@@ -127,6 +136,7 @@ public final class DownloadTaskStore: @unchecked Sendable {
                 .int(record.status),
                 .text(record.fileName),
                 .optionalText(record.medium),
+                .optionalInt(record.xRestrict),
             ])
             saved.id = Int(rowId)
         }
@@ -140,7 +150,7 @@ public final class DownloadTaskStore: @unchecked Sendable {
         }
         try db().execute("""
         UPDATE task
-        SET title = ?, user_name = ?, url = ?, sanity_level = ?, illust_id = ?, user_id = ?, status = ?, file_name = ?, medium = ?
+        SET title = ?, user_name = ?, url = ?, sanity_level = ?, illust_id = ?, user_id = ?, status = ?, file_name = ?, medium = ?, x_restrict = ?
         WHERE id = ?;
         """, params: [
             .text(record.title),
@@ -152,6 +162,7 @@ public final class DownloadTaskStore: @unchecked Sendable {
             .int(record.status),
             .text(record.fileName),
             .optionalText(record.medium),
+            .optionalInt(record.xRestrict),
             .int(id),
         ])
     }
@@ -216,7 +227,8 @@ public final class DownloadTaskStore: @unchecked Sendable {
             userId: row.int("user_id") ?? 0,
             status: row.int("status") ?? 0,
             fileName: row.string("file_name") ?? "",
-            medium: row.string("medium")
+            medium: row.string("medium"),
+            xRestrict: row.int("x_restrict")
         )
     }
 }
