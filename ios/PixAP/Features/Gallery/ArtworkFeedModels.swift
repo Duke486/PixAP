@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PixAPCore
 import UIKit
 
@@ -30,26 +31,9 @@ struct ArtworkCardItem: Codable, Hashable, Sendable {
     let isSpoiler: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case authorName
-        case authorId
-        case imagePath
-        case imageUrl
-        case width
-        case height
-        case pageCount
-        case isBookmarked
-        case isAI
-        case isUgoira
-        case isMuted
-        case isNsfw
-        case tags
-        case maskMode
-        case totalBookmarks
-        case isManga
-        case isR18G
-        case isSpoiler
+        case id, title, authorName, authorId, imagePath, imageUrl, width, height, pageCount
+        case isBookmarked, isAI, isUgoira, isMuted, isNsfw, tags, maskMode, totalBookmarks
+        case isManga, isR18G, isSpoiler
     }
 
     init(
@@ -410,9 +394,15 @@ enum NativeFeedDiskCache {
     private static let legacyFilePrefixV3 = "pixez_native_feed_v3_"
     private static let legacyFilePrefixV2 = "pixez_native_feed_v2_"
 
-    /// Serial queue coordinating all disk reads, writes, and removals so an async
-    /// `save` can never land after an account-switch / logout `remove` or `clear`.
-    private static let ioQueue = DispatchQueue(label: "com.duke486.pixap.feedDiskCache.io", qos: .utility)
+    private struct WriteState {
+        var clearEpoch: UInt64 = 0
+        var latestVersionByPath: [String: UInt64] = [:]
+    }
+    /// Fast serial file-syscall queue (default QoS for priority inheritance on `@MainActor` reads) paired
+    /// with per-file monotonic `latestVersionByPath` + `clearEpoch` so out-of-order `.utility` JSON encodes
+    /// and post-clear stale encodes can never overwrite newer snapshots.
+    private static let ioQueue = DispatchQueue(label: "com.duke486.pixap.feedDiskCache.io")
+    private static let writeStateLock = OSAllocatedUnfairLock<WriteState>(initialState: WriteState())
 
     private static let authorIdNeedle = Data("\"authorId\"".utf8)
 
@@ -540,7 +530,7 @@ enum NativeFeedDiskCache {
             return Self.sanitizeScope(userId: accounts[idx].userId)
         }
 
-        private static func sanitizeScope(userId: String?) -> String {
+        fileprivate static func sanitizeScope(userId: String?) -> String {
             guard let raw = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
                 return "guest"
             }
@@ -616,6 +606,12 @@ enum NativeFeedDiskCache {
         AccountScopeTracker.shared.currentScopeKey()
     }
 
+    /// Converts an `AuthSessionManager.ActiveAccountScopeSnapshot` into the canonical disk cache
+    /// account bucket (`"guest"` or `"u<userId>"`) matching `load` / `remove` / `currentAccountScopeKey()`.
+    static func diskScopeKey(for snapshot: AuthSessionManager.ActiveAccountScopeSnapshot) -> String {
+        AccountScopeTracker.sanitizeScope(userId: snapshot.userId)
+    }
+
     private static func cachesDirectoryURL() -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
     }
@@ -630,21 +626,26 @@ enum NativeFeedDiskCache {
         return dir.appendingPathComponent(filename, isDirectory: false)
     }
 
-    static func save<T: Encodable & Sendable>(_ value: T, slot: String) {
-        guard let url = cacheURL(for: slot) else {
-            return
+    static func save<T: Encodable & Sendable>(_ value: T, slot: String, scopeKey: String? = nil) {
+        guard let url = cacheURL(for: slot, scopeKey: scopeKey) else { return }
+        let pathKey = url.path
+        let (expectedEpoch, assignedVersion) = writeStateLock.withLock { state -> (UInt64, UInt64) in
+            let nextVer = (state.latestVersionByPath[pathKey] ?? 0) &+ 1
+            state.latestVersionByPath[pathKey] = nextVer
+            return (state.clearEpoch, nextVer)
         }
-        ioQueue.async {
+        DispatchQueue.global(qos: .utility).async {
             guard let data = try? JSONEncoder().encode(value) else { return }
-            try? data.write(to: url, options: [.atomic])
+            ioQueue.async {
+                let canWrite = writeStateLock.withLock { $0.clearEpoch == expectedEpoch && $0.latestVersionByPath[pathKey] == assignedVersion }
+                guard canWrite else { return }
+                try? data.write(to: url, options: [.atomic])
+            }
         }
     }
 
     /// Loads a cached snapshot from the current `(mode, accountScope)` bucket on the
-    /// serial `ioQueue`. By default (`reapplyContentFilter == true`), any embedded
-    /// `[ArtworkCardItem]` collections are re-evaluated against live 4-dimension content
-    /// filter settings and `MuteStore.snapshot()` so stale `"show"` masks or muted works
-    /// can never leak onto frame 0 after rules tighten.
+    /// priority-inheriting `ioQueue` (never stalled behind `.utility` JSON encoding).
     static func load<T: Decodable>(
         _ type: T.Type,
         slot: String,
@@ -698,34 +699,44 @@ enum NativeFeedDiskCache {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    /// Removes the cached snapshot for `slot` in the current `(mode, accountScope)` bucket
-    /// (plus any legacy unscoped v2 file for that slot), serialized on `ioQueue`.
+    private static func invalidateInFlightSaves(where matchesFileName: (String) -> Bool) {
+        writeStateLock.withLock { state in
+            for key in Array(state.latestVersionByPath.keys) where matchesFileName((key as NSString).lastPathComponent) {
+                state.latestVersionByPath[key] = (state.latestVersionByPath[key] ?? 0) &+ 1
+            }
+        }
+    }
+
+    /// Removes the cached snapshot for `slot` in the current `(mode, accountScope)` bucket, serialized on `ioQueue`.
     static func remove(slot: String) {
         guard let dir = cachesDirectoryURL() else { return }
         let currentURL = cacheURL(for: slot)
         let legacyLiveURL = dir.appendingPathComponent("\(legacyFilePrefixV2)live_\(slot).json", isDirectory: false)
         let legacyDemoURL = dir.appendingPathComponent("\(legacyFilePrefixV2)demo_\(slot).json", isDirectory: false)
-
+        if let pathKey = currentURL?.path {
+            writeStateLock.withLock { $0.latestVersionByPath[pathKey] = ($0.latestVersionByPath[pathKey] ?? 0) &+ 1 }
+        }
         ioQueue.async {
             let fm = FileManager.default
-            if let currentURL {
-                try? fm.removeItem(at: currentURL)
-            }
+            if let currentURL { try? fm.removeItem(at: currentURL) }
             try? fm.removeItem(at: legacyLiveURL)
             try? fm.removeItem(at: legacyDemoURL)
         }
     }
 
     /// Removes cached snapshots for all specified `slots`, serialized on `ioQueue`.
-    /// When `allAccounts` is `true` (default), removes matching slots across every
-    /// account bucket in the current mode so account-switch / logout callers never
-    /// leave stale private snapshots behind.
     static func removeAll(slots: [String], allAccounts: Bool = true) {
         guard !slots.isEmpty, let dir = cachesDirectoryURL() else { return }
         let mode = currentModePrefix()
         let scope = currentAccountScopeKey()
         let slotSuffixes = slots.map { "_\($0).json" }
-
+        if allAccounts {
+            let v3Prefix = "\(filePrefixV3)\(mode)_"
+            invalidateInFlightSaves { name in name.hasPrefix(v3Prefix) && slotSuffixes.contains(where: { name.hasSuffix($0) }) }
+        } else {
+            let targets = Set(slots.map { "\(filePrefixV3)\(mode)_\(scope)_\($0).json" })
+            invalidateInFlightSaves { targets.contains($0) }
+        }
         ioQueue.async {
             let fm = FileManager.default
             if allAccounts {
@@ -733,44 +744,33 @@ enum NativeFeedDiskCache {
                 if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                     for url in entries {
                         let name = url.lastPathComponent
-                        let matchesV3 = name.hasPrefix(v3Prefix)
-                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
-                        let matchesLegacyV3 = name.hasPrefix("\(legacyFilePrefixV3)\(mode)_")
-                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
-                        let matchesLegacyV2 = name.hasPrefix(legacyFilePrefixV2)
-                            && slotSuffixes.contains(where: { name.hasSuffix($0) })
-                        if matchesV3 || matchesLegacyV3 || matchesLegacyV2 {
-                            try? fm.removeItem(at: url)
-                        }
+                        let matchesV3 = name.hasPrefix(v3Prefix) && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        let matchesLegacyV3 = name.hasPrefix("\(legacyFilePrefixV3)\(mode)_") && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        let matchesLegacyV2 = name.hasPrefix(legacyFilePrefixV2) && slotSuffixes.contains(where: { name.hasSuffix($0) })
+                        if matchesV3 || matchesLegacyV3 || matchesLegacyV2 { try? fm.removeItem(at: url) }
                     }
                 }
             } else {
                 for slot in slots {
-                    let v3URL = dir.appendingPathComponent("\(filePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false)
-                    let legacyV3URL = dir.appendingPathComponent("\(legacyFilePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false)
-                    let legacyURL = dir.appendingPathComponent("\(legacyFilePrefixV2)\(mode)_\(slot).json", isDirectory: false)
-                    try? fm.removeItem(at: v3URL)
-                    try? fm.removeItem(at: legacyV3URL)
-                    try? fm.removeItem(at: legacyURL)
+                    try? fm.removeItem(at: dir.appendingPathComponent("\(filePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false))
+                    try? fm.removeItem(at: dir.appendingPathComponent("\(legacyFilePrefixV3)\(mode)_\(scope)_\(slot).json", isDirectory: false))
+                    try? fm.removeItem(at: dir.appendingPathComponent("\(legacyFilePrefixV2)\(mode)_\(slot).json", isDirectory: false))
                 }
             }
         }
     }
 
-    /// Purges every live-mode feed disk snapshot across all accounts (plus legacy unscoped
-    /// live v2 snapshots), serialized on `ioQueue`. Intended for logout / account cleanup.
+    /// Purges every live-mode feed disk snapshot across all accounts, serialized on `ioQueue`.
     static func clearAllLiveAccountSnapshots() {
         AccountScopeTracker.shared.invalidateCache()
         guard let dir = cachesDirectoryURL() else { return }
         let v3LivePrefix = "\(filePrefixV3)live_"
         let legacyV3LivePrefix = "\(legacyFilePrefixV3)live_"
         let v2LivePrefix = "\(legacyFilePrefixV2)live_"
-
+        invalidateInFlightSaves { $0.hasPrefix(v3LivePrefix) }
         ioQueue.async {
             let fm = FileManager.default
-            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-                return
-            }
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
             for url in entries {
                 let name = url.lastPathComponent
                 if name.hasPrefix(v3LivePrefix) || name.hasPrefix(legacyV3LivePrefix) || name.hasPrefix(v2LivePrefix) {
@@ -783,14 +783,11 @@ enum NativeFeedDiskCache {
     private static func removeSnapshots(modePrefix: String, scopeKey: String) {
         guard let dir = cachesDirectoryURL() else { return }
         let prefix = "\(filePrefixV3)\(modePrefix)_\(scopeKey)_"
+        invalidateInFlightSaves { $0.hasPrefix(prefix) }
         ioQueue.async {
             let fm = FileManager.default
-            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-                return
-            }
-            for url in entries where url.lastPathComponent.hasPrefix(prefix) {
-                try? fm.removeItem(at: url)
-            }
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+            for url in entries where url.lastPathComponent.hasPrefix(prefix) { try? fm.removeItem(at: url) }
         }
     }
 
@@ -798,13 +795,19 @@ enum NativeFeedDiskCache {
         guard let dir = cachesDirectoryURL() else { return }
         let legacyPrefix = "\(legacyFilePrefixV2)live_"
         let legacyV3Prefix = legacyFilePrefixV3
+        let malformedColonPrefix = "\(filePrefixV3)"
         ioQueue.async {
             let fm = FileManager.default
             guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
                 return
             }
-            for url in entries where url.lastPathComponent.hasPrefix(legacyPrefix) || url.lastPathComponent.hasPrefix(legacyV3Prefix) {
-                try? fm.removeItem(at: url)
+            for url in entries {
+                let name = url.lastPathComponent
+                let isLegacy = name.hasPrefix(legacyPrefix) || name.hasPrefix(legacyV3Prefix)
+                let isMalformedScope = name.hasPrefix(malformedColonPrefix) && name.contains(":")
+                if isLegacy || isMalformedScope {
+                    try? fm.removeItem(at: url)
+                }
             }
         }
     }

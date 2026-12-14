@@ -103,6 +103,7 @@ final class SearchViewController: UIViewController,
     private var trendTags: [TrendTagItem] = []
     private var trendTagIllustIds: [String: Int] = [:]
     private var history: [String] = []
+    private var historyMutationEpoch: UInt64 = 0
     private var suggestions: [SearchSuggestionItem] = []
     private var suggestionCache: [String: [SearchSuggestionItem]] = [:]
     private var aiTranslatedSuggestions: [String: String] = [:]
@@ -786,19 +787,11 @@ final class SearchViewController: UIViewController,
 
     // MARK: - Pure-Swift Data Fetching
 
-    private func makeSearchUpdate(
-        trendTags: [TrendTagItem]?,
-        trendTagIllustIds: [String: Int]?,
-        history: [String],
-        language lang: AppLanguage
-    ) -> SearchUpdate {
+    private func makeSearchUpdate(trendTags: [TrendTagItem]?, trendTagIllustIds: [String: Int]?, history: [String], language lang: AppLanguage) -> SearchUpdate {
         SearchUpdate(
             title: PixAPL10n.text("search", language: lang, fallback: "搜索"),
             placeholder: PixAPL10n.text("search_word_or_paste_link", language: lang, fallback: "搜索"),
-            trendTags: trendTags,
-            trendTagIllustIds: trendTagIllustIds,
-            history: history,
-            suggestions: nil,
+            trendTags: trendTags, trendTagIllustIds: trendTagIllustIds, history: history, suggestions: nil,
             historyTitle: PixAPL10n.text("search_history", language: lang, fallback: "搜索历史"),
             clearHistoryTitle: PixAPL10n.text("clear_search_tag_history", language: lang, fallback: "清除"),
             idArtworkLabel: PixAPL10n.text("illust_id", language: lang, fallback: "作品 ID"),
@@ -809,13 +802,18 @@ final class SearchViewController: UIViewController,
         )
     }
 
+    private func syncHistoryToDiskCache() {
+        guard !trendTags.isEmpty else { return }
+        NativeFeedDiskCache.save(makeSearchUpdate(trendTags: trendTags, trendTagIllustIds: trendTagIllustIds, history: history, language: PixAPRuntime.shared.settings.language), slot: "search")
+    }
+
     func fetchLanding() {
+        let capturedEpoch = historyMutationEpoch
         Task { [weak self] in
             guard let self else { return }
             let runtime = PixAPRuntime.shared
             let lang = runtime.settings.language
             let historyList = ((try? runtime.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
-
             do {
                 let rawTags = try await runtime.api.getIllustTrendTags()
                 guard runtime === PixAPRuntime.shared else { return }
@@ -823,47 +821,27 @@ final class SearchViewController: UIViewController,
                 let quality = runtime.settings.feedPreviewQuality
                 var illustIds: [String: Int] = [:]
                 let trends: [TrendTagItem] = rawTags.compactMap { t in
-                    if muteSnap.isTagMuted(name: t.tag, translatedName: t.translatedName) {
-                        return nil
-                    }
-                    if let ill = t.illust,
-                       muteSnap.isUserMuted(userId: ill.user.id) || muteSnap.isMuted(ill) {
-                        return nil
-                    }
-                    if let id = t.illust?.id, id > 0 {
-                        illustIds[t.tag] = id
-                    }
-                    let preview = t.illust?.cardPreviewURL(feedPreviewQuality: quality)
-                    let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(preview)
+                    if muteSnap.isTagMuted(name: t.tag, translatedName: t.translatedName) { return nil }
+                    if let ill = t.illust, muteSnap.isUserMuted(userId: ill.user.id) || muteSnap.isMuted(ill) { return nil }
+                    if let id = t.illust?.id, id > 0 { illustIds[t.tag] = id }
+                    let (p, u) = NativeCoreService.shared.resolveLocalOrRemote(t.illust?.cardPreviewURL(feedPreviewQuality: quality))
                     return TrendTagItem(tag: t.tag, translatedName: t.translatedName, imagePath: p, imageUrl: u)
                 }
-                let update = makeSearchUpdate(
-                    trendTags: trends,
-                    trendTagIllustIds: illustIds,
-                    history: historyList,
-                    language: lang
-                )
                 await MainActor.run {
+                    let effectiveHistory = (self.historyMutationEpoch == capturedEpoch) ? historyList : self.history
+                    let update = self.makeSearchUpdate(trendTags: trends, trendTagIllustIds: illustIds, history: effectiveHistory, language: lang)
                     self.errorStateView.hide()
-                    if !trends.isEmpty {
-                        NativeFeedDiskCache.save(update, slot: "search")
-                    }
+                    if !trends.isEmpty { NativeFeedDiskCache.save(update, slot: "search") }
                     self.apply(update, fromCache: false)
                 }
             } catch {
-                let update = makeSearchUpdate(
-                    trendTags: nil,
-                    trendTagIllustIds: nil,
-                    history: historyList,
-                    language: lang
-                )
                 await MainActor.run {
+                    let effectiveHistory = (self.historyMutationEpoch == capturedEpoch) ? historyList : self.history
+                    let update = self.makeSearchUpdate(trendTags: nil, trendTagIllustIds: nil, history: effectiveHistory, language: lang)
                     let wasManualRefresh = self.refreshControl.isRefreshing
                     self.apply(update, fromCache: false)
                     if self.trendTags.isEmpty {
-                        self.errorStateView.show(message: error.localizedDescription) { [weak self] in
-                            self?.fetchLanding()
-                        }
+                        self.errorStateView.show(message: error.localizedDescription) { [weak self] in self?.fetchLanding() }
                     } else if wasManualRefresh {
                         NativeHUD.showError(error.localizedDescription)
                     }
@@ -873,7 +851,9 @@ final class SearchViewController: UIViewController,
     }
 
     func reloadHistoryFromStore() {
+        historyMutationEpoch &+= 1
         history = ((try? PixAPRuntime.shared.tagHistoryStore.all(type: 0)) ?? []).map(\.name)
+        syncHistoryToDiskCache()
         if isSearching {
             rebuildSections()
         }
@@ -1431,9 +1411,15 @@ final class SearchViewController: UIViewController,
     }
 
     @objc private func clearAllHistory() {
-        history.removeAll()
-        try? PixAPRuntime.shared.tagHistoryStore.deleteAll(type: 0)
-        rebuildSections()
+        do {
+            try PixAPRuntime.shared.tagHistoryStore.deleteAll(type: 0)
+            historyMutationEpoch &+= 1
+            history.removeAll()
+            syncHistoryToDiskCache()
+            rebuildSections()
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
+        }
     }
 
     // MARK: - UICollectionViewDataSource
@@ -1901,12 +1887,14 @@ final class SearchViewController: UIViewController,
 
     private func deleteHistoryItem(_ item: String) {
         PixAPHaptics.impact(.light)
-        if let index = history.firstIndex(of: item) {
-            history.remove(at: index)
-        }
-        try? PixAPRuntime.shared.tagHistoryStore.delete(name: item, type: 0)
-        DispatchQueue.main.async { [weak self] in
-            self?.rebuildSections()
+        do {
+            try PixAPRuntime.shared.tagHistoryStore.delete(name: item, type: 0)
+            historyMutationEpoch &+= 1
+            if let index = history.firstIndex(of: item) { history.remove(at: index) }
+            syncHistoryToDiskCache()
+            DispatchQueue.main.async { [weak self] in self?.rebuildSections() }
+        } catch {
+            NativeHUD.showError(error.localizedDescription)
         }
     }
 

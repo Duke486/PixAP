@@ -4,70 +4,6 @@ import os
 import Security
 import zlib
 
-public struct PixAPHTTPRequest: Sendable {
-    public var method: String
-    public var url: URL
-    public var headers: [String: String]
-    public var body: Data?
-    public var timeout: TimeInterval
-
-    public init(
-        method: String = "GET",
-        url: URL,
-        headers: [String: String] = [:],
-        body: Data? = nil,
-        timeout: TimeInterval = 25
-    ) {
-        self.method = method
-        self.url = url
-        self.headers = headers
-        self.body = body
-        self.timeout = timeout
-    }
-}
-
-public struct PixAPHTTPResponse: Sendable {
-    public let statusCode: Int
-    public let headers: [String: String]
-    public let data: Data
-
-    public init(statusCode: Int, headers: [String: String], data: Data) {
-        self.statusCode = statusCode
-        self.headers = headers
-        self.data = data
-    }
-
-    public func header(_ name: String) -> String? {
-        let lower = name.lowercased()
-        for (k, v) in headers where k.lowercased() == lower {
-            return v
-        }
-        return nil
-    }
-}
-
-public enum PixAPTransportError: Error, LocalizedError, Sendable {
-    case invalidURL(String)
-    case httpStatus(Int, Data)
-    case malformedHTTPResponse(String)
-    case echBootstrapFailed(String)
-    case decompressionFailed
-    case connectionFailed(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidURL(let s): return "Invalid URL: \(s)"
-        case .httpStatus(let code, let data):
-            let preview = String(data: data.prefix(240), encoding: .utf8) ?? ""
-            return "HTTP \(code): \(preview)"
-        case .malformedHTTPResponse(let msg): return "Malformed HTTP response: \(msg)"
-        case .echBootstrapFailed(let msg): return "ECH bootstrap failed: \(msg)"
-        case .decompressionFailed: return "HTTP body decompression failed"
-        case .connectionFailed(let msg): return "Connection failed: \(msg)"
-        }
-    }
-}
-
 public enum TransportPolicy: Sendable, Equatable {
     case standard
     case compat(targetIP: String, verifyHostname: String?)
@@ -346,26 +282,27 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
 
 enum HTTP11WireCodec {
     static func serializeRequest(_ request: PixAPHTTPRequest) -> Data {
-        let host = request.url.host ?? ""
+        let host = PixAPHTTPWireSanitizer.sanitizeHeaderValue(request.url.host ?? "")
         let portSuffix: String
-        if let port = request.url.port,
+        if let port = request.url.port, (1...65_535).contains(port),
            !((request.url.scheme == "https" && port == 443) || (request.url.scheme == "http" && port == 80)) {
             portSuffix = ":\(port)"
         } else {
             portSuffix = ""
         }
-        var target = request.url.path.isEmpty ? "/" : request.url.path
-        if let query = request.url.query, !query.isEmpty {
-            target += "?\(query)"
-        }
+        let target = PixAPHTTPWireSanitizer.percentEncodedRequestTarget(for: request.url)
+        let method = PixAPHTTPWireSanitizer.sanitizeMethod(request.method)
 
-        var lines: [String] = ["\(request.method) \(target) HTTP/1.1"]
+        var lines: [String] = ["\(method) \(target) HTTP/1.1"]
         var hasHost = false
         var hasAcceptEncoding = false
         var hasConnection = false
         var hasContentLength = false
 
-        for (k, v) in request.headers {
+        for (rawK, rawV) in request.headers {
+            let k = PixAPHTTPWireSanitizer.sanitizeHeaderName(rawK)
+            guard !k.isEmpty else { continue }
+            let v = PixAPHTTPWireSanitizer.sanitizeHeaderValue(rawV)
             let lower = k.lowercased()
             if lower == "host" { hasHost = true }
             if lower == "accept-encoding" { hasAcceptEncoding = true }
@@ -384,7 +321,7 @@ enum HTTP11WireCodec {
         }
         if let body = request.body, !hasContentLength {
             lines.append("Content-Length: \(body.count)")
-        } else if request.body == nil && !hasContentLength && ["POST", "PUT", "PATCH"].contains(request.method.uppercased()) {
+        } else if request.body == nil && !hasContentLength && ["POST", "PUT", "PATCH"].contains(method.uppercased()) {
             lines.append("Content-Length: 0")
         }
 
@@ -486,18 +423,23 @@ enum HTTP11WireCodec {
         // 2) Read body
         let rawBody: Data
         if method.uppercased() == "HEAD" || statusCode == 204 || statusCode == 304 {
+            if !bodyBuffer.isEmpty { keepAlive = false }
             rawBody = Data()
         } else if let te = lowerHeaders["transfer-encoding"]?.lowercased(), te.contains("chunked") {
-            rawBody = try await readChunkedBody(initial: bodyBuffer, stream: stream, onProgress: onProgress)
+            let chunked = try await readChunkedBody(initial: bodyBuffer, stream: stream, onProgress: onProgress)
+            if chunked.hasTrailingBytes { keepAlive = false }
+            rawBody = chunked.data
         } else if let clRaw = lowerHeaders["content-length"] {
             let clValues = clRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             guard let firstCL = clValues.first,
                   clValues.allSatisfy({ $0 == firstCL }),
                   let expectedLen = Int(firstCL),
-                  expectedLen >= 0 else {
+                  expectedLen >= 0,
+                  expectedLen <= PixAPHTTPWireSanitizer.maxResponseBodyBytes else {
                 throw PixAPTransportError.malformedHTTPResponse("Invalid Content-Length: '\(clRaw)'")
             }
             if expectedLen == 0 {
+                if !bodyBuffer.isEmpty { keepAlive = false }
                 rawBody = Data()
             } else {
                 var out = bodyBuffer
@@ -524,6 +466,9 @@ enum HTTP11WireCodec {
             while true {
                 let chunk = try await stream.read(maxBytes: 65_536)
                 if chunk.isEmpty { break }
+                guard bodyBuffer.count + chunk.count <= PixAPHTTPWireSanitizer.maxResponseBodyBytes else {
+                    throw PixAPTransportError.malformedHTTPResponse("HTTP response exceeds maximum size")
+                }
                 bodyBuffer.append(chunk)
                 onProgress?(Int64(bodyBuffer.count), nil)
             }
@@ -556,7 +501,7 @@ enum HTTP11WireCodec {
         initial: Data,
         stream: AsyncByteStream,
         onProgress: (@Sendable (Int64, Int64?) -> Void)?
-    ) async throws -> Data {
+    ) async throws -> (data: Data, hasTrailingBytes: Bool) {
         var buf = initial
         var output = Data()
         let crlf = Data([0x0D, 0x0A])
@@ -624,11 +569,14 @@ enum HTTP11WireCodec {
             guard buf[crIndex] == 0x0D && buf[lfIndex] == 0x0A else {
                 throw PixAPTransportError.malformedHTTPResponse("Missing CRLF after chunk payload")
             }
+            guard output.count + chunkSize <= PixAPHTTPWireSanitizer.maxResponseBodyBytes else {
+                throw PixAPTransportError.malformedHTTPResponse("Chunked response exceeds maximum size")
+            }
             output.append(buf.prefix(chunkSize))
             buf.removeFirst(chunkSize + 2) // chunk payload + \r\n
             onProgress?(Int64(output.count), nil)
         }
-        return output
+        return (output, !buf.isEmpty)
     }
 
     static let maxDecompressedBytes = 64 * 1024 * 1024 // 64 MB decompression bomb guard
@@ -888,8 +836,13 @@ public actor AliDnsECHConfigProvider {
     ) -> [String] {
         var result: [String] = []
         var seen = Set<String>()
-        for ip in ipv4Hints + fallback {
-            let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        for raw in ipv4Hints {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard HosterStore.isGlobalUnicastIPv4(trimmed), seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        for raw in fallback {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard HosterStore.isValidIPv4(trimmed), seen.insert(trimmed).inserted else { continue }
             result.append(trimmed)
         }
@@ -1339,12 +1292,14 @@ private final class StreamingSessionDispatcher: NSObject, URLSessionDataDelegate
 
 // MARK: - Unified Network Engine (`standard` + `compat` + dual-engine `ech`/`http3` with Keep-Alive Pool)
 
-// 用户决策：网络设置对外保持极简两档（普通模式 / 兼容模式），对内自动协同 TLS 1.3 ECH 与 UDP 443 HTTP/3 (QUIC) 双引擎，不向用户暴露复杂节点或协议开关。
+// 用户决策：网络设置对外保持极简两档（普通模式 / 兼容模式），对内自动协同 TCP 443 与 UDP 443 HTTP/3 (QUIC) 双引擎，不向用户暴露复杂节点或协议开关。
 public actor PixivNetworkEngine {
     private struct PoolKey: Hashable {
         let mode: String
         let host: String
         let target: String
+        let port: UInt16
+        let verifyHost: String
     }
 
     private struct PooledEntry {
@@ -1541,12 +1496,12 @@ public actor PixivNetworkEngine {
         verifyHostname: String?,
         onProgress: (@Sendable (Int64, Int64?) -> Void)?
     ) async throws -> PixAPHTTPResponse {
-        try await sendPooledDirect(
+        let port = PixAPHTTPWireSanitizer.validatedPort(for: request.url)
+        return try await sendPooledDirect(
             request,
-            poolKey: PoolKey(mode: "compat", host: request.url.host ?? targetIP, target: targetIP),
+            poolKey: PoolKey(mode: "compat", host: request.url.host ?? targetIP, target: targetIP, port: port, verifyHost: verifyHostname ?? ""),
             connect: {
-                let port = UInt16(request.url.port ?? 443)
-                return try await CompatTLSStream.connect(
+                try await CompatTLSStream.connect(
                     targetIP: targetIP,
                     port: port,
                     verifyHostname: verifyHostname,
@@ -1605,7 +1560,7 @@ public actor PixivNetworkEngine {
                     }
                     healthTracker.recordFailure(host: innerHost, engine: .http3)
                     throw PixAPTransportError.connectionFailed(
-                        "ECH (\(echError.localizedDescription)) & HTTP/3 (\(h3Error.localizedDescription))"
+                        "Primary (\(echError.localizedDescription)) & HTTP/3 (\(h3Error.localizedDescription))"
                     )
                 }
             }
@@ -1647,7 +1602,7 @@ public actor PixivNetworkEngine {
                     }
                     healthTracker.recordFailure(host: innerHost, engine: .ech)
                     throw PixAPTransportError.connectionFailed(
-                        "HTTP/3 (\(h3Error.localizedDescription)) & ECH (\(echError.localizedDescription))"
+                        "HTTP/3 (\(h3Error.localizedDescription)) & Secondary (\(echError.localizedDescription))"
                     )
                 }
             }
@@ -1672,12 +1627,12 @@ public actor PixivNetworkEngine {
         let tracker = self.healthTracker
         let connectedIP = OSAllocatedUnfairLock<String?>(initialState: nil)
 
+        let port = PixAPHTTPWireSanitizer.validatedPort(for: request.url)
         let resp = try await sendPooledDirect(
             request,
-            poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget),
+            poolKey: PoolKey(mode: "ech", host: innerHost, target: keyTarget, port: port, verifyHost: innerHost),
             ioState: ioState,
             connect: {
-                let port = UInt16(request.url.port ?? 443)
                 let deadline = Date().addingTimeInterval(min(request.timeout, 15))
                 var lastError: Error = PixAPTransportError.connectionFailed("No ECH IPs")
                 for (idx, ip) in prioritizedIPs.enumerated() {
@@ -1729,7 +1684,7 @@ public actor PixivNetworkEngine {
             throw HTTP3Error.connectionFailed("No HTTP/3 edge IPs available")
         }
 
-        let port = UInt16(request.url.port ?? 443)
+        let port = PixAPHTTPWireSanitizer.validatedPort(for: request.url)
         let isIdempotent = Self.isIdempotentMethod(request.method)
         let connectBudget = min(request.timeout, 12)
         let deadline = Date().addingTimeInterval(connectBudget)

@@ -1,5 +1,8 @@
 CREATE TABLE IF NOT EXISTS active_counts (
-  -- 'd' = UTC day (YYYY-MM-DD), 'w' = ISO-8601 UTC week (YYYY-Www), 'm' = UTC month (YYYY-MM)
+  -- Aggregate-only integer buckets:
+  -- 'd' = UTC day DAU, 'w' = ISO-8601 UTC week WAU, 'm' = UTC month MAU,
+  -- 'new_m' = monthly-new devices by UTC day,
+  -- 'dl_ipa' = daily public GitHub IPA download total snapshot, 'debug' = isolated debug pings
   period_type TEXT NOT NULL,
   period_key  TEXT NOT NULL,
   count       INTEGER NOT NULL DEFAULT 0,

@@ -242,11 +242,12 @@ public final class AppSettingsStore: @unchecked Sendable {
     /// `persistentDomain` / `dictionaryRepresentation` enumeration, preventing any domain-enumeration edge case
     /// from losing OOBE completion, language, theme, network, or filter preferences on upgrade.
     private static let legacyCriticalRawKeys: [String] = [
+        "account_select_num",
         "oobe_completed_steps",
         "guide_enable",
         "language_num",
         "theme_mode",
-        "seed_color_argb",
+        "seed_color",
         "use_dynamic_color",
         "network_mode_app_api_pixiv_net",
         "network_mode_oauth_secure_pixiv_net",
@@ -254,7 +255,7 @@ public final class AppSettingsStore: @unchecked Sendable {
         "disable_bypass_sni",
         "picture_source",
         "app_lock_enabled",
-        "nsfw_app_switcher_mask",
+        "nsfw_mask",
         "browsing_stats_enabled",
         "browsing_stats_hide_r18",
         "browsing_stats_muted_tags",
@@ -268,8 +269,8 @@ public final class AppSettingsStore: @unchecked Sendable {
         "h_cross_count",
         "cross_adapt",
         "h_cross_adapt",
-        "cross_adapter_width",
-        "h_cross_adapter_width",
+        "cross_adapt_width",
+        "h_cross_adapt_width",
         "pad_mode",
         "pad_portrait_two_column",
         "allow_phone_landscape",
@@ -280,14 +281,14 @@ public final class AppSettingsStore: @unchecked Sendable {
         "artwork_right_edge_back",
         "swipe_change_artwork",
         "manga_zoom_rtl",
-        "did_show_multipage_jump_guide",
+        "did_show_multi_page_jump_guide",
         "haptic_feedback",
         "picture_quality",
         "manga_quality",
         "feed_preview_quality",
         "image_cache_limit_mb",
         "update_check_frequency",
-        "anonymous_usage_count",
+        "anonymous_usage_counting_enabled",
         "novel_font_size",
         "novel_line_spacing",
         "novel_font_family",
@@ -321,7 +322,7 @@ public final class AppSettingsStore: @unchecked Sendable {
 
     public init(
         defaults: UserDefaults = .standard,
-        appGroupDefaults: UserDefaults? = UserDefaults(suiteName: StorageLocations.appGroupIdentifier),
+        appGroupDefaults: UserDefaults? = AppSettingsStore.defaultAppGroupDefaults(),
         isDemoMode: Bool? = nil,
         isPadDevice: Bool = false
     ) {
@@ -1371,15 +1372,10 @@ public final class AppSettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: k("haptic_feedback")); notifyChange() }
     }
 
-    /// Optional personal SauceNAO API key to bypass anonymous daily rate limits.
+    /// Optional personal SauceNAO API key stored in Keychain (live mode) for higher daily quota.
     public var sauceNaoApiKey: String {
-        get { defaults.string(forKey: k("saucenao_api_key"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        set {
-            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed != sauceNaoApiKey else { return }
-            defaults.set(trimmed, forKey: k("saucenao_api_key"))
-            notifyChange(.other)
-        }
+        get { loadSauceNaoApiKey() }
+        set { storeSauceNaoApiKey(newValue) }
     }
 
     /// 用户决策：提供默认关闭的「大图查看漫画时向右翻页」开关，开启后漫画大图采用日漫从右向左（右滑进入下一页）翻页方向。
@@ -2521,11 +2517,20 @@ public final class AppSettingsStore: @unchecked Sendable {
         // 1. Full settings backup payload (v1 / v2 / v3)
         if let full = try? dec.decode(FullSettingsBackupPayload.self, from: data) {
             var summary = FullBackupImportSummary(importedSettings: true)
+            var didMutateSettings = false
             var didImportMute = false
             var didChangeStats = false
+            defer {
+                if didImportMute { NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self) }
+                if didChangeStats { NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self) }
+                if didMutateSettings {
+                    notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader, .other, .storage])
+                }
+            }
 
             // Batch-write all properties silently, then emit a single merged notification to avoid a ~50x notification storm.
             try performBatchUpdate {
+                didMutateSettings = true
                 languageNum = full.languageNum
                 welcomePageType = full.welcomePageType
                 if let qvTab = full.welcomeQuickViewTab { welcomeQuickViewTab = qvTab }
@@ -2649,14 +2654,6 @@ public final class AppSettingsStore: @unchecked Sendable {
                     }
                 }
             }
-
-            if didImportMute {
-                NotificationCenter.default.postOnMain(name: .pixapMuteDidChange, object: self)
-            }
-            if didChangeStats {
-                NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange, object: self)
-            }
-            notifyChange([.appearance, .layout, .language, .network, .contentFilter, .rankingModes, .novelReader, .other, .storage])
             return summary
         }
 

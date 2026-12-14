@@ -3217,7 +3217,8 @@ final class PixAPStorageTests: XCTestCase {
                 )
             )
         }
-        try store.replaceSource(type: "recom", entries: records)
+        GlanceIllustStore.syncSharedActiveOwner(userId: "500", glanceDatabasePath: dbPath)
+        try store.replaceSource(type: "recom", entries: records, ownerScope: "u:500")
 
         let candidates = try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
         XCTAssertEqual(candidates.count, 25, "Widget metadata query must preserve full candidate pool up to 40")
@@ -3384,7 +3385,8 @@ final class PixAPStorageTests: XCTestCase {
                 )
             )
         }
-        try store.replaceSource(type: "recom", entries: records)
+        GlanceIllustStore.syncSharedActiveOwner(userId: "600", glanceDatabasePath: dbPath)
+        try store.replaceSource(type: "recom", entries: records, ownerScope: "u:600")
 
         let candidates = try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
         XCTAssertEqual(candidates.count, 25)
@@ -3434,7 +3436,7 @@ final class PixAPStorageTests: XCTestCase {
     func testGlanceIllustStoreReadOnlyLegacySchemasV1V2V3V4() throws {
         let validThumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9])
 
-        // v1: no large_url, original_url, or thumbnail columns
+        // v1: no large_url, original_url, or thumbnail columns (public `rank` works read-only; unattributed `recom` fails closed)
         let v1Path = tempRoot.appendingPathComponent("glance_v1.db").path
         let v1Conn = try SQLiteConnection(path: v1Path, enableWAL: false)
         try v1Conn.execute("""
@@ -3450,18 +3452,22 @@ final class PixAPStorageTests: XCTestCase {
             );
         """)
         try v1Conn.execute(
-            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time) VALUES (101, 1, 'https://i.pximg.net/v1.jpg', 'recom', 'V1', 'Artist1', 100);"
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time) VALUES (101, 1, 'https://i.pximg.net/v1.jpg', 'rank', 'V1', 'Artist1', 100);"
+        )
+        try v1Conn.execute(
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time) VALUES (199, 1, 'https://i.pximg.net/v1_r.jpg', 'recom', 'V1Priv', 'Artist1', 100);"
         )
         v1Conn.close()
 
         let v1Store = GlanceIllustStore(databasePath: v1Path)
-        let v1Meta = try v1Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        XCTAssertTrue(try v1Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true).isEmpty, "Unattributed personalized recom on legacy schema must fail closed")
+        let v1Meta = try v1Store.fetchWidgetMetadata(type: "rank", limit: 40, readOnly: true)
         XCTAssertEqual(v1Meta.count, 1)
         XCTAssertEqual(v1Meta[0].illustId, 101)
         XCTAssertNil(v1Meta[0].largeUrl)
         XCTAssertNil(v1Meta[0].originalUrl)
-        XCTAssertNil(try v1Store.fetchThumbnail(rowId: v1Meta[0].id, illustId: 101, type: "recom", readOnly: true))
-        XCTAssertNil(v1Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v1Meta[0].id, illustId: 101, type: "recom") })
+        XCTAssertNil(try v1Store.fetchThumbnail(rowId: v1Meta[0].id, illustId: 101, type: "rank", readOnly: true))
+        XCTAssertNil(v1Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v1Meta[0].id, illustId: 101, type: "rank") })
 
         // v2: adds large_url & original_url, still no thumbnail column
         let v2Path = tempRoot.appendingPathComponent("glance_v2.db").path
@@ -3481,16 +3487,16 @@ final class PixAPStorageTests: XCTestCase {
             );
         """)
         try v2Conn.execute(
-            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time) VALUES (202, 2, 'https://i.pximg.net/v2.jpg', 'recom', 'V2', 'https://i.pximg.net/v2_l.jpg', 'https://i.pximg.net/v2_o.jpg', 'Artist2', 200);"
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, large_url, original_url, user_name, time) VALUES (202, 2, 'https://i.pximg.net/v2.jpg', 'rank', 'V2', 'https://i.pximg.net/v2_l.jpg', 'https://i.pximg.net/v2_o.jpg', 'Artist2', 200);"
         )
         v2Conn.close()
 
         let v2Store = GlanceIllustStore(databasePath: v2Path)
-        let v2Meta = try v2Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        let v2Meta = try v2Store.fetchWidgetMetadata(type: "rank", limit: 40, readOnly: true)
         XCTAssertEqual(v2Meta.count, 1)
         XCTAssertEqual(v2Meta[0].largeUrl, "https://i.pximg.net/v2_l.jpg")
         XCTAssertEqual(v2Meta[0].originalUrl, "https://i.pximg.net/v2_o.jpg")
-        XCTAssertNil(v2Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v2Meta[0].id, illustId: 202, type: "recom") })
+        XCTAssertNil(v2Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v2Meta[0].id, illustId: 202, type: "rank") })
 
         // v3: adds thumbnail column (without v4 indexes)
         let v3Path = tempRoot.appendingPathComponent("glance_v3.db").path
@@ -3511,26 +3517,27 @@ final class PixAPStorageTests: XCTestCase {
             );
         """)
         try v3Conn.execute(
-            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time, thumbnail) VALUES (303, 3, 'https://i.pximg.net/v3.jpg', 'recom', 'V3', 'Artist3', 300, ?);",
+            "INSERT INTO glanceillustpersist (illust_id, user_id, picture_url, type, title, user_name, time, thumbnail) VALUES (303, 3, 'https://i.pximg.net/v3.jpg', 'rank', 'V3', 'Artist3', 300, ?);",
             params: [.blob(validThumb)]
         )
         v3Conn.close()
 
         let v3Store = GlanceIllustStore(databasePath: v3Path)
-        let v3Meta = try v3Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
+        let v3Meta = try v3Store.fetchWidgetMetadata(type: "rank", limit: 40, readOnly: true)
         XCTAssertEqual(v3Meta.count, 1)
         XCTAssertEqual(
-            v3Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v3Meta[0].id, illustId: 303, type: "recom") },
+            v3Store.withWidgetThumbnailReader { $0.thumbnail(rowId: v3Meta[0].id, illustId: 303, type: "rank") },
             validThumb
         )
 
-        // v4: full current migrated schema
+        // v4: full current migrated schema with personalized ownership confirmed
         let v4Path = tempRoot.appendingPathComponent("glance_v4.db").path
         let v4Store = GlanceIllustStore(databasePath: v4Path)
         defer { v4Store.close() }
+        GlanceIllustStore.syncSharedActiveOwner(userId: "4", glanceDatabasePath: v4Path)
         try v4Store.replaceSource(type: "recom", entries: [
             GlanceIllustRecord(illustId: 404, userId: 4, pictureUrl: "https://i.pximg.net/v4.jpg", type: "recom", title: "V4", userName: "Artist4", time: 400, thumbnail: validThumb)
-        ])
+        ], ownerScope: "u:4")
         let v4Meta = try v4Store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true)
         XCTAssertEqual(v4Meta.count, 1)
         XCTAssertEqual(
@@ -3545,9 +3552,10 @@ final class PixAPStorageTests: XCTestCase {
         defer { store.close() }
 
         let thumb1 = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0xFF, 0xD9])
+        GlanceIllustStore.syncSharedActiveOwner(userId: "7", glanceDatabasePath: dbPath)
         try store.replaceSource(type: "recom", entries: [
             GlanceIllustRecord(illustId: 7777, userId: 7, pictureUrl: "https://i.pximg.net/7777.jpg", type: "recom", title: "T1", userName: "U", time: 100, thumbnail: thumb1)
-        ])
+        ], ownerScope: "u:7")
 
         // 1) Single read transaction session resolves metadata + thumbnail consistently.
         let sessionResult: (Int, Data?) = store.withWidgetReadSession(type: "recom", limit: 40) { candidates, reader in
@@ -3565,7 +3573,7 @@ final class PixAPStorageTests: XCTestCase {
         let thumb2 = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x33, 0x44, 0xFF, 0xD9])
         try store.replaceSource(type: "recom", entries: [
             GlanceIllustRecord(illustId: 7777, userId: 7, pictureUrl: "https://i.pximg.net/7777.jpg", type: "recom", title: "T1", userName: "U", time: 200, thumbnail: thumb2)
-        ])
+        ], ownerScope: "u:7")
         let newMeta = try XCTUnwrap(try store.fetchWidgetMetadata(type: "recom", limit: 40, readOnly: true).first)
         XCTAssertNotEqual(newMeta.id, oldRowId, "replaceSource assigns a new AUTOINCREMENT id")
 
@@ -3942,5 +3950,151 @@ final class PixAPStorageTests: XCTestCase {
 
         // Re-importing the exact same backup is idempotent (`didMutate == false`).
         XCTAssertFalse(store.mergeFromBackupJSONIfPresent(exportedData, scope: scopeA))
+    }
+
+    func testBrowsingStatsClearEpochRejectsStaleWritesAndDemoSeedHasNoR18Tag() throws {
+        let demoLoc = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("demo_stats_seed"), demoMode: true)
+        let demoStats = BrowsingStatsStore(locations: demoLoc)
+        defer { demoStats.close() }
+
+        let demoAccount = BrowsingStatsAccountScope.key(forUserId: "999999")
+        demoStats.seedDemoStatsIfNeeded(targetAccountKey: demoAccount)
+        let seededSnap = try demoStats.buildSnapshot(accountKey: demoAccount, scope: .all, hideR18: false)
+        XCTAssertGreaterThan(seededSnap.totalUniqueWorks, 0)
+        for tag in seededSnap.topTags {
+            XCTAssertFalse(tag.name.uppercased().contains("R-18"), "Demo seed must never inject R-18 tag text: \(tag.name)")
+            XCTAssertFalse((tag.translatedName ?? "").uppercased().contains("R-18"))
+        }
+
+        // Verify clearEpochSnapshot blocks late pre-clear tasks through real business entry points
+        // (`recordArtworkView`, `recordNovelView`, `recordUsageSession`) AND isolates per-account clears.
+        let liveLoc = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("epoch_guard"), demoMode: false)
+        let stats = BrowsingStatsStore(locations: liveLoc)
+        let history = IllustHistoryStore(locations: liveLoc)
+        defer { stats.close(); history.close() }
+
+        let sampleIllust = PixivIllust(
+            id: 42,
+            title: "Sample",
+            imageUrls: PixivImageUrls(squareMedium: "https://i.pximg.net/42.jpg", medium: "https://i.pximg.net/42.jpg", large: ""),
+            user: PixivUser(id: 7, name: "Artist")
+        )
+        let sampleNovel = PixivNovel(
+            id: 84,
+            title: "NovelSample",
+            imageUrls: PixivImageUrls(squareMedium: "", medium: "", large: ""),
+            textLength: 1500,
+            user: PixivUser(id: 9, name: "Author")
+        )
+
+        // 1) Per-account clear (`clearAccount("user:1")`) rejects stale `user:1` artwork/novel writes
+        //    while allowing concurrent `user:2` writes captured before `user:1` was cleared!
+        let snapA = stats.clearEpochSnapshot(forAccountKey: "user:1")
+        let snapB = stats.clearEpochSnapshot(forAccountKey: "user:2")
+        try stats.clearAccount("user:1")
+
+        XCTAssertFalse(try stats.recordArtworkView(accountKey: "user:1", illust: sampleIllust, expectedClearSnapshot: snapA))
+        XCTAssertFalse(try stats.recordNovelView(accountKey: "user:1", novel: sampleNovel, expectedClearSnapshot: snapA))
+        XCTAssertFalse(try stats.hasAnyData(accountKey: "user:1"))
+
+        XCTAssertTrue(try stats.recordArtworkView(accountKey: "user:2", illust: sampleIllust, expectedClearSnapshot: snapB))
+        XCTAssertTrue(try stats.recordNovelView(accountKey: "user:2", novel: sampleNovel, expectedClearSnapshot: snapB))
+        XCTAssertTrue(try stats.hasAnyData(accountKey: "user:2"))
+
+        // 2) Global `clearAll()` rejects stale writes across ALL accounts through business entry points.
+        let preAllSnapB = stats.clearEpochSnapshot(forAccountKey: "user:2")
+        let preHistEpoch = history.currentClearEpoch
+        try stats.clearAll()
+        try history.deleteAll()
+
+        XCTAssertFalse(try stats.recordArtworkView(accountKey: "user:2", illust: sampleIllust, expectedClearSnapshot: preAllSnapB))
+        XCTAssertFalse(try stats.recordNovelView(accountKey: "user:2", novel: sampleNovel, expectedClearSnapshot: preAllSnapB))
+        try stats.recordUsageSession(
+            accountKey: "user:2",
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: Date(timeIntervalSince1970: 1_600),
+            expectedClearSnapshot: preAllSnapB
+        )
+        XCTAssertFalse(try stats.hasAnyDataAcrossAllAccounts())
+
+        _ = try history.insert(
+            IllustHistoryRecord(illustId: 42, userId: 7, pictureUrl: "https://i.pximg.net/42.jpg", title: "Stale", userName: "A", time: 100),
+            expectedClearEpoch: preHistEpoch
+        )
+        XCTAssertTrue(try history.all().isEmpty)
+    }
+
+    func testLegacyCriticalKeyMigrationAndSauceNaoVaultFailureSafety() {
+        let suite = "com.duke486.pixap.critkeys.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(0xFF112233, forKey: "flutter.seed_color")
+        defaults.set(true, forKey: "flutter.nsfw_mask")
+        defaults.set(240, forKey: "flutter.cross_adapt_width")
+        defaults.set(320, forKey: "flutter.h_cross_adapt_width")
+        defaults.set(true, forKey: "flutter.did_show_multi_page_jump_guide")
+        defaults.set(false, forKey: "flutter.anonymous_usage_counting_enabled")
+        defaults.set("  legacy_secret_key  ", forKey: "pixap.saucenao_api_key")
+
+        let live = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        defer { live.setSauceNaoVaultOverrideForTesting(nil) }
+        XCTAssertEqual(live.seedColorARGB, 0xFF112233)
+        XCTAssertTrue(live.nsfwAppSwitcherMask)
+        XCTAssertEqual(live.crossAdaptWidth, 240)
+        XCTAssertEqual(live.hCrossAdaptWidth, 320)
+        XCTAssertTrue(live.didShowMultiPageJumpGuide)
+        XCTAssertFalse(live.anonymousUsageCountingEnabled)
+
+        // Legacy plaintext `pixap.saucenao_api_key` migrates into vault and removes plaintext defaults key.
+        XCTAssertEqual(live.sauceNaoApiKey, "legacy_secret_key")
+        XCTAssertNil(defaults.object(forKey: "pixap.saucenao_api_key"))
+
+        XCTAssertTrue(live.updateSauceNaoApiKey("updated_vault_key"))
+        XCTAssertEqual(live.sauceNaoApiKey, "updated_vault_key")
+        XCTAssertNil(defaults.object(forKey: "pixap.saucenao_api_key"))
+
+        // Simulated Keychain failure: save & clear must return `false`, preserve existing vault key,
+        // distinguish transient read failure from not-found, and NEVER downgrade to plaintext `UserDefaults`.
+        final class SimulatedKeychainBox: @unchecked Sendable {
+            var stored: String? = "persisted_key"
+            var shouldFailReads = false
+            var shouldFailWrites = true
+        }
+        let box = SimulatedKeychainBox()
+        live.setSauceNaoVaultOverrideForTesting(.init(
+            read: {
+                if box.shouldFailReads { return .failure(-25308) }
+                if let s = box.stored, !s.isEmpty { return .value(s) }
+                return .notFound
+            },
+            write: { next in
+                guard !box.shouldFailWrites else { return false }
+                box.stored = next.isEmpty ? nil : next
+                return true
+            }
+        ))
+        XCTAssertFalse(live.updateSauceNaoApiKey("new_key_during_outage"))
+        XCTAssertNil(defaults.object(forKey: "pixap.saucenao_api_key"), "Must never downgrade failed Keychain write to plaintext UserDefaults")
+        XCTAssertEqual(live.sauceNaoApiKey, "persisted_key")
+
+        // Even when Keychain temporarily fails to read (`loadSauceNaoApiKey` returns `""`),
+        // an explicit delete (`""`) must STILL attempt deletion and report `false` if delete fails!
+        box.shouldFailReads = true
+        defaults.set("stale_legacy_should_not_migrate_on_read_error", forKey: "pixap.saucenao_api_key")
+        XCTAssertEqual(live.sauceNaoApiKey, "", "Transient Keychain read failure must not resurrect stale legacy plaintext")
+        XCTAssertFalse(live.updateSauceNaoApiKey(""), "Delete during Keychain outage must return false, never short-circuit to true")
+
+        box.shouldFailReads = false
+        box.shouldFailWrites = false
+        XCTAssertTrue(live.updateSauceNaoApiKey(""))
+        XCTAssertEqual(live.sauceNaoApiKey, "")
+        XCTAssertNil(defaults.object(forKey: "pixap.saucenao_api_key"))
+
+        let demo = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: true)
+        XCTAssertEqual(demo.sauceNaoApiKey, "")
+        XCTAssertTrue(demo.updateSauceNaoApiKey("demo_only_key"))
+        XCTAssertEqual(demo.sauceNaoApiKey, "demo_only_key")
+        XCTAssertEqual(live.sauceNaoApiKey, "")
     }
 }

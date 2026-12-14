@@ -72,18 +72,21 @@ final class UgoiraFramePlayer {
     private var preloadedImages: [Int: UIImage] = [:]
     private var inFlightIndices: Set<Int> = []
     private var failedIndices: Set<Int> = []
+    private var transientSkipIndices: Set<Int> = []
     private var didNotifyLocalDecodeFailure = false
     private var decodeOperations: [Int: BlockOperation] = [:]
     private var remoteTokens: [Int: UUID] = [:]
     private var generation: UInt64 = 0
+    private var lastDecodedFrameCost: Int = 0
 
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var lastTickTimestamp: CFTimeInterval = 0
     private var accumulatedElapsed: CFTimeInterval = 0
     private var displayedIndex: Int = -1
 
-    private let windowRadius = 8
-    private let evictionRadius = 10
+    private let forwardWindowRadius = 6
+    private let backwardWindowRadius = 1
+    private let windowBudgetBytes = 56 * 1024 * 1024
 
     var frameCount: Int { frames.count }
     var hasFrames: Bool { frames.count >= 2 }
@@ -206,10 +209,12 @@ final class UgoiraFramePlayer {
     func handleMemoryWarning() {
         frameCache.removeAllObjects()
         cachedIndices.removeAll()
-        if preloadedImages.isEmpty {
-            if isPlaying && frames.indices.contains(currentIndex) {
-                prefetchWindow(around: currentIndex)
-            }
+        let hasReloadableBacking = frames.contains { ($0.path?.isEmpty == false) || ($0.url?.isEmpty == false) }
+        if hasReloadableBacking {
+            preloadedImages.removeAll(keepingCapacity: false)
+        }
+        if preloadedImages.isEmpty, isPlaying, frames.indices.contains(currentIndex) {
+            prefetchWindow(around: currentIndex)
         }
     }
 
@@ -227,7 +232,9 @@ final class UgoiraFramePlayer {
         remoteTokens.removeAll()
         inFlightIndices.removeAll()
         failedIndices.removeAll()
+        transientSkipIndices.removeAll()
         didNotifyLocalDecodeFailure = false
+        lastDecodedFrameCost = 0
         frameCache.removeAllObjects()
         cachedIndices.removeAll()
         preloadedImages.removeAll(keepingCapacity: false)
@@ -275,7 +282,7 @@ final class UgoiraFramePlayer {
                 displayedIndex = currentIndex
                 onFrame?(img, currentIndex, frames.count)
                 prefetchWindow(around: currentIndex)
-            } else if failedIndices.contains(currentIndex) {
+            } else if failedIndices.contains(currentIndex) || transientSkipIndices.remove(currentIndex) != nil {
                 if let nextValid = nextNonFailedIndex(after: currentIndex) {
                     currentIndex = nextValid
                     prefetchWindow(around: currentIndex)
@@ -315,7 +322,7 @@ final class UgoiraFramePlayer {
                 onFrame?(nextImage, nextIndex, frames.count)
                 prefetchWindow(around: nextIndex)
                 steps += 1
-            } else if failedIndices.contains(nextIndex) {
+            } else if failedIndices.contains(nextIndex) || transientSkipIndices.remove(nextIndex) != nil {
                 // Keep previous valid visual frame on screen while consuming the failed frame's
                 // own exact delay so all subsequent frames stay 100% aligned with their delays.
                 accumulatedElapsed -= currentDelay
@@ -341,10 +348,19 @@ final class UgoiraFramePlayer {
         let count = frames.count
         guard count > 0, preloadedImages.isEmpty else { return }
 
+        let maxWindowSlots: Int
+        if lastDecodedFrameCost > 0 {
+            maxWindowSlots = max(3, min(forwardWindowRadius + backwardWindowRadius + 1, windowBudgetBytes / lastDecodedFrameCost))
+        } else {
+            maxWindowSlots = forwardWindowRadius + backwardWindowRadius + 1
+        }
+        let dynamicForward = min(forwardWindowRadius, max(1, maxWindowSlots - 2), count - 1)
+        let dynamicBackward = (maxWindowSlots >= 3 && count > 2) ? min(backwardWindowRadius, count - 1) : 0
+
         var ordered: [Int] = []
         var desiredSet = Set<Int>()
         var forwardSet = Set<Int>()
-        ordered.reserveCapacity(min(count, windowRadius * 2 + 1))
+        ordered.reserveCapacity(min(count, maxWindowSlots))
 
         let appendIfNeeded: (Int, Bool) -> Void = { idx, isForward in
             if desiredSet.insert(idx).inserted {
@@ -356,15 +372,13 @@ final class UgoiraFramePlayer {
         }
 
         appendIfNeeded(center, true)
-        let maxForward = min(windowRadius, count - 1)
-        if maxForward >= 1 {
-            for offset in 1...maxForward {
+        if dynamicForward >= 1 {
+            for offset in 1...dynamicForward {
                 appendIfNeeded((center + offset) % count, true)
             }
         }
-        let maxBackward = min(windowRadius, count - 1)
-        if maxBackward >= 1 {
-            for offset in 1...maxBackward {
+        if dynamicBackward >= 1 {
+            for offset in 1...dynamicBackward {
                 let idx = (center - offset + count) % count
                 appendIfNeeded(idx, false)
             }
@@ -390,9 +404,10 @@ final class UgoiraFramePlayer {
             }
         }
 
-        // Evict distant frames on long animations so NSCache never thrashes upcoming frames
-        if count > 24 && !cachedIndices.isEmpty {
-            let distantIndices = cachedIndices.filter { circularDistance(from: center, to: $0, count: count) > evictionRadius }
+        // Proactively evict frames outside `desiredSet` once the animation exceeds the bounded window
+        // so `NSCache` never evicts upcoming forward frames to make room for older trailing frames.
+        if count > maxWindowSlots && !cachedIndices.isEmpty {
+            let distantIndices = cachedIndices.filter { !desiredSet.contains($0) }
             for idx in distantIndices {
                 frameCache.removeObject(forKey: NSNumber(value: idx))
                 cachedIndices.remove(idx)
@@ -425,8 +440,12 @@ final class UgoiraFramePlayer {
                     let outcome = Self.decodeLocalFrame(path: path, maxPixelDimension: targetMaxPx)
                     guard !op.isCancelled else { return }
                     let cost = outcome.image.map { Self.imageByteCost($0) } ?? 0
-                    Task { @MainActor [weak self] in
-                        guard let self, self.generation == gen else { return }
+                    Task { @MainActor [weak self, weak op] in
+                        guard let self,
+                              let op,
+                              !op.isCancelled,
+                              self.generation == gen,
+                              self.decodeOperations[idx] === op else { return }
                         self.decodeOperations.removeValue(forKey: idx)
                         self.inFlightIndices.remove(idx)
                         if let decoded = outcome.image {
@@ -439,6 +458,7 @@ final class UgoiraFramePlayer {
                 decodeOperations[idx] = op
                 decodeQueue.addOperation(op)
             } else if let url = frame.url, !url.isEmpty {
+                var assignedToken: UUID?
                 let token = NativeArtworkImageLoader.shared.loadImage(
                     path: nil,
                     url: url,
@@ -447,15 +467,19 @@ final class UgoiraFramePlayer {
                     maxPixelDimension: targetMaxPx
                 ) { [weak self] decoded in
                     guard let self, self.generation == gen else { return }
+                    if let assignedToken, self.remoteTokens[idx] != nil, self.remoteTokens[idx] != assignedToken {
+                        return
+                    }
                     self.remoteTokens.removeValue(forKey: idx)
                     self.inFlightIndices.remove(idx)
                     if let decoded {
                         let cost = Self.imageByteCost(decoded)
                         self.storeDecodedImage(decoded, cost: cost, at: idx)
                     } else {
-                        self.handleFrameDecodeFailure(at: idx)
+                        self.handleFrameDecodeFailure(at: idx, isCorruptLocalFrame: false)
                     }
                 }
+                assignedToken = token
                 if let token {
                     remoteTokens[idx] = token
                 } else {
@@ -463,12 +487,16 @@ final class UgoiraFramePlayer {
                 }
             } else {
                 inFlightIndices.remove(idx)
-                handleFrameDecodeFailure(at: idx)
+                handleFrameDecodeFailure(at: idx, isCorruptLocalFrame: true)
             }
         }
     }
 
     private func storeDecodedImage(_ image: UIImage, cost: Int, at idx: Int) {
+        if cost > 0 {
+            lastDecodedFrameCost = max(lastDecodedFrameCost, cost)
+        }
+        transientSkipIndices.remove(idx)
         frameCache.setObject(image, forKey: NSNumber(value: idx), cost: cost)
         cachedIndices.insert(idx)
         if idx == currentIndex && displayedIndex != idx {
@@ -478,14 +506,20 @@ final class UgoiraFramePlayer {
     }
 
     private func handleFrameDecodeFailure(at idx: Int, isCorruptLocalFrame: Bool = false) {
-        failedIndices.insert(idx)
-        if isCorruptLocalFrame && !didNotifyLocalDecodeFailure {
-            didNotifyLocalDecodeFailure = true
-            onLocalFrameDecodeFailed?()
-        }
-        if failedIndices.count >= frames.count {
-            pause()
-            onAllFramesFailed?()
+        if isCorruptLocalFrame {
+            failedIndices.insert(idx)
+            if !didNotifyLocalDecodeFailure {
+                didNotifyLocalDecodeFailure = true
+                onLocalFrameDecodeFailed?()
+            }
+            if failedIndices.count >= frames.count {
+                pause()
+                onAllFramesFailed?()
+            }
+        } else {
+            // Transient memory-pressure or network decode failure: skip once for the current
+            // playback cycle without permanently blacklisting the frame.
+            transientSkipIndices.insert(idx)
         }
     }
 
@@ -524,6 +558,8 @@ final class UgoiraFramePlayer {
                     let img = UIImage(cgImage: cgImage)
                     return (img.preparingForDisplay() ?? img, false)
                 }
+                let status = CGImageSourceGetStatusAtIndex(source, 0)
+                return (nil, status != .statusComplete)
             }
             if let cgImage = CGImageSourceCreateImageAtIndex(
                 source,

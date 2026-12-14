@@ -242,7 +242,7 @@ public actor PixAPImagePipeline {
             #endif
             return freshDemoGalleryCacheURL(for: demoItem)
         }
-        if FileManager.default.fileExists(atPath: reference) {
+        if isAllowedLocalImagePath(reference), FileManager.default.fileExists(atPath: reference) {
             return URL(fileURLWithPath: reference)
         }
         let diskURL = diskCacheURL(for: reference)
@@ -251,6 +251,82 @@ public actor PixAPImagePipeline {
             return diskURL
         }
         return nil
+    }
+
+    private nonisolated static let forbiddenLocalImageExtensions: Set<String> = [
+        "db", "sqlite", "sqlite3", "plist", "bak", "wal", "shm", "journal", "json",
+    ]
+
+    private nonisolated func isAllowedLocalImagePath(_ reference: String) -> Bool {
+        guard reference.hasPrefix("/"), !reference.contains("://") else { return false }
+        let candidate = URL(fileURLWithPath: reference).resolvingSymlinksInPath().standardizedFileURL
+        let ext = candidate.pathExtension.lowercased()
+        if Self.forbiddenLocalImageExtensions.contains(ext) {
+            return false
+        }
+        let candidatePath = candidate.path
+        let docsRoot = locations.documentsDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let cachesRoot = locations.cachesDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        if docsRoot != cachesRoot,
+           candidatePath == docsRoot || candidatePath.hasPrefix(docsRoot + "/") {
+            return false
+        }
+        var allowedRoots: [URL] = [
+            locations.cachesDirectory,
+            locations.imageCacheDirectory,
+            locations.ugoiraCacheDirectory,
+            locations.demoGalleryCacheDirectory,
+            FileManager.default.temporaryDirectory,
+            Bundle.main.bundleURL,
+        ]
+        if let demoAssetDir = DemoAssetBundle.urlForIndex(0)?.deletingLastPathComponent() {
+            allowedRoots.append(demoAssetDir)
+        }
+        for root in allowedRoots {
+            let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+            if candidatePath == rootPath || candidatePath.hasPrefix(rootPath + "/") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Fetches raw image bytes under actor-isolated handoff protection against concurrent `clearCache()`.
+    /// If `clearCache()` rotates and deletes the cache directory right at the suspension boundary after
+    /// `fetchImageFileURL` completes, transparently re-fetches once without masking non-cache errors.
+    public func fetchImageData(
+        for reference: String,
+        onProgress: (@Sendable (Int64, Int64?) -> Void)? = nil
+    ) async throws -> Data {
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            let epochBefore = cacheEpoch
+            let url = try await fetchImageFileURL(for: reference, onProgress: onProgress)
+            try Task.checkCancellation()
+            do {
+                return try Data(contentsOf: url)
+            } catch {
+                let cacheInvalidated = (cacheEpoch != epochBefore)
+                    || !FileManager.default.fileExists(atPath: url.path)
+                    || Self.isMissingFileReadError(error)
+                if attempt == 0 && !Task.isCancelled && cacheInvalidated {
+                    continue
+                }
+                throw error
+            }
+        }
+        throw CancellationError()
+    }
+
+    private static func isMissingFileReadError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain {
+            return ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError
+        }
+        if ns.domain == NSPOSIXErrorDomain {
+            return ns.code == Int(ENOENT)
+        }
+        return false
     }
 
     public func fetchImageFileURL(
@@ -361,10 +437,12 @@ public actor PixAPImagePipeline {
                 let nowProvider = self.nowProvider
                 work = { [weak self] in
                     try Task.checkCancellation()
-                    guard let url = URL(string: reference) else {
+                    guard let url = URL(string: reference),
+                          let scheme = url.scheme?.lowercased(),
+                          scheme == "https" || scheme == "http" else {
                         throw PixAPTransportError.invalidURL(reference)
                     }
-                    let (req, policy) = await network.prepareImageRequest(for: url, timeout: 30)
+                    let (req, policy) = await network.prepareImageRequest(for: url, timeout: 60)
                     let resp = try await network.send(req, policy: policy, onProgress: progressCallback)
                     try Task.checkCancellation()
                     guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
@@ -614,6 +692,7 @@ public actor PixAPImagePipeline {
                options: [.skipsHiddenFiles]
            ) {
             for case let fileURL as URL in enumerator {
+                if Task.isCancelled { return }
                 guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                       values.isRegularFile == true else { continue }
                 let mtime = values.contentModificationDate ?? .distantPast
@@ -643,6 +722,7 @@ public actor PixAPImagePipeline {
                options: []
            ) {
             for itemURL in subItems {
+                if Task.isCancelled { return }
                 let name = itemURL.lastPathComponent
                 let isStagingOrHidden = name.hasPrefix(".") || name.contains(".tmp.")
                 let itemValues = try? itemURL.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey])
@@ -701,6 +781,7 @@ public actor PixAPImagePipeline {
         entries.sort { $0.mtime < $1.mtime }
         let targetBytes = Int64(Double(maxBytes) * 0.8)
         for entry in entries where totalBytes > targetBytes {
+            if Task.isCancelled { return }
             try? fm.removeItem(at: entry.url)
             totalBytes -= entry.size
         }
@@ -776,6 +857,11 @@ public actor PixAPImagePipeline {
         // freshly recreated directory, then atomically rotate directories into sibling trash folders
         // and delete the trash off-actor (eliminating in-place delete vs. concurrent write races).
         cacheEpoch &+= 1
+        if let prune = activePrune {
+            prune.task.cancel()
+            activePrune = nil
+            await prune.task.value
+        }
         let cancelledEntries = inFlight.values
         inFlight.removeAll()
         for entry in cancelledEntries {

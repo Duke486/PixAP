@@ -785,6 +785,11 @@ final class MoreSettingsModel: ObservableObject {
                             scope: rt.auth.activeScopeSnapshot
                         )
                     }
+                    payload = TranslationSettingsStore.attachToFullBackupJSON(
+                        payload,
+                        defaults: rt.settings.defaults,
+                        demoMode: rt.settings.isDemoMode
+                    )
                     return (payload, "pixap_full_backup_\(iso).json")
                 }.value
                 guard rt === self.runtime else { return }
@@ -819,11 +824,20 @@ final class MoreSettingsModel: ObservableObject {
                             browsingStatsStore: rt.browsingStatsStore
                         )
                         _ = NovelSeriesResumeStore.shared.mergeFromBackupJSONIfPresent(data, scope: activeScope)
+                        if res.importedSettings {
+                            _ = TranslationSettingsStore.restoreFromBackupJSONIfPresent(
+                                data,
+                                defaults: rt.settings.defaults,
+                                demoMode: rt.settings.isDemoMode
+                            )
+                        }
                         return res
                     }.value
                     guard rt === self.runtime else { return }
 
                     if summary.importedSettings {
+                        _ = await rt.widgetPublisher.reconcileWithCurrentSettings()
+                        TranslationSettingsStore.shared.syncExternalDefaultsIfNeeded()
                         PixAPNavigationBus.postRefreshShellAppearance()
                         self.refreshNetworkHosts()
                         AppDelegate.refreshSupportedInterfaceOrientations(
@@ -891,14 +905,17 @@ final class MoreSettingsModel: ObservableObject {
                     await rt.ugoira.clearAllCache()
                 }
                 await rt.imagePipeline.clearCache()
+                var widgetPurgeOK = true
                 if !rt.isDemoMode {
-                    await Task.detached(priority: .utility) {
-                        try? rt.glanceStore.deleteAll()
-                    }.value
+                    widgetPurgeOK = await rt.widgetPublisher.purgeAll()
                 }
                 NativeArtworkImageLoader.shared.clearMemoryCache()
                 StatsLocalAuthorAvatarView.invalidateCache(clearResolvedImages: true)
-                NativeHUD.showSuccess(self.l10n("clear_all_cache"))
+                if widgetPurgeOK {
+                    NativeHUD.showSuccess(self.l10n("clear_all_cache"))
+                } else {
+                    NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
+                }
                 self.refreshCacheSize()
                 self.bumpRevision()
             }

@@ -330,24 +330,27 @@ struct TranslationConfigSnapshot: Equatable, Sendable {
             stripped.removeLast()
         }
         guard !stripped.isEmpty,
-              let parsed = URL(string: stripped),
-              let scheme = parsed.scheme?.lowercased(),
+              var components = URLComponents(string: stripped),
+              let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = parsed.host,
+              let host = components.host,
               !host.isEmpty else {
             return nil
         }
-        var normalizedPath = parsed.path
+        var normalizedPath = components.path
         while normalizedPath.hasSuffix("/") {
             normalizedPath.removeLast()
         }
         if normalizedPath.lowercased().hasSuffix("/chat/completions") {
-            return parsed
+            components.path = normalizedPath
+            return components.url
         }
         if normalizedPath.isEmpty {
-            return URL(string: stripped + "/v1/chat/completions")
+            components.path = "/v1/chat/completions"
+        } else {
+            components.path = normalizedPath + "/chat/completions"
         }
-        return URL(string: stripped + "/chat/completions")
+        return components.url
     }
 }
 

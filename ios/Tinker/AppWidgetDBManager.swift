@@ -73,15 +73,16 @@ enum AppWidgetDBManager {
         }
     }
 
-    /// Reads lightweight metadata candidates and decodes on-demand thumbnails within ONE
-    /// consistent SQLite read transaction so concurrent main-app refreshes cannot drift row IDs.
+    /// Reads lightweight metadata candidates, on-demand thumbnails, and the captured account-ownership
+    /// commit token within ONE consistent SQLite read transaction so concurrent main-app refreshes or
+    /// account switches during async image downloads cannot leak stale personalized entries to WidgetKit.
     static func withReadSession<Result>(
-        _ body: ([AppWidgetIllust], (AppWidgetIllust) -> Data?) -> Result
+        _ body: ([AppWidgetIllust], (AppWidgetIllust) -> Data?, GlanceIllustStore.WidgetReadCommitToken) -> Result
     ) -> Result {
-        GlanceIllustStore.withWidgetReadSession(
+        GlanceIllustStore.withWidgetReadSessionValidatingCommit(
             appGroupIdentifier: StorageLocations.appGroupIdentifier,
             limit: 40
-        ) { records, reader in
+        ) { records, reader, commitToken in
             let illusts = records.map { rec in
                 AppWidgetIllust(
                     id: rec.id ?? 0,
@@ -96,14 +97,21 @@ enum AppWidgetDBManager {
                     type: rec.type
                 )
             }
-            return body(illusts) { illust in
+            return body(illusts, { illust in
                 illust.thumbnail ?? reader.thumbnail(
                     rowId: illust.id > 0 ? illust.id : nil,
                     illustId: illust.illustId,
                     type: illust.type
                 )
-            }
+            }, commitToken)
         }
+    }
+
+    static func isTimelineCommitAuthorized(_ token: GlanceIllustStore.WidgetReadCommitToken) -> Bool {
+        GlanceIllustStore.isWidgetTimelineCommitAuthorized(
+            token,
+            appGroupIdentifier: StorageLocations.appGroupIdentifier
+        )
     }
 
     static func illustFolder() -> URL? {

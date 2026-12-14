@@ -945,4 +945,639 @@ final class PixAPMediaTests: XCTestCase {
         XCTAssertEqual(fallbackPlacement.pointerDirection, .none)
         XCTAssertTrue(safeRect.contains(fallbackPlacement.cardFrame))
     }
+
+    func testImagePipelineRejectsSandboxDatabasesAndNonHTTPFetchSchemes() async throws {
+        let suite = "com.duke486.pixap.pathguard.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let docsDir = tempRoot.appendingPathComponent("Documents", isDirectory: true)
+        let cachesDir = tempRoot.appendingPathComponent("Caches", isDirectory: true)
+        try FileManager.default.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+
+        let fakeAccountDB = docsDir.appendingPathComponent("account.db")
+        try Data("secret".utf8).write(to: fakeAccountDB)
+        let fakeDocImage = docsDir.appendingPathComponent("injected.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: fakeDocImage)
+        let validCacheImage = cachesDir.appendingPathComponent("valid.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: validCacheImage)
+
+        let locations = StorageLocations(documentsDirectory: docsDir, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: cachesDir)
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: net)
+
+        XCTAssertNil(pipeline.cachedFileURLIfPresent(for: fakeAccountDB.path))
+        XCTAssertNil(pipeline.cachedFileURLIfPresent(for: fakeDocImage.path))
+        XCTAssertEqual(pipeline.cachedFileURLIfPresent(for: validCacheImage.path)?.path, validCacheImage.path)
+
+        do {
+            _ = try await pipeline.fetchImageFileURL(for: "file://\(fakeAccountDB.path)")
+            XCTFail("file:// scheme must be rejected by fetchImageFileURL")
+        } catch {
+            // Expected invalidURL error
+        }
+    }
+
+    func testUgoiraFailedLoadCleansInFlightAllowingImmediateRetryAndWidgetAccountPurge() async throws {
+        let suite = "com.duke486.pixap.ugoiraretry.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let locations = StorageLocations(documentsDirectory: tempRoot, demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot)
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let accountStore = AccountStore(locations: locations, credentialVault: InMemoryAccountCredentialVault())
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let api = PixivAPIClient(network: net, auth: auth, settings: settings, demo: DemoCatalog())
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: net)
+        let engine = UgoiraEngine(locations: locations, settings: settings, api: api, network: net, imagePipeline: pipeline)
+
+        // 1) First `loadFrames` fails (no account logged in -> unauthenticated error).
+        let illustId = 889900
+        do {
+            _ = try await engine.loadFrames(illustId: illustId)
+            XCTFail("Expected unauthenticated Ugoira load to fail")
+        } catch {
+            // Expected failure
+        }
+
+        // 2) Populate valid disk cache (simulating recovered fetch / cached frames) and retry immediately:
+        //    if the failed task had remained wedged in `inFlight`, this retry would re-throw the stale failure!
+        let workDir = locations.ugoiraCacheDirectory.appendingPathComponent(String(illustId), isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        let frameURL = workDir.appendingPathComponent("000000.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: frameURL)
+        try JSONEncoder().encode([UgoiraFrameAsset(path: frameURL.path, delayMs: 50)]).write(to: workDir.appendingPathComponent("frames.json"))
+
+        let recovered = try await engine.loadFrames(illustId: illustId)
+        XCTAssertEqual(recovered.count, 1)
+        XCTAssertEqual(recovered.first?.delayMs, 50)
+
+        // 3) Verify WidgetTimelinePublisher preserves personalized feeds on same-account token refresh,
+        //    purges them on real account switch/logout, AND rejects delayed publishes bound to an old account scope!
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_a", refreshToken: "ref_a", userId: "1001", userImage: "",
+            name: "UserA", account: "ua", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_b", refreshToken: "ref_b", userId: "2002", userImage: "",
+            name: "UserB", account: "ub", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let seededAuth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let scopeA = seededAuth.activeScopeSnapshot
+        XCTAssertEqual(scopeA.userId, "1001")
+
+        let glance = GlanceIllustStore(locations: locations)
+        let mute = MuteStore(locations: locations)
+        defer { accountStore.close(); glance.close(); mute.close() }
+        try glance.replaceSource(type: "recom", entries: [
+            GlanceIllustRecord(illustId: 1, userId: 10, pictureUrl: "https://i.pximg.net/1.jpg", type: "recom", title: "PrivateRecom", userName: "A", time: 1)
+        ], ownerScope: "u:1001")
+        try glance.replaceSource(type: "follow_illust", entries: [
+            GlanceIllustRecord(illustId: 2, userId: 11, pictureUrl: "https://i.pximg.net/2.jpg", type: "follow_illust", title: "PrivateFollow", userName: "B", time: 2)
+        ], ownerScope: "u:1001")
+        try glance.replaceSource(type: "rank", entries: [
+            GlanceIllustRecord(illustId: 3, userId: 12, pictureUrl: "https://i.pximg.net/3.jpg", type: "rank", title: "PublicRank", userName: "C", time: 3)
+        ])
+
+        let publisher = WidgetTimelinePublisher(glanceStore: glance, settings: settings, muteStore: mute, imagePipeline: pipeline, auth: seededAuth)
+
+        // 3a) Same-account notification (routine token refresh / profile sync -> unchanged userId & epoch) MUST keep feeds intact!
+        let preserved = await publisher.handleAccountDidChange(newScope: scopeA)
+        XCTAssertTrue(preserved)
+        XCTAssertEqual(try glance.fetch(type: "recom").count, 1)
+        XCTAssertEqual(try glance.fetch(type: "follow_illust").count, 1)
+
+        // 3b) Real switch to UserB where a public `rank` publish arrives BEFORE `handleAccountDidChange`:
+        //     `publish("rank")` MUST NOT mask the pending account transition; UserA's `recom` & `follow_illust`
+        //     must still be purged automatically!
+        await seededAuth.selectAccount(at: 1)
+        let scopeB = seededAuth.activeScopeSnapshot
+        XCTAssertEqual(scopeB.userId, "2002")
+        let bundledAsset = try XCTUnwrap(DemoAssetBundle.urlForIndex(0)).path
+        let publicRankIllust = PixivIllust(
+            id: 501,
+            title: "PublicRankWork",
+            imageUrls: PixivImageUrls(squareMedium: bundledAsset, medium: bundledAsset, large: bundledAsset),
+            user: PixivUser(id: 88, name: "RankArtist")
+        )
+        await publisher.publish(sourceType: "rank", illusts: [publicRankIllust])
+        XCTAssertTrue(try glance.fetch(type: "recom").isEmpty, "Early rank publish after switch must still purge previous account recom")
+        XCTAssertTrue(try glance.fetch(type: "follow_illust").isEmpty, "Early rank publish after switch must still purge previous account follow_illust")
+        XCTAssertEqual(try glance.fetch(type: "rank").first?.illustId, 501)
+        let purged = await publisher.handleAccountDidChange(newScope: scopeB)
+        XCTAssertTrue(purged)
+
+        // 3c) Delayed network response initiated under Account A (`expectedScope: scopeA`) arriving AFTER switch to Account B
+        //     must be rejected BEFORE writing anything into `glanceStore`!
+        let staleIllustFromA = PixivIllust(
+            id: 777,
+            title: "StaleAccountARecom",
+            imageUrls: PixivImageUrls(squareMedium: "https://i.pximg.net/777_s.jpg", medium: "https://i.pximg.net/777_m.jpg", large: ""),
+            user: PixivUser(id: 55, name: "Artist55")
+        )
+        await publisher.publish(sourceType: "recom", illusts: [staleIllustFromA], expectedScope: scopeA)
+        XCTAssertTrue(try glance.fetch(type: "recom").isEmpty, "Delayed Account A publish must never write into Account B widget DB")
+    }
+
+    func testDownloadManagerAutomaticallyResumesWhenImagePipelineCacheClearsMidDownload() async throws {
+        let suite = "com.duke486.pixap.dlclearresume.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor FetchLatch {
+            private var fetchCount = 0
+            private var firstStarted: CheckedContinuation<Void, Never>?
+            private var hasStartedFirst = false
+
+            func nextFetchAttempt() async -> Int {
+                fetchCount += 1
+                if fetchCount == 1 {
+                    hasStartedFirst = true
+                    firstStarted?.resume()
+                    firstStarted = nil
+                }
+                return fetchCount
+            }
+
+            func waitForFirstStart() async {
+                if hasStartedFirst { return }
+                await withCheckedContinuation { cont in
+                    firstStarted = cont
+                }
+            }
+        }
+
+        let latch = FetchLatch()
+        let fakeJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xAA, 0xBB])
+        let locations = StorageLocations(documentsDirectory: tempRoot.appendingPathComponent("dldocs"), demoMode: false, appGroupDirectory: tempRoot, cachesDirectory: tempRoot.appendingPathComponent("dlcaches"))
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(
+            locations: locations,
+            settings: settings,
+            network: net,
+            demoGalleryFetcher: { _ in
+                let attempt = await latch.nextFetchAttempt()
+                if attempt == 1 {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+                return (fakeJPEG, 200)
+            }
+        )
+        let taskStore = DownloadTaskStore(locations: locations)
+        defer { taskStore.close() }
+        let manager = DownloadManager(taskStore: taskStore, settings: settings, network: net, imagePipeline: pipeline)
+
+        final class SavedPayloadBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _items: [Data] = []
+            func append(_ d: Data) { lock.withLock { _items.append(d) } }
+            var count: Int { lock.withLock { _items.count } }
+        }
+        let savedBox = SavedPayloadBox()
+        await manager.setCustomSaveHandler { data, _, _ in
+            savedBox.append(data)
+        }
+
+        let art = DemoGalleryCatalog.artworks[0]
+        let illust = PixivIllust(
+            id: 919191,
+            title: "ResumeAfterClear",
+            imageUrls: PixivImageUrls(squareMedium: art.primaryURLString, medium: art.primaryURLString, large: art.primaryURLString),
+            user: PixivUser(id: 44, name: "Artist44"),
+            metaSinglePage: PixivMetaSinglePage(originalImageUrl: art.primaryURLString)
+        )
+        _ = try await manager.enqueue(illust: illust, pageIndex: 0)
+        await latch.waitForFirstStart()
+
+        // Clear image cache while download #1 is actively blocked inside `fetchImageFileURL`:
+        // `clearCache()` cancels attempt #1, and `DownloadManager` must re-enqueue & complete attempt #2 automatically!
+        await pipeline.clearCache()
+
+        var completed = false
+        for _ in 0..<80 {
+            let jobs = await manager.jobs()
+            if jobs.first?.status == DownloadTaskStatus.completed.rawValue {
+                completed = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(completed, "Download interrupted by imagePipeline.clearCache() must automatically re-queue and complete")
+        XCTAssertEqual(savedBox.count, 1)
+    }
+
+    func testWidgetPurgeFailureBlocksPublishAcrossRestartAndBackupPolicyTighteningPurges() async throws {
+        let suite = "com.duke486.pixap.widgetfailrestart.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let locations = StorageLocations(
+            documentsDirectory: tempRoot.appendingPathComponent("wf_docs"),
+            demoMode: false,
+            appGroupDirectory: tempRoot.appendingPathComponent("wf_group"),
+            cachesDirectory: tempRoot.appendingPathComponent("wf_caches")
+        )
+        try FileManager.default.createDirectory(at: locations.appGroupDirectory!.appendingPathComponent("DB"), withIntermediateDirectories: true)
+
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        settings.widgetNsfwPolicy = .allowR18
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(locations: locations, settings: settings, network: net)
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_a", refreshToken: "ref_a", userId: "1001", userImage: "",
+            name: "UserA", account: "ua", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_b", refreshToken: "ref_b", userId: "2002", userImage: "",
+            name: "UserB", account: "ub", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let glance = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        let mute = MuteStore(locations: locations)
+        let dbPath = glance.path
+        defer {
+            _ = chmod(dbPath, 0o644)
+            accountStore.close()
+            glance.close()
+            mute.close()
+        }
+
+        let bundledAsset = try XCTUnwrap(DemoAssetBundle.urlForIndex(0)).path
+        let pub1 = WidgetTimelinePublisher(glanceStore: glance, settings: settings, muteStore: mute, imagePipeline: pipeline, auth: auth)
+
+        // 1) Account A publishes personalized `recom` & `follow_illust` plus an initial public `rank`
+        let userARecom = PixivIllust(
+            id: 101,
+            title: "UserAPrivateRecom",
+            imageUrls: PixivImageUrls(squareMedium: bundledAsset, medium: bundledAsset, large: bundledAsset),
+            user: PixivUser(id: 10, name: "ArtistA")
+        )
+        let userAFollow = PixivIllust(
+            id: 102,
+            title: "UserAPrivateFollow",
+            imageUrls: PixivImageUrls(squareMedium: bundledAsset, medium: bundledAsset, large: bundledAsset),
+            user: PixivUser(id: 11, name: "ArtistB")
+        )
+        let initialRank = PixivIllust(
+            id: 200,
+            title: "InitialPublicRank",
+            imageUrls: PixivImageUrls(squareMedium: bundledAsset, medium: bundledAsset, large: bundledAsset),
+            user: PixivUser(id: 9, name: "PublicArtist")
+        )
+        await pub1.publish(sourceType: "recom", illusts: [userARecom], expectedScope: auth.activeScopeSnapshot)
+        await pub1.publish(sourceType: "follow_illust", illusts: [userAFollow], expectedScope: auth.activeScopeSnapshot)
+        await pub1.publish(sourceType: "rank", illusts: [initialRank])
+        let recomRowIdA = try XCTUnwrap(try glance.fetch(type: "recom").first?.id)
+        let aSessionRead: (Int, Bool) = glance.withWidgetReadSession(type: "recom") { candidates, reader in
+            let thumb = candidates.first.flatMap { reader.thumbnail(rowId: $0.id, illustId: $0.illustId, type: $0.type) }
+            return (candidates.count, thumb != nil)
+        }
+        XCTAssertEqual(aSessionRead.0, 1)
+        XCTAssertTrue(aSessionRead.1)
+
+        // 2) Lock SQLite read-only BEFORE switching to Account B so cleanup fails:
+        //    - Write-side `publish("rank")` MUST abort while cleanup fails.
+        //    - Read-side widget entrypoints MUST immediately hide Account A's personalized `recom` / `follow_illust`
+        //      (including direct thumbnail lookups), while keeping public `rank` readable!
+        glance.close()
+        XCTAssertEqual(chmod(dbPath, 0o444), 0)
+        await auth.selectAccount(at: 1)
+        XCTAssertEqual(auth.activeScopeSnapshot.userId, "2002")
+
+        let rankIllust = PixivIllust(
+            id: 303,
+            title: "RankDuringFailure",
+            imageUrls: PixivImageUrls(squareMedium: bundledAsset, medium: bundledAsset, large: bundledAsset),
+            user: PixivUser(id: 12, name: "ArtistRank")
+        )
+        let purgeDuringLock = await pub1.handleAccountDidChange()
+        XCTAssertFalse(purgeDuringLock, "Purge must report false when SQLite is read-only")
+        XCTAssertEqual(try glance.fetch(type: "recom", readOnly: true).count, 1, "Account A's physical row still sits unpurged in read-only SQLite")
+        await pub1.publish(sourceType: "rank", illusts: [rankIllust])
+        XCTAssertEqual(try glance.fetch(type: "rank", readOnly: true).first?.illustId, 200, "Publish must abort when prior account purge failed")
+
+        // Widget read entrypoints while DB is unpurged & NO publish succeeded:
+        let bLockedRecomRead: (Int, Data?) = glance.withWidgetReadSession(type: "recom") { candidates, reader in
+            (candidates.count, reader.thumbnail(rowId: recomRowIdA, illustId: 101, type: "recom"))
+        }
+        XCTAssertEqual(bLockedRecomRead.0, 0, "Widget read session must hide Account A recom immediately on switch even when DB purge failed")
+        XCTAssertNil(bLockedRecomRead.1, "Widget thumbnail reader must block Account A recom thumbnail on same read snapshot")
+        XCTAssertTrue(try glance.fetchWidgetMetadata(type: "follow_illust", readOnly: true).isEmpty)
+        XCTAssertTrue(try glance.fetchRandomSample(type: "recom", readOnly: true).isEmpty)
+        XCTAssertNil(try glance.fetchThumbnail(rowId: recomRowIdA, illustId: 101, type: "recom", readOnly: true))
+        let bLockedPublicRank: (Int, Bool) = glance.withWidgetReadSession(type: "rank") { candidates, reader in
+            let thumb = candidates.first.flatMap { reader.thumbnail(rowId: $0.id, illustId: $0.illustId, type: "rank") }
+            return (candidates.count, thumb != nil)
+        }
+        XCTAssertEqual(bLockedPublicRank.0, 1, "Public rank widget reads must continue working normally")
+        XCTAssertTrue(bLockedPublicRank.1)
+
+        // 3) Simulate app termination & relaunch under Account B while SQLite is STILL read-only (unpurged)
+        //    and WITHOUT triggering ANY `publish()`:
+        //    WidgetKit independent read entrypoints must STILL return empty/nil for Account A's personalized feeds!
+        let accountStoreAfterKill = AccountStore(locations: locations, credentialVault: vault)
+        defer { accountStoreAfterKill.close() }
+        let authAfterKill = AuthSessionManager(accountStore: accountStoreAfterKill, settings: settings, network: net)
+        XCTAssertEqual(authAfterKill.activeScopeSnapshot.userId, "2002")
+        let widgetReaderOnlyStore = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        defer { widgetReaderOnlyStore.close() }
+
+        let postRestartRecomRead: (Int, Data?) = widgetReaderOnlyStore.withWidgetReadSession(type: "recom") { candidates, reader in
+            (candidates.count, reader.thumbnail(rowId: recomRowIdA, illustId: 101, type: "recom"))
+        }
+        XCTAssertEqual(postRestartRecomRead.0, 0, "After restart without publish, widget read session must still block unpurged Account A recom")
+        XCTAssertNil(postRestartRecomRead.1, "After restart without publish, widget thumbnail reader must still block Account A recom thumbnail")
+        let postRestartFollowRead = widgetReaderOnlyStore.withWidgetReadSession(type: "follow_illust") { candidates, _ in candidates.count }
+        XCTAssertEqual(postRestartFollowRead, 0)
+        XCTAssertTrue(try widgetReaderOnlyStore.fetchWidgetMetadata(type: "recom", readOnly: true).isEmpty)
+        XCTAssertNil(try widgetReaderOnlyStore.fetchThumbnail(rowId: recomRowIdA, illustId: 101, type: "recom", readOnly: true))
+        let postRestartRankRead = widgetReaderOnlyStore.withWidgetReadSession(type: "rank") { candidates, _ in candidates.first?.illustId }
+        XCTAssertEqual(postRestartRankRead, 200, "Public rank must remain readable after restart even while DB is unpurged")
+
+        // 4) Once SQLite recovers write access, a fresh `WidgetTimelinePublisher` purges Account A's physical rows on publish.
+        XCTAssertEqual(chmod(dbPath, 0o644), 0)
+        let glanceAfterRestart = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        defer { glanceAfterRestart.close() }
+        let pubAfterRestart = WidgetTimelinePublisher(
+            glanceStore: glanceAfterRestart,
+            settings: settings,
+            muteStore: mute,
+            imagePipeline: pipeline,
+            auth: authAfterKill
+        )
+        await pubAfterRestart.publish(sourceType: "rank", illusts: [rankIllust])
+        XCTAssertTrue(try glanceAfterRestart.fetch(type: "recom").isEmpty, "Restarted publisher must purge uncleaned previous account recom")
+        XCTAssertTrue(try glanceAfterRestart.fetch(type: "follow_illust").isEmpty, "Restarted publisher must purge uncleaned previous account follow_illust")
+        XCTAssertEqual(try glanceAfterRestart.fetch(type: "rank").first?.illustId, 303)
+
+        // 4) Importing a full settings backup that tightens `widgetNsfwPolicy` (.allowR18 -> .never)
+        //    must purge cached widget records centrally without needing manual UI callbacks.
+        let tightenSuite = "com.duke486.pixap.widgetbackup.\(UUID().uuidString)"
+        let tightenDefaults = UserDefaults(suiteName: tightenSuite)!
+        defer { tightenDefaults.removePersistentDomain(forName: tightenSuite) }
+        let exportedSettings = AppSettingsStore(defaults: tightenDefaults, appGroupDefaults: tightenDefaults, isDemoMode: false)
+        exportedSettings.widgetNsfwPolicy = .never
+        let backupJSON = try exportedSettings.exportFullBackupJSON()
+
+        _ = try settings.importFullBackupJSON(backupJSON)
+        _ = await pubAfterRestart.reconcileWithCurrentSettings()
+        XCTAssertEqual(settings.widgetNsfwPolicy, .never)
+        XCTAssertTrue(try glanceAfterRestart.fetch(type: "rank").isEmpty, "Backup tightening widgetNsfwPolicy must purge cached widget items")
+    }
+
+    func testDownloadForceRetryOnQueuedItemDoesNotDuplicateSave() async throws {
+        let suite = "com.duke486.pixap.dlforceretry.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor FirstSlotGate {
+            private var firstEntered = false
+            private var enteredCont: CheckedContinuation<Void, Never>?
+            private var releaseCont: CheckedContinuation<Void, Never>?
+            private var released = false
+
+            func blockFirstDownload() async {
+                firstEntered = true
+                enteredCont?.resume()
+                enteredCont = nil
+                if released { return }
+                await withCheckedContinuation { cont in
+                    releaseCont = cont
+                }
+            }
+
+            func waitUntilFirstEntered() async {
+                if firstEntered { return }
+                await withCheckedContinuation { cont in
+                    enteredCont = cont
+                }
+            }
+
+            func releaseFirst() {
+                released = true
+                releaseCont?.resume()
+                releaseCont = nil
+            }
+        }
+
+        let gate = FirstSlotGate()
+        let fakeJPEG = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0xCC, 0xDD])
+        let art1 = DemoGalleryCatalog.artworks[0]
+        let art2 = DemoGalleryCatalog.artworks[1]
+
+        let locations = StorageLocations(
+            documentsDirectory: tempRoot.appendingPathComponent("fr_docs"),
+            demoMode: false,
+            appGroupDirectory: tempRoot,
+            cachesDirectory: tempRoot.appendingPathComponent("fr_caches")
+        )
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        settings.maxRunningTask = 1
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let pipeline = PixAPImagePipeline(
+            locations: locations,
+            settings: settings,
+            network: net,
+            demoGalleryFetcher: { url in
+                if url.absoluteString == art1.primaryURLString {
+                    await gate.blockFirstDownload()
+                }
+                return (fakeJPEG, 200)
+            }
+        )
+        let taskStore = DownloadTaskStore(locations: locations)
+        defer { taskStore.close() }
+        let manager = DownloadManager(taskStore: taskStore, settings: settings, network: net, imagePipeline: pipeline)
+
+        final class SavedNamesBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var names: [String] = []
+            func record(_ name: String) { lock.withLock { names.append(name) } }
+            func snapshot() -> [String] { lock.withLock { names } }
+        }
+        let savedNames = SavedNamesBox()
+        await manager.setCustomSaveHandler { _, fileName, _ in
+            savedNames.record(fileName)
+        }
+
+        let illust1 = PixivIllust(
+            id: 8001,
+            title: "SlotHolder",
+            imageUrls: PixivImageUrls(squareMedium: art1.primaryURLString, medium: art1.primaryURLString, large: art1.primaryURLString),
+            user: PixivUser(id: 1, name: "U1"),
+            metaSinglePage: PixivMetaSinglePage(originalImageUrl: art1.primaryURLString)
+        )
+        let illust2 = PixivIllust(
+            id: 8002,
+            title: "QueuedTarget",
+            imageUrls: PixivImageUrls(squareMedium: art2.primaryURLString, medium: art2.primaryURLString, large: art2.primaryURLString),
+            user: PixivUser(id: 2, name: "U2"),
+            metaSinglePage: PixivMetaSinglePage(originalImageUrl: art2.primaryURLString)
+        )
+
+        _ = try await manager.enqueue(illust: illust1, pageIndex: 0)
+        await gate.waitUntilFirstEntered()
+
+        // Enqueue illust2 into pendingQueue, then trigger `forceRetry: true` while it is still waiting in pendingQueue!
+        _ = try await manager.enqueue(illust: illust2, pageIndex: 0, forceRetry: false)
+        _ = try await manager.enqueue(illust: illust2, pageIndex: 0, forceRetry: true)
+
+        await gate.releaseFirst()
+
+        var allDone = false
+        for _ in 0..<80 {
+            let jobs = await manager.jobs()
+            if jobs.count == 2 && jobs.allSatisfy({ $0.status == DownloadTaskStatus.completed.rawValue }) {
+                allDone = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(allDone)
+        let saved = savedNames.snapshot()
+        XCTAssertEqual(saved.count, 2, "Force-retrying a queued item must save it once, never twice: \(saved)")
+    }
+
+    func testWidgetTimelineCommitBlocksStaleDownloadAfterAccountSwitchAndMissingMarkerFile() async throws {
+        let suite = "com.duke486.pixap.widgetcommit.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        actor AsyncDownloadGate {
+            private var paused = false
+            private var pausedCont: CheckedContinuation<Void, Never>?
+            private var resumeCont: CheckedContinuation<Void, Never>?
+            private var resumed = false
+
+            func pauseMidDownload() async {
+                paused = true
+                pausedCont?.resume()
+                pausedCont = nil
+                if resumed { return }
+                await withCheckedContinuation { cont in
+                    resumeCont = cont
+                }
+            }
+
+            func waitUntilPaused() async {
+                if paused { return }
+                await withCheckedContinuation { cont in
+                    pausedCont = cont
+                }
+            }
+
+            func resumeDownload() {
+                resumed = true
+                resumeCont?.resume()
+                resumeCont = nil
+            }
+        }
+
+        let locations = StorageLocations(
+            documentsDirectory: tempRoot.appendingPathComponent("wc_docs"),
+            demoMode: false,
+            appGroupDirectory: tempRoot.appendingPathComponent("wc_group"),
+            cachesDirectory: tempRoot.appendingPathComponent("wc_caches")
+        )
+        try FileManager.default.createDirectory(at: locations.appGroupDirectory!.appendingPathComponent("DB"), withIntermediateDirectories: true)
+
+        let settings = AppSettingsStore(defaults: defaults, appGroupDefaults: defaults, isDemoMode: false)
+        let net = PixivNetworkEngine(settings: settings, hoster: HosterStore(settings: settings))
+        let vault = InMemoryAccountCredentialVault()
+        let accountStore = AccountStore(locations: locations, credentialVault: vault)
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_a", refreshToken: "ref_a", userId: "1001", userImage: "",
+            name: "UserA", account: "ua", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        _ = try accountStore.insert(AccountRecord(
+            accessToken: "tok_b", refreshToken: "ref_b", userId: "2002", userImage: "",
+            name: "UserB", account: "ub", mailAddress: "", isPremium: 0, xRestrict: 0, isMailAuthorized: 1
+        ))
+        let auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: net)
+        let glance = GlanceIllustStore(locations: locations, appGroupDefaults: defaults)
+        let dbPath = glance.path
+        defer {
+            _ = chmod(dbPath, 0o644)
+            accountStore.close()
+            glance.close()
+        }
+
+        // Seed Account A's personalized `recom` (without thumbnail, forcing async download) and public `rank`
+        try glance.replaceSource(type: "recom", entries: [
+            GlanceIllustRecord(illustId: 101, userId: 10, pictureUrl: "https://i.pximg.net/101.jpg", type: "recom", title: "PrivateA", userName: "ArtistA", time: 1, thumbnail: nil)
+        ], ownerScope: "u:1001")
+        try glance.replaceSource(type: "rank", entries: [
+            GlanceIllustRecord(illustId: 202, userId: 20, pictureUrl: "https://i.pximg.net/202.jpg", type: "rank", title: "PublicRank", userName: "ArtistR", time: 2, thumbnail: nil)
+        ])
+
+        // 1) Missing atomic marker file MUST reject personalized reads even if stale UserDefaults still holds `u:1001`!
+        let markerURL = GlanceIllustStore.activeOwnerMarkerURL(forDatabasePath: dbPath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
+        XCTAssertEqual(defaults.string(forKey: GlanceIllustStore.activeOwnerDefaultsKey), "u:1001")
+        try FileManager.default.removeItem(at: markerURL)
+        XCTAssertNil(
+            GlanceIllustStore.readAuthorizedActiveOwner(forDatabasePath: dbPath, appGroupDefaults: defaults),
+            "Missing atomic marker file must fail closed and never fall back to UserDefaults alone"
+        )
+        let deniedWithoutMarker = glance.withWidgetReadSession(type: "recom") { candidates, _ in candidates.count }
+        XCTAssertEqual(deniedWithoutMarker, 0, "Personalized widget read must return empty when atomic marker file is missing")
+        let rankWithoutMarker = glance.withWidgetReadSession(type: "rank") { candidates, _ in candidates.first?.illustId }
+        XCTAssertEqual(rankWithoutMarker, 202, "Public rank must remain unaffected when atomic marker file is missing")
+
+        // Restore Account A's marker for the paused-download race test
+        GlanceIllustStore.syncSharedActiveOwner(userId: "1001", glanceDatabasePath: dbPath, appGroupDefaults: defaults)
+
+        // 2) Pause download -> switch to Account B (even while DB is read-only & unpurged) -> resume old task:
+        //    Pre-commit verification MUST reject Account A's personalized candidate (emitting placeholder),
+        //    while public `rank` remains committable!
+        let recomGate = AsyncDownloadGate()
+        let rankGate = AsyncDownloadGate()
+
+        let recomTimelineTask = Task<Int?, Never> {
+            let (candidates, commitToken): ([GlanceIllustRecord], GlanceIllustStore.WidgetReadCommitToken) =
+                glance.withWidgetReadSessionValidatingCommit(type: "recom") { recs, _, token in
+                    (recs, token)
+                }
+            guard let picked = candidates.first else { return nil }
+            await recomGate.pauseMidDownload()
+            // Simulated async download succeeded for `picked`; re-verify ownership right before WidgetKit commit:
+            guard glance.isTimelineCommitAuthorized(commitToken) else { return nil }
+            return picked.illustId
+        }
+
+        let rankTimelineTask = Task<Int?, Never> {
+            let (candidates, commitToken): ([GlanceIllustRecord], GlanceIllustStore.WidgetReadCommitToken) =
+                glance.withWidgetReadSessionValidatingCommit(type: "rank") { recs, _, token in
+                    (recs, token)
+                }
+            guard let picked = candidates.first else { return nil }
+            await rankGate.pauseMidDownload()
+            guard glance.isTimelineCommitAuthorized(commitToken) else { return nil }
+            return picked.illustId
+        }
+
+        await recomGate.waitUntilPaused()
+        await rankGate.waitUntilPaused()
+
+        // Lock SQLite read-only and switch from Account A to Account B while both downloads are paused
+        glance.close()
+        XCTAssertEqual(chmod(dbPath, 0o444), 0)
+        await auth.selectAccount(at: 1)
+        XCTAssertEqual(auth.activeScopeSnapshot.userId, "2002")
+
+        // Resume both old tasks
+        await recomGate.resumeDownload()
+        await rankGate.resumeDownload()
+
+        let committedRecomId = await recomTimelineTask.value
+        let committedRankId = await rankTimelineTask.value
+        XCTAssertNil(committedRecomId, "Stale Account A candidate fetched before account switch must be dropped before WidgetKit commit")
+        XCTAssertEqual(committedRankId, 202, "Public rank candidate must remain committable across account switches")
+    }
 }

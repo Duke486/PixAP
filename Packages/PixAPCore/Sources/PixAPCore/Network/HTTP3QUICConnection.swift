@@ -3,90 +3,6 @@ import Network
 import os
 import Security
 
-// MARK: - HTTP/3 & QUIC Errors
-
-public enum HTTP3Error: Error, LocalizedError, Sendable, Equatable {
-    case varintOverflow
-    case huffmanDecodeFailed
-    case qpackDynamicTableUnsupported
-    case qpackInvalidStaticIndex(Int)
-    case malformedHeaders(String)
-    case malformedFrame(String)
-    case connectionFailed(String)
-    case streamClosedUnexpectedly
-
-    public var errorDescription: String? {
-        switch self {
-        case .varintOverflow: return "HTTP/3 varint exceeds 62-bit maximum"
-        case .huffmanDecodeFailed: return "QPACK Huffman decoding failed"
-        case .qpackDynamicTableUnsupported: return "QPACK dynamic table references are unsupported"
-        case .qpackInvalidStaticIndex(let idx): return "Invalid QPACK static table index: \(idx)"
-        case .malformedHeaders(let msg): return "Malformed HTTP/3 headers: \(msg)"
-        case .malformedFrame(let msg): return "Malformed HTTP/3 frame: \(msg)"
-        case .connectionFailed(let msg): return "HTTP/3 QUIC connection failed: \(msg)"
-        case .streamClosedUnexpectedly: return "HTTP/3 QUIC stream closed unexpectedly"
-        }
-    }
-}
-
-// MARK: - RFC 9000 §16 Variable-Length Integer Codec
-
-public enum HTTP3Varint {
-    public static let maxValue: UInt64 = 0x3FFF_FFFF_FFFF_FFFF
-
-    public static func encode(_ value: UInt64) throws -> Data {
-        var out = Data()
-        try append(value, to: &out)
-        return out
-    }
-
-    public static func append(_ value: UInt64, to data: inout Data) throws {
-        if value <= 0x3F {
-            data.append(UInt8(value))
-        } else if value <= 0x3FFF {
-            data.append(UInt8(0x40 | ((value >> 8) & 0x3F)))
-            data.append(UInt8(value & 0xFF))
-        } else if value <= 0x3FFF_FFFF {
-            data.append(UInt8(0x80 | ((value >> 24) & 0x3F)))
-            data.append(UInt8((value >> 16) & 0xFF))
-            data.append(UInt8((value >> 8) & 0xFF))
-            data.append(UInt8(value & 0xFF))
-        } else if value <= maxValue {
-            data.append(UInt8(0xC0 | ((value >> 56) & 0x3F)))
-            data.append(UInt8((value >> 48) & 0xFF))
-            data.append(UInt8((value >> 40) & 0xFF))
-            data.append(UInt8((value >> 32) & 0xFF))
-            data.append(UInt8((value >> 24) & 0xFF))
-            data.append(UInt8((value >> 16) & 0xFF))
-            data.append(UInt8((value >> 8) & 0xFF))
-            data.append(UInt8(value & 0xFF))
-        } else {
-            throw HTTP3Error.varintOverflow
-        }
-    }
-
-    /// Decodes a QUIC variable-length integer starting at `offset` (relative to `0..<data.count`).
-    /// Returns `nil` without advancing `offset` when more bytes are needed.
-    public static func decode(_ data: Data, offset: inout Int) -> UInt64? {
-        let bytes = [UInt8](data)
-        return decode(bytes, offset: &offset)
-    }
-
-    public static func decode(_ bytes: [UInt8], offset: inout Int) -> UInt64? {
-        guard offset < bytes.count else { return nil }
-        let first = bytes[offset]
-        let length = 1 << Int(first >> 6)
-        guard offset + length <= bytes.count else { return nil }
-
-        var value = UInt64(first & 0x3F)
-        for i in 1..<length {
-            value = (value << 8) | UInt64(bytes[offset + i])
-        }
-        offset += length
-        return value
-    }
-}
-
 // MARK: - RFC 7541 Appendix B Static Huffman Codec
 
 public enum QPACKHuffman {
@@ -425,10 +341,10 @@ public enum QPACKStaticCodec {
 
         let authority: String
         if let explicitHost, !explicitHost.isEmpty {
-            authority = explicitHost
+            authority = PixAPHTTPWireSanitizer.sanitizeHeaderValue(explicitHost)
         } else {
-            let host = request.url.host ?? ""
-            if let port = request.url.port,
+            let host = PixAPHTTPWireSanitizer.sanitizeHeaderValue(request.url.host ?? "")
+            if let port = request.url.port, (1...65_535).contains(port),
                !((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
                 authority = "\(host):\(port)"
             } else {
@@ -436,13 +352,11 @@ public enum QPACKStaticCodec {
             }
         }
 
-        var path = request.url.path.isEmpty ? "/" : request.url.path
-        if let query = request.url.query, !query.isEmpty {
-            path += "?\(query)"
-        }
+        let path = PixAPHTTPWireSanitizer.percentEncodedRequestTarget(for: request.url)
+        let method = PixAPHTTPWireSanitizer.sanitizeMethod(request.method).uppercased()
 
         var headers: [(name: String, value: String)] = [
-            (":method", request.method.uppercased()),
+            (":method", method),
             (":scheme", scheme),
             (":authority", authority),
             (":path", path),
@@ -450,9 +364,10 @@ public enum QPACKStaticCodec {
 
         var hasAcceptEncoding = false
         var hasContentLength = false
-        for (rawKey, value) in request.headers {
-            let lower = rawKey.lowercased()
-            if forbiddenHTTP3Headers.contains(lower) { continue }
+        for (rawKey, rawValue) in request.headers {
+            let lower = PixAPHTTPWireSanitizer.sanitizeHeaderName(rawKey).lowercased()
+            if lower.isEmpty || forbiddenHTTP3Headers.contains(lower) { continue }
+            let value = PixAPHTTPWireSanitizer.sanitizeHeaderValue(rawValue)
             if lower == "accept-encoding" { hasAcceptEncoding = true }
             if lower == "content-length" { hasContentLength = true }
             headers.append((lower, value))
@@ -825,6 +740,9 @@ struct HTTP3ResponseStreamParser {
                 let available = bytes.count - idx
                 let take = Int(min(UInt64(available), remaining))
                 if take > 0 {
+                    guard rawBody.count + take <= PixAPHTTPWireSanitizer.maxResponseBodyBytes else {
+                        throw HTTP3Error.malformedFrame("HTTP/3 response body exceeds maximum size")
+                    }
                     rawBody.append(contentsOf: bytes[idx..<(idx + take)])
                     idx += take
                     onProgress?(Int64(rawBody.count), expectedContentLength)
@@ -990,7 +908,8 @@ struct HTTP3ResponseStreamParser {
             guard let firstCL = clValues.first,
                   clValues.allSatisfy({ $0 == firstCL }),
                   let expectedLen = Int64(firstCL),
-                  expectedLen >= 0 else {
+                  expectedLen >= 0,
+                  expectedLen <= Int64(PixAPHTTPWireSanitizer.maxResponseBodyBytes) else {
                 throw PixAPTransportError.malformedHTTPResponse("Invalid Content-Length: '\(clRaw)'")
             }
             expectedContentLength = expectedLen
@@ -1009,7 +928,7 @@ public enum DualEngineKind: String, Sendable, Equatable {
     case http3
 }
 
-/// Thread-safe per-IP & per-host health tracker coordinating TLS 1.3 ECH and UDP 443 HTTP/3 (QUIC):
+/// Thread-safe per-IP & per-host health tracker coordinating TCP 443 and UDP 443 HTTP/3 (QUIC):
 /// - Per-IP failures incur a 60s cooldown (unhealthy IPs are deprioritized behind healthy ones).
 /// - Two consecutive HTTP/3 failures on a host cool down HTTP/3 for 45s and prefer ECH / compat.
 /// - Any ECH connection/TLS/bootstrap failure immediately prefers HTTP/3 for 60s.
@@ -1506,11 +1425,11 @@ private final class HTTP3QUICSession: @unchecked Sendable {
 
         let effectiveTimeout = max(1, min(timeoutSeconds, 12))
         let gate = OSAllocatedUnfairLock<PendingOp<Void>>(initialState: PendingOp())
-        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { result, shouldClose in
+        let finish: @Sendable (Result<Void, Error>, Bool) -> Void = { [weak session] result, shouldClose in
             let pending = gate.withLock { $0.finish() }
             guard let pending else { return }
             if shouldClose {
-                session.close()
+                session?.close()
             }
             pending.resume(with: result)
         }
@@ -1573,8 +1492,13 @@ private final class HTTP3QUICSession: @unchecked Sendable {
 
         // Open RFC 9114 client unidirectional Control Stream (0x00 + empty SETTINGS 0x04 0x00)
         // and keep it open for the lifetime of the QUIC connection.
-        try await session.openControlStream(timeoutSeconds: effectiveTimeout)
-        return session
+        do {
+            try await session.openControlStream(timeoutSeconds: effectiveTimeout)
+            return session
+        } catch {
+            session.close()
+            throw error
+        }
     }
 
     private func acceptInboundStream(_ inbound: NWConnection) {

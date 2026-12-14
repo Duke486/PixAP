@@ -2276,13 +2276,18 @@ final class ArtworkDetailViewController: UIViewController,
                 return
             }
 
-            let pdfURL: URL? = await Task.detached(priority: .userInitiated) {
+            let renderTask = Task.detached(priority: .userInitiated) {
                 Self.renderPagesToTemporaryPDF(
                     fileURLs: resolvedFileURLs,
                     title: rawTitle,
                     artworkId: artworkId
                 )
-            }.value
+            }
+            let pdfURL: URL? = await withTaskCancellationHandler {
+                await renderTask.value
+            } onCancel: {
+                renderTask.cancel()
+            }
 
             await self.dismissPDFProgressAlertIfNeeded()
 
@@ -2390,26 +2395,30 @@ final class ArtworkDetailViewController: UIViewController,
         ]
 
         var wroteAnyPage = false
+        let maxPageSide: CGFloat = 4096
+        let sourceOptions: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
+        let thumbOptions: CFDictionary = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPageSide),
+        ] as CFDictionary
         let renderer = UIGraphicsPDFRenderer(bounds: .zero, format: format)
         do {
             try renderer.writePDF(to: destination) { ctx in
                 for fileURL in fileURLs {
                     if Task.isCancelled { break }
                     autoreleasepool {
-                        guard let image = UIImage(contentsOfFile: fileURL.path) else { return }
-                        let rawW = max(1, image.size.width * image.scale)
-                        let rawH = max(1, image.size.height * image.scale)
-                        let maxPageSide: CGFloat = 4096
-                        let scale = min(1.0, maxPageSide / max(rawW, rawH))
+                        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, sourceOptions),
+                              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else {
+                            return
+                        }
                         let pageRect = CGRect(
                             origin: .zero,
-                            size: CGSize(
-                                width: max(1, (rawW * scale).rounded()),
-                                height: max(1, (rawH * scale).rounded())
-                            )
+                            size: CGSize(width: max(1, cgImage.width), height: max(1, cgImage.height))
                         )
                         ctx.beginPage(withBounds: pageRect, pageInfo: [:])
-                        image.draw(in: pageRect)
+                        UIImage(cgImage: cgImage).draw(in: pageRect)
                         wroteAnyPage = true
                     }
                 }

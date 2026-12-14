@@ -646,6 +646,51 @@ final class PixAPNetworkTests: XCTestCase {
         XCTAssertFalse(tracker.isHTTP3InCooldown(for: host), "Streak must have reset after success")
     }
 
+    func testHTTPWireSanitizerPreservesPercentEncodingAndStripsCRLF() throws {
+        let urlWithSpacesAndCRLF = try XCTUnwrap(
+            URL(string: "https://app-api.pixiv.net/v1/search/illust%20test%0D%0AX-Evil:1?word=blue%20sky")
+        )
+        let target = PixAPHTTPWireSanitizer.percentEncodedRequestTarget(for: urlWithSpacesAndCRLF)
+        XCTAssertEqual(target, "/v1/search/illust%20test%0D%0AX-Evil:1?word=blue%20sky")
+        XCTAssertFalse(target.contains(" "))
+        XCTAssertFalse(target.contains("\r"))
+        XCTAssertFalse(target.contains("\n"))
+
+        let req = PixAPHTTPRequest(
+            method: "GET\r\nEvil",
+            url: urlWithSpacesAndCRLF,
+            headers: [
+                "Host": "app-api.pixiv.net\r\nEvilHost: 1",
+                "X-Custom": "ok\r\nInjected: bad",
+            ]
+        )
+        let encoded = HTTP11WireCodec.serializeRequest(req)
+        let wireText = try XCTUnwrap(String(data: encoded, encoding: .utf8))
+        XCTAssertTrue(wireText.hasPrefix("GETEvil /v1/search/illust%20test%0D%0AX-Evil:1?word=blue%20sky HTTP/1.1\r\n"))
+        XCTAssertFalse(wireText.contains("\r\nInjected:"))
+        XCTAssertFalse(wireText.contains("\r\nEvilHost:"))
+    }
+
+    func testHosterStoreStrictIPv4AndGlobalUnicastValidation() {
+        XCTAssertTrue(HosterStore.isValidIPv4("104.18.10.20"))
+        XCTAssertTrue(HosterStore.isValidIPv4("210.140.92.140"))
+        XCTAssertFalse(HosterStore.isValidIPv4("+1.2.3.4"))
+        XCTAssertFalse(HosterStore.isValidIPv4("01.2.3.4"))
+        XCTAssertFalse(HosterStore.isValidIPv4("1.2.3.256"))
+        XCTAssertFalse(HosterStore.isValidIPv4("1.2.3"))
+
+        XCTAssertTrue(HosterStore.isGlobalUnicastIPv4("104.18.10.20"))
+        XCTAssertTrue(HosterStore.isGlobalUnicastIPv4("210.140.92.140"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("127.0.0.1"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("10.0.0.1"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("172.16.5.4"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("192.168.1.1"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("169.254.169.254"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("100.64.0.1"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("0.0.0.0"))
+        XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("224.0.0.1"))
+    }
+
     private static func gzipCompress(_ input: Data) throws -> Data {
         var stream = z_stream()
         let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))

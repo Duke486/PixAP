@@ -69,7 +69,12 @@ struct AppDataSettingsView: View {
             } header: {
                 Text(model.l10n("settings_and_data_backup", fallback: "设置与数据备份"))
             } footer: {
-                Text(model.l10n("backup_multi_format_hint", fallback: "支持完整备份、单项记录与旧版备份导入"))
+                // 用户决策：直接关闭锁必须验证身份；若通过导入未开启锁的备份文件覆盖数据则允许关锁，并在备份导出界面以红色小字提醒用户妥善保管备份文件。
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.l10n("backup_multi_format_hint", fallback: "支持完整备份、单项记录与旧版备份导入"))
+                    Text(model.l10n("backup_export_keep_safe_warning", fallback: "导出的备份文件未加密，请妥善保管。"))
+                        .foregroundStyle(.red)
+                }
             }
 
             Section(header: Text(model.l10n("records_and_stats_backup", fallback: "记录与统计备份"))) {
@@ -240,6 +245,13 @@ private struct FullBackupExportOptionsSheet: View {
                         )
                     }
                     .listRowBackground(Color.pixapCardBackground)
+                }
+                Section {
+                    EmptyView()
+                } footer: {
+                    Text(model.l10n("backup_export_keep_safe_warning", fallback: "导出的备份文件未加密，请妥善保管。"))
+                        .font(.footnote)
+                        .foregroundStyle(.red)
                 }
             }
             .listStyle(.insetGrouped)

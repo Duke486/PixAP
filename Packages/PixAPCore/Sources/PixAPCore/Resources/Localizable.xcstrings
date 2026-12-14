@@ -2348,6 +2348,40 @@
         }
       }
     },
+    "backup_export_keep_safe_warning": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exported backup files are unencrypted. Please keep them in a safe place."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出したバックアップファイルは暗号化されていません。大切に保管してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내보낸 백업 파일은 암호화되어 있지 않으므로 안전하게 보관해 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出的备份文件未加密，请妥善保管。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出的備份檔案未加密，請妥善保管。"
+          }
+        }
+      }
+    },
     "backup_export_optional_items": {
       "localizations": {
         "en": {

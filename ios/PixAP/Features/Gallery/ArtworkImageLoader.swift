@@ -191,10 +191,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
     static func quantizedPixelBucket(for maxPixelDimension: CGFloat?) -> Int? {
         guard let raw = maxPixelDimension, raw.isFinite, raw > 0 else { return nil }
         let requested = Int(ceil(raw))
-        for bucket in downsampleBuckets where requested <= bucket {
-            return bucket
-        }
-        return nil
+        return downsampleBuckets.first { requested <= $0 } ?? downsampleBuckets.last
     }
 
     private init() {
@@ -1416,8 +1413,7 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             self.broadcastProgress(fraction, for: request)
         }
 
-        // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + `PixivImageSource` mirror +
-        // ECH image host handling + Referer headers).
+        // Pure-Swift `PixAPCore.PixAPImagePipeline` (disk cache + custom image host + Referer headers).
         let fetchTask = Task<Void, Never>(priority: priority ? .userInitiated : .utility) { [weak self] in
             guard let self else { return }
             do {
@@ -1534,11 +1530,8 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
             || lower.hasSuffix(".pixiv.net")
     }
 
-    /// Network hygiene: never bypass `PixAPRuntime.shared.imagePipeline` (ECH image
-    /// host & custom image mirror) with a naked `URLSession.shared` request for
-    /// Pixiv/pximg hosts. Fallback is permitted only for non-Pixiv external hosts
-    /// (e.g. GitHub avatars / external thumbnails), or for Pixiv hosts strictly in
-    /// `.standard` mode with the default host.
+    /// Network hygiene: route Pixiv/pximg hosts through `PixAPRuntime.shared.imagePipeline`;
+    /// `URLSession.shared` fallback is permitted only for external hosts or `.standard` default host.
     private func canUseURLSessionFallback(for url: URL) -> Bool {
         guard let host = url.host?.lowercased(), !host.isEmpty else {
             return false
@@ -1994,60 +1987,55 @@ final class NativeArtworkImageLoader: @unchecked Sendable {
         return baseKey
     }
 
+    private func canSafelyFallbackDecode(_ source: CGImageSource?, bucket: Int) -> Bool {
+        guard let source,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let pxW = props[kCGImagePropertyPixelWidth] as? Int,
+              let pxH = props[kCGImagePropertyPixelHeight] as? Int else { return true }
+        return max(pxW, pxH) <= max(bucket * 2, 4096)
+    }
+
     private func localImage(at path: String?, maxPixelBucket: Int? = nil) -> UIImage? {
         guard let path, !path.isEmpty else { return nil }
         let resolvedPath = DemoAssetBundle.filePath(for: path) ?? path
         if let bucket = maxPixelBucket {
-            let fileURL = URL(fileURLWithPath: resolvedPath)
-            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-            if let source = CGImageSourceCreateWithURL(fileURL as CFURL, sourceOptions as CFDictionary),
-               let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) {
-                return img
-            }
+            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: resolvedPath) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            if let source, let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) { return img }
+            guard canSafelyFallbackDecode(source, bucket: bucket) else { return nil }
         }
         return UIImage(contentsOfFile: resolvedPath)
     }
 
     private func decodedImage(from data: Data, maxPixelBucket: Int?) -> UIImage? {
         if let bucket = maxPixelBucket {
-            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-            if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
-               let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) {
-                return img
-            }
+            let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+            if let source, let img = decodeOrDownsampleImageSource(source, maxPixelBucket: bucket) { return img }
+            guard canSafelyFallbackDecode(source, bucket: bucket) else { return nil }
         }
         return UIImage(data: data)
     }
 
-    /// True ImageIO downsampling: decodes 4000x3000 JPEGs/PNGs directly into a
-    /// bounded thumbnail without ever allocating the full 48MB uncompressed bitmap.
-    /// When the source already fits `maxPixelBucket` with standard `.up` orientation,
-    /// decodes directly from the already-opened `CGImageSource` without re-opening the file.
+    /// True ImageIO downsampling without allocating full-resolution uncompressed bitmaps.
     private func decodeOrDownsampleImageSource(_ source: CGImageSource, maxPixelBucket: Int) -> UIImage? {
+        var targetMaxPixel = maxPixelBucket
         if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let pxW = props[kCGImagePropertyPixelWidth] as? Int,
            let pxH = props[kCGImagePropertyPixelHeight] as? Int,
            max(pxW, pxH) <= maxPixelBucket {
             let rawOrientation = (props[kCGImagePropertyOrientation] as? UInt32) ?? 1
             if rawOrientation == 1,
-               let cgImage = CGImageSourceCreateImageAtIndex(
-                   source,
-                   0,
-                   [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-               ) {
+               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
                 return UIImage(cgImage: cgImage)
             }
-            return nil
+            targetMaxPixel = max(1, max(pxW, pxH))
         }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelBucket,
+            kCGImageSourceThumbnailMaxPixelSize: targetMaxPixel,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 }

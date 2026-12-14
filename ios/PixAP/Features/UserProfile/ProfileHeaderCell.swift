@@ -757,7 +757,7 @@ final class ProfileNovelCell: UICollectionViewCell {
         }
         tagsStack.isHidden = displayedTags.isEmpty
 
-        let effectiveMode = novel.isR18 ? nsfwMode : "show"
+        let effectiveMode = (nsfwMode == "mask" || nsfwMode == "replace") ? nsfwMode : "show"
         let replaces = effectiveMode == "replace"
         let blurred = effectiveMode == "mask"
         coverImageView.isHidden = replaces

@@ -215,6 +215,7 @@ final class TranslationUsageTracker: ObservableObject {
     }
 
     func recordAPIUsage(prompt: Int, cacheHit: Int, completion: Int) {
+        guard !AppSettingsStore.isDemoModeEnabled(defaults: defaults) else { return }
         promptTokens += max(0, prompt)
         promptCacheHitTokens += max(0, cacheHit)
         completionTokens += max(0, completion)
@@ -223,6 +224,7 @@ final class TranslationUsageTracker: ObservableObject {
     }
 
     func recordLocalCacheHit(count: Int = 1) {
+        guard !AppSettingsStore.isDemoModeEnabled(defaults: defaults) else { return }
         localCacheHits += max(1, count)
         markDirtyAndSchedulePersist()
     }
@@ -292,40 +294,62 @@ final class TranslationSettingsStore: ObservableObject {
     static let shared = TranslationSettingsStore()
 
     private enum Keys {
-        static let enabled = "pixap.ai_tr.enabled"
-        static let translateComments = "pixap.ai_tr.translate_comments"
-        static let translateImages = "pixap.ai_tr.translate_images"
-        static let autoTranslateImagesOnSwipe = "pixap.ai_tr.auto_translate_images_on_swipe"
-        static let imagePrefetchPages = "pixap.ai_tr.image_prefetch_pages"
-        static let novelAdvanced = "pixap.ai_tr.novel_advanced"
-        static let novelMemoryRetentionDays = "pixap.ai_tr.novel_memory_retention_days"
-        static let baseURL = "pixap.ai_tr.base_url"
-        static let model = "pixap.ai_tr.model"
-        static let maxConcurrency = "pixap.ai_tr.max_concurrency"
-        static let appleNativeFallback = "pixap.ai_tr.apple_native_fallback"
-        static let visionSupportCache = "pixap.ai_tr.vision_support_cache"
+        nonisolated static let enabled = "enabled"
+        nonisolated static let translateComments = "translate_comments"
+        nonisolated static let translateImages = "translate_images"
+        nonisolated static let autoTranslateImagesOnSwipe = "auto_translate_images_on_swipe"
+        nonisolated static let imagePrefetchPages = "image_prefetch_pages"
+        nonisolated static let novelAdvanced = "novel_advanced"
+        nonisolated static let novelMemoryRetentionDays = "novel_memory_retention_days"
+        nonisolated static let baseURL = "base_url"
+        nonisolated static let model = "model"
+        nonisolated static let maxConcurrency = "max_concurrency"
+        nonisolated static let appleNativeFallback = "apple_native_fallback"
+        nonisolated static let visionSupportCache = "vision_support_cache"
     }
 
-    static let defaultNovelMemoryRetentionDays = 14
-    static let maxImagePrefetchPages = 5
+    private nonisolated static func storageKey(_ suffix: String, demoMode: Bool) -> String {
+        demoMode ? "pixap.demo.ai_tr.\(suffix)" : "pixap.ai_tr.\(suffix)"
+    }
+
+    nonisolated static let defaultNovelMemoryRetentionDays = 14
+    nonisolated static let maxImagePrefetchPages = 5
 
     private let defaults: UserDefaults
     private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
     /// Suppresses re-entrant `UserDefaults.didChangeNotification` handling during own writes.
     private var isWritingOwnDefaults = false
-    /// In-memory mirror of the Keychain API key so `snapshot` never triggers synchronous
-    /// Keychain IPC (`SecItemCopyMatching`) on the MainActor hot path.
-    private var cachedAPIKey: String
-
-    private func writeDefault(_ value: Any?, forKey key: String) {
-        isWritingOwnDefaults = true
-        defer { isWritingOwnDefaults = false }
-        defaults.set(value, forKey: key)
+    /// Suppresses `didSet` persistence & broadcasts while reloading properties across Live <-> DemoMode switches.
+    private var isSuppressingPropertyPersistence = false
+    /// In-memory mirror of the live Keychain API key (or ephemeral DemoMode key) so `snapshot`
+    /// never triggers synchronous Keychain IPC (`SecItemCopyMatching`) on the MainActor hot path.
+    private var liveCachedAPIKey: String
+    private var demoCachedAPIKey: String = ""
+    private var cachedAPIKey: String {
+        get { isDemoMode ? demoCachedAPIKey : liveCachedAPIKey }
+        set {
+            if isDemoMode {
+                demoCachedAPIKey = newValue
+            } else {
+                liveCachedAPIKey = newValue
+            }
+        }
     }
 
-    @Published var isEnabled: Bool {
+    private func writeDefault(_ value: Any?, forKey suffix: String) {
+        guard !isSuppressingPropertyPersistence else { return }
+        isWritingOwnDefaults = true
+        defer { isWritingOwnDefaults = false }
+        defaults.set(value, forKey: Self.storageKey(suffix, demoMode: isDemoMode))
+    }
+
+    private func hasStoredDefault(forKey suffix: String) -> Bool {
+        defaults.object(forKey: Self.storageKey(suffix, demoMode: isDemoMode)) != nil
+    }
+
+        @Published var isEnabled: Bool {
         didSet {
-            guard oldValue != isEnabled else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != isEnabled else { return }
             writeDefault(isEnabled, forKey: Keys.enabled)
             broadcastStateChange()
         }
@@ -333,7 +357,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     @Published var translateComments: Bool {
         didSet {
-            guard oldValue != translateComments else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != translateComments else { return }
             writeDefault(translateComments, forKey: Keys.translateComments)
             broadcastStateChange()
         }
@@ -342,7 +366,7 @@ final class TranslationSettingsStore: ObservableObject {
     // 用户决策：图片翻译为实验性功能，默认关闭；未开启时不展示大图查看器中的图片翻译按钮。
     @Published var translateImages: Bool {
         didSet {
-            guard oldValue != translateImages else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != translateImages else { return }
             writeDefault(translateImages, forKey: Keys.translateImages)
             broadcastStateChange()
         }
@@ -352,7 +376,7 @@ final class TranslationSettingsStore: ObservableObject {
     // 「预先翻译页数」依赖「自动图片翻译」开启（关闭时置灰禁用且不生效）。
     @Published var autoTranslateImagesOnSwipe: Bool {
         didSet {
-            guard oldValue != autoTranslateImagesOnSwipe else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != autoTranslateImagesOnSwipe else { return }
             writeDefault(autoTranslateImagesOnSwipe, forKey: Keys.autoTranslateImagesOnSwipe)
             broadcastStateChange()
         }
@@ -367,7 +391,7 @@ final class TranslationSettingsStore: ObservableObject {
                 imagePrefetchPages = clamped
                 return
             }
-            guard oldValue != clamped else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != clamped else { return }
             writeDefault(clamped, forKey: Keys.imagePrefetchPages)
             broadcastStateChange()
         }
@@ -375,7 +399,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     @Published var novelAdvancedTranslationEnabled: Bool {
         didSet {
-            guard oldValue != novelAdvancedTranslationEnabled else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != novelAdvancedTranslationEnabled else { return }
             writeDefault(novelAdvancedTranslationEnabled, forKey: Keys.novelAdvanced)
             broadcastStateChange()
         }
@@ -384,7 +408,7 @@ final class TranslationSettingsStore: ObservableObject {
     /// Sliding retention period in days for per-novel Story Bible cache (`0` = never expire).
     @Published var novelMemoryRetentionDays: Int {
         didSet {
-            guard oldValue != novelMemoryRetentionDays else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != novelMemoryRetentionDays else { return }
             writeDefault(novelMemoryRetentionDays, forKey: Keys.novelMemoryRetentionDays)
             broadcastStateChange()
         }
@@ -392,7 +416,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     @Published var baseURL: String {
         didSet {
-            guard oldValue != baseURL else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != baseURL else { return }
             writeDefault(baseURL, forKey: Keys.baseURL)
             refreshCachedVisionSupportStatus()
             broadcastStateChange()
@@ -401,7 +425,7 @@ final class TranslationSettingsStore: ObservableObject {
 
     @Published var model: String {
         didSet {
-            guard oldValue != model else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != model else { return }
             writeDefault(model, forKey: Keys.model)
             refreshCachedVisionSupportStatus()
             broadcastStateChange()
@@ -415,7 +439,7 @@ final class TranslationSettingsStore: ObservableObject {
                 maxConcurrency = clamped
                 return
             }
-            guard oldValue != clamped else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != clamped else { return }
             writeDefault(clamped, forKey: Keys.maxConcurrency)
             broadcastStateChange()
         }
@@ -424,7 +448,7 @@ final class TranslationSettingsStore: ObservableObject {
     // 用户决策：接入 Apple 原生端侧 Translation 框架作为无远程 AI 时的离线默认源，以及远程翻译受限或失败时的端侧离线回退。
     @Published var appleNativeFallbackEnabled: Bool {
         didSet {
-            guard oldValue != appleNativeFallbackEnabled else { return }
+            guard !isSuppressingPropertyPersistence, oldValue != appleNativeFallbackEnabled else { return }
             writeDefault(appleNativeFallbackEnabled, forKey: Keys.appleNativeFallback)
             broadcastStateChange()
         }
@@ -449,52 +473,54 @@ final class TranslationSettingsStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let demo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
-        let savedKey = TranslationKeychain.loadAPIKey()
-        self.cachedAPIKey = savedKey
+        let savedLiveKey = TranslationKeychain.loadAPIKey()
+        self.liveCachedAPIKey = savedLiveKey
         self.isDemoMode = demo
-        self.hasAPIKey = !savedKey.isEmpty
+        let activeKey = demo ? "" : savedLiveKey
+        self.hasAPIKey = !activeKey.isEmpty
         self.currentLanguage = AppLanguagePolicy.current(defaults: defaults)
 
-        if defaults.object(forKey: Keys.enabled) != nil {
-            self.isEnabled = defaults.bool(forKey: Keys.enabled)
+        let k: (String) -> String = { Self.storageKey($0, demoMode: demo) }
+        if defaults.object(forKey: k(Keys.enabled)) != nil {
+            self.isEnabled = defaults.bool(forKey: k(Keys.enabled))
         } else {
-            // Default ON when DemoMode or key exists; otherwise ready as soon as user enters key.
-            self.isEnabled = demo || !savedKey.isEmpty
+            self.isEnabled = demo || !activeKey.isEmpty
         }
 
-        if defaults.object(forKey: Keys.translateComments) != nil {
-            self.translateComments = defaults.bool(forKey: Keys.translateComments)
+        if defaults.object(forKey: k(Keys.translateComments)) != nil {
+            self.translateComments = defaults.bool(forKey: k(Keys.translateComments))
         } else {
             self.translateComments = true
         }
 
-        self.translateImages = defaults.bool(forKey: Keys.translateImages)
-        self.autoTranslateImagesOnSwipe = defaults.bool(forKey: Keys.autoTranslateImagesOnSwipe)
-        self.imagePrefetchPages = min(max(defaults.integer(forKey: Keys.imagePrefetchPages), 0), Self.maxImagePrefetchPages)
+        self.translateImages = defaults.bool(forKey: k(Keys.translateImages))
+        self.autoTranslateImagesOnSwipe = defaults.bool(forKey: k(Keys.autoTranslateImagesOnSwipe))
+        self.imagePrefetchPages = min(max(defaults.integer(forKey: k(Keys.imagePrefetchPages)), 0), Self.maxImagePrefetchPages)
 
-        self.novelAdvancedTranslationEnabled = defaults.bool(forKey: Keys.novelAdvanced)
-        if defaults.object(forKey: Keys.novelMemoryRetentionDays) != nil {
-            self.novelMemoryRetentionDays = max(0, defaults.integer(forKey: Keys.novelMemoryRetentionDays))
+        self.novelAdvancedTranslationEnabled = defaults.bool(forKey: k(Keys.novelAdvanced))
+        if defaults.object(forKey: k(Keys.novelMemoryRetentionDays)) != nil {
+            self.novelMemoryRetentionDays = max(0, defaults.integer(forKey: k(Keys.novelMemoryRetentionDays)))
         } else {
             self.novelMemoryRetentionDays = Self.defaultNovelMemoryRetentionDays
         }
 
-        self.baseURL = defaults.string(forKey: Keys.baseURL) ?? TranslationConfigSnapshot.defaultBaseURL
-        self.model = defaults.string(forKey: Keys.model) ?? TranslationConfigSnapshot.defaultModel
+        self.baseURL = defaults.string(forKey: k(Keys.baseURL)) ?? TranslationConfigSnapshot.defaultBaseURL
+        self.model = defaults.string(forKey: k(Keys.model)) ?? TranslationConfigSnapshot.defaultModel
 
-        let savedConc = defaults.integer(forKey: Keys.maxConcurrency)
+        let savedConc = defaults.integer(forKey: k(Keys.maxConcurrency))
         self.maxConcurrency = savedConc > 0
             ? min(max(savedConc, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
             : TranslationConfigSnapshot.defaultMaxConcurrency
 
-        if defaults.object(forKey: Keys.appleNativeFallback) != nil {
-            self.appleNativeFallbackEnabled = defaults.bool(forKey: Keys.appleNativeFallback)
+        if defaults.object(forKey: k(Keys.appleNativeFallback)) != nil {
+            self.appleNativeFallbackEnabled = defaults.bool(forKey: k(Keys.appleNativeFallback))
         } else {
             self.appleNativeFallbackEnabled = true
         }
 
         self.visionSupportStatus = Self.loadVisionSupportStatus(
             defaults: defaults,
+            demoMode: demo,
             baseURL: self.baseURL,
             model: self.model
         )
@@ -652,7 +678,7 @@ final class TranslationSettingsStore: ObservableObject {
             )
         }
 
-        if anyInstalled && appleNativeFallbackEnabled && !isEnabled && defaults.object(forKey: Keys.enabled) == nil {
+        if anyInstalled && appleNativeFallbackEnabled && !isEnabled && !hasStoredDefault(forKey: Keys.enabled) {
             isEnabled = true
         }
         if changed {
@@ -666,12 +692,14 @@ final class TranslationSettingsStore: ObservableObject {
         guard trimmed != cachedAPIKey || circuitBrokenMessage != nil else {
             return true
         }
-        guard TranslationKeychain.save(apiKey: trimmed) else {
-            return false
+        if !isDemoMode {
+            guard TranslationKeychain.save(apiKey: trimmed) else {
+                return false
+            }
         }
         cachedAPIKey = trimmed
         hasAPIKey = !trimmed.isEmpty
-        if hasAPIKey && !isEnabled && defaults.object(forKey: Keys.enabled) == nil {
+        if hasAPIKey && !isEnabled && !hasStoredDefault(forKey: Keys.enabled) {
             isEnabled = true
         }
         circuitBrokenMessage = nil
@@ -690,10 +718,11 @@ final class TranslationSettingsStore: ObservableObject {
 
     private static func loadVisionSupportStatus(
         defaults: UserDefaults,
+        demoMode: Bool,
         baseURL: String,
         model: String
     ) -> VisionSupportStatus {
-        let dict = defaults.dictionary(forKey: Keys.visionSupportCache) as? [String: String] ?? [:]
+        let dict = defaults.dictionary(forKey: storageKey(Keys.visionSupportCache, demoMode: demoMode)) as? [String: String] ?? [:]
         let key = visionCacheKey(baseURL: baseURL, model: model)
         return dict[key].flatMap(VisionSupportStatus.init(rawValue:)) ?? .unknown
     }
@@ -736,7 +765,7 @@ final class TranslationSettingsStore: ObservableObject {
     }
 
     private func refreshCachedVisionSupportStatus() {
-        let next = Self.loadVisionSupportStatus(defaults: defaults, baseURL: baseURL, model: model)
+        let next = Self.loadVisionSupportStatus(defaults: defaults, demoMode: isDemoMode, baseURL: baseURL, model: model)
         if visionSupportStatus != next {
             visionSupportStatus = next
         }
@@ -749,7 +778,8 @@ final class TranslationSettingsStore: ObservableObject {
     func recordVisionSupportStatus(_ status: VisionSupportStatus, baseURL targetBaseURL: String? = nil, model targetModel: String? = nil) {
         let b = targetBaseURL ?? baseURL
         let m = targetModel ?? model
-        var dict = defaults.dictionary(forKey: Keys.visionSupportCache) as? [String: String] ?? [:]
+        let storageKeyName = Self.storageKey(Keys.visionSupportCache, demoMode: isDemoMode)
+        var dict = defaults.dictionary(forKey: storageKeyName) as? [String: String] ?? [:]
         let key = Self.visionCacheKey(baseURL: b, model: m)
         if status == .unknown {
             dict.removeValue(forKey: key)
@@ -766,6 +796,55 @@ final class TranslationSettingsStore: ObservableObject {
         maxConcurrency = TranslationConfigSnapshot.defaultMaxConcurrency
     }
 
+    private func reloadModeScopedValuesFromDefaults(demo: Bool) {
+        isSuppressingPropertyPersistence = true
+        defer { isSuppressingPropertyPersistence = false }
+
+        if !demo {
+            liveCachedAPIKey = TranslationKeychain.loadAPIKey()
+        }
+        let activeKey = demo ? demoCachedAPIKey : liveCachedAPIKey
+        hasAPIKey = !activeKey.isEmpty
+        let k: (String) -> String = { Self.storageKey($0, demoMode: demo) }
+
+        if defaults.object(forKey: k(Keys.enabled)) != nil {
+            isEnabled = defaults.bool(forKey: k(Keys.enabled))
+        } else {
+            isEnabled = demo || !activeKey.isEmpty || (appleNativeFallbackEnabled && hasInstalledAppleOfflinePack)
+        }
+        if defaults.object(forKey: k(Keys.translateComments)) != nil {
+            translateComments = defaults.bool(forKey: k(Keys.translateComments))
+        } else {
+            translateComments = true
+        }
+        translateImages = defaults.bool(forKey: k(Keys.translateImages))
+        autoTranslateImagesOnSwipe = defaults.bool(forKey: k(Keys.autoTranslateImagesOnSwipe))
+        imagePrefetchPages = min(max(defaults.integer(forKey: k(Keys.imagePrefetchPages)), 0), Self.maxImagePrefetchPages)
+        novelAdvancedTranslationEnabled = defaults.bool(forKey: k(Keys.novelAdvanced))
+        if defaults.object(forKey: k(Keys.novelMemoryRetentionDays)) != nil {
+            novelMemoryRetentionDays = max(0, defaults.integer(forKey: k(Keys.novelMemoryRetentionDays)))
+        } else {
+            novelMemoryRetentionDays = Self.defaultNovelMemoryRetentionDays
+        }
+        baseURL = defaults.string(forKey: k(Keys.baseURL)) ?? TranslationConfigSnapshot.defaultBaseURL
+        model = defaults.string(forKey: k(Keys.model)) ?? TranslationConfigSnapshot.defaultModel
+        let savedConc = defaults.integer(forKey: k(Keys.maxConcurrency))
+        maxConcurrency = savedConc > 0
+            ? min(max(savedConc, 2), TranslationConfigSnapshot.maxAllowedConcurrency)
+            : TranslationConfigSnapshot.defaultMaxConcurrency
+        if defaults.object(forKey: k(Keys.appleNativeFallback)) != nil {
+            appleNativeFallbackEnabled = defaults.bool(forKey: k(Keys.appleNativeFallback))
+        } else {
+            appleNativeFallbackEnabled = true
+        }
+        visionSupportStatus = Self.loadVisionSupportStatus(
+            defaults: defaults,
+            demoMode: demo,
+            baseURL: baseURL,
+            model: model
+        )
+    }
+
     func syncExternalDefaultsIfNeeded() {
         let latestLang = AppLanguagePolicy.current(defaults: defaults)
         let latestDemo = AppSettingsStore.isDemoModeEnabled(defaults: defaults)
@@ -779,10 +858,25 @@ final class TranslationSettingsStore: ObservableObject {
         }
         if latestDemo != isDemoMode {
             isDemoMode = latestDemo
-            if latestDemo && defaults.object(forKey: Keys.enabled) == nil {
-                isEnabled = true
-            }
+            TranslationCacheStore.shared.handleModeDidChange()
+            reloadModeScopedValuesFromDefaults(demo: latestDemo)
+            circuitBrokenMessage = nil
             changed = true
+        } else {
+            let before = (
+                isEnabled, translateComments, translateImages, autoTranslateImagesOnSwipe,
+                imagePrefetchPages, novelAdvancedTranslationEnabled, novelMemoryRetentionDays,
+                baseURL, model, maxConcurrency, appleNativeFallbackEnabled
+            )
+            reloadModeScopedValuesFromDefaults(demo: latestDemo)
+            let after = (
+                isEnabled, translateComments, translateImages, autoTranslateImagesOnSwipe,
+                imagePrefetchPages, novelAdvancedTranslationEnabled, novelMemoryRetentionDays,
+                baseURL, model, maxConcurrency, appleNativeFallbackEnabled
+            )
+            if String(describing: before) != String(describing: after) {
+                changed = true
+            }
         }
         if langChanged {
             Task { @MainActor [weak self] in
@@ -792,6 +886,73 @@ final class TranslationSettingsStore: ObservableObject {
         if changed {
             broadcastStateChange()
         }
+    }
+
+    /// Exports non-secret AI translation preferences into a full settings backup.
+    /// Security invariant: NEVER exports or restores `baseURL` (API endpoint host) so importing a third-party
+    /// backup file can never redirect the user's local Keychain API key to an untrusted endpoint.
+    nonisolated static func attachToFullBackupJSON(
+        _ payload: Data,
+        defaults: UserDefaults = .standard,
+        demoMode: Bool
+    ) -> Data {
+        guard var root = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] else {
+            return payload
+        }
+        let k: (String) -> String = { storageKey($0, demoMode: demoMode) }
+        var section: [String: Any] = [
+            "translateComments": defaults.object(forKey: k(Keys.translateComments)) != nil ? defaults.bool(forKey: k(Keys.translateComments)) : true,
+            "translateImages": defaults.bool(forKey: k(Keys.translateImages)),
+            "autoTranslateImagesOnSwipe": defaults.bool(forKey: k(Keys.autoTranslateImagesOnSwipe)),
+            "imagePrefetchPages": min(max(defaults.integer(forKey: k(Keys.imagePrefetchPages)), 0), maxImagePrefetchPages),
+            "novelAdvanced": defaults.bool(forKey: k(Keys.novelAdvanced)),
+            "novelMemoryRetentionDays": defaults.object(forKey: k(Keys.novelMemoryRetentionDays)) != nil
+                ? max(0, defaults.integer(forKey: k(Keys.novelMemoryRetentionDays)))
+                : defaultNovelMemoryRetentionDays,
+            "model": defaults.string(forKey: k(Keys.model)) ?? TranslationConfigSnapshot.defaultModel,
+            "maxConcurrency": defaults.integer(forKey: k(Keys.maxConcurrency)) > 0
+                ? min(max(defaults.integer(forKey: k(Keys.maxConcurrency)), 2), TranslationConfigSnapshot.maxAllowedConcurrency)
+                : TranslationConfigSnapshot.defaultMaxConcurrency,
+            "appleNativeFallback": defaults.object(forKey: k(Keys.appleNativeFallback)) != nil ? defaults.bool(forKey: k(Keys.appleNativeFallback)) : true,
+        ]
+        if defaults.object(forKey: k(Keys.enabled)) != nil {
+            section["enabled"] = defaults.bool(forKey: k(Keys.enabled))
+        }
+        root["aiTranslationSettings"] = section
+        let opts: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? JSONSerialization.data(withJSONObject: root, options: opts)) ?? payload
+    }
+
+    @discardableResult
+    nonisolated static func restoreFromBackupJSONIfPresent(
+        _ payload: Data,
+        defaults: UserDefaults = .standard,
+        demoMode: Bool
+    ) -> Bool {
+        guard let root = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+              let section = root["aiTranslationSettings"] as? [String: Any] else {
+            return false
+        }
+        let k: (String) -> String = { storageKey($0, demoMode: demoMode) }
+        // Security invariant: intentionally ignore any `baseURL` field in imported JSON so an imported
+        // backup can NEVER redirect an existing or future Keychain API key to an attacker-controlled host.
+        if let v = section["enabled"] as? Bool { defaults.set(v, forKey: k(Keys.enabled)) }
+        if let v = section["translateComments"] as? Bool { defaults.set(v, forKey: k(Keys.translateComments)) }
+        if let v = section["translateImages"] as? Bool { defaults.set(v, forKey: k(Keys.translateImages)) }
+        if let v = section["autoTranslateImagesOnSwipe"] as? Bool { defaults.set(v, forKey: k(Keys.autoTranslateImagesOnSwipe)) }
+        if let v = section["imagePrefetchPages"] as? Int {
+            defaults.set(min(max(v, 0), maxImagePrefetchPages), forKey: k(Keys.imagePrefetchPages))
+        }
+        if let v = section["novelAdvanced"] as? Bool { defaults.set(v, forKey: k(Keys.novelAdvanced)) }
+        if let v = section["novelMemoryRetentionDays"] as? Int {
+            defaults.set(max(0, v), forKey: k(Keys.novelMemoryRetentionDays))
+        }
+        if let v = section["model"] as? String { defaults.set(v, forKey: k(Keys.model)) }
+        if let v = section["maxConcurrency"] as? Int {
+            defaults.set(min(max(v, 2), TranslationConfigSnapshot.maxAllowedConcurrency), forKey: k(Keys.maxConcurrency))
+        }
+        if let v = section["appleNativeFallback"] as? Bool { defaults.set(v, forKey: k(Keys.appleNativeFallback)) }
+        return true
     }
 
     private func broadcastStateChange() {

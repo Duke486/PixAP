@@ -1488,17 +1488,17 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     private func extractPixivAuthCallback(from url: URL) -> String? {
-        if url.scheme == "pixiv", let host = url.host, host.contains("account") {
+        if url.scheme?.lowercased() == "pixiv", let host = url.host?.lowercased(), host == "account" {
             return url.absoluteString
         }
-        // Handle Pixiv's https redirect wrapper carrying `pixiv://account/login?code=...` or `?code=...`
-        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            if let host = url.host, host.contains("pixiv"),
-               url.path.contains("/web/v1/users/auth/pixiv/callback"),
-               let code = components.queryItems?.first(where: { $0.name == "code" })?.value,
-               !code.isEmpty {
-                return "pixiv://account/login?code=\(code)"
-            }
+        // Handle Pixiv's https redirect wrapper carrying `?code=...`
+        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let host = url.host?.lowercased(), (host == "app-api.pixiv.net" || host.hasSuffix(".pixiv.net")),
+           url.path == "/web/v1/users/auth/pixiv/callback",
+           let code = components.queryItems?.first(where: { $0.name == "code" })?.value, !code.isEmpty {
+            var cb = URLComponents(string: "pixiv://account/login")
+            cb?.queryItems = [URLQueryItem(name: "code", value: code)]
+            return cb?.string
         }
         return nil
     }

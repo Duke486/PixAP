@@ -1259,6 +1259,9 @@ final class SearchResultViewController: UIViewController,
     }
 
     private func invalidateFilterDependentTabsAndFetchCurrent(persistPreferences: Bool = false) {
+        artworkPrefetcher?.cancelAll()
+        illustRequestToken += 1; mangaRequestToken += 1; novelRequestToken += 1; novelDatasetResetGeneration += 1
+        isLoadingIllusts = false; isLoadingManga = false; isLoadingNovels = false
         illustArtworks = []
         illustNextUrl = nil
         hasLoadedIllusts = false
@@ -2293,8 +2296,9 @@ final class SearchResultViewController: UIViewController,
                 return cell
             }
             let item = list[indexPath.item]
+            let itemId = item.id
             artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(at: indexPath.item)
+                self?.toggleBookmark(artworkId: itemId)
             }
             return artworkCell
         } else if collectionView === novelCollectionView {
@@ -2306,9 +2310,10 @@ final class SearchResultViewController: UIViewController,
                 return cell
             }
             let novel = novels[indexPath.item]
+            let novelId = novel.id
             novelCell.configure(with: novel, nsfwMode: NovelContentFilter.coverMaskMode(for: novel, allowAI: filterState.searchAIType != 1))
             novelCell.onToggleBookmark = { [weak self] in
-                self?.toggleNovelBookmark(at: indexPath.item)
+                self?.toggleNovelBookmark(novelId: novelId)
             }
             return novelCell
         } else {
@@ -2320,6 +2325,7 @@ final class SearchResultViewController: UIViewController,
                 return cell
             }
             let artist = artists[indexPath.item]
+            let artistId = artist.id
             artistCell.configure(with: artist, nsfwMode: config.effectiveNsfwMode)
             artistCell.onTapArtist = { [weak self] in
                 guard let self,
@@ -2328,10 +2334,10 @@ final class SearchResultViewController: UIViewController,
                 self.openArtistProfile(artist)
             }
             artistCell.onToggleFollow = { [weak self] in
-                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: false)
+                self?.toggleFollowArtist(userId: artistId, forcePrivate: false)
             }
             artistCell.onTogglePrivateFollow = { [weak self] _ in
-                self?.toggleFollowArtist(at: indexPath.item, forcePrivate: true)
+                self?.toggleFollowArtist(userId: artistId, forcePrivate: true)
             }
             artistCell.onTapArtwork = { [weak self] artIndex, _ in
                 guard let self,
@@ -2496,12 +2502,11 @@ final class SearchResultViewController: UIViewController,
 
     // MARK: - Helpers
 
-    private func toggleBookmark(at index: Int) {
+    private func toggleBookmark(artworkId: Int) {
         let isManga = (selectedTab == 1)
         let list = isManga ? mangaArtworks : illustArtworks
-        guard list.indices.contains(index) else { return }
+        guard let index = list.firstIndex(where: { $0.id == artworkId }) else { return }
         let current = list[index]
-        let artworkId = current.id
         let previousBookmarked = current.isBookmarked
         let optimistic = current.withBookmarked(!previousBookmarked)
         applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: optimistic.isBookmarked)
@@ -2530,7 +2535,7 @@ final class SearchResultViewController: UIViewController,
             if selectedTab == 1 {
                 if let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
                     cell.configure(with: updated, config: config) { [weak self] in
-                        self?.toggleBookmark(at: idx)
+                        self?.toggleBookmark(artworkId: artworkId)
                     }
                 }
                 if activeArtistZoomID == nil {
@@ -2544,7 +2549,7 @@ final class SearchResultViewController: UIViewController,
             if selectedTab == 0 {
                 if let cell = illustCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
                     cell.configure(with: updated, config: config) { [weak self] in
-                        self?.toggleBookmark(at: idx)
+                        self?.toggleBookmark(artworkId: artworkId)
                     }
                 }
                 if activeArtistZoomID == nil {
@@ -2554,8 +2559,8 @@ final class SearchResultViewController: UIViewController,
         }
     }
 
-    private func toggleNovelBookmark(at index: Int) {
-        guard novels.indices.contains(index) else { return }
+    private func toggleNovelBookmark(novelId: Int) {
+        guard let index = novels.firstIndex(where: { $0.id == novelId }) else { return }
         let current = novels[index]
         guard novelBookmarkInFlightTokens[current.id] == nil else { return }
         let reqToken = UUID()
@@ -2569,7 +2574,7 @@ final class SearchResultViewController: UIViewController,
         novels[index].totalBookmarks = max(0, novels[index].totalBookmarks + (next ? 1 : -1))
         if let cell = novelCollectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? NativeNovelSearchResultCell {
             cell.configure(with: novels[index], nsfwMode: NovelContentFilter.coverMaskMode(for: novels[index], allowAI: allowAI))
-            cell.onToggleBookmark = { [weak self] in self?.toggleNovelBookmark(at: index) }
+            cell.onToggleBookmark = { [weak self] in self?.toggleNovelBookmark(novelId: novelId) }
         }
         Task { @MainActor [weak self] in
             defer {
@@ -2603,7 +2608,7 @@ final class SearchResultViewController: UIViewController,
         novels[idx].totalBookmarks = max(0, novels[idx].totalBookmarks + (bookmarked ? 1 : -1))
         if let cell = novelCollectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? NativeNovelSearchResultCell {
             cell.configure(with: novels[idx], nsfwMode: NovelContentFilter.coverMaskMode(for: novels[idx], allowAI: filterState.searchAIType != 1))
-            cell.onToggleBookmark = { [weak self] in self?.toggleNovelBookmark(at: idx) }
+            cell.onToggleBookmark = { [weak self] in self?.toggleNovelBookmark(novelId: nid) }
         }
     }
 
@@ -2667,11 +2672,10 @@ final class SearchResultViewController: UIViewController,
     }
     #endif
 
-    private func toggleFollowArtist(at index: Int, forcePrivate: Bool = false) {
-        guard artists.indices.contains(index) else { return }
+    private func toggleFollowArtist(userId: Int, forcePrivate: Bool = false) {
+        guard let index = artists.firstIndex(where: { $0.id == userId }) else { return }
         let previousFollowed = artists[index].isFollowed
         let nextFollowed = forcePrivate ? true : !previousFollowed
-        let userId = artists[index].id
         artists[index].isFollowed = nextFollowed
         artistCollectionView.reloadItems(at: [IndexPath(item: index, section: 0)])
         Task { @MainActor [weak self] in

@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -137,6 +138,7 @@ public final class PixAPRuntime: @unchecked Sendable {
             return previous
         }
         if let old {
+            old.retiredState.withLock { $0 = true }
             old.closeAllDatabases()
             Task.detached(priority: .utility) {
                 await old.downloads.cancelAllActive()
@@ -146,6 +148,9 @@ public final class PixAPRuntime: @unchecked Sendable {
         replacement.bootstrap()
         return replacement
     }
+
+    private let retiredState = OSAllocatedUnfairLock<Bool>(initialState: false)
+    public var isRetired: Bool { retiredState.withLock { $0 } }
 
     public let locations: StorageLocations
     public let settings: AppSettingsStore
@@ -196,7 +201,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         )
         self.settings = AppSettingsStore(
             defaults: defaults,
-            appGroupDefaults: UserDefaults(suiteName: StorageLocations.appGroupIdentifier),
+            appGroupDefaults: AppSettingsStore.defaultAppGroupDefaults(),
             isDemoMode: demoActive,
             isPadDevice: isPad
         )
@@ -206,7 +211,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         self.tagHistoryStore = TagHistoryStore(locations: locations)
         self.kvStore = KeyValueStore(locations: locations)
         self.taskStore = DownloadTaskStore(locations: locations)
-        self.glanceStore = GlanceIllustStore(locations: locations)
+        self.glanceStore = GlanceIllustStore(locations: locations, appGroupDefaults: settings.appGroupDefaults)
         self.novelHistoryStore = NovelHistoryStore(locations: locations)
         self.novelViewerStore = NovelViewerStore(locations: locations)
         self.novelBookmarkStore = NovelLocalBookmarkStore(locations: locations)
@@ -240,7 +245,8 @@ public final class PixAPRuntime: @unchecked Sendable {
             glanceStore: glanceStore,
             settings: settings,
             muteStore: muteStore,
-            imagePipeline: imagePipeline
+            imagePipeline: imagePipeline,
+            auth: auth
         )
     }
 
@@ -284,9 +290,11 @@ public final class PixAPRuntime: @unchecked Sendable {
         try? muteStore.reload()
         if settings.isDemoMode {
             muteStore.seedDemoSamplesIfNeeded(settings: settings)
-            browsingStatsStore.seedDemoStatsIfNeeded()
-            browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
-            Task.detached(priority: .background) { [imagePipeline] in
+            Task.detached(priority: .utility) { [weak self, browsingStatsStore, imagePipeline] in
+                guard self?.isRetired != true else { return }
+                browsingStatsStore.seedDemoStatsIfNeeded()
+                guard self?.isRetired != true else { return }
+                browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
                 await imagePipeline.pruneDemoGalleryCacheIfNeeded()
             }
         } else {
@@ -400,6 +408,8 @@ public final class PixAPRuntime: @unchecked Sendable {
     }
 
     public func recordHistory(illust: PixivIllust) {
+        guard !isRetired else { return }
+        let expectedEpoch = historyStore.currentClearEpoch
         let record = IllustHistoryRecord(
             illustId: illust.id,
             userId: illust.user.id,
@@ -411,52 +421,65 @@ public final class PixAPRuntime: @unchecked Sendable {
             illustAIType: illust.illustAIType,
             sanityLevel: illust.sanityLevel
         )
-        Task.detached(priority: .utility) { [historyStore] in
-            _ = try? historyStore.insert(record)
+        Task.detached(priority: .utility) { [weak self, historyStore] in
+            guard let self, !self.isRetired else { return }
+            _ = try? historyStore.insert(record, expectedClearEpoch: expectedEpoch)
         }
     }
 
     // MARK: - Local Browsing Statistics Recording (Strictly Opt-In, Per-Account Isolated)
 
     public func currentStatsAccountKey() async -> String {
-        let userId = await auth.activeAccount()?.userId
-        return BrowsingStatsAccountScope.key(forUserId: userId)
+        BrowsingStatsAccountScope.key(forUserId: auth.activeScopeSnapshot.userId)
     }
 
     public func recordStatsArtworkView(illust: PixivIllust, viewedAt: Date = Date()) {
-        guard settings.browsingStatsEnabled else { return }
-        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
-            let userId = await auth.activeAccount()?.userId
-            let key = BrowsingStatsAccountScope.key(forUserId: userId)
-            if (try? browsingStatsStore.recordArtworkView(accountKey: key, illust: illust, viewedAt: viewedAt)) == true {
+        guard settings.browsingStatsEnabled, !isRetired else { return }
+        let key = BrowsingStatsAccountScope.key(forUserId: auth.activeScopeSnapshot.userId)
+        let expectedSnapshot = browsingStatsStore.clearEpochSnapshot(forAccountKey: key)
+        Task.detached(priority: .utility) { [weak self, browsingStatsStore] in
+            guard let self, !self.isRetired else { return }
+            if (try? browsingStatsStore.recordArtworkView(
+                accountKey: key,
+                illust: illust,
+                viewedAt: viewedAt,
+                expectedClearSnapshot: expectedSnapshot
+            )) == true {
                 NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
             }
         }
     }
 
     public func recordStatsNovelView(novel: PixivNovel, viewedAt: Date = Date()) {
-        guard settings.browsingStatsEnabled else { return }
-        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
-            let userId = await auth.activeAccount()?.userId
-            let key = BrowsingStatsAccountScope.key(forUserId: userId)
-            if (try? browsingStatsStore.recordNovelView(accountKey: key, novel: novel, viewedAt: viewedAt)) == true {
+        guard settings.browsingStatsEnabled, !isRetired else { return }
+        let key = BrowsingStatsAccountScope.key(forUserId: auth.activeScopeSnapshot.userId)
+        let expectedSnapshot = browsingStatsStore.clearEpochSnapshot(forAccountKey: key)
+        Task.detached(priority: .utility) { [weak self, browsingStatsStore] in
+            guard let self, !self.isRetired else { return }
+            if (try? browsingStatsStore.recordNovelView(
+                accountKey: key,
+                novel: novel,
+                viewedAt: viewedAt,
+                expectedClearSnapshot: expectedSnapshot
+            )) == true {
                 NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
             }
         }
     }
 
     public func recordStatsUsageSession(startedAt: Date, endedAt: Date, accountKeyOverride: String? = nil) {
-        guard settings.browsingStatsEnabled else { return }
+        guard settings.browsingStatsEnabled, !isRetired else { return }
         guard endedAt.timeIntervalSince(startedAt) >= Double(BrowsingStatsStore.minSessionSeconds) else { return }
-        Task.detached(priority: .utility) { [auth, browsingStatsStore] in
-            let key: String
-            if let override = accountKeyOverride {
-                key = override
-            } else {
-                let userId = await auth.activeAccount()?.userId
-                key = BrowsingStatsAccountScope.key(forUserId: userId)
-            }
-            try? browsingStatsStore.recordUsageSession(accountKey: key, startedAt: startedAt, endedAt: endedAt)
+        let key = accountKeyOverride ?? BrowsingStatsAccountScope.key(forUserId: auth.activeScopeSnapshot.userId)
+        let expectedSnapshot = browsingStatsStore.clearEpochSnapshot(forAccountKey: key)
+        Task.detached(priority: .utility) { [weak self, browsingStatsStore] in
+            guard let self, !self.isRetired else { return }
+            try? browsingStatsStore.recordUsageSession(
+                accountKey: key,
+                startedAt: startedAt,
+                endedAt: endedAt,
+                expectedClearSnapshot: expectedSnapshot
+            )
             NotificationCenter.default.postOnMain(name: .pixapBrowsingStatsDidChange)
         }
     }

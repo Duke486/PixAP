@@ -88,7 +88,6 @@
 		B10400002700001A00000001 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C8B596A260F680500098D5C /* SwiftUI.framework */; };
 		B10400002700002000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		B10400002700002100000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = F02E83A79C214BA0B6139001 /* AppIcon.icon */; };
-		B10400002700002200000001 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D48605260000000000000001 /* Localizable.xcstrings */; };
 		B10400012700000100000001 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */; };
 		B10400012700000200000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		B10400012700000300000001 /* LiquidGlassSegmentedControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */; };
@@ -748,7 +747,6 @@
 			files = (
 				B10400002700002000000001 /* Assets.xcassets in Resources */,
 				B10400002700002100000001 /* AppIcon.icon in Resources */,
-				B10400002700002200000001 /* Localizable.xcstrings in Resources */,
 				B10A00032700000100000001 /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1399,7 +1397,7 @@
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = PixAPMac/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1437,7 +1435,7 @@
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = PixAPMac/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1473,7 +1471,7 @@
 				DEVELOPMENT_TEAM = Q37223SYZ7;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = PixAPMac/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

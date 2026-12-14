@@ -8,6 +8,7 @@
 
 import AppIntents
 import ImageIO
+import PixAPCore
 import SwiftUI
 import WidgetKit
 
@@ -23,18 +24,22 @@ struct Provider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            let (_, entry) = resolveCachedEntry(displaySize: displaySize)
-            completion(entry ?? placeHolderEntry)
+            let (commitToken, _, entry) = resolveCachedEntry(displaySize: displaySize)
+            let authorizedEntry = AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) ? entry : nil
+            completion(authorizedEntry ?? placeHolderEntry)
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> ()) {
         let displaySize = context.displaySize
         Task.detached(priority: .utility) {
-            let (illusts, cached) = resolveCachedEntry(displaySize: displaySize)
+            let (commitToken, illusts, cached) = resolveCachedEntry(displaySize: displaySize)
             var entry = cached
-            if entry == nil {
-                entry = await downloadedEntry(from: illusts, displaySize: displaySize)
+            if entry == nil, AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                entry = await downloadedEntry(from: illusts, displaySize: displaySize, commitToken: commitToken)
+            }
+            if !AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) {
+                entry = nil
             }
             let refreshDate = Date.now.addingTimeInterval(entry == nil ? 15 * 60 : 30 * 60)
             completion(Timeline(entries: [entry ?? placeHolderEntry], policy: .after(refreshDate)))
@@ -51,46 +56,60 @@ struct Provider: TimelineProvider {
         return URLSession(configuration: cfg)
     }()
 
-    private func resolveCachedEntry(displaySize: CGSize) -> ([AppWidgetIllust], SimpleEntry?) {
-        let (illusts, dbEntry): ([AppWidgetIllust], SimpleEntry?) = AppWidgetDBManager.withReadSession { illusts, readThumbnail in
+    private func resolveCachedEntry(displaySize: CGSize) -> (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], SimpleEntry?) {
+        // Copy raw JPEG BLOBs inside the read transaction and close the SQLite SHARED lock immediately
+        // BEFORE running ImageIO Lanczos decoding so Main App `.rollbackFull` writes never hit SQLITE_BUSY.
+        let (commitToken, illusts, rawCandidates): (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [(AppWidgetIllust, Data)]) = AppWidgetDBManager.withReadSession { illusts, readThumbnail, token in
+            var pairs: [(AppWidgetIllust, Data)] = []
+            pairs.reserveCapacity(min(illusts.count, 6))
             for illust in illusts {
-                if let found: SimpleEntry = autoreleasepool(invoking: {
-                    guard let data = readThumbnail(illust),
-                          let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
-                          let image = thumbnail(from: source, displaySize: displaySize) else {
-                        return nil
-                    }
-                    return illust.toSimple(uiImage: image)
-                }) {
-                    return (illusts, found)
+                if let data = readThumbnail(illust), !data.isEmpty {
+                    pairs.append((illust, data))
                 }
             }
-            return (illusts, nil)
+            return (token, illusts, pairs)
         }
-        if let dbEntry {
-            return (illusts, dbEntry)
+        guard AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) else {
+            return (commitToken, [], nil)
         }
-        guard let folder = AppWidgetDBManager.illustFolder() else { return (illusts, nil) }
+        for (illust, data) in rawCandidates {
+            if let found: SimpleEntry = autoreleasepool(invoking: {
+                guard let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),
+                      let image = thumbnail(from: source, displaySize: displaySize) else {
+                    return nil
+                }
+                return illust.toSimple(uiImage: image)
+            }) {
+                return (commitToken, illusts, found)
+            }
+        }
+        guard let folder = AppWidgetDBManager.illustFolder() else { return (commitToken, illusts, nil) }
         for illust in illusts {
             let url = illust.largeUrl ?? illust.pictureUrl
             let suffix = url.split(separator: ".").last ?? "png"
             let path = folder.appendingPathComponent("\(illust.id).\(suffix)")
             if let source = CGImageSourceCreateWithURL(path as CFURL, Self.sourceOptions),
                let image = thumbnail(from: source, displaySize: displaySize) {
-                return (illusts, illust.toSimple(uiImage: image))
+                return (commitToken, illusts, illust.toSimple(uiImage: image))
             }
         }
-        return (illusts, nil)
+        return (commitToken, illusts, nil)
     }
 
-    private func downloadedEntry(from illusts: [AppWidgetIllust], displaySize: CGSize) async -> SimpleEntry? {
+    private func downloadedEntry(
+        from illusts: [AppWidgetIllust],
+        displaySize: CGSize,
+        commitToken: GlanceIllustStore.WidgetReadCommitToken
+    ) async -> SimpleEntry? {
         // Compatible with databases written before the app began sharing thumbnails.
         for illust in illusts.prefix(2) {
+            guard AppWidgetDBManager.isTimelineCommitAuthorized(commitToken) else { return nil }
             guard let url = URL(string: illust.pictureUrl) else { continue }
             var request = URLRequest(url: url, timeoutInterval: 4)
             request.setValue("https://app-api.pixiv.net/", forHTTPHeaderField: "Referer")
             request.setValue("PixivIOSApp/5.8.0", forHTTPHeaderField: "User-Agent")
             guard let (data, response) = try? await Self.ephemeralSession.data(for: request),
+                  AppWidgetDBManager.isTimelineCommitAuthorized(commitToken),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
                   let source = CGImageSourceCreateWithData(data as CFData, Self.sourceOptions),

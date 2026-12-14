@@ -217,6 +217,20 @@ public actor AuthSessionManager {
             accountStoreReadable: readable,
             epoch: 0
         )
+        if !settings.isDemoMode {
+            if readable {
+                GlanceIllustStore.syncSharedActiveOwner(
+                    userId: initialUid,
+                    glanceDatabasePath: accountStore.glanceDatabasePath,
+                    appGroupDefaults: settings.appGroupDefaults
+                )
+            } else {
+                GlanceIllustStore.invalidateSharedActiveOwner(
+                    glanceDatabasePath: accountStore.glanceDatabasePath,
+                    appGroupDefaults: settings.appGroupDefaults
+                )
+            }
+        }
     }
 
     /// Lock-protected synchronous snapshot of the currently active account identity and epoch,
@@ -251,6 +265,20 @@ public actor AuthSessionManager {
         scopeLock.withLock {
             _activeScopeSnapshot = snap
         }
+        if !nextIsDemo {
+            if accountStoreReadable {
+                GlanceIllustStore.syncSharedActiveOwner(
+                    userId: uid,
+                    glanceDatabasePath: accountStore.glanceDatabasePath,
+                    appGroupDefaults: settings.appGroupDefaults
+                )
+            } else {
+                GlanceIllustStore.invalidateSharedActiveOwner(
+                    glanceDatabasePath: accountStore.glanceDatabasePath,
+                    appGroupDefaults: settings.appGroupDefaults
+                )
+            }
+        }
     }
 
     public func allAccounts() -> [AccountRecord] {
@@ -273,6 +301,13 @@ public actor AuthSessionManager {
 
     public func selectAccount(at index: Int) {
         guard cachedAccounts.indices.contains(index) else { return }
+        if !settings.isDemoMode && cachedAccounts[index].userId != activeAccount()?.userId {
+            // Invalidate shared widget ownership BEFORE switching active index so WidgetKit can never read old records mid-switch.
+            GlanceIllustStore.invalidateSharedActiveOwner(
+                glanceDatabasePath: accountStore.glanceDatabasePath,
+                appGroupDefaults: settings.appGroupDefaults
+            )
+        }
         settings.accountSelectIndex = index
         publishScopeSnapshot()
         NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
@@ -281,11 +316,17 @@ public actor AuthSessionManager {
     public func deleteAccount(id: Int) throws {
         let previousActiveUserId = activeAccount()?.userId
         let removedActiveAccount = cachedAccounts.contains { $0.id == id && $0.userId == previousActiveUserId }
+        if !settings.isDemoMode && removedActiveAccount {
+            GlanceIllustStore.invalidateSharedActiveOwner(
+                glanceDatabasePath: accountStore.glanceDatabasePath,
+                appGroupDefaults: settings.appGroupDefaults
+            )
+        }
         let removedKeys = cachedAccounts
             .filter { $0.id == id }
             .map { Self.refreshIsolationKey(for: $0) }
         for key in removedKeys {
-            inFlightRefreshes.removeValue(forKey: key)
+            inFlightRefreshes.removeValue(forKey: key)?.cancel()
         }
         if settings.isDemoMode {
             cachedAccounts.removeAll { $0.id == id }
@@ -308,6 +349,15 @@ public actor AuthSessionManager {
 
     public func logoutAll() throws {
         let hadAccounts = !cachedAccounts.isEmpty || activeScopeSnapshot.userId != nil
+        if !settings.isDemoMode && hadAccounts {
+            GlanceIllustStore.invalidateSharedActiveOwner(
+                glanceDatabasePath: accountStore.glanceDatabasePath,
+                appGroupDefaults: settings.appGroupDefaults
+            )
+        }
+        for (_, task) in inFlightRefreshes {
+            task.cancel()
+        }
         inFlightRefreshes.removeAll()
         if settings.isDemoMode {
             cachedAccounts = []
@@ -343,6 +393,7 @@ public actor AuthSessionManager {
         guard let verifier = activeCodeVerifier, !verifier.isEmpty else {
             throw AuthError.missingCodeVerifier
         }
+        activeCodeVerifier = nil
         return try await exchangeAuthorizationCode(code, verifier: verifier)
     }
 
@@ -417,6 +468,7 @@ public actor AuthSessionManager {
             "include_policy": "true",
         ]
         var refreshed = try await self.performTokenExchange(params: params)
+        try Task.checkCancellation()
         refreshed.id = account.id
         refreshed.deviceToken = account.deviceToken
         refreshed.password = account.password
@@ -424,13 +476,13 @@ public actor AuthSessionManager {
         lastRefreshDate = Date()
         if !settings.isDemoMode {
             let stillExists = cachedAccounts.contains { existing in
-                if let id = account.id, let existingId = existing.id, id == existingId {
-                    return true
+                if let id = account.id {
+                    return existing.id == id && (account.userId.isEmpty || existing.userId == account.userId)
                 }
-                if !account.userId.isEmpty, existing.userId == account.userId {
-                    return true
+                if !account.userId.isEmpty {
+                    return existing.userId == account.userId
                 }
-                return account.id == nil && account.userId.isEmpty && existing.refreshToken == account.refreshToken
+                return existing.refreshToken == account.refreshToken
             }
             if stillExists {
                 try accountStore.update(refreshed)
@@ -508,6 +560,12 @@ public actor AuthSessionManager {
             publishScopeSnapshot()
             NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             return next
+        }
+        if record.userId != activeAccount()?.userId {
+            GlanceIllustStore.invalidateSharedActiveOwner(
+                glanceDatabasePath: accountStore.glanceDatabasePath,
+                appGroupDefaults: settings.appGroupDefaults
+            )
         }
         let saved = try accountStore.upsertByUserId(record)
         cachedAccounts = try accountStore.allAccounts()

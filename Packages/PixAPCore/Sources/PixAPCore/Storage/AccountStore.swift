@@ -94,6 +94,7 @@ public final class AccountStore: @unchecked Sendable {
 
     public let path: String
     public let backupPath: String
+    public let glanceDatabasePath: String?
     private let isDemo: Bool
     private let credentialVault: (any AccountCredentialVault)?
     private let shouldPurgeBackupAfterMigration: Bool
@@ -109,6 +110,7 @@ public final class AccountStore: @unchecked Sendable {
         let resolvedPath = locations.databasePath(named: Self.filename)
         self.path = resolvedPath
         self.backupPath = locations.databaseDirectory.appendingPathComponent(Self.backupFilename).path
+        self.glanceDatabasePath = locations.demoMode ? nil : locations.glanceDatabasePath
         self.isDemo = locations.demoMode
         if locations.demoMode {
             self.credentialVault = nil
@@ -389,6 +391,9 @@ public final class AccountStore: @unchecked Sendable {
             _ = try insert(record, on: conn)
             return
         }
+        guard try !conn.query("SELECT 1 FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).isEmpty else {
+            return
+        }
         let stored = try storedTokensForSQLite(record)
         try conn.execute("""
         UPDATE \(Self.table)
@@ -415,16 +420,19 @@ public final class AccountStore: @unchecked Sendable {
 
     public func delete(id: Int) throws {
         let conn = try db(forWrite: true)
-        if let userId = try conn.query("SELECT user_id FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).first?.string("user_id"),
-           !userId.isEmpty {
-            credentialVault?.delete(userId: userId)
-        }
+        let userId = try conn.query("SELECT user_id FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)]).first?.string("user_id")
         try conn.execute("DELETE FROM \(Self.table) WHERE id = ?;", params: [.int(id)])
+        if let userId, !userId.isEmpty {
+            let remaining = try conn.query("SELECT 1 FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
+            if remaining.isEmpty {
+                credentialVault?.delete(userId: userId)
+            }
+        }
     }
 
     public func deleteAll() throws {
-        credentialVault?.deleteAll()
         try db(forWrite: true).execute("DELETE FROM \(Self.table);")
+        credentialVault?.deleteAll()
     }
 
     public func close() {

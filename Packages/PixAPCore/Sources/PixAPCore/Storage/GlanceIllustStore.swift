@@ -44,16 +44,140 @@ public struct GlanceIllustRecord: Equatable, Sendable {
 
 public final class GlanceIllustStore: @unchecked Sendable {
     public static let table = "glanceillustpersist"
+    public static let metaTable = "glance_meta"
+    public static let personalizedOwnerMetaKey = "personalized_owner"
+    public static let activeOwnerDefaultsKey = "widget_active_account_owner"
+    public static let invalidatedOwnerSentinel = "__invalidated__"
+    public static let personalizedSourceTypes: Set<String> = ["follow_illust", "recom"]
     public let path: String
+    private let appGroupDefaults: UserDefaults?
     private let connLock = NSLock()
     private var connection: SQLiteConnection?
 
-    public init(locations: StorageLocations) {
+    public init(locations: StorageLocations, appGroupDefaults: UserDefaults? = nil) {
         self.path = locations.glanceDatabasePath
+        self.appGroupDefaults = appGroupDefaults
     }
 
-    public init(databasePath: String) {
+    public init(databasePath: String, appGroupDefaults: UserDefaults? = nil) {
         self.path = databasePath
+        self.appGroupDefaults = appGroupDefaults
+    }
+
+    public static func ownerScope(forUserId userId: String?) -> String {
+        guard let trimmed = userId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return "guest"
+        }
+        return "u:\(trimmed)"
+    }
+
+    /// Resolves the independent active-account marker file in the shared App Group container root
+    /// (outside `DB/` so it remains writable even if `glanceillustpersist.db` or `DB/` is locked/read-only).
+    public static func activeOwnerMarkerURL(forDatabasePath databasePath: String) -> URL {
+        let dbURL = URL(fileURLWithPath: databasePath)
+        let parent = dbURL.deletingLastPathComponent()
+        if dbURL.lastPathComponent == "glanceillustpersist.db", parent.lastPathComponent == "DB" {
+            return parent.deletingLastPathComponent().appendingPathComponent("glance_active_owner.txt")
+        }
+        return URL(fileURLWithPath: databasePath + ".owner")
+    }
+
+    /// Immediately invalidates the shared active-account marker before an account switch or logout commits.
+    public static func invalidateSharedActiveOwner(
+        glanceDatabasePath: String?,
+        appGroupDefaults: UserDefaults? = nil
+    ) {
+        writeSharedOwnerToken(
+            Self.invalidatedOwnerSentinel,
+            glanceDatabasePath: glanceDatabasePath,
+            appGroupDefaults: appGroupDefaults
+        )
+    }
+
+    /// Publishes the active account owner (`"u:<userId>"` or `"guest"`) to the shared container for read-side verification.
+    public static func syncSharedActiveOwner(
+        userId: String?,
+        glanceDatabasePath: String?,
+        appGroupDefaults: UserDefaults? = nil
+    ) {
+        writeSharedOwnerToken(
+            Self.ownerScope(forUserId: userId),
+            glanceDatabasePath: glanceDatabasePath,
+            appGroupDefaults: appGroupDefaults
+        )
+    }
+
+    /// Captures the source type and verified active account owner observed during a widget read session
+    /// so `Tinker` can re-verify authorization right before submitting an entry to WidgetKit (even after async image downloads).
+    public struct WidgetReadCommitToken: Equatable, Sendable {
+        public let sourceType: String
+        public let activeOwner: String?
+        public let isAuthorizedAtRead: Bool
+
+        public init(sourceType: String, activeOwner: String?, isAuthorizedAtRead: Bool) {
+            self.sourceType = sourceType
+            self.activeOwner = activeOwner
+            self.isAuthorizedAtRead = isAuthorizedAtRead
+        }
+    }
+
+    private static func writeSharedOwnerToken(
+        _ token: String,
+        glanceDatabasePath: String?,
+        appGroupDefaults: UserDefaults?
+    ) {
+        if let glanceDatabasePath, !glanceDatabasePath.isEmpty {
+            let markerURL = Self.activeOwnerMarkerURL(forDatabasePath: glanceDatabasePath)
+            let parentDir = markerURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            if (try? Data(token.utf8).write(to: markerURL, options: .atomic)) == nil {
+                // Fail closed: if atomic marker write fails, remove the file AND invalidate defaults so stale defaults cannot authorize reads.
+                try? FileManager.default.removeItem(at: markerURL)
+                appGroupDefaults?.set(Self.invalidatedOwnerSentinel, forKey: Self.activeOwnerDefaultsKey)
+                return
+            }
+        }
+        appGroupDefaults?.set(token, forKey: Self.activeOwnerDefaultsKey)
+    }
+
+    /// Independently resolves the currently authorized user owner (`"u:<userId>"`) from the shared container.
+    /// The atomic marker file is strictly mandatory (never falls back to potentially stale UserDefaults alone);
+    /// when `appGroupDefaults` is also supplied, both must be present and identical.
+    public static func readAuthorizedActiveOwner(
+        forDatabasePath databasePath: String,
+        appGroupDefaults: UserDefaults? = nil
+    ) -> String? {
+        let markerURL = Self.activeOwnerMarkerURL(forDatabasePath: databasePath)
+        guard let data = try? Data(contentsOf: markerURL),
+              let fileToken = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !fileToken.isEmpty else {
+            return nil
+        }
+
+        if let appGroupDefaults {
+            guard let defaultsToken = appGroupDefaults.string(forKey: Self.activeOwnerDefaultsKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !defaultsToken.isEmpty,
+                  defaultsToken == fileToken else {
+                return nil
+            }
+        }
+
+        guard fileToken != "guest",
+              fileToken != Self.invalidatedOwnerSentinel,
+              fileToken.hasPrefix("u:"),
+              fileToken.count > 2 else {
+            return nil
+        }
+        return fileToken
+    }
+
+    private func resolvedActiveOwner(overrideDefaults: UserDefaults? = nil) -> String? {
+        Self.readAuthorizedActiveOwner(
+            forDatabasePath: path,
+            appGroupDefaults: overrideDefaults ?? appGroupDefaults
+        )
     }
 
     private func db(readOnly: Bool = false) throws -> SQLiteConnection {
@@ -102,12 +226,72 @@ public final class GlanceIllustStore: @unchecked Sendable {
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_glance_illust_id ON \(Self.table)(illust_id);")
                 }
             })
+            try c.execute("""
+            CREATE TABLE IF NOT EXISTS \(Self.metaTable) (
+                meta_key TEXT PRIMARY KEY,
+                meta_value TEXT NOT NULL
+            );
+            """)
             connection = c
             return c
         }
     }
 
-    public func replaceSource(type: String, entries: [GlanceIllustRecord]) throws {
+    private static func setMetaValue(on c: SQLiteConnection, key: String, value: String) throws {
+        try c.execute(
+            """
+            INSERT INTO \(Self.metaTable) (meta_key, meta_value)
+            VALUES (?, ?)
+            ON CONFLICT(meta_key) DO UPDATE SET meta_value = excluded.meta_value;
+            """,
+            params: [.text(key), .text(value)]
+        )
+    }
+
+    private static func metaValue(on c: SQLiteConnection, key: String) throws -> String? {
+        try c.query(
+            "SELECT meta_value FROM \(Self.metaTable) WHERE meta_key = ? LIMIT 1;",
+            params: [.text(key)]
+        ).first?.string("meta_value")
+    }
+
+    /// Verifies against persisted SQLite metadata whether personalized widget sources (`follow_illust`, `recom`)
+    /// are confirmed clean or owned by `expectedOwner`. Returns `false` if personalized records belong to
+    /// another account or have unrecorded legacy ownership.
+    public func isPersonalizedDataClean(forOwner expectedOwner: String) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return true }
+        let c = try db()
+        if let storedOwner = try Self.metaValue(on: c, key: Self.personalizedOwnerMetaKey) {
+            return storedOwner == expectedOwner
+        }
+        let existing = try c.query(
+            "SELECT 1 FROM \(Self.table) WHERE type IN ('follow_illust', 'recom') LIMIT 1;"
+        )
+        return existing.isEmpty
+    }
+
+    /// Atomically purges both personalized widget feeds (`follow_illust` and `recom`) and records
+    /// `ownerScope` in a single SQLite transaction so partial cleanup or restart drift cannot occur.
+    public func purgePersonalizedSources(ownerScope: String?) throws {
+        let c = try db()
+        try c.transaction {
+            try c.execute("DELETE FROM \(Self.table) WHERE type IN ('follow_illust', 'recom');")
+            if let ownerScope {
+                try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
+            } else {
+                try c.execute(
+                    "DELETE FROM \(Self.metaTable) WHERE meta_key = ?;",
+                    params: [.text(Self.personalizedOwnerMetaKey)]
+                )
+            }
+        }
+    }
+
+    public func replaceSource(
+        type: String,
+        entries: [GlanceIllustRecord],
+        ownerScope: String? = nil
+    ) throws {
         let c = try db()
         try c.transaction {
             try c.execute("DELETE FROM \(Self.table) WHERE type = ?;", params: [.text(type)])
@@ -128,6 +312,9 @@ public final class GlanceIllustStore: @unchecked Sendable {
                     .int(entry.time),
                     .optionalBlob(entry.thumbnail),
                 ])
+            }
+            if let ownerScope, Self.personalizedSourceTypes.contains(type) {
+                try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
             }
         }
     }
@@ -172,8 +359,19 @@ public final class GlanceIllustStore: @unchecked Sendable {
         }
     }
 
-    public func deleteAll() throws {
-        try db().execute("DELETE FROM \(Self.table);")
+    public func deleteAll(ownerScope: String? = nil) throws {
+        let c = try db()
+        try c.transaction {
+            try c.execute("DELETE FROM \(Self.table);")
+            if let ownerScope {
+                try Self.setMetaValue(on: c, key: Self.personalizedOwnerMetaKey, value: ownerScope)
+            } else {
+                try c.execute(
+                    "DELETE FROM \(Self.metaTable) WHERE meta_key = ?;",
+                    params: [.text(Self.personalizedOwnerMetaKey)]
+                )
+            }
+        }
     }
 
     public func close() {
@@ -186,10 +384,18 @@ public final class GlanceIllustStore: @unchecked Sendable {
     }
 
     /// Lightweight random sample query for Widget Extensions.
+    /// Verifies personalized account ownership inside the same read-only transaction before returning rows.
     public func fetchRandomSample(type: String, limit: Int = 2, readOnly: Bool = true) throws -> [GlanceIllustRecord] {
         guard FileManager.default.fileExists(atPath: path) else { return [] }
         let c = try db(readOnly: readOnly)
-        defer { if readOnly { c.close() } }
+        let beganTx = readOnly && ((try? c.execute("BEGIN DEFERRED;")) != nil)
+        defer {
+            if beganTx { _ = try? c.execute("COMMIT;") }
+            if readOnly { c.close() }
+        }
+        guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: resolvedActiveOwner()) else {
+            return []
+        }
         let rows = try c.query(
             "SELECT * FROM \(Self.table) WHERE type = ? ORDER BY (thumbnail IS NOT NULL) DESC, RANDOM() LIMIT ?;",
             params: [.text(type), .int(max(1, limit))]
@@ -213,11 +419,19 @@ public final class GlanceIllustStore: @unchecked Sendable {
 
     /// Reads up to `limit` lightweight metadata candidates WITHOUT loading JPEG `thumbnail` BLOBs,
     /// preserving full 40-item offline coverage while keeping Widget Extension RAM near zero.
-    /// Automatically adapts to unmigrated legacy v1/v2 schemas when opened read-only by WidgetKit.
+    /// Automatically adapts to unmigrated legacy v1/v2 schemas when opened read-only by WidgetKit,
+    /// and verifies personalized account ownership inside the same read transaction.
     public func fetchWidgetMetadata(type: String, limit: Int = 40, readOnly: Bool = true) throws -> [GlanceIllustRecord] {
         guard FileManager.default.fileExists(atPath: path) else { return [] }
         let c = try db(readOnly: readOnly)
-        defer { if readOnly { c.close() } }
+        let beganTx = readOnly && ((try? c.execute("BEGIN DEFERRED;")) != nil)
+        defer {
+            if beganTx { _ = try? c.execute("COMMIT;") }
+            if readOnly { c.close() }
+        }
+        guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: resolvedActiveOwner()) else {
+            return []
+        }
         return try Self.queryWidgetMetadata(on: c, type: type, limit: limit)
     }
 
@@ -268,13 +482,18 @@ public final class GlanceIllustStore: @unchecked Sendable {
     }
 
     /// Reads a single row's `thumbnail` BLOB on demand so Widget Extensions load at most 1 thumbnail at a time.
-    /// Safely returns `nil` on unmigrated v1/v2 schemas that lack the `thumbnail` column, and falls back
-    /// to `(type, illust_id)` if `rowId` became stale after the main app replaced rows between reads.
+    /// Safely returns `nil` on unmigrated v1/v2 schemas that lack the `thumbnail` column or when personalized
+    /// ownership does not match in the same read transaction, and falls back to `(type, illust_id)` on `rowId` drift.
     public func fetchThumbnail(rowId: Int?, illustId: Int, type: String, readOnly: Bool = true) throws -> Data? {
         guard FileManager.default.fileExists(atPath: path) else { return nil }
         let c = try db(readOnly: readOnly)
-        defer { if readOnly { c.close() } }
-        guard Self.tableColumns(on: c).contains("thumbnail") else { return nil }
+        let beganTx = readOnly && ((try? c.execute("BEGIN DEFERRED;")) != nil)
+        defer {
+            if beganTx { _ = try? c.execute("COMMIT;") }
+            if readOnly { c.close() }
+        }
+        guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: resolvedActiveOwner()),
+              Self.tableColumns(on: c).contains("thumbnail") else { return nil }
         return Self.queryThumbnail(on: c, rowId: rowId, illustId: illustId, type: type)
     }
 
@@ -286,8 +505,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
     ) -> Data? {
         if let rowId, rowId > 0,
            let byId = (try? c.query(
-               "SELECT thumbnail FROM \(Self.table) WHERE id = ? LIMIT 1;",
-               params: [.int(rowId)]
+               "SELECT thumbnail FROM \(Self.table) WHERE id = ? AND type = ? LIMIT 1;",
+               params: [.int(rowId), .text(type)]
            ))?.first?.blob("thumbnail") {
             return byId
         }
@@ -302,43 +521,72 @@ public final class GlanceIllustStore: @unchecked Sendable {
         return Set(rows.compactMap { $0.string("name") })
     }
 
+    private static func hasMetaTable(on connection: SQLiteConnection) -> Bool {
+        let rows = (try? connection.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;",
+            params: [.text(Self.metaTable)]
+        )) ?? []
+        return !rows.isEmpty
+    }
+
+    /// Checks personalized source ownership inside the active SQLite read snapshot.
+    /// Public feeds (`rank`) always pass; personalized feeds (`recom`, `follow_illust`) fail closed
+    /// whenever the shared active-owner marker or `glance_meta['personalized_owner']` is missing or mismatched.
+    private static func isWidgetReadAuthorized(
+        on c: SQLiteConnection,
+        type: String,
+        activeOwner: String?
+    ) -> Bool {
+        guard Self.personalizedSourceTypes.contains(type) else {
+            return true
+        }
+        guard let activeOwner,
+              activeOwner.hasPrefix("u:"),
+              Self.hasMetaTable(on: c),
+              let storedOwner = try? Self.metaValue(on: c, key: Self.personalizedOwnerMetaKey) else {
+            return false
+        }
+        return storedOwner == activeOwner
+    }
+
     /// Convenience static helper for `Tinker` Widget Extension using pure `libsqlite3` (no `FMDB`).
     public static func fetchForWidget(
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
         limit: Int = 40
     ) -> [GlanceIllustRecord] {
-        let selectedType = UserDefaults(suiteName: appGroupIdentifier)?.string(forKey: "widget_illust_type") ?? "recom"
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
+        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return []
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath)
-        if limit <= 4 {
-            return (try? store.fetchRandomSample(type: selectedType, limit: limit, readOnly: true)) ?? []
-        }
-        return ((try? store.fetch(type: selectedType, limit: limit, readOnly: true)) ?? []).shuffled()
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        return (try? store.fetchRandomSample(type: selectedType, limit: limit, readOnly: true)) ?? []
     }
 
     public static func fetchMetadataForWidget(
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
         limit: Int = 40
     ) -> [GlanceIllustRecord] {
-        let selectedType = UserDefaults(suiteName: appGroupIdentifier)?.string(forKey: "widget_illust_type") ?? "recom"
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
+        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return []
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath)
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
         return (try? store.fetchWidgetMetadata(type: selectedType, limit: limit, readOnly: true)) ?? []
     }
 
-    /// Scoped single-connection thumbnail reader valid only during `withWidgetThumbnailReader`.
+    /// Scoped single-connection thumbnail reader valid only during `withWidgetThumbnailReader` / `withWidgetReadSession`.
     public final class WidgetThumbnailReader {
         private var connection: SQLiteConnection?
         private let hasThumbnailColumn: Bool
+        private let activeOwner: String?
 
-        fileprivate init(connection: SQLiteConnection?) {
+        fileprivate init(connection: SQLiteConnection?, activeOwner: String?) {
             self.connection = connection
+            self.activeOwner = activeOwner
             if let connection {
                 self.hasThumbnailColumn = GlanceIllustStore.tableColumns(on: connection).contains("thumbnail")
             } else {
@@ -352,45 +600,128 @@ public final class GlanceIllustStore: @unchecked Sendable {
         }
 
         public func thumbnail(rowId: Int?, illustId: Int, type: String) -> Data? {
-            guard hasThumbnailColumn, let c = connection else { return nil }
+            guard hasThumbnailColumn,
+                  let c = connection,
+                  GlanceIllustStore.isWidgetReadAuthorized(on: c, type: type, activeOwner: activeOwner) else {
+                return nil
+            }
             return GlanceIllustStore.queryThumbnail(on: c, rowId: rowId, illustId: illustId, type: type)
         }
     }
 
-    /// Opens ONE read-only SQLite connection inside a `BEGIN DEFERRED` read transaction, loads up to
-    /// `limit` lightweight metadata candidates, and passes `(candidates, reader)` to `body` on the
-    /// exact same read snapshot so main-app table refreshes never cause row-ID drift between reads.
-    public func withWidgetReadSession<Result>(
+    /// Opens ONE read-only SQLite connection inside a `BEGIN DEFERRED` read transaction, verifies personalized
+    /// account ownership against the shared container marker on that snapshot, loads up to `limit` lightweight
+    /// metadata candidates, and passes `(candidates, reader, commitToken)` to `body` on the exact same read snapshot.
+    public func withWidgetReadSessionValidatingCommit<Result>(
         type: String,
         limit: Int = 40,
-        _ body: ([GlanceIllustRecord], WidgetThumbnailReader) -> Result
+        _ body: ([GlanceIllustRecord], WidgetThumbnailReader, WidgetReadCommitToken) -> Result
     ) -> Result {
         guard FileManager.default.fileExists(atPath: path),
               let c = try? db(readOnly: true) else {
-            return body([], WidgetThumbnailReader(connection: nil))
+            let emptyToken = WidgetReadCommitToken(sourceType: type, activeOwner: nil, isAuthorizedAtRead: false)
+            return body([], WidgetThumbnailReader(connection: nil, activeOwner: nil), emptyToken)
         }
         let beganTx = (try? c.execute("BEGIN DEFERRED;")) != nil
-        let reader = WidgetThumbnailReader(connection: c)
+        let activeOwner = resolvedActiveOwner()
+        let reader = WidgetThumbnailReader(connection: c, activeOwner: activeOwner)
         defer {
             if beganTx {
                 _ = try? c.execute("COMMIT;")
             }
             reader.close()
         }
+        guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: activeOwner) else {
+            let deniedToken = WidgetReadCommitToken(sourceType: type, activeOwner: activeOwner, isAuthorizedAtRead: false)
+            return body([], reader, deniedToken)
+        }
+        let token = WidgetReadCommitToken(sourceType: type, activeOwner: activeOwner, isAuthorizedAtRead: true)
         let candidates = (try? Self.queryWidgetMetadata(on: c, type: type, limit: limit)) ?? []
-        return body(candidates, reader)
+        return body(candidates, reader, token)
     }
 
-    /// Opens ONE read-only SQLite connection and passes a scoped `WidgetThumbnailReader` to `body`.
-    /// The connection is automatically closed when `body` returns, reusing prepared statements
-    /// across up to 40 candidate lookups within a single WidgetKit timeline refresh.
+    /// Re-verifies right before submitting a timeline/snapshot entry to WidgetKit that the personalized
+    /// account ownership captured during the read session is still active and valid in both the shared
+    /// marker and SQLite metadata. Public sources (`rank`) remain unaffected.
+    public func isTimelineCommitAuthorized(_ token: WidgetReadCommitToken) -> Bool {
+        guard token.isAuthorizedAtRead else { return false }
+        guard Self.personalizedSourceTypes.contains(token.sourceType) else { return true }
+        guard let capturedOwner = token.activeOwner,
+              let currentOwner = resolvedActiveOwner(),
+              currentOwner == capturedOwner else {
+            return false
+        }
+        guard FileManager.default.fileExists(atPath: path),
+              let c = try? db(readOnly: true) else {
+            return false
+        }
+        let beganTx = (try? c.execute("BEGIN DEFERRED;")) != nil
+        defer {
+            if beganTx { _ = try? c.execute("COMMIT;") }
+            c.close()
+        }
+        return Self.isWidgetReadAuthorized(on: c, type: token.sourceType, activeOwner: currentOwner)
+    }
+
+    /// Opens ONE read-only SQLite connection inside a `BEGIN DEFERRED` read transaction, verifies personalized
+    /// account ownership against the shared container marker on that snapshot, loads up to `limit` lightweight
+    /// metadata candidates, and passes `(candidates, reader)` to `body` on the exact same read snapshot.
+    public func withWidgetReadSession<Result>(
+        type: String,
+        limit: Int = 40,
+        _ body: ([GlanceIllustRecord], WidgetThumbnailReader) -> Result
+    ) -> Result {
+        withWidgetReadSessionValidatingCommit(type: type, limit: limit) { candidates, reader, _ in
+            body(candidates, reader)
+        }
+    }
+
+    /// Opens ONE read-only SQLite connection inside a `BEGIN DEFERRED` read transaction and passes a scoped
+    /// `WidgetThumbnailReader` (enforcing personalized account ownership on the snapshot) to `body`.
     public func withWidgetThumbnailReader<Result>(_ body: (WidgetThumbnailReader) -> Result) -> Result {
         let conn: SQLiteConnection? = FileManager.default.fileExists(atPath: path)
             ? (try? db(readOnly: true))
             : nil
-        let reader = WidgetThumbnailReader(connection: conn)
-        defer { reader.close() }
+        let beganTx = (conn != nil) && ((try? conn?.execute("BEGIN DEFERRED;")) != nil)
+        let reader = WidgetThumbnailReader(connection: conn, activeOwner: resolvedActiveOwner())
+        defer {
+            if beganTx {
+                _ = try? conn?.execute("COMMIT;")
+            }
+            reader.close()
+        }
         return body(reader)
+    }
+
+    public static func withWidgetReadSessionValidatingCommit<Result>(
+        appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
+        limit: Int = 40,
+        _ body: ([GlanceIllustRecord], WidgetThumbnailReader, WidgetReadCommitToken) -> Result
+    ) -> Result {
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
+        let selectedType = groupDefaults?.string(forKey: "widget_illust_type") ?? "recom"
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
+            let emptyToken = WidgetReadCommitToken(sourceType: selectedType, activeOwner: nil, isAuthorizedAtRead: false)
+            return body([], WidgetThumbnailReader(connection: nil, activeOwner: nil), emptyToken)
+        }
+        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        return store.withWidgetReadSessionValidatingCommit(type: selectedType, limit: limit, body)
+    }
+
+    public static func isWidgetTimelineCommitAuthorized(
+        _ token: WidgetReadCommitToken,
+        appGroupIdentifier: String = StorageLocations.appGroupIdentifier
+    ) -> Bool {
+        guard token.isAuthorizedAtRead else { return false }
+        guard Self.personalizedSourceTypes.contains(token.sourceType) else { return true }
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
+            return false
+        }
+        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
+        return store.isTimelineCommitAuthorized(token)
     }
 
     public static func withWidgetReadSession<Result>(
@@ -398,13 +729,9 @@ public final class GlanceIllustStore: @unchecked Sendable {
         limit: Int = 40,
         _ body: ([GlanceIllustRecord], WidgetThumbnailReader) -> Result
     ) -> Result {
-        let selectedType = UserDefaults(suiteName: appGroupIdentifier)?.string(forKey: "widget_illust_type") ?? "recom"
-        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return body([], WidgetThumbnailReader(connection: nil))
+        withWidgetReadSessionValidatingCommit(appGroupIdentifier: appGroupIdentifier, limit: limit) { candidates, reader, _ in
+            body(candidates, reader)
         }
-        let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath)
-        return store.withWidgetReadSession(type: selectedType, limit: limit, body)
     }
 
     public static func fetchWidgetThumbnail(
@@ -413,11 +740,12 @@ public final class GlanceIllustStore: @unchecked Sendable {
         type: String,
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier
     ) -> Data? {
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return nil
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath)
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
         return try? store.fetchThumbnail(rowId: rowId, illustId: illustId, type: type, readOnly: true)
     }
 
@@ -425,11 +753,12 @@ public final class GlanceIllustStore: @unchecked Sendable {
         appGroupIdentifier: String = StorageLocations.appGroupIdentifier,
         _ body: (WidgetThumbnailReader) -> Result
     ) -> Result {
+        let groupDefaults = UserDefaults(suiteName: appGroupIdentifier)
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
-            return body(WidgetThumbnailReader(connection: nil))
+            return body(WidgetThumbnailReader(connection: nil, activeOwner: nil))
         }
         let dbPath = container.appendingPathComponent("DB/glanceillustpersist.db").path
-        let store = GlanceIllustStore(databasePath: dbPath)
+        let store = GlanceIllustStore(databasePath: dbPath, appGroupDefaults: groupDefaults)
         return store.withWidgetThumbnailReader(body)
     }
 }

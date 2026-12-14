@@ -111,13 +111,20 @@ final class ArtworkZoomViewController: UIViewController,
         case cancelled
     }
 
+    private struct InFlightPageTranslationEntry {
+        let id: UUID
+        let targetLanguage: AppLanguagePolicy
+        let task: Task<PageTranslationOutcome, Never>
+    }
+
     // VLM comic/image translation state (static images only; hidden on Ugoira)
     var isOCROverlayActive = false
     private var isAutoTranslateSessionActive = false
     private var ocrTask: Task<Void, Never>?
     private var ocrPrefetchTask: Task<Void, Never>?
-    private var inFlightPageTranslationTasks: [Int: Task<PageTranslationOutcome, Never>] = [:]
+    private var inFlightPageTranslationTasks: [Int: InFlightPageTranslationEntry] = [:]
     var pageTranslationCache: [Int: CachedPageTranslation] = [:]
+    private var pageTranslationCacheEpoch: UInt64 = 0
     private var ocrGeneration: UInt64 = 0
 
     // 用户决策：大图查看器首次成功翻译某页且存在有效面积译文覆盖原图时，淡入全屏暗化聚光引导仅高亮屏幕上面积最大的译文区域；
@@ -330,7 +337,7 @@ final class ArtworkZoomViewController: UIViewController,
         comicTranslationGuideSafetyUnlockWorkItem?.cancel()
         ocrTask?.cancel()
         ocrPrefetchTask?.cancel()
-        inFlightPageTranslationTasks.values.forEach { $0.cancel() }
+        inFlightPageTranslationTasks.values.forEach { $0.task.cancel() }
         releaseUgoiraResources()
         mangaTipDismissWorkItem?.cancel()
         if let observer = settingsObserver {
@@ -444,6 +451,10 @@ final class ArtworkZoomViewController: UIViewController,
                 if self.pageTranslationCache.values.contains(where: { $0.targetLanguage != targetLang }) {
                     self.pageTranslationCache.removeAll()
                 }
+                for (idx, entry) in self.inFlightPageTranslationTasks where entry.targetLanguage != targetLang {
+                    entry.task.cancel()
+                    self.inFlightPageTranslationTasks.removeValue(forKey: idx)
+                }
                 if !TranslationSettingsStore.shared.autoTranslateImagesOnSwipe {
                     self.isAutoTranslateSessionActive = false
                     self.cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: true)
@@ -453,6 +464,21 @@ final class ArtworkZoomViewController: UIViewController,
                 self.updateTranslateButtonAppearance()
             }
         }
+
+        lifecycleObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .pixapTranslationCacheDidClear,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pageTranslationCacheEpoch &+= 1
+                    self.pageTranslationCache.removeAll()
+                    self.cancelPrefetchAndOutOfWindowTasks(keepCurrentPage: self.isOCROverlayActive)
+                }
+            }
+        )
     }
 
     private func installPullDownDismissGesture() {
@@ -1594,7 +1620,7 @@ final class ArtworkZoomViewController: UIViewController,
         ocrPrefetchTask = nil
         if endAutoSession {
             isAutoTranslateSessionActive = false
-            inFlightPageTranslationTasks.values.forEach { $0.cancel() }
+            inFlightPageTranslationTasks.values.forEach { $0.task.cancel() }
             inFlightPageTranslationTasks.removeAll()
         }
         isOCROverlayActive = false
@@ -1611,10 +1637,10 @@ final class ArtworkZoomViewController: UIViewController,
         let allowedRange: ClosedRange<Int>? = keepCurrentPage
             ? currentIndex...min(max(currentIndex, pages.count - 1), currentIndex + prefetchCount)
             : nil
-        for (idx, task) in inFlightPageTranslationTasks {
+        for (idx, entry) in inFlightPageTranslationTasks {
             let shouldKeep = allowedRange?.contains(idx) ?? false
             if !shouldKeep {
-                task.cancel()
+                entry.task.cancel()
                 inFlightPageTranslationTasks.removeValue(forKey: idx)
             }
         }
@@ -1701,6 +1727,7 @@ final class ArtworkZoomViewController: UIViewController,
             case .cancelled:
                 return
             case .translated(let renderedBlocks, let lang):
+                guard lang == self.currentTranslationTargetLanguage else { return }
                 guard let activePage = self.currentPageController, activePage.pageIndex == targetPageIndex else {
                     if !self.isAutoTranslateSessionActive {
                         self.clearOCROverlay(endAutoSession: true)
@@ -1795,19 +1822,27 @@ final class ArtworkZoomViewController: UIViewController,
             }
         }
 
-        // Deduplicate: if a background prefetch task for this page is already in-flight, await it
-        // instead of issuing a second VLM request and double-spending tokens.
-        if let existingTask = inFlightPageTranslationTasks[pageIndex] {
-            return await existingTask.value
+        // Deduplicate: if a background prefetch task for this page in the same language is already in-flight,
+        // await it instead of issuing a second VLM request and double-spending tokens.
+        if let existing = inFlightPageTranslationTasks[pageIndex] {
+            if existing.targetLanguage == targetLanguage {
+                return await existing.task.value
+            }
+            existing.task.cancel()
+            inFlightPageTranslationTasks.removeValue(forKey: pageIndex)
         }
 
         let pageModel = pages.indices.contains(pageIndex) ? pages[pageIndex] : nil
         let context = self.translationContext
+        let taskID = UUID()
+        let expectedCacheEpoch = pageTranslationCacheEpoch
 
         let task = Task<PageTranslationOutcome, Never> { @MainActor [weak self] in
             guard let self else { return .cancelled }
             defer {
-                self.inFlightPageTranslationTasks.removeValue(forKey: pageIndex)
+                if self.inFlightPageTranslationTasks[pageIndex]?.id == taskID {
+                    self.inFlightPageTranslationTasks.removeValue(forKey: pageIndex)
+                }
             }
 
             let sourceImage: UIImage?
@@ -1846,9 +1881,14 @@ final class ArtworkZoomViewController: UIViewController,
                 return .failed(error: nil, isFatal: false)
             }
 
-            let anchors: [ImageTextAnchor] = await Task.detached(priority: isCurrentPage ? .userInitiated : .utility) {
+            let anchorWorker = Task.detached(priority: isCurrentPage ? .userInitiated : .utility) {
                 await ComicVisionOCR.extractAnchors(in: sourceImage)
-            }.value
+            }
+            let anchors: [ImageTextAnchor] = await withTaskCancellationHandler {
+                await anchorWorker.value
+            } onCancel: {
+                anchorWorker.cancel()
+            }
             guard !Task.isCancelled else { return .cancelled }
 
             let resolvedBlocks: [ImageTranslationBlock]
@@ -1889,23 +1929,37 @@ final class ArtworkZoomViewController: UIViewController,
 
             guard !Task.isCancelled else { return .cancelled }
             guard !resolvedBlocks.isEmpty else {
-                self.pageTranslationCache[pageIndex] = .noText(
-                    targetLanguage: targetLanguage,
-                    fromPrefetch: !isCurrentPage
-                )
+                if self.pageTranslationCacheEpoch == expectedCacheEpoch {
+                    self.pageTranslationCache[pageIndex] = .noText(
+                        targetLanguage: targetLanguage,
+                        fromPrefetch: !isCurrentPage
+                    )
+                }
                 return .noText(targetLanguage)
             }
 
-            let renderedBlocks = await Task.detached(priority: isCurrentPage ? .userInitiated : .utility) {
+            let analyzeWorker = Task.detached(priority: isCurrentPage ? .userInitiated : .utility) {
                 ComicBubbleSurfaceAnalyzer.analyze(blocks: resolvedBlocks, in: sourceImage)
-            }.value
+            }
+            let renderedBlocks = await withTaskCancellationHandler {
+                await analyzeWorker.value
+            } onCancel: {
+                analyzeWorker.cancel()
+            }
             guard !Task.isCancelled else { return .cancelled }
 
-            self.pageTranslationCache[pageIndex] = .translated(blocks: renderedBlocks, targetLanguage: targetLanguage)
+            if self.currentTranslationTargetLanguage == targetLanguage,
+               self.pageTranslationCacheEpoch == expectedCacheEpoch {
+                self.pageTranslationCache[pageIndex] = .translated(blocks: renderedBlocks, targetLanguage: targetLanguage)
+            }
             return .translated(renderedBlocks, targetLanguage)
         }
 
-        inFlightPageTranslationTasks[pageIndex] = task
+        inFlightPageTranslationTasks[pageIndex] = InFlightPageTranslationEntry(
+            id: taskID,
+            targetLanguage: targetLanguage,
+            task: task
+        )
         return await task.value
     }
 
@@ -1949,9 +2003,14 @@ final class ArtworkZoomViewController: UIViewController,
         on image: UIImage,
         targetLanguage: AppLanguagePolicy
     ) async -> [ImageTranslationBlock] {
-        let ocrBlocks: [ComicVisionOCR.TextBlock] = await Task.detached(priority: .userInitiated) {
+        let ocrWorker = Task.detached(priority: .userInitiated) {
             await ComicVisionOCR.recognizeBlocks(in: image)
-        }.value
+        }
+        let ocrBlocks: [ComicVisionOCR.TextBlock] = await withTaskCancellationHandler {
+            await ocrWorker.value
+        } onCancel: {
+            ocrWorker.cancel()
+        }
         guard !ocrBlocks.isEmpty, !Task.isCancelled else { return [] }
 
         let batchItems = ocrBlocks.map { (id: $0.id, text: $0.originalText) }

@@ -1152,21 +1152,21 @@ final class SpotlightArticleViewController: UIViewController,
     }
 
     @objc private func handleOpenBrowser() {
-        guard let url = URL(string: spotlight.articleUrl) else { return }
+        guard let url = URL(string: spotlight.articleUrl), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
         PixAPHaptics.impact(.light)
         UIApplication.shared.open(url)
     }
 
     private func openExternalURL(_ rawUrl: String) {
         let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed) else { return }
-        PixAPHaptics.impact(.light)
-        let scheme = url.scheme?.lowercased()
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else { return }
         if scheme == "http" || scheme == "https" {
+            PixAPHaptics.impact(.light)
             let safari = SFSafariViewController(url: url)
             safari.modalPresentationStyle = .pageSheet
             present(safari, animated: true)
-        } else {
+        } else if scheme == "mailto" {
+            PixAPHaptics.impact(.light)
             UIApplication.shared.open(url)
         }
     }

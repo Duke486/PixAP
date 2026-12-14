@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PixAPCore
 import SQLite3
 
 /// Lookup outcome from the two-tier translation cache (L1 Memory LRU + L2 SQLite).
@@ -145,19 +146,37 @@ actor TranslationCacheStore {
     }
 
     private let dbPath: String
+    private let isDefaultSharedDatabase: Bool
     private var db: OpaquePointer?
-    private let l1 = L1MemoryTier()
+    private let liveL1 = L1MemoryTier()
+    private let demoL1 = L1MemoryTier()
     private var pendingAccessTouches: [String: Int64] = [:]
     private var writesSincePrune = 0
 
     init(databasePath: String? = nil) {
         if let databasePath {
             self.dbPath = databasePath
+            self.isDefaultSharedDatabase = false
         } else {
             let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
             self.dbPath = caches.appendingPathComponent("pixap_translation.sqlite3").path
+            self.isDefaultSharedDatabase = true
         }
+    }
+
+    private nonisolated var shouldBypassLiveDiskForDemoMode: Bool {
+        isDefaultSharedDatabase && AppSettingsStore.isDemoModeEnabled()
+    }
+
+    private nonisolated var activeL1: L1MemoryTier {
+        shouldBypassLiveDiskForDemoMode ? demoL1 : liveL1
+    }
+
+    /// Clears the DemoMode L1 cache when switching between Live and DemoMode; Live and DemoMode use
+    /// physically separate `L1MemoryTier` instances so in-flight completions never cross-contaminate.
+    nonisolated func handleModeDidChange() {
+        demoL1.clear()
     }
 
     deinit {
@@ -196,7 +215,7 @@ actor TranslationCacheStore {
 
     /// Zero-hop synchronous L1 cache lookup safe to call directly on MainActor before scheduling async work.
     nonisolated func lookupMemorySync(key: String, now: TimeInterval = Date().timeIntervalSince1970) -> TranslationCacheHit {
-        l1.get(key: key, now: now) ?? .miss
+        activeL1.get(key: key, now: now) ?? .miss
     }
 
     func lookup(
@@ -204,11 +223,13 @@ actor TranslationCacheStore {
         includeDisk: Bool = true,
         now: TimeInterval = Date().timeIntervalSince1970
     ) -> TranslationCacheHit {
-        // 1) L1 memory check
-        if let hit = l1.get(key: key, now: now) {
+        let isDemoBypass = shouldBypassLiveDiskForDemoMode
+        let tier = (!includeDisk || isDemoBypass) ? demoL1 : liveL1
+        // 1) Mode-isolated L1 memory check
+        if let hit = tier.get(key: key, now: now) {
             return hit
         }
-        guard includeDisk else { return .miss }
+        guard includeDisk, !isDemoBypass else { return .miss }
 
         // 2) L2 SQLite check (read-only on hot path; access touches batched asynchronously)
         openDatabaseIfNeeded()
@@ -226,7 +247,7 @@ actor TranslationCacheStore {
                 if pendingAccessTouches.count >= 64 {
                     flushPendingAccessTouches()
                 }
-                l1.put(key: key, value: .positive(text), expiresAt: nil)
+                liveL1.put(key: key, value: .positive(text), expiresAt: nil)
                 return .positive(text)
             }
         }
@@ -242,7 +263,7 @@ actor TranslationCacheStore {
                 if expiresAt > now {
                     let reason = sqlite3_column_text(negStmt, 0).map { String(cString: $0) } ?? "blocked"
                     if Self.isPersistentR18RefusalReason(reason) {
-                        l1.put(key: key, value: .negative(reason: reason), expiresAt: expiresAt)
+                        liveL1.put(key: key, value: .negative(reason: reason), expiresAt: expiresAt)
                         return .negative(reason: reason)
                     } else {
                         deleteNegative(key: key)
@@ -268,16 +289,18 @@ actor TranslationCacheStore {
         resolved.reserveCapacity(keys.count)
         var missing: [String] = []
 
+        let isDemoBypass = shouldBypassLiveDiskForDemoMode
+        let tier = (!includeDisk || isDemoBypass) ? demoL1 : liveL1
         for key in keys {
-            if let hit = l1.get(key: key, now: now) {
+            if let hit = tier.get(key: key, now: now) {
                 if case let .positive(text) = hit {
                     resolved[key] = text
                 }
-            } else if includeDisk {
+            } else if includeDisk && !isDemoBypass {
                 missing.append(key)
             }
         }
-        guard includeDisk, !missing.isEmpty else { return resolved }
+        guard includeDisk, !isDemoBypass, !missing.isEmpty else { return resolved }
 
         openDatabaseIfNeeded()
         guard let db else { return resolved }
@@ -305,7 +328,7 @@ actor TranslationCacheStore {
                 let v = String(cString: vPtr)
                 resolved[k] = v
                 pendingAccessTouches[k] = nowInt
-                l1.put(key: k, value: .positive(v), expiresAt: nil)
+                liveL1.put(key: k, value: .positive(v), expiresAt: nil)
             }
         }
         if pendingAccessTouches.count >= 64 {
@@ -323,12 +346,20 @@ actor TranslationCacheStore {
         let trimmed = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        l1.put(key: key, value: .positive(trimmed), expiresAt: nil)
-        guard persistToDisk else { return }
+        let isDemoBypass = shouldBypassLiveDiskForDemoMode
+        // Reject cross-mode late completions: live tasks (`persistToDisk == true`) finishing after entering
+        // DemoMode must not write into either tier, and demo tasks (`persistToDisk == false`) stay in `demoL1`.
+        if persistToDisk && isDemoBypass { return }
+        if !persistToDisk {
+            demoL1.put(key: key, value: .positive(trimmed), expiresAt: nil)
+            return
+        }
+        liveL1.put(key: key, value: .positive(trimmed), expiresAt: nil)
 
         openDatabaseIfNeeded()
         guard let db else { return }
 
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else { return }
         let sql = """
         INSERT INTO translations (cache_key, translated_text, updated_at, last_accessed_at)
         VALUES (?, ?, ?, ?)
@@ -337,6 +368,7 @@ actor TranslationCacheStore {
             updated_at = excluded.updated_at,
             last_accessed_at = excluded.last_accessed_at;
         """
+        var insertOK = false
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             defer { sqlite3_finalize(stmt) }
@@ -345,9 +377,13 @@ actor TranslationCacheStore {
             bindText(stmt, index: 2, value: trimmed)
             sqlite3_bind_int64(stmt, 3, ts)
             sqlite3_bind_int64(stmt, 4, ts)
-            sqlite3_step(stmt)
+            insertOK = (sqlite3_step(stmt) == SQLITE_DONE)
         }
-        deleteNegative(key: key)
+        let deleteOK = insertOK ? deleteNegative(key: key) : false
+        guard insertOK && deleteOK && sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
+            sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            return
+        }
 
         writesSincePrune += 1
         if writesSincePrune >= 200 {
@@ -366,7 +402,12 @@ actor TranslationCacheStore {
     ) {
         guard ttl > 0 else { return }
         let expiresAt = now + ttl
-        l1.put(key: key, value: .negative(reason: reason), expiresAt: expiresAt)
+        let isDemoBypass = shouldBypassLiveDiskForDemoMode
+        if isDemoBypass {
+            demoL1.put(key: key, value: .negative(reason: reason), expiresAt: expiresAt)
+            return
+        }
+        liveL1.put(key: key, value: .negative(reason: reason), expiresAt: expiresAt)
 
         guard persistToDisk, Self.isPersistentR18RefusalReason(reason) else { return }
 
@@ -391,8 +432,9 @@ actor TranslationCacheStore {
     }
 
     func entryCount() -> Int {
+        guard !shouldBypassLiveDiskForDemoMode else { return demoL1.count }
         openDatabaseIfNeeded()
-        guard let db else { return l1.count }
+        guard let db else { return liveL1.count }
         let sql = "SELECT COUNT(*) FROM translations;"
         var stmt: OpaquePointer?
         var count = 0
@@ -406,11 +448,16 @@ actor TranslationCacheStore {
     }
 
     func clearAll() {
-        l1.clear()
+        if shouldBypassLiveDiskForDemoMode {
+            demoL1.clear()
+            return
+        }
+        liveL1.clear()
+        demoL1.clear()
         pendingAccessTouches.removeAll()
         openDatabaseIfNeeded()
         guard let db else { return }
-        sqlite3_exec(db, "DELETE FROM translations; DELETE FROM negative_cache; PRAGMA incremental_vacuum(64); VACUUM;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM translations; DELETE FROM negative_cache; PRAGMA incremental_vacuum(256);", nil, nil, nil)
     }
 
     /// Persists buffered LRU access timestamps (called when the app enters the background).
@@ -424,10 +471,11 @@ actor TranslationCacheStore {
 
     private func flushPendingAccessTouches() {
         guard let db, !pendingAccessTouches.isEmpty else { return }
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else { return }
         let batch = pendingAccessTouches
         pendingAccessTouches.removeAll()
-        sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil)
         let sql = "UPDATE translations SET last_accessed_at = ? WHERE cache_key = ?;"
+        var allOK = true
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
             defer { sqlite3_finalize(stmt) }
@@ -436,10 +484,21 @@ actor TranslationCacheStore {
                 sqlite3_clear_bindings(stmt)
                 sqlite3_bind_int64(stmt, 1, ts)
                 bindText(stmt, index: 2, value: k)
-                sqlite3_step(stmt)
+                if sqlite3_step(stmt) != SQLITE_DONE {
+                    allOK = false
+                    break
+                }
             }
+        } else {
+            allOK = false
         }
-        sqlite3_exec(db, "COMMIT;", nil, nil, nil)
+        guard allOK && sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
+            sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            for (k, ts) in batch where pendingAccessTouches[k] == nil {
+                pendingAccessTouches[k] = ts
+            }
+            return
+        }
     }
 
     private func openDatabaseIfNeeded() {
@@ -453,6 +512,7 @@ actor TranslationCacheStore {
             if let handle { sqlite3_close(handle) }
             return
         }
+        sqlite3_busy_timeout(handle, 3000)
         db = handle
         // Enable incremental auto_vacuum before schema creation so newly created DBs reclaim freed pages
         // smoothly via periodic `PRAGMA incremental_vacuum(64)`. Upgrade legacy DBs (auto_vacuum == 0) once.
@@ -494,15 +554,15 @@ actor TranslationCacheStore {
         return sqlite3_column_int64(stmt, 0)
     }
 
-    private func deleteNegative(key: String) {
-        guard let db else { return }
+    @discardableResult
+    private func deleteNegative(key: String) -> Bool {
+        guard let db else { return false }
         let sql = "DELETE FROM negative_cache WHERE cache_key = ?;"
         var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-            defer { sqlite3_finalize(stmt) }
-            bindText(stmt, index: 1, value: key)
-            sqlite3_step(stmt)
-        }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: key)
+        return sqlite3_step(stmt) == SQLITE_DONE
     }
 
     private func pruneDiskIfNeeded(now: TimeInterval) {

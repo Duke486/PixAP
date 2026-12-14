@@ -519,21 +519,14 @@ final class QuickViewViewController: UIViewController,
     }
 
     func refreshForAccountChange() {
-        artworkPrefetcher?.cancelAll()
-        clearDiskSnapshots()
-        loadedTabs.removeAll()
-        bookmarkItems = []
-        bookmarkNextUrl = nil
-        activityItems = []
-        activityNextUrl = nil
-        watchlistItems = []
-        watchlistNextUrl = nil
-        watchlistNsfwBySeriesId.removeAll()
-        followingItems = []
-        followingNextUrl = nil
-        bookmarkTagsGeneration += 1
-        selectedBookmarkTag = nil
-        bookmarkTags = []
+        SubTab.allCases.forEach { requestTokens[$0] = (requestTokens[$0] ?? 0) + 1 }
+        loadingTabs.removeAll(); artworkPrefetcher?.cancelAll()
+        clearDiskSnapshots(); loadedTabs.removeAll()
+        bookmarkItems = []; bookmarkNextUrl = nil
+        activityItems = []; activityNextUrl = nil
+        watchlistItems = []; watchlistNextUrl = nil; watchlistNsfwBySeriesId.removeAll()
+        followingItems = []; followingNextUrl = nil
+        bookmarkTagsGeneration += 1; selectedBookmarkTag = nil; bookmarkTags = []
         tabErrors.removeAll()
         guard isViewLoaded else { return }
         withScrollFilterUpdatesSuppressed {
@@ -1322,6 +1315,8 @@ final class QuickViewViewController: UIViewController,
         let tag = tab == .bookmark ? selectedBookmarkTag : nil
         let cacheSlot = diskCacheSlot(for: tab, restrict: restrict, tag: tag)
         let cursor = reset ? nil : nextCursor
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let requestDiskScope = NativeFeedDiskCache.diskScopeKey(for: requestScope)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1336,6 +1331,10 @@ final class QuickViewViewController: UIViewController,
             if self.currentTab == tab {
                 self.artworkRefresh.endRefreshing()
                 self.listRefresh.endRefreshing()
+            }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else {
+                if self.currentTab == tab { self.updateEmptyState() }
+                return
             }
 
             if let err = snapshot.error {
@@ -1420,7 +1419,7 @@ final class QuickViewViewController: UIViewController,
             }
 
             if reset, let cacheSlot {
-                self.saveDiskSnapshot(tab: tab, slot: cacheSlot)
+                self.saveDiskSnapshot(tab: tab, slot: cacheSlot, scopeKey: requestDiskScope)
             }
 
             if self.currentTab == tab {
@@ -1518,7 +1517,7 @@ final class QuickViewViewController: UIViewController,
         return true
     }
 
-    private func saveDiskSnapshot(tab: SubTab, slot: String) {
+    private func saveDiskSnapshot(tab: SubTab, slot: String, scopeKey: String? = nil) {
         guard !PixAPRuntime.shared.isDemoMode else { return }
         let payload: QuickViewDiskSnapshot
         switch tab {
@@ -1557,7 +1556,7 @@ final class QuickViewViewController: UIViewController,
                 config: config
             )
         }
-        NativeFeedDiskCache.save(payload, slot: slot)
+        NativeFeedDiskCache.save(payload, slot: slot, scopeKey: scopeKey)
     }
 
     private func removeDiskSnapshot(slot: String) {

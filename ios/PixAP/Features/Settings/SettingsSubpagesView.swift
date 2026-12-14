@@ -452,14 +452,16 @@ struct QualitySettingsView: View {
             .accessibilityIdentifier("settings-quality-mac_save_folder")
             #endif
 
-            qualityPicker(
-                id: "widget_type",
-                title: model.l10n("appwidget_recommend_type"),
-                options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
-                selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
-                    if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
-                })
-            )
+            if PixAPPlatformCapabilities.supportsAppGroupWidgets {
+                qualityPicker(
+                    id: "widget_type",
+                    title: model.l10n("appwidget_recommend_type"),
+                    options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
+                    selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
+                        if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
+                    })
+                )
+            }
             // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Illust Browsing History (`illustpersist.db`, v3, table: `illustpersist`)
 
@@ -127,10 +128,12 @@ public final class IllustHistoryStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func insert(_ record: IllustHistoryRecord) throws -> IllustHistoryRecord {
+    public func insert(_ record: IllustHistoryRecord, expectedClearEpoch: UInt64? = nil) throws -> IllustHistoryRecord {
+        if let expectedClearEpoch, currentClearEpoch != expectedClearEpoch { return record }
         let c = try db()
         return try c.transaction {
-            try upsertUnlocked(record, on: c)
+            if let expectedClearEpoch, currentClearEpoch != expectedClearEpoch { return record }
+            return try upsertUnlocked(record, on: c)
         }
     }
 
@@ -215,8 +218,15 @@ public final class IllustHistoryStore: @unchecked Sendable {
         try db().execute("DELETE FROM illustpersist WHERE illust_id = ?;", params: [.int(illustId)])
     }
 
+    private let clearEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    public var currentClearEpoch: UInt64 { clearEpochLock.withLock { $0 } }
+
     public func deleteAll() throws {
-        try db().execute("DELETE FROM illustpersist;")
+        let c = try db()
+        try c.transaction {
+            try c.execute("DELETE FROM illustpersist;")
+            clearEpochLock.withLock { $0 &+= 1 }
+        }
     }
 
     public func exportJSON() throws -> Data {

@@ -196,43 +196,25 @@ final class ReverseImageSearchViewController: UIViewController,
 
     private func makeSourcePickerMenu() -> UIMenu {
         var actions: [UIAction] = [
-            UIAction(
-                title: reverseSearchL10n("reverse_search_from_photos", fallback: "从相册选择"),
-                image: UIImage(systemName: "photo.on.rectangle")
-            ) { [weak self] _ in
+            UIAction(title: reverseSearchL10n("reverse_search_from_photos", fallback: "从相册选择"), image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
                 self?.presentPhotosPicker()
             }
         ]
+        // 用户决策：Mac 端不提供拍照识图，隐藏拍照入口（仅保留相册、文件与剪贴板）。
+        #if !targetEnvironment(macCatalyst)
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            actions.append(
-                UIAction(
-                    title: reverseSearchL10n("reverse_search_camera", fallback: "拍照识图"),
-                    image: UIImage(systemName: "camera")
-                ) { [weak self] _ in
-                    self?.presentCameraPicker()
-                }
-            )
+            actions.append(UIAction(title: reverseSearchL10n("reverse_search_camera", fallback: "拍照识图"), image: UIImage(systemName: "camera")) { [weak self] _ in
+                self?.presentCameraPicker()
+            })
         }
-        actions.append(
-            UIAction(
-                title: reverseSearchL10n("reverse_search_from_files", fallback: "从文件选择"),
-                image: UIImage(systemName: "folder")
-            ) { [weak self] _ in
-                self?.presentFilesPicker()
-            }
-        )
-        actions.append(
-            UIAction(
-                title: reverseSearchL10n("reverse_search_from_clipboard", fallback: "从剪贴板粘贴"),
-                image: UIImage(systemName: "doc.on.clipboard")
-            ) { [weak self] _ in
-                self?.importFromPasteboard()
-            }
-        )
-        return UIMenu(
-            title: reverseSearchL10n("reverse_search_choose_source", fallback: "选择图片来源"),
-            children: actions
-        )
+        #endif
+        actions.append(UIAction(title: reverseSearchL10n("reverse_search_from_files", fallback: "从文件选择"), image: UIImage(systemName: "folder")) { [weak self] _ in
+            self?.presentFilesPicker()
+        })
+        actions.append(UIAction(title: reverseSearchL10n("reverse_search_from_clipboard", fallback: "从剪贴板粘贴"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+            self?.importFromPasteboard()
+        })
+        return UIMenu(title: reverseSearchL10n("reverse_search_choose_source", fallback: "选择图片来源"), children: actions)
     }
 
     // MARK: - SauceNAO API Key Configuration
@@ -270,7 +252,10 @@ final class ReverseImageSearchViewController: UIViewController,
                 guard let self else { return }
                 let raw = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let previous = PixAPRuntime.shared.settings.sauceNaoApiKey
-                PixAPRuntime.shared.settings.sauceNaoApiKey = raw
+                guard PixAPRuntime.shared.settings.updateSauceNaoApiKey(raw) else {
+                    NativeHUD.showError(reverseSearchL10n("failed", fallback: "操作失败"))
+                    return
+                }
                 self.updateApiKeyButtonAppearance()
                 NativeHUD.showSuccess(
                     raw.isEmpty
@@ -290,7 +275,10 @@ final class ReverseImageSearchViewController: UIViewController,
                     style: .destructive
                 ) { [weak self] _ in
                     guard let self else { return }
-                    PixAPRuntime.shared.settings.sauceNaoApiKey = ""
+                    guard PixAPRuntime.shared.settings.updateSauceNaoApiKey("") else {
+                        NativeHUD.showError(reverseSearchL10n("failed", fallback: "操作失败"))
+                        return
+                    }
                     self.updateApiKeyButtonAppearance()
                     self.cachedResultsByEngine.removeValue(forKey: .sauceNao)
                     NativeHUD.showInfo(reverseSearchL10n("reverse_search_api_key_cleared", fallback: "已清除 SauceNAO API Key"))
@@ -740,13 +728,11 @@ final class ReverseImageSearchViewController: UIViewController,
     }
 
     private func presentCameraPicker() {
+        #if targetEnvironment(macCatalyst)
+        return
+        #else
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            phase = .error(
-                reverseSearchL10n(
-                    "reverse_search_camera_unavailable",
-                    fallback: "当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。"
-                )
-            )
+            phase = .error(reverseSearchL10n("reverse_search_camera_unavailable", fallback: "当前设备不支持拍照识图，请从相册、文件或剪贴板选择图片。"))
             renderState()
             return
         }
@@ -755,6 +741,7 @@ final class ReverseImageSearchViewController: UIViewController,
         picker.allowsEditing = false
         picker.delegate = self
         present(picker, animated: true)
+        #endif
     }
 
     private func presentFilesPicker() {

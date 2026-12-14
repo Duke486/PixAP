@@ -150,6 +150,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 guard let self else { return }
                 self.endStatsSessionIfActive()
                 self.beginStatsSessionIfEligible()
+                let rt = PixAPRuntime.shared
+                if !rt.isDemoMode {
+                    let latestScope = rt.auth.activeScopeSnapshot
+                    Task {
+                        await rt.widgetPublisher.handleAccountDidChange(newScope: latestScope)
+                    }
+                }
             }
         }
 
@@ -522,11 +529,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         let start = Date()
         statsSessionStartedAt = start
-        Task { @MainActor [weak self] in
-            let key = await PixAPRuntime.shared.currentStatsAccountKey()
-            guard let self, self.statsSessionStartedAt == start else { return }
-            self.statsSessionAccountKey = key
-        }
+        statsSessionAccountKey = BrowsingStatsAccountScope.key(
+            forUserId: PixAPRuntime.shared.auth.activeScopeSnapshot.userId
+        )
     }
 
     private func endStatsSessionIfActive() {

@@ -85,6 +85,7 @@ final class UserProfileViewController: UIViewController,
     private var bookmarkScrollDirection: Int = 0
 
     private var profile: UserProfileSnapshot
+    private var profileGeneration = 0
     private var hasLoadedProfile = false
     private var primaryTab = 0 // 0: illust, 1: manga, 2: novels, 3: bookmarks
     private var bookmarkRestrictIndex = 0 // 0: public, 1: private
@@ -990,6 +991,8 @@ final class UserProfileViewController: UIViewController,
         let tag = selectedBookmarkTag
         let includeBookmarks = primaryTab == PrimaryTab.bookmarks.rawValue
         let uid = userId
+        profileGeneration += 1
+        let pGen = profileGeneration
         illustsGeneration += 1
         let iGen = illustsGeneration
         isLoadingMoreIllusts = true
@@ -1008,7 +1011,7 @@ final class UserProfileViewController: UIViewController,
                 bookmarkTag: tag,
                 includeBookmarks: includeBookmarks
             )
-            guard let self else { return }
+            guard let self, self.profileGeneration == pGen else { return }
             self.refreshControl.endRefreshing()
             guard let decoded else {
                 if self.illustsGeneration == iGen {
@@ -1133,11 +1136,17 @@ final class UserProfileViewController: UIViewController,
                 self.tabErrors[targetTab] = nil
                 self.mangaLoaded = true
                 self.mangaNextUrl = page.nextUrl
+                let oldCount = self.mangaItems.count
                 if reset {
                     self.mangaItems = page.items
                 } else {
                     let seen = Set(self.mangaItems.map(\.id))
                     self.mangaItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                }
+                if self.primaryTab == targetTab {
+                    self.applyContentSectionUpdate(oldCount: oldCount, newCount: self.mangaItems.count, isPureTailAppend: !reset)
+                    self.activePager?.updateItems(self.activeArtworks)
+                    self.updateContentStatusViews()
                 }
             } else {
                 guard self.illustsGeneration == gen else { return }
@@ -1156,18 +1165,18 @@ final class UserProfileViewController: UIViewController,
                 self.tabErrors[targetTab] = nil
                 self.illustsLoaded = true
                 self.illustNextUrl = page.nextUrl
+                let oldCount = self.illustItems.count
                 if reset {
                     self.illustItems = page.items
                 } else {
                     let seen = Set(self.illustItems.map(\.id))
                     self.illustItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
                 }
-            }
-            if self.primaryTab == targetTab {
-                self.waterfallLayout.invalidateLayout()
-                self.collectionView.reloadData()
-                self.activePager?.updateItems(self.activeArtworks)
-                self.updateContentStatusViews()
+                if self.primaryTab == targetTab {
+                    self.applyContentSectionUpdate(oldCount: oldCount, newCount: self.illustItems.count, isPureTailAppend: !reset)
+                    self.activePager?.updateItems(self.activeArtworks)
+                    self.updateContentStatusViews()
+                }
             }
         }
     }
@@ -1216,6 +1225,7 @@ final class UserProfileViewController: UIViewController,
             self.tabErrors[bookmarksTab] = nil
             self.bookmarksLoaded = true
             self.bookmarksNextUrl = page.nextUrl
+            let oldCount = self.bookmarkItems.count
             if reset {
                 self.bookmarkItems = page.items
             } else {
@@ -1223,8 +1233,7 @@ final class UserProfileViewController: UIViewController,
                 self.bookmarkItems.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             }
             if self.primaryTab == bookmarksTab {
-                self.waterfallLayout.invalidateLayout()
-                self.collectionView.reloadData()
+                self.applyContentSectionUpdate(oldCount: oldCount, newCount: self.bookmarkItems.count, isPureTailAppend: !reset)
                 self.activePager?.updateItems(self.activeArtworks)
                 self.updateContentStatusViews()
             }
@@ -1269,18 +1278,12 @@ final class UserProfileViewController: UIViewController,
             do {
                 let resp = try await PixAPRuntime.shared.api.getUserNovels(userId: uid, nextURL: cursor)
                 guard self.novelsGeneration == gen else { return }
-                let muteStore = PixAPRuntime.shared.muteStore
-                let visibleNovels = resp.novels.filter { novel in
-                    !muteStore.isNovelMuted(
-                        title: novel.title,
-                        seriesTitle: novel.series.title,
-                        caption: novel.caption
-                    )
-                }
+                let visibleNovels = NovelContentFilter.filterNovels(resp.novels)
                 self.isLoadingMoreNovels = false
                 self.tabErrors[novelsTab] = nil
                 self.novelsLoaded = true
                 self.novelsNextUrl = resp.nextUrl
+                let oldCount = self.novelsItems.count
                 if reset {
                     self.novelsItems = visibleNovels
                 } else {
@@ -1288,8 +1291,7 @@ final class UserProfileViewController: UIViewController,
                     self.novelsItems.append(contentsOf: visibleNovels.filter { !seen.contains($0.id) })
                 }
                 if self.primaryTab == novelsTab {
-                    self.waterfallLayout.invalidateLayout()
-                    self.collectionView.reloadData()
+                    self.applyContentSectionUpdate(oldCount: oldCount, newCount: self.novelsItems.count, isPureTailAppend: !reset)
                     self.updateContentStatusViews()
                 }
             } catch {
@@ -1600,20 +1602,46 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func applyArtworkBookmarkUpdate(id: Int, isBookmarked: Bool) {
-        func patch(_ list: inout [ArtworkCardItem]) -> Bool {
-            guard let idx = list.firstIndex(where: { $0.id == id }) else { return false }
-            list[idx] = list[idx].withBookmarked(isBookmarked)
-            return true
-        }
-        let changedIllust = patch(&illustItems)
-        let changedManga = patch(&mangaItems)
-        let changedBookmarks = patch(&bookmarkItems)
-        let needsReload = (primaryTab == PrimaryTab.illust.rawValue && changedIllust)
-            || (primaryTab == PrimaryTab.manga.rawValue && changedManga)
-            || (primaryTab == PrimaryTab.bookmarks.rawValue && changedBookmarks)
-        if needsReload {
+    private func applyContentSectionUpdate(oldCount: Int, newCount: Int, isPureTailAppend: Bool) {
+        if isPureTailAppend,
+           oldCount > 0,
+           newCount >= oldCount,
+           collectionView.window != nil,
+           collectionView.numberOfSections == Section.allCases.count,
+           collectionView.numberOfItems(inSection: Section.content.rawValue) == oldCount {
+            guard newCount > oldCount else { return }
+            let paths = (oldCount..<newCount).map { IndexPath(item: $0, section: Section.content.rawValue) }
+            waterfallLayout.markNextUpdateAsPureTailAppend()
+            collectionView.insertItems(at: paths)
+        } else {
+            waterfallLayout.invalidateLayout()
             collectionView.reloadData()
+        }
+    }
+
+    private func applyArtworkBookmarkUpdate(id: Int, isBookmarked: Bool) {
+        func patch(_ list: inout [ArtworkCardItem]) -> (Int, ArtworkCardItem)? {
+            guard let idx = list.firstIndex(where: { $0.id == id }) else { return nil }
+            let updated = list[idx].withBookmarked(isBookmarked)
+            list[idx] = updated
+            return (idx, updated)
+        }
+        let patchedIllust = patch(&illustItems)
+        let patchedManga = patch(&mangaItems)
+        let patchedBookmarks = patch(&bookmarkItems)
+        let activePatch: (Int, ArtworkCardItem)?
+        switch primaryTab {
+        case PrimaryTab.illust.rawValue: activePatch = patchedIllust
+        case PrimaryTab.manga.rawValue: activePatch = patchedManga
+        case PrimaryTab.bookmarks.rawValue: activePatch = patchedBookmarks
+        default: activePatch = nil
+        }
+        if let (idx, updated) = activePatch {
+            if let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: Section.content.rawValue)) as? ArtworkGridCell {
+                cell.configure(with: updated, config: config) { [weak self] in
+                    self?.toggleArtworkBookmark(id: updated.id, isPrivate: false)
+                }
+            }
             activePager?.updateItems(activeArtworks)
         }
     }
@@ -1622,14 +1650,14 @@ final class UserProfileViewController: UIViewController,
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: normalized) else { return }
-        PixAPHaptics.impact(.light)
-        let scheme = url.scheme?.lowercased()
+        guard let url = URL(string: normalized), let scheme = url.scheme?.lowercased() else { return }
         if scheme == "http" || scheme == "https" {
+            PixAPHaptics.impact(.light)
             let safari = SFSafariViewController(url: url)
             safari.modalPresentationStyle = .pageSheet
             (presenter ?? self).present(safari, animated: true)
-        } else {
+        } else if scheme == "mailto" {
+            PixAPHaptics.impact(.light)
             UIApplication.shared.open(url)
         }
     }
@@ -1753,7 +1781,8 @@ final class UserProfileViewController: UIViewController,
                     for: indexPath
                 ) as! ProfileNovelCell
                 if novelsItems.indices.contains(indexPath.item) {
-                    cell.configure(with: novelsItems[indexPath.item], nsfwMode: config.effectiveNsfwMode)
+                    let novel = novelsItems[indexPath.item]
+                    cell.configure(with: novel, nsfwMode: NovelContentFilter.coverMaskMode(for: novel))
                 }
                 return cell
             }

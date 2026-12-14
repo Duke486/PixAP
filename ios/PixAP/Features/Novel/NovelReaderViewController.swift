@@ -2371,8 +2371,8 @@ final class NovelReaderViewModel: ObservableObject {
             self.hasLocalProgress = true
             self.cloudMarkedPage = overridePage
             self.jumpToPixivPageNumber(overridePage)
-        } else if !isEphemeralPreview, let saved = try? PixAPRuntime.shared.novelViewerStore.offset(forNovelId: novelId) {
-            let savedVal = saved.offset.isFinite ? Int(saved.offset.rounded()) : 0
+        } else if !isEphemeralPreview, let rawOffset = Self.resolvedSavedOffset(forNovelId: novelId) {
+            let savedVal = rawOffset.isFinite ? Int(rawOffset.rounded()) : 0
             if savedVal > 0 {
                 self.hasLocalProgress = true
             }
@@ -3542,6 +3542,32 @@ final class NovelReaderViewModel: ObservableObject {
         let maxResults = 200
         var activeChapter: String?
 
+        var pageSlicesByBlockID: [Int: [(pageIndex: Int, relativeOffset: Double)]] = [:]
+        if isPagedMode {
+            pageSlicesByBlockID.reserveCapacity(renderedPages.count * 4)
+            for (pIdx, page) in renderedPages.enumerated() {
+                var seenInPage = Set<Int>()
+                for slice in page.slices where seenInPage.insert(slice.sourceBlockID).inserted {
+                    pageSlicesByBlockID[slice.sourceBlockID, default: []].append((pIdx, slice.relativeOffset))
+                }
+            }
+        }
+
+        func fastPageIndex(forBlockID blockID: Int, relativeOffset: Double) -> Int? {
+            if let candidates = pageSlicesByBlockID[blockID], !candidates.isEmpty {
+                var matched: Int?
+                for entry in candidates {
+                    if entry.relativeOffset <= relativeOffset + 0.04 {
+                        matched = entry.pageIndex
+                    } else if matched == nil {
+                        return entry.pageIndex
+                    }
+                }
+                if let matched { return matched }
+            }
+            return bestRenderedPageIndex(forBlockID: blockID, relativeOffset: relativeOffset)
+        }
+
         func appendMatches(
             in source: String,
             blockID: Int,
@@ -3576,7 +3602,7 @@ final class NovelReaderViewModel: ObservableObject {
                 let suffix = rawSuffix + (suffixEnd < cleaned.endIndex ? "…" : "")
 
                 let locLabel: String
-                if isPagedMode, let pageIdx = bestRenderedPageIndex(forBlockID: blockID, relativeOffset: relOffset) {
+                if isPagedMode, let pageIdx = fastPageIndex(forBlockID: blockID, relativeOffset: relOffset) {
                     locLabel = novelReaderL10nFormat("novel_page_number_format", fallback: "第 %d 页", pageIdx + 1)
                 } else {
                     let pct = Int(((Double(blockIndex) / Double(max(1, totalCount - 1))) * 100.0).rounded())
@@ -3714,31 +3740,47 @@ final class NovelReaderViewModel: ObservableObject {
         }
     }
 
+    private nonisolated static let progressPersistenceQueue = DispatchQueue(label: "pixap.novel.reader.progress", qos: .utility)
+    private nonisolated static let pendingProgressLock = NSLock()
+    private nonisolated(unsafe) static var pendingProgressByStoreKey: [String: (version: UInt64, offset: Double)] = [:]
+
+    private static func resolvedSavedOffset(forNovelId id: Int) -> Double? {
+        let store = PixAPRuntime.shared.novelViewerStore
+        let key = "\(UInt(bitPattern: ObjectIdentifier(store))):\(id)"
+        return pendingProgressLock.withLock({ pendingProgressByStoreKey[key]?.offset }) ?? (try? store.offset(forNovelId: id))?.offset
+    }
+    private static func enqueueProgressOffsetSave(_ offset: Double, forNovelId targetNovelId: Int, store: NovelViewerStore) {
+        let key = "\(UInt(bitPattern: ObjectIdentifier(store))):\(targetNovelId)"
+        let ver: UInt64 = pendingProgressLock.withLock {
+            let next = (pendingProgressByStoreKey[key]?.version ?? 0) &+ 1; pendingProgressByStoreKey[key] = (next, offset); return next
+        }
+        progressPersistenceQueue.async {
+            if (try? store.saveOffset(offset, forNovelId: targetNovelId)) == nil { _ = try? store.saveOffset(offset, forNovelId: targetNovelId) }
+            pendingProgressLock.withLock { if pendingProgressByStoreKey[key]?.version == ver { pendingProgressByStoreKey.removeValue(forKey: key) } }
+        }
+    }
+
     /// Automatically and silently persists the user's current reading position to `NovelViewerPersist.db`.
     func saveLocalReadingProgress() {
-        guard !isEphemeralPreview else { return }
-        guard NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(sessionAccountScope) else { return }
-        guard !isLoading, !allBlocks.isEmpty, (didEnterReadingSession || isReadingModeActive) else { return }
+        guard !isEphemeralPreview,
+              NovelSeriesLastReadStore.currentScopeSnapshot().matchesActiveSession(sessionAccountScope),
+              !isLoading, !allBlocks.isEmpty, (didEnterReadingSession || isReadingModeActive) else { return }
         progressSaveDebounceTask?.cancel()
         progressSaveDebounceTask = nil
+        let store = PixAPRuntime.shared.novelViewerStore
         if isPagedMode {
             let blockID = currentLeftPage?.firstSourceBlockID ?? max(0, lastVisibleBlockID)
             if currentPageIndex > 0 { hasLocalProgress = true }
             guard blockID > 0 else { return }
-            try? PixAPRuntime.shared.novelViewerStore.saveOffset(Double(blockID), forNovelId: novelId)
+            Self.enqueueProgressOffsetSave(Double(blockID), forNovelId: novelId, store: store)
         } else {
             let rawBlockID = max(0, lastVisibleBlockID)
             guard rawBlockID > 0 else { return }
             let loc = resolveScrollBlockLocation(rawBlockID)
-            if loc.episode != nil || loc.localBlockID > 1 {
-                hasLocalProgress = true
-            }
-            if let ep = loc.episode {
-                recordScrollHistoryIfNeeded(for: ep.novel)
-            } else if let rootNovel = novel {
-                updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId)
-            }
-            try? PixAPRuntime.shared.novelViewerStore.saveOffset(Double(loc.localBlockID), forNovelId: loc.novelId)
+            if loc.episode != nil || loc.localBlockID > 1 { hasLocalProgress = true }
+            if let ep = loc.episode { recordScrollHistoryIfNeeded(for: ep.novel) }
+            else if let rootNovel = novel { updateSeriesLastReadIfNeeded(for: rootNovel, fallbackSeriesId: webData?.seriesId) }
+            Self.enqueueProgressOffsetSave(Double(loc.localBlockID), forNovelId: loc.novelId, store: store)
         }
     }
 
@@ -3747,8 +3789,7 @@ final class NovelReaderViewModel: ObservableObject {
         progressSaveDebounceTask?.cancel()
         progressSaveDebounceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.progressSaveDebounceNs)
-            guard !Task.isCancelled else { return }
-            self?.saveLocalReadingProgress()
+            if !Task.isCancelled { self?.saveLocalReadingProgress() }
         }
     }
 
@@ -4354,7 +4395,9 @@ final class NovelReaderViewModel: ObservableObject {
     }
 
     func saveUploadedImage(urlString: String) {
-        Task {
+        let targetNovelId = novelId
+        let hasFinderFolder = MacFinderSaveManager.shared.hasConfiguredFolder
+        Task.detached(priority: .userInitiated) {
             do {
                 let data: Data
                 if let demoURL = DemoAssetBundle.fileURL(for: urlString),
@@ -4367,17 +4410,23 @@ final class NovelReaderViewModel: ObservableObject {
                 let ext = URL(string: urlString)?.pathExtension.isEmpty == false
                     ? URL(string: urlString)!.pathExtension
                     : "jpg"
-                let fileName = "novel_\(novelId)_\(Int(Date().timeIntervalSince1970)).\(ext)"
+                let fileName = "novel_\(targetNovelId)_\(Int(Date().timeIntervalSince1970)).\(ext)"
 
-                if MacFinderSaveManager.shared.hasConfiguredFolder {
+                if hasFinderFolder {
                     try MacFinderSaveManager.writeToBookmarkedFolder(data: data, relativeFileName: fileName)
-                    NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_finder", fallback: "已保存到访达目录"))
+                    await MainActor.run {
+                        NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_finder", fallback: "已保存到访达目录"))
+                    }
                     return
                 }
                 try await PhotosAlbumSaver.saveImageData(data, fileName: fileName, albumName: "PixAP")
-                NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_photos", fallback: "图片已保存到相册"))
+                await MainActor.run {
+                    NativeHUD.showSuccess(novelReaderL10n("novel_image_saved_photos", fallback: "图片已保存到相册"))
+                }
             } catch {
-                NativeHUD.showError(novelReaderL10nFormat("novel_save_failed_format", fallback: "保存失败：%@", error.localizedDescription))
+                await MainActor.run {
+                    NativeHUD.showError(novelReaderL10nFormat("novel_save_failed_format", fallback: "保存失败：%@", error.localizedDescription))
+                }
             }
         }
     }
@@ -4929,17 +4978,27 @@ final class NovelReaderViewController: UIViewController,
         }
     }
 
+    private var isOpeningEmbeddedArtwork = false
+
     private func openArtwork(_ illustId: Int) {
         guard !viewModel.isEphemeralPreview else {
             NativeHUD.showInfo(novelReaderL10n("novel_debug_sample_preview_only", fallback: "调试示例仅用于本地阅读预览"))
             return
         }
-        Task {
+        guard !isOpeningEmbeddedArtwork, presentedViewController == nil else { return }
+        isOpeningEmbeddedArtwork = true
+        Task { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in self?.isOpeningEmbeddedArtwork = false }
+            }
             do {
                 let illust = try await PixAPRuntime.shared.api.getIllustDetail(id: illustId)
                 let card = await MainActor.run { NativeCoreService.shared.cardItem(from: illust) }
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self,
+                          self.viewIfLoaded?.window != nil,
+                          !self.isBeingDismissed,
+                          self.presentedViewController == nil else { return }
                     let pager = ArtworkPagerViewController(
                         items: [card],
                         initialIndex: 0,

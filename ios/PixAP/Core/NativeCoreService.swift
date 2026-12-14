@@ -195,10 +195,10 @@ final class NativeCoreService: Sendable {
             )
         }
 
+        let requestScope = rt.auth.activeScopeSnapshot
         async let recTask = rt.api.getRecommend(nextURL: nil)
         async let spotTask = try? rt.api.getSpotlightArticles(nextURL: nil)
         async let userTask = try? rt.api.getUserRecommended()
-
         let recResp = try await recTask
         let spotResp = await spotTask
         let userResp = await userTask
@@ -212,12 +212,12 @@ final class NativeCoreService: Sendable {
             return RecommendedUserItem(id: p.user.id, name: p.user.name, avatarPath: avP, avatarUrl: avU)
         }
 
-        // Publish to Tinker Widget asynchronously (live iOS/iPadOS only, guarded against cross-DemoMode switches).
+        // Publish to Tinker Widget asynchronously (live iOS/iPadOS only, bound to pre-request account scope).
         #if !targetEnvironment(macCatalyst)
-        if !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
+        if !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared && rt.auth.activeScopeSnapshot.matchesActiveSession(requestScope) {
             Task.detached(priority: .utility) { [rt] in
                 guard rt === PixAPRuntime.shared else { return }
-                await rt.widgetPublisher.publish(sourceType: "recom", illusts: visible)
+                await rt.widgetPublisher.publish(sourceType: "recom", illusts: visible, expectedScope: requestScope)
             }
         }
         #endif
@@ -1215,25 +1215,18 @@ final class NativeCoreService: Sendable {
                 )
 
             case .activity:
+                let requestScope = rt.auth.activeScopeSnapshot
                 let resp = try await rt.api.getFollowIllusts(restrict: restrict, nextURL: nextUrl)
                 let visible = await filterMuted(resp.illusts, runtime: rt)
                 #if !targetEnvironment(macCatalyst)
-                if nextUrl == nil && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared {
+                if nextUrl == nil && !visible.isEmpty && !rt.isDemoMode && rt === PixAPRuntime.shared && rt.auth.activeScopeSnapshot.matchesActiveSession(requestScope) {
                     Task.detached(priority: .utility) { [rt] in
                         guard rt === PixAPRuntime.shared else { return }
-                        await rt.widgetPublisher.publish(sourceType: "follow_illust", illusts: visible)
+                        await rt.widgetPublisher.publish(sourceType: "follow_illust", illusts: visible, expectedScope: requestScope)
                     }
                 }
                 #endif
-                return QuickViewSnapshot(
-                    loggedIn: true,
-                    artworks: visible.map { cardItem(from: $0, runtime: rt) },
-                    users: [],
-                    series: [],
-                    nextUrl: resp.nextUrl,
-                    config: cfg,
-                    error: nil
-                )
+                return QuickViewSnapshot(loggedIn: true, artworks: visible.map { cardItem(from: $0, runtime: rt) }, users: [], series: [], nextUrl: resp.nextUrl, config: cfg, error: nil)
 
             case .watchlist:
                 let resp = try await rt.api.getWatchlistManga(nextURL: nextUrl)

@@ -7,6 +7,12 @@
  * - Only stores aggregate integer counters in D1 table `active_counts(period_type, period_key, count)`.
  */
 
+import {
+  extractDownloadSummaryFromGitHubReleases,
+  handleStatsDashboard,
+  persistDownloadSummary,
+} from "./stats.js";
+
 const GITHUB_REPO = "Duke486/PixAP";
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const GITHUB_API_RELEASES = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=15`;
@@ -43,7 +49,15 @@ export default {
       if (request.method !== "GET") {
         return jsonResponse({ error: "method_not_allowed" }, 405);
       }
-      return handleStats(request, url, env);
+      return handleStatsDashboard(request, url, env, {
+        repo: GITHUB_REPO,
+        cacheKey: CACHE_KEY,
+        cacheTtlSeconds: CACHE_TTL_SECONDS,
+        isAuthorizedStatsRequest,
+        getUTCBucket,
+        isPrereleaseTag,
+        jsonResponse,
+      });
     }
 
     if (path === "/" || path === "/health") {
@@ -65,7 +79,9 @@ async function handleLatest(request, url, env, ctx) {
   const hasPeriodParam = url.searchParams.has("f");
   const hasDebugParam = url.searchParams.has("debug");
   const isDebugRequested = request.method === "GET" && url.searchParams.get("debug") === "1";
-  const isAuthorizedDebug = isDebugRequested && (await isAuthorizedStatsRequest(request, url, env));
+  const shouldRecordDebug =
+    isDebugRequested &&
+    (shouldCountAnonymousRequest(request) || (await isAuthorizedStatsRequest(request, url, env)));
   const disableCache = hasPeriodParam || hasDebugParam;
 
   // Fetch release FIRST so 502 upstream failures never inflate D1 counters on client retries.
@@ -76,24 +92,25 @@ async function handleLatest(request, url, env, ctx) {
     });
   }
 
-  if (isAuthorizedDebug && env.DB) {
-    // Authenticated debug pings increment an isolated counter only and never touch real DAU/WAU/MAU rows.
-    await incrementDebugCount(env.DB);
-  } else if (!hasDebugParam && request.method === "GET" && hasPeriodParam) {
-    // Only count on explicit GET requests carrying `?f=` with a whitelist of {'d', 'w', 'm'}
-    // and passing basic non-cross-site subresource header validation.
-    const periods = parsePeriodFlags(url.searchParams.get("f"));
-    if (periods.size > 0 && env.DB && shouldCountAnonymousRequest(request)) {
-      const bucket = getUTCBucket(new Date());
-      ctx.waitUntil(incrementPeriods(env.DB, periods, bucket));
-    }
-  }
-
   const etag = release.etag;
   const cacheControl =
     disableCache || !release.hasNotes ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
   const ifNoneMatch = request.headers.get("If-None-Match");
-  if (!disableCache && release.hasNotes && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
+  const isNotModified =
+    !disableCache && release.hasNotes && Boolean(ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag));
+
+  if (shouldRecordDebug && env.DB) {
+    // Debug pings from the app's hidden debug menu increment an isolated counter only and never touch real DAU/WAU/MAU rows.
+    await incrementDebugCount(env.DB);
+  } else if (!hasDebugParam && request.method === "GET" && hasPeriodParam && env.DB && shouldCountAnonymousRequest(request)) {
+    const periods = parsePeriodFlags(url.searchParams.get("f"));
+    if (periods.size > 0) {
+      const bucket = getUTCBucket(new Date());
+      ctx.waitUntil(recordAnonymousMetrics(env.DB, periods, bucket));
+    }
+  }
+
+  if (isNotModified) {
     return new Response(null, {
       status: 304,
       headers: {
@@ -176,7 +193,7 @@ function getUTCBucket(now = new Date()) {
   };
 }
 
-async function incrementPeriods(db, periods, bucket) {
+async function recordAnonymousMetrics(db, periods, bucket) {
   try {
     const stmt = db.prepare(
       `INSERT INTO active_counts (period_type, period_key, count)
@@ -186,12 +203,15 @@ async function incrementPeriods(db, periods, bucket) {
     const batch = [];
     if (periods.has("d")) batch.push(stmt.bind("d", bucket.dayKey));
     if (periods.has("w")) batch.push(stmt.bind("w", bucket.weekKey));
-    if (periods.has("m")) batch.push(stmt.bind("m", bucket.monthKey));
+    if (periods.has("m")) {
+      batch.push(stmt.bind("m", bucket.monthKey));
+      batch.push(stmt.bind("new_m", bucket.dayKey));
+    }
     if (batch.length > 0) {
       await db.batch(batch);
     }
   } catch (err) {
-    console.error("Failed to increment anonymous period counters:", err);
+    console.error("Failed to record anonymous aggregate counters:", err);
   }
 }
 
@@ -508,6 +528,15 @@ async function fetchRecentFromGitHubAPI(env) {
     if (!resp.ok) return null;
     const list = await resp.json();
     if (!Array.isArray(list)) return null;
+
+    // Persist public GitHub download counts alongside the refresh without altering /latest.json payload.
+    const downloadSummary = extractDownloadSummaryFromGitHubReleases(list, isPrereleaseTag);
+    if (downloadSummary && env.DB) {
+      await persistDownloadSummary(env.DB, downloadSummary, getUTCBucket(new Date()).dayKey, {
+        updateFetchedAt: false,
+      });
+    }
+
     const stable = [];
     for (const data of list) {
       if (!data || typeof data.tag_name !== "string") continue;
@@ -788,109 +817,7 @@ function stripWeakETag(tag) {
   return String(tag).trim().replace(/^W\//i, "");
 }
 
-// MARK: - /stats (Protected Read-Only Aggregate Dashboard)
-
-async function handleStats(request, url, env) {
-  if (!env.STATS_TOKEN) {
-    return jsonResponse({ error: "stats_token_not_configured" }, 503, {
-      "Cache-Control": "no-store",
-    });
-  }
-
-  if (!(await isAuthorizedStatsRequest(request, url, env))) {
-    return jsonResponse({ error: "unauthorized" }, 401, {
-      "Cache-Control": "no-store",
-      "WWW-Authenticate": 'Bearer realm="pixap-stats"',
-    });
-  }
-
-  if (!env.DB) {
-    return jsonResponse({ error: "database_not_configured" }, 503, {
-      "Cache-Control": "no-store",
-    });
-  }
-
-  let dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes;
-  try {
-    [dailyRes, weeklyRes, monthlyRes, debugRes, cacheRes] = await Promise.all([
-      env.DB.prepare(
-        "SELECT period_key, count FROM active_counts WHERE period_type = 'd' ORDER BY period_key DESC LIMIT 30"
-      ).all(),
-      env.DB.prepare(
-        "SELECT period_key, count FROM active_counts WHERE period_type = 'w' ORDER BY period_key DESC LIMIT 12"
-      ).all(),
-      env.DB.prepare(
-        "SELECT period_key, count FROM active_counts WHERE period_type = 'm' ORDER BY period_key DESC LIMIT 12"
-      ).all(),
-      env.DB.prepare(
-        "SELECT count FROM active_counts WHERE period_type = 'debug' AND period_key = 'total'"
-      ).first(),
-      env.DB.prepare(
-        "SELECT payload, fetched_at FROM release_cache WHERE cache_key = ?1"
-      )
-        .bind(CACHE_KEY)
-        .first(),
-    ]);
-  } catch (err) {
-    console.error("Failed to query stats from D1:", err);
-    return jsonResponse({ error: "stats_query_failed" }, 500, {
-      "Cache-Control": "no-store",
-    });
-  }
-
-  const bucket = getUTCBucket(new Date());
-  const daily = dailyRes.results || [];
-  const weekly = weeklyRes.results || [];
-  const monthly = monthlyRes.results || [];
-  const debugCount = debugRes ? Number(debugRes.count) : 0;
-
-  const findCount = (rows, key) => {
-    const row = rows.find((r) => r.period_key === key);
-    return row ? Number(row.count) : 0;
-  };
-
-  let cachedTag = null;
-  if (cacheRes && cacheRes.payload) {
-    try {
-      cachedTag = JSON.parse(cacheRes.payload).tag_name || null;
-    } catch {
-      cachedTag = null;
-    }
-  }
-
-  const summary = {
-    utc_now: new Date().toISOString(),
-    current: {
-      dau: { key: bucket.dayKey, count: findCount(daily, bucket.dayKey) },
-      wau: { key: bucket.weekKey, count: findCount(weekly, bucket.weekKey) },
-      mau: { key: bucket.monthKey, count: findCount(monthly, bucket.monthKey) },
-    },
-    debug_count: debugCount,
-    cached_release: {
-      tag_name: cachedTag,
-      fetched_at: cacheRes ? new Date(Number(cacheRes.fetched_at) * 1000).toISOString() : null,
-    },
-    daily,
-    weekly,
-    monthly,
-  };
-
-  if (url.searchParams.get("format") === "html") {
-    return new Response(renderStatsHTML(summary), {
-      status: 200,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        "Referrer-Policy": "no-referrer",
-        "X-Frame-Options": "DENY",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
-  }
-
-  return jsonResponse(summary, 200, { "Cache-Control": "no-store" });
-}
+// MARK: - Auth & Response Helpers
 
 async function timingSafeEqualString(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -907,77 +834,6 @@ async function timingSafeEqualString(a, b) {
     diff |= bytesA[i] ^ bytesB[i];
   }
   return diff === 0;
-}
-
-function renderStatsHTML(summary) {
-  const esc = (s) =>
-    String(s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-
-  const renderRows = (rows) => {
-    if (!rows.length) return `<div class="empty">暂无数据</div>`;
-    const max = Math.max(1, ...rows.map((r) => Number(r.count)));
-    return rows
-      .map((r) => {
-        const pct = Math.max(4, Math.round((Number(r.count) / max) * 100));
-        return `<div class="row">
-          <span class="k">${esc(r.period_key)}</span>
-          <div class="bar-wrap"><div class="bar" style="width:${pct}%"></div></div>
-          <span class="v">${Number(r.count)}</span>
-        </div>`;
-      })
-      .join("");
-  };
-
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PixAP 匿名活跃统计</title>
-<style>
-  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --text:#1d1d1f; --sub:#6e6e73; --accent:#007aff; --track:#e5e5ea; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --sub:#98989d; --accent:#0a84ff; --track:#2c2c2e; }
-  }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; background:var(--bg); color:var(--text); padding:20px; }
-  .wrap { max-width:760px; margin:0 auto; }
-  h1 { font-size:24px; margin:0 0 6px; }
-  .meta { color:var(--sub); font-size:13px; margin-bottom:20px; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
-  .card { background:var(--card); border-radius:16px; padding:16px; }
-  .card.debug .num { color:#af52de; }
-  .card .label { font-size:12px; color:var(--sub); }
-  .card .num { font-size:32px; font-weight:700; margin:6px 0 2px; font-variant-numeric:tabular-nums; }
-  .card .key { font-size:12px; color:var(--sub); }
-  .panel { background:var(--card); border-radius:16px; padding:16px; margin-bottom:16px; }
-  .panel h2 { font-size:16px; margin:0 0 12px; }
-  .row { display:grid; grid-template-columns:96px 1fr 48px; align-items:center; gap:10px; margin:8px 0; font-size:13px; }
-  .k { color:var(--sub); font-variant-numeric:tabular-nums; }
-  .v { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
-  .bar-wrap { height:10px; background:var(--track); border-radius:999px; overflow:hidden; }
-  .bar { height:100%; background:var(--accent); border-radius:999px; }
-  .empty { color:var(--sub); font-size:13px; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>PixAP 匿名活跃统计</h1>
-  <div class="meta">UTC ${esc(summary.utc_now)} · 缓存版本：${esc(summary.cached_release.tag_name || "-")} · 纯匿名周期计数，零个人数据</div>
-  <div class="cards">
-    <div class="card"><div class="label">今日日活 (DAU)</div><div class="num">${summary.current.dau.count}</div><div class="key">${esc(summary.current.dau.key)}</div></div>
-    <div class="card"><div class="label">本周周活 (WAU)</div><div class="num">${summary.current.wau.count}</div><div class="key">${esc(summary.current.wau.key)}</div></div>
-    <div class="card"><div class="label">本月月活 (MAU)</div><div class="num">${summary.current.mau.count}</div><div class="key">${esc(summary.current.mau.key)}</div></div>
-    <div class="card debug"><div class="label">调试测试次数</div><div class="num">${summary.debug_count}</div><div class="key">?debug=1（不计入用户）</div></div>
-  </div>
-  <div class="panel"><h2>最近 30 天 (DAU)</h2>${renderRows(summary.daily)}</div>
-  <div class="panel"><h2>最近 12 周 (WAU)</h2>${renderRows(summary.weekly)}</div>
-  <div class="panel"><h2>最近 12 月 (MAU)</h2>${renderRows(summary.monthly)}</div>
-</div>
-</body>
-</html>`;
 }
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {

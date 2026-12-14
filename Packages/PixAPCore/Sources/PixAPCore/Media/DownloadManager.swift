@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if canImport(Photos)
 import Photos
 #endif
@@ -107,7 +108,12 @@ public actor DownloadManager {
     public let network: PixivNetworkEngine
     public let imagePipeline: PixAPImagePipeline
 
-    private var activeTasks: [Int: Task<Void, Never>] = [:]
+    private struct ActiveDownload {
+        let attemptID: UUID
+        let task: Task<Void, Never>
+    }
+
+    private var activeTasks: [Int: ActiveDownload] = [:]
     private var progressByTaskId: [Int: Double] = [:]
     private var pendingQueue: [DownloadTaskRecord] = []
     private var didRestorePersistedQueue = false
@@ -169,8 +175,9 @@ public actor DownloadManager {
     /// Cancels all in-memory download tasks (e.g. during runtime teardown / DemoMode switch)
     /// without deleting persisted task rows.
     public func cancelAllActive() {
-        for (_, task) in activeTasks {
-            task.cancel()
+        for (id, entry) in activeTasks {
+            entry.task.cancel()
+            try? taskStore.updateStatus(id: id, status: .queued)
         }
         activeTasks.removeAll()
         progressByTaskId.removeAll()
@@ -233,11 +240,14 @@ public actor DownloadManager {
                 return .alreadyInQueue(existing)
             }
             if let eid = existing.id {
-                activeTasks[eid]?.cancel()
+                activeTasks[eid]?.task.cancel()
                 activeTasks.removeValue(forKey: eid)
+                progressByTaskId.removeValue(forKey: eid)
+                pendingQueue.removeAll { $0.id == eid || $0.url == url }
                 try taskStore.delete(id: eid)
             }
         }
+        pendingQueue.removeAll { $0.url == url }
 
         let ratingTier = illust.isR18G ? 2 : (illust.isR18Only ? 1 : 0)
         let pageMediumURL = illust.detailURL(pageIndex: pageIndex, quality: 0)
@@ -306,7 +316,7 @@ public actor DownloadManager {
         if target == nil, let url { target = try? taskStore.find(byURL: url) }
         guard var rec = target, let recId = rec.id else { return false }
 
-        activeTasks[recId]?.cancel()
+        activeTasks[recId]?.task.cancel()
         activeTasks.removeValue(forKey: recId)
         progressByTaskId.removeValue(forKey: recId)
         rec.status = DownloadTaskStatus.queued.rawValue
@@ -330,7 +340,7 @@ public actor DownloadManager {
     }
 
     public func delete(id: Int) -> Bool {
-        activeTasks[id]?.cancel()
+        activeTasks[id]?.task.cancel()
         activeTasks.removeValue(forKey: id)
         progressByTaskId.removeValue(forKey: id)
         pendingQueue.removeAll { $0.id == id }
@@ -346,7 +356,7 @@ public actor DownloadManager {
         if onlyCompleted {
             try? taskStore.deleteCompleted()
         } else {
-            for (_, task) in activeTasks { task.cancel() }
+            for (_, entry) in activeTasks { entry.task.cancel() }
             activeTasks.removeAll()
             progressByTaskId.removeAll()
             pendingQueue.removeAll()
@@ -360,18 +370,21 @@ public actor DownloadManager {
         let maxConcurrent = max(1, settings.maxRunningTask)
         while activeTasks.count < maxConcurrent && !pendingQueue.isEmpty {
             let next = pendingQueue.removeFirst()
-            guard let id = next.id, activeTasks[id] == nil else { continue }
+            guard let id = next.id,
+                  activeTasks[id] == nil,
+                  (try? taskStore.find(id: id)) != nil else { continue }
+            let attemptID = UUID()
             progressByTaskId[id] = 0.0
             let task = Task { [weak self] in
                 guard let self else { return }
-                await self.runDownload(record: next, taskId: id)
+                await self.runDownload(record: next, taskId: id, attemptID: attemptID)
             }
-            activeTasks[id] = task
+            activeTasks[id] = ActiveDownload(attemptID: attemptID, task: task)
         }
     }
 
-    private func updateProgress(taskId: Int, value: Double) {
-        guard activeTasks[taskId] != nil else { return }
+    private func updateProgress(taskId: Int, attemptID: UUID, value: Double) {
+        guard activeTasks[taskId]?.attemptID == attemptID else { return }
         let clamped = min(max(0, value), 1)
         let current = progressByTaskId[taskId] ?? 0
         if clamped >= current {
@@ -379,41 +392,37 @@ public actor DownloadManager {
         }
     }
 
-    private func runDownload(record: DownloadTaskRecord, taskId: Int) async {
+    private func runDownload(record: DownloadTaskRecord, taskId: Int, attemptID: UUID) async {
         defer {
-            activeTasks.removeValue(forKey: taskId)
-            progressByTaskId.removeValue(forKey: taskId)
+            if activeTasks[taskId]?.attemptID == attemptID {
+                activeTasks.removeValue(forKey: taskId)
+                progressByTaskId.removeValue(forKey: taskId)
+            }
             pumpQueue()
         }
 
+        guard activeTasks[taskId]?.attemptID == attemptID else { return }
         try? taskStore.updateStatus(id: taskId, status: .running)
 
         do {
             try Task.checkCancellation()
-            let data: Data
-            if let cached = imagePipeline.cachedFileURLIfPresent(for: record.url) {
-                data = try Data(contentsOf: cached)
-                updateProgress(taskId: taskId, value: 0.9)
-            } else {
-                guard let url = URL(string: record.url) else {
-                    throw PixAPTransportError.invalidURL(record.url)
+            let lastReported = OSAllocatedUnfairLock<Double>(initialState: -1.0)
+            let data = try await imagePipeline.fetchImageData(for: record.url) { [weak self] received, total in
+                guard let self, let total, total > 0 else { return }
+                let pct = min(max(0.0, Double(received) / Double(total)), 1.0)
+                let shouldEmit = lastReported.withLock { prev -> Bool in
+                    guard pct >= 1.0 || pct - prev >= 0.02 else { return false }
+                    prev = pct
+                    return true
                 }
-                let (req, policy) = await network.prepareImageRequest(for: url, timeout: 60)
-                let resp = try await network.send(req, policy: policy) { [weak self] received, total in
-                    guard let self, let total, total > 0 else { return }
-                    let pct = Double(received) / Double(total)
-                    Task { await self.updateProgress(taskId: taskId, value: pct) }
-                }
-                try Task.checkCancellation()
-                guard (200..<300).contains(resp.statusCode), !resp.data.isEmpty else {
-                    throw PixAPTransportError.httpStatus(resp.statusCode, resp.data)
-                }
-                data = resp.data
-                // Warm disk cache atomically
-                let cacheDest = imagePipeline.diskCacheURL(for: record.url)
-                try? FileManager.default.createDirectory(at: cacheDest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? data.write(to: cacheDest, options: .atomic)
+                guard shouldEmit else { return }
+                Task { await self.updateProgress(taskId: taskId, attemptID: attemptID, value: pct * 0.9) }
             }
+            try Task.checkCancellation()
+            guard !data.isEmpty else {
+                throw PixAPTransportError.invalidURL("Downloaded image data was empty")
+            }
+            updateProgress(taskId: taskId, attemptID: attemptID, value: 0.9)
 
             if let custom = customSaveHandler {
                 try await custom(data, record.fileName, record.sanityLevel ?? 2)
@@ -423,10 +432,21 @@ public actor DownloadManager {
                 try await PhotosAlbumSaver.saveImageData(data, fileName: record.fileName, albumName: album)
             }
 
+            guard activeTasks[taskId]?.attemptID == attemptID else { return }
+            updateProgress(taskId: taskId, attemptID: attemptID, value: 1.0)
             try? taskStore.updateStatus(id: taskId, status: .completed)
         } catch {
+            guard activeTasks[taskId]?.attemptID == attemptID else { return }
             if Task.isCancelled || error is CancellationError {
                 try? taskStore.updateStatus(id: taskId, status: .queued)
+                // When the download task itself was NOT cancelled (`!Task.isCancelled`), the cancellation
+                // came from `imagePipeline.clearCache()` interrupting an in-flight image fetch. Re-enqueue
+                // at the head of `pendingQueue` so `defer { pumpQueue() }` transparently resumes the download.
+                if !Task.isCancelled && !pendingQueue.contains(where: { $0.id == taskId }) {
+                    var requeued = record
+                    requeued.status = DownloadTaskStatus.queued.rawValue
+                    pendingQueue.insert(requeued, at: 0)
+                }
             } else {
                 try? taskStore.updateStatus(id: taskId, status: .failed)
             }
