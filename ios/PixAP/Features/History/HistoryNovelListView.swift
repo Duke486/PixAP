@@ -80,6 +80,154 @@ struct HistoryNovelListView: View {
 // MARK: - History Clear Actions, Scroll Capsule & Novel History Integration
 
 extension HistoryViewController {
+    func registerBookmarkAndAccountObservers() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleIllustBookmarkDidChange(_:)),
+            name: .pixapIllustBookmarkDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAccountDidChangeForHistory),
+            name: .pixapAccountDidChange,
+            object: nil
+        )
+    }
+
+    func currentSessionVerifiedBookmarkedState(for artworkId: Int) -> Bool? {
+        if let override = bookmarkedOverrides[artworkId] {
+            return override
+        }
+        if let confirmed = confirmedBookmarkEvents[artworkId] {
+            return confirmed.isBookmarked
+        }
+        if let entry = lastHistoryItems.first(where: { $0.id == artworkId }),
+           entry.isBookmarkVerifiedInSession {
+            return entry.bookmarkState
+        }
+        return nil
+    }
+
+    func mergeConfirmedBookmarkEvents(
+        into items: [HistoryEntry],
+        capturedBookmarkSeq: UInt64
+    ) -> [HistoryEntry] {
+        guard !confirmedBookmarkEvents.isEmpty else { return items }
+        let merged = items.map { item -> HistoryEntry in
+            if let event = confirmedBookmarkEvents[item.id], event.seq > capturedBookmarkSeq {
+                return item.withBookmarked(event.isBookmarked)
+            }
+            return item
+        }
+        confirmedBookmarkEvents = confirmedBookmarkEvents.filter { $0.value.seq > capturedBookmarkSeq }
+        return merged
+    }
+
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, isUnlocked,
+              let illustId = notification.userInfo?["illustId"] as? Int,
+              let isBookmarked = notification.userInfo?["isBookmarked"] as? Bool else {
+            return
+        }
+        if let scopeEpoch = notification.userInfo?["scopeEpoch"] as? UInt64,
+           scopeEpoch != PixAPRuntime.shared.auth.activeScopeSnapshot.epoch {
+            return
+        }
+        let mutationSeq = (notification.userInfo?["mutationSeq"] as? UInt64)
+            ?? PixAPRuntime.shared.historyStore.currentBookmarkMutationSequence()
+        if let existing = confirmedBookmarkEvents[illustId], existing.seq > mutationSeq {
+            return
+        }
+        confirmedBookmarkEvents[illustId] = (isBookmarked, mutationSeq)
+        applyBookmarkedState(artworkId: illustId, isBookmarked: isBookmarked, commitToEntries: true)
+    }
+
+    @objc private func handleAccountDidChangeForHistory() {
+        guard isViewLoaded else { return }
+        invalidateDisplayedIllustHistoryForAccountSwitch()
+        if isUnlocked {
+            fetchHistory(word: searchQuery)
+        }
+    }
+
+    func triggerBookmarkBackfillIfNeeded(
+        items: [HistoryEntry],
+        scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) {
+        let rt = PixAPRuntime.shared
+        guard !rt.isDemoMode,
+              !items.isEmpty,
+              scope.accountStoreReadable,
+              let uidStr = scope.userId,
+              !uidStr.isEmpty else {
+            return
+        }
+        let historyIds = Set(items.map(\.id))
+        let hasUnverified = items.contains { !$0.isBookmarkVerifiedInSession }
+        guard hasUnverified else { return }
+        bookmarkBackfillTask?.cancel()
+        bookmarkBackfillTask = Task { @MainActor [weak self] in
+            await NativeCoreService.shared.syncRecentBookmarksForHistoryIfNeeded(
+                historyIds: historyIds,
+                expectedScope: scope
+            ) { [weak self] bookmarkedIds in
+                guard let self,
+                      self.isUnlocked,
+                      PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else {
+                    return
+                }
+                for id in bookmarkedIds where self.pendingBookmarkTokens[id] == nil && self.confirmedBookmarkEvents[id] == nil {
+                    self.applyBookmarkedState(artworkId: id, isBookmarked: true, commitToEntries: true)
+                }
+            }
+        }
+    }
+
+    func handleToggleBookmark(artworkId: Int) {
+        guard pendingBookmarkTokens[artworkId] == nil else { return }
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let opToken = UUID()
+        pendingBookmarkTokens[artworkId] = opToken
+        // Only animate optimistically when the card's state is already verified in the current session;
+        // always pass `currentlyBookmarked: nil` so `PixAPRuntime.toggleBookmark` decides add vs. delete
+        // from live session cache / confirmed session mutations / server detail, never a stale snapshot.
+        let verifiedPrevious = currentSessionVerifiedBookmarkedState(for: artworkId)
+        if let previous = verifiedPrevious {
+            applyBookmarkedState(artworkId: artworkId, isBookmarked: !previous, commitToEntries: false)
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.pendingBookmarkTokens[artworkId] == opToken {
+                    self.pendingBookmarkTokens.removeValue(forKey: artworkId)
+                }
+            }
+            let result = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: artworkId,
+                currentlyBookmarked: nil,
+                expectedScope: requestScope
+            )
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else {
+                return
+            }
+            if let actual = result {
+                let seq = PixAPRuntime.shared.historyStore.currentBookmarkMutationSequence()
+                if self.confirmedBookmarkEvents[artworkId]?.seq ?? 0 <= seq {
+                    self.confirmedBookmarkEvents[artworkId] = (actual, seq)
+                }
+                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: actual, commitToEntries: true)
+                PixAPHaptics.impact(.light)
+            } else {
+                if let previous = verifiedPrevious {
+                    self.applyBookmarkedState(artworkId: artworkId, isBookmarked: previous, commitToEntries: false)
+                }
+                self.bookmarkedOverrides.removeValue(forKey: artworkId)
+                NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
+            }
+        }
+    }
+
     func resetCategoryCapsuleVisibility() {
         scrollTrackingY = 0
         scrollDirectionAnchorY = 0
@@ -262,7 +410,158 @@ extension HistoryViewController {
     }
 }
 
+private actor HistoryBookmarkBackfillCoordinator {
+    static let shared = HistoryBookmarkBackfillCoordinator()
+    private var completedSessionKeys: Set<String> = []
+    private var inFlightSessionKeys: Set<String> = []
+
+    func beginIfNeeded(sessionKey: String) -> Bool {
+        if completedSessionKeys.contains(sessionKey) || inFlightSessionKeys.contains(sessionKey) {
+            return false
+        }
+        inFlightSessionKeys.insert(sessionKey)
+        return true
+    }
+
+    func finish(sessionKey: String, completed: Bool) {
+        inFlightSessionKeys.remove(sessionKey)
+        if completed {
+            completedSessionKeys.insert(sessionKey)
+        }
+    }
+}
+
 extension NativeCoreService {
+    /// Background-syncs the signed-in user's recent Pixiv bookmarks (public + private) into `illust_bookmark_state`
+    /// once per account session so artworks already bookmarked before v4 (or on another device) light up in History.
+    func syncRecentBookmarksForHistoryIfNeeded(
+        historyIds: Set<Int>,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        onDiscoveredBookmarked: @MainActor @escaping ([Int]) -> Void
+    ) async {
+        let rt = self.runtime
+        guard !rt.isDemoMode,
+              !historyIds.isEmpty,
+              rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+              let uidStr = expectedScope.userId,
+              let uid = Int(uidStr),
+              uid > 0 else {
+            return
+        }
+        let sessionKey = "\(ObjectIdentifier(rt))|\(uid)|e\(expectedScope.epoch)"
+        guard await HistoryBookmarkBackfillCoordinator.shared.beginIfNeeded(sessionKey: sessionKey) else {
+            return
+        }
+        var completedAll = true
+        defer {
+            let finalCompleted = completedAll
+            Task {
+                await HistoryBookmarkBackfillCoordinator.shared.finish(sessionKey: sessionKey, completed: finalCompleted)
+            }
+        }
+        var discovered = Set<Int>()
+        let passes: [(restrict: String, maxPages: Int)] = [("public", 5), ("private", 3)]
+        for pass in passes {
+            var nextUrl: String?
+            for _ in 0..<pass.maxPages {
+                if Task.isCancelled || !rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
+                    completedAll = false
+                    return
+                }
+                do {
+                    let resp = try await rt.api.getUserBookmarks(
+                        userId: uid,
+                        restrict: pass.restrict,
+                        nextURL: nextUrl
+                    )
+                    guard rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else {
+                        completedAll = false
+                        return
+                    }
+                    let newlyMatched = resp.illusts.compactMap { ill -> Int? in
+                        guard ill.isBookmarked,
+                              historyIds.contains(ill.id),
+                              discovered.insert(ill.id).inserted else {
+                            return nil
+                        }
+                        return ill.id
+                    }
+                    if !newlyMatched.isEmpty {
+                        await onDiscoveredBookmarked(newlyMatched)
+                    }
+                    if let next = resp.nextUrl, !next.isEmpty, discovered.count < historyIds.count {
+                        nextUrl = next
+                    } else {
+                        break
+                    }
+                } catch {
+                    completedAll = false
+                    break
+                }
+            }
+        }
+    }
+
+    func fetchHistory(query: String = "") async -> HistorySnapshot {
+        let rt = self.runtime
+        if rt.isDemoMode {
+            await rt.syncDemoHistoryToCurrentCatalog()
+        }
+        let scope = rt.auth.activeScopeSnapshot
+        let capturedBookmarkSeq = rt.historyStore.currentBookmarkMutationSequence()
+        let records = await Self.filteredIllustHistoryRecords(query: query, store: rt.historyStore)
+        let persistedBookmarks: [Int: Bool]
+        if let accountKey = scope.persistenceAccountKey {
+            persistedBookmarks = (try? rt.historyStore.bookmarkStates(forAccountKey: accountKey)) ?? [:]
+        } else {
+            persistedBookmarks = [:]
+        }
+        let cachedBookmarks = await rt.api.cachedBookmarkStates(
+            ids: records.map(\.illustId),
+            expectedScope: scope
+        )
+        let demoBookmarks: Set<Int> = rt.isDemoMode ? await rt.demo.bookmarkedIds() : []
+        let items: [HistoryEntry] = records.map { rec in
+            let (p, u) = resolveLocalOrRemote(rec.pictureUrl, runtime: rt)
+            let bookmarkState: Bool?
+            let verifiedInSession: Bool
+            if rt.isDemoMode {
+                bookmarkState = demoBookmarks.contains(rec.illustId)
+                verifiedInSession = true
+            } else if let cached = cachedBookmarks[rec.illustId] {
+                bookmarkState = cached
+                verifiedInSession = true
+            } else if let persisted = persistedBookmarks[rec.illustId] {
+                bookmarkState = persisted
+                verifiedInSession = false
+            } else {
+                bookmarkState = nil
+                verifiedInSession = false
+            }
+            return HistoryEntry(
+                id: rec.illustId,
+                title: rec.title ?? "#\(rec.illustId)",
+                authorName: rec.userName ?? "",
+                authorId: rec.userId,
+                imagePath: p,
+                imageUrl: u ?? "",
+                visitedAtMs: Int(rec.time),
+                xRestrict: rec.xRestrict,
+                illustAIType: rec.illustAIType,
+                sanityLevel: rec.sanityLevel,
+                bookmarkState: bookmarkState,
+                isBookmarkVerifiedInSession: verifiedInSession
+            )
+        }
+        let cfg = await MainActor.run { self.currentDisplayConfig() }
+        return HistorySnapshot(
+            config: cfg,
+            items: items,
+            scope: scope,
+            capturedBookmarkSeq: capturedBookmarkSeq
+        )
+    }
+
     /// Filters illustration browsing history by original title, locally cached translated title,
     /// author name, or artwork ID without triggering any network requests.
     static func filteredIllustHistoryRecords(query: String, store: IllustHistoryStore) async -> [IllustHistoryRecord] {
@@ -299,7 +598,7 @@ extension HistoryEntry {
     }
 
     var asCardItem: ArtworkCardItem {
-        asCardItem(isBookmarked: false, maskMode: "show")
+        asCardItem(isBookmarked: isBookmarked, maskMode: "show")
     }
 
     func asCardItem(isBookmarked: Bool, maskMode: String = "show") -> ArtworkCardItem {

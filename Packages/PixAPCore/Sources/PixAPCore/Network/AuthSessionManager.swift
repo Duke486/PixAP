@@ -167,6 +167,13 @@ public actor AuthSessionManager {
                 && userId == other.userId
                 && epoch == other.epoch
         }
+
+        /// Stable per-account persistence key (`"user:<id>"` or `"guest"`), returning `nil` when the account
+        /// store failed to load so callers fail closed instead of leaking state into the guest bucket.
+        public var persistenceAccountKey: String? {
+            guard accountStoreReadable else { return nil }
+            return BrowsingStatsAccountScope.key(forUserId: userId)
+        }
     }
 
     private let accountStore: AccountStore

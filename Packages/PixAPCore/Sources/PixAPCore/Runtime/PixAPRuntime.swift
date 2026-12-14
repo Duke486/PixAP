@@ -189,7 +189,8 @@ public final class PixAPRuntime: @unchecked Sendable {
         appGroupDirectory: URL? = nil,
         cachesDirectory: URL? = nil,
         credentialVault: (any AccountCredentialVault)? = nil,
-        isPadDevice: Bool? = nil
+        isPadDevice: Bool? = nil,
+        demoShuffledArtworksOverride: [DemoGalleryItem]? = nil
     ) {
         let isPad = isPadDevice ?? Self.resolveIsPadDevice()
         let demoActive = demoModeOverride ?? AppSettingsStore.isDemoModeEnabled(defaults: defaults)
@@ -224,8 +225,19 @@ public final class PixAPRuntime: @unchecked Sendable {
         self.hoster = HosterStore(settings: settings)
         self.network = PixivNetworkEngine(settings: settings, hoster: hoster)
         self.auth = AuthSessionManager(accountStore: accountStore, settings: settings, network: network)
-        self.demo = DemoCatalog()
-        self.api = PixivAPIClient(network: network, auth: auth, settings: settings, demo: demo)
+        self.demo = DemoCatalog(
+            shuffledArtworks: demoShuffledArtworksOverride,
+            bookmarkPersistenceURL: demoActive
+                ? locations.databaseDirectory.appendingPathComponent("demo_bookmarks.json")
+                : nil
+        )
+        self.api = PixivAPIClient(
+            network: network,
+            auth: auth,
+            settings: settings,
+            demo: demo,
+            historyStore: historyStore
+        )
         self.board = BoardClient(settings: settings)
         self.imagePipeline = PixAPImagePipeline(locations: locations, settings: settings, network: network)
         self.downloads = DownloadManager(
@@ -341,17 +353,30 @@ public final class PixAPRuntime: @unchecked Sendable {
     public func setBookmarked(
         illustId: Int,
         bookmarked: Bool,
-        forcePrivate: Bool? = nil
+        forcePrivate: Bool? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> Bool {
+        let effectiveScope = expectedScope ?? auth.activeScopeSnapshot
+        if let expectedScope, !auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
+            throw CancellationError()
+        }
         if !bookmarked {
-            try await api.postUnlikeIllust(id: illustId)
+            try await api.postUnlikeIllust(id: illustId, expectedScope: effectiveScope)
             return false
         }
-        let cached = await api.cachedIllust(id: illustId)
+        let cached = await api.cachedIllust(id: illustId, expectedScope: effectiveScope)
         let isPrivate = forcePrivate ?? settings.defaultPrivateLike
         let restrict = isPrivate ? "private" : "public"
         let tags: [String]? = settings.autoTagWhenStar ? cached?.tags.map(\.name) : nil
-        try await api.postLikeIllust(id: illustId, restrict: restrict, tags: tags)
+        try await api.postLikeIllust(
+            id: illustId,
+            restrict: restrict,
+            tags: tags,
+            expectedScope: effectiveScope
+        )
+        guard auth.activeScopeSnapshot.matchesActiveSession(effectiveScope) else {
+            return true
+        }
         if settings.followAfterStar, let authorId = cached?.user.id, authorId > 0 {
             try? await api.postFollowUser(userId: authorId, restrict: restrict)
         }
@@ -363,28 +388,52 @@ public final class PixAPRuntime: @unchecked Sendable {
 
     /// Toggles bookmark state for an artwork (respecting `defaultPrivateLike`, `autoTagWhenStar`,
     /// `saveAfterStar`, and `followAfterStar`). Returns the new `isBookmarked` state.
-    /// Passing an explicit `forcePrivate: false` strictly sets a public bookmark without falling back
-    /// to `settings.defaultPrivateLike`.
+    /// Passing `currentlyBookmarked == nil` when the artwork is not in the live session cache
+    /// verifies the authoritative server state via `getIllustDetail` before mutating.
     @discardableResult
     public func toggleBookmark(
         illustId: Int,
         currentlyBookmarked: Bool? = nil,
-        forcePrivate: Bool? = nil
+        forcePrivate: Bool? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> Bool {
+        let effectiveScope = expectedScope ?? auth.activeScopeSnapshot
+        if let expectedScope, !auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
+            throw CancellationError()
+        }
+        if let forcePrivate {
+            return try await setBookmarked(
+                illustId: illustId,
+                bookmarked: true,
+                forcePrivate: forcePrivate,
+                expectedScope: effectiveScope
+            )
+        }
         let wasBookmarked: Bool
         if let currentlyBookmarked {
             wasBookmarked = currentlyBookmarked
         } else if settings.isDemoMode {
             wasBookmarked = await demo.isBookmarked(illustId)
+        } else if let cached = await api.cachedIllust(id: illustId, expectedScope: effectiveScope) {
+            wasBookmarked = cached.isBookmarked
+        } else if let accountKey = effectiveScope.persistenceAccountKey,
+                  let explicit = historyStore.latestSessionExplicitBookmarkState(accountKey: accountKey, illustId: illustId) {
+            wasBookmarked = explicit
         } else {
-            wasBookmarked = (await api.cachedIllust(id: illustId))?.isBookmarked ?? false
+            let detail = try await api.getIllustDetail(
+                id: illustId,
+                preferCache: false,
+                expectedScope: effectiveScope
+            )
+            wasBookmarked = detail.isBookmarked
         }
 
-        if wasBookmarked && forcePrivate == nil {
-            return try await setBookmarked(illustId: illustId, bookmarked: false, forcePrivate: nil)
-        } else {
-            return try await setBookmarked(illustId: illustId, bookmarked: true, forcePrivate: forcePrivate)
-        }
+        return try await setBookmarked(
+            illustId: illustId,
+            bookmarked: !wasBookmarked,
+            forcePrivate: nil,
+            expectedScope: effectiveScope
+        )
     }
 
     public func saveArtwork(illustId: Int, pageIndex: Int = 0, forceRetry: Bool = false) async throws -> EnqueueSaveOutcome {
@@ -407,9 +456,51 @@ public final class PixAPRuntime: @unchecked Sendable {
         return added
     }
 
-    public func recordHistory(illust: PixivIllust) {
-        guard !isRetired else { return }
+    /// Rekeys persisted DemoMode history records to match this session's shuffled artwork slot IDs
+    /// so History cards, Detail, and Bookmarks list stay aligned with the exact same artwork across restarts.
+    public func syncDemoHistoryToCurrentCatalog() async {
+        guard settings.isDemoMode, !isRetired else { return }
         let expectedEpoch = historyStore.currentClearEpoch
+        let accountKey = auth.activeScopeSnapshot.persistenceAccountKey
+        let bookmarkedIds = await demo.bookmarkedIds()
+        let sequence = await demo.currentArtworkSequence()
+        let count = max(1, sequence.count)
+        var slotByFile: [String: Int] = [:]
+        slotByFile.reserveCapacity(sequence.count)
+        for (idx, item) in sequence.enumerated() {
+            slotByFile[item.file] = idx + 1
+        }
+        try? historyStore.rekeyDemoRecords(
+            accountKey: accountKey,
+            bookmarkedIds: bookmarkedIds,
+            expectedClearEpoch: expectedEpoch
+        ) { rec in
+            if DemoCatalog.isFixedNonShuffledDemoId(rec.illustId) {
+                return rec.illustId
+            }
+            let file: String
+            if let url = URL(string: rec.pictureUrl), !url.lastPathComponent.isEmpty {
+                file = url.lastPathComponent
+            } else {
+                file = (rec.pictureUrl as NSString).lastPathComponent
+            }
+            guard let baseSlot = slotByFile[file] else { return rec.illustId }
+            let cycle = max(0, rec.illustId - 1) / count
+            return baseSlot + cycle * count
+        }
+    }
+
+    public func recordHistory(
+        illust: PixivIllust,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
+        capturedBookmarkSeq: UInt64? = nil
+    ) {
+        guard !isRetired else { return }
+        let scope = expectedScope ?? auth.activeScopeSnapshot
+        guard auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
+        let expectedEpoch = historyStore.currentClearEpoch
+        let capturedSeq = capturedBookmarkSeq ?? historyStore.currentBookmarkMutationSequence()
+        let accountKey = scope.persistenceAccountKey
         let record = IllustHistoryRecord(
             illustId: illust.id,
             userId: illust.user.id,
@@ -421,9 +512,17 @@ public final class PixAPRuntime: @unchecked Sendable {
             illustAIType: illust.illustAIType,
             sanityLevel: illust.sanityLevel
         )
-        Task.detached(priority: .utility) { [weak self, historyStore] in
+        let isBookmarked = illust.isBookmarked
+        Task.detached(priority: .userInitiated) { [weak self, historyStore, auth] in
             guard let self, !self.isRetired else { return }
-            _ = try? historyStore.insert(record, expectedClearEpoch: expectedEpoch)
+            guard auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
+            _ = try? historyStore.insert(
+                record,
+                accountKey: accountKey,
+                isBookmarked: isBookmarked,
+                capturedMutationSeq: capturedSeq,
+                expectedClearEpoch: expectedEpoch
+            )
         }
     }
 

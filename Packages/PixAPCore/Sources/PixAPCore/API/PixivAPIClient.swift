@@ -61,8 +61,8 @@ public struct SearchIllustQuery: Sendable {
 /// (with automatic single-flight 400/401 OAuth token refresh, transient retry, in-memory
 /// illust cache, client-side 3-page estimated popularity ranking, and `DemoCatalog` routing).
 public actor PixivAPIClient {
-    private static let baseURL = "https://\(PixivHosts.appApi)"
-    private static let maxIllustCache = 600
+    static let baseURL = "https://\(PixivHosts.appApi)"
+    static let maxIllustCache = 600
     private static let estimatedPagesPerBatch = 3
 
     private struct EstimatedSession {
@@ -93,11 +93,17 @@ public actor PixivAPIClient {
     public let auth: AuthSessionManager
     public let settings: AppSettingsStore
     public let demo: DemoCatalog
+    let historyStore: IllustHistoryStore?
 
-    private var illustCache: [Int: PixivIllust] = [:]
-    private var illustCacheOrder: [Int] = []
+    var illustCache: [Int: PixivIllust] = [:]
+    var illustCacheOrder: [Int] = []
+    var illustCacheScope: AuthSessionManager.ActiveAccountScopeSnapshot?
+    var localBookmarkMutationSeq: UInt64 = 0
+    var localExplicitBookmarks: [String: [Int: (isBookmarked: Bool, seq: UInt64)]] = [:]
+    var lastHistorySyncTask: Task<Void, Never>?
+    var requestOverride: (@Sendable (PixAPHTTPRequest) async throws -> PixAPHTTPResponse)?
     private var estimatedSessions: [String: EstimatedSession] = [:]
-    private var inFlightGETs: [String: Task<Data, Error>] = [:]
+    private var inFlightGETs: [String: InFlightGET] = [:]
     private var rateLimitedUntil: Date?
     private var lastObservedAccountKey: String?
     private var accountChangeToken: NotificationToken?
@@ -108,38 +114,26 @@ public actor PixivAPIClient {
         network: PixivNetworkEngine,
         auth: AuthSessionManager,
         settings: AppSettingsStore,
-        demo: DemoCatalog
+        demo: DemoCatalog,
+        historyStore: IllustHistoryStore? = nil
     ) {
         self.network = network
         self.auth = auth
         self.settings = settings
         self.demo = demo
+        self.historyStore = historyStore
     }
 
     // MARK: - In-Memory Illust Cache (for instant Detail / Save / Bookmark lookups)
 
-    public func cacheIllusts(_ items: [PixivIllust]) {
-        ensureAccountObserverRegistered()
-        for item in items {
-            illustCache[item.id] = item
-            if let idx = illustCacheOrder.firstIndex(of: item.id) {
-                illustCacheOrder.remove(at: idx)
-            }
-            illustCacheOrder.append(item.id)
-        }
-        while illustCacheOrder.count > Self.maxIllustCache {
-            let evicted = illustCacheOrder.removeFirst()
-            illustCache.removeValue(forKey: evicted)
-        }
-    }
-
     public func clearAccountScopedCaches() {
         illustCache.removeAll()
         illustCacheOrder.removeAll()
+        illustCacheScope = nil
         estimatedSessions.removeAll()
     }
 
-    private func ensureAccountObserverRegistered() {
+    func ensureAccountObserverRegistered() {
         guard accountChangeToken == nil else { return }
         accountChangeToken = NotificationToken(name: .pixapAccountDidChange) { [weak self] in
             Task { [weak self] in
@@ -162,7 +156,9 @@ public actor PixivAPIClient {
     private func syncAccountContext() async -> String {
         ensureAccountObserverRegistered()
         let key = await currentAccountKey()
-        if let previous = lastObservedAccountKey, previous != key {
+        let liveScope = auth.activeScopeSnapshot
+        if (lastObservedAccountKey != nil && lastObservedAccountKey != key)
+            || (illustCacheScope != nil && illustCacheScope?.matchesActiveSession(liveScope) == false) {
             clearAccountScopedCaches()
         }
         lastObservedAccountKey = key
@@ -171,23 +167,13 @@ public actor PixivAPIClient {
 
     private func handleAccountDidChangeNotification() async {
         let key = await currentAccountKey()
-        if lastObservedAccountKey == nil || lastObservedAccountKey != key {
+        let liveScope = auth.activeScopeSnapshot
+        if lastObservedAccountKey == nil
+            || lastObservedAccountKey != key
+            || (illustCacheScope != nil && illustCacheScope?.matchesActiveSession(liveScope) == false) {
             clearAccountScopedCaches()
         }
         lastObservedAccountKey = key
-    }
-
-    public func cachedIllust(id: Int) -> PixivIllust? {
-        illustCache[id]
-    }
-
-    public func updateCachedBookmark(illustId: Int, bookmarked: Bool) {
-        guard var item = illustCache[illustId] else { return }
-        if item.isBookmarked != bookmarked {
-            item.isBookmarked = bookmarked
-            item.totalBookmarks = max(0, item.totalBookmarks + (bookmarked ? 1 : -1))
-            illustCache[illustId] = item
-        }
     }
 
     public func updateCachedFollow(userId: Int, followed: Bool) {
@@ -201,160 +187,152 @@ public actor PixivAPIClient {
 
     public func getRecommend(nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.recommendIllusts(offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.recommendIllusts(offset: offset), context: ctx)
         }
         let loggedIn = await auth.isLoggedIn()
-        let resp: PixivIllustsResponse
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL, requiresAuth: loggedIn)
+            let (resp, ctx): (PixivIllustsResponse, IllustFetchContext) = try await getNextWithContext(nextURL, requiresAuth: loggedIn)
+            return cacheFetchedResponse(resp, context: ctx)
         } else if !loggedIn {
-            resp = try await getWalkthroughIllusts()
-        } else {
-            resp = try await getJSON(
-                path: "/v1/illust/recommended",
-                query: ["filter": "for_ios", "include_ranking_label": "true"]
-            )
+            return try await getWalkthroughIllusts()
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext) = try await getJSONWithContext(
+            path: "/v1/illust/recommended",
+            query: ["filter": "for_ios", "include_ranking_label": "true"]
+        )
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getWalkthroughIllusts() async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
-            let resp = await demo.recommendIllusts(offset: 0)
-            cacheIllusts(resp.illusts)
-            return resp
+            let ctx = captureIllustFetchContext()
+            return cacheFetchedResponse(await demo.recommendIllusts(offset: 0), context: ctx)
         }
-        let resp: PixivIllustsResponse = try await getJSON(
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext) = try await getJSONWithContext(
             path: "/v1/walkthrough/illusts",
             query: [:],
             requiresAuth: false
         )
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getMangaRecommend(nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.mangaRecommend(offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.mangaRecommend(offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/manga/recommended",
                 query: ["filter": "for_ios", "include_ranking_label": "true"]
             )
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     /// Everyone's newest artworks (`/v1/illust/new`, `content_type`: `"illust"` or `"manga"`).
     public func getNewIllusts(contentType: String = "illust", nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.newIllusts(contentType: contentType, offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.newIllusts(contentType: contentType, offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/illust/new",
                 query: ["filter": "for_ios", "content_type": contentType]
             )
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     /// MyPixiv (好 P 友) feed (`/v2/illust/mypixiv`).
     public func getMyPixivIllusts(nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.myPixivIllusts(offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.myPixivIllusts(offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(path: "/v2/illust/mypixiv", query: ["filter": "for_ios"])
+            (resp, ctx) = try await getJSONWithContext(path: "/v2/illust/mypixiv", query: ["filter": "for_ios"])
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getIllustRanking(mode: String, date: String? = nil, nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
             let resp = await demo.rankingIllusts(mode: mode, date: date, offset: offset)
-            if !mode.contains("r18") {
-                cacheIllusts(resp.illusts)
-            }
-            return resp
+            return mode.contains("r18") ? resp : cacheFetchedResponse(resp, context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
             var q: [String: String] = ["filter": "for_android", "mode": mode]
             if let date, !date.isEmpty { q["date"] = date }
-            resp = try await getJSON(path: "/v1/illust/ranking", query: q)
+            (resp, ctx) = try await getJSONWithContext(path: "/v1/illust/ranking", query: q)
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     // MARK: - Detail, Related, Ugoira & Comments
 
-    public func getIllustDetail(id: Int, preferCache: Bool = false) async throws -> PixivIllust {
+    public func getIllustDetail(
+        id: Int,
+        preferCache: Bool = false,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> PixivIllust {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
         _ = await syncAccountContext()
-        if preferCache, let cached = illustCache[id] {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        if preferCache, let cached = cachedIllust(id: id, expectedScope: expectedScope) {
             return cached
         }
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let ill = await demo.illustDetail(id: id)
-            cacheIllusts([ill])
-            return ill
+            try verifyExpectedWriteScopeIfNeeded(expectedScope)
+            return cacheFetchedIllusts([ill], context: ctx).first ?? ill
         }
-        let resp: PixivIllustDetailResponse = try await getJSON(
+        let (resp, ctx): (PixivIllustDetailResponse, IllustFetchContext) = try await getJSONWithContext(
             path: "/v1/illust/detail",
-            query: ["filter": "for_android", "illust_id": String(id)]
+            query: ["filter": "for_android", "illust_id": String(id)],
+            expectedScope: expectedScope
         )
-        cacheIllusts([resp.illust])
-        return resp.illust
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        return cacheFetchedIllusts([resp.illust], context: ctx).first ?? resp.illust
     }
 
     public func getIllustRelated(id: Int, nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.relatedIllusts(id: id, offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.relatedIllusts(id: id, offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v2/illust/related",
                 query: ["filter": "for_android", "illust_id": String(id)]
             )
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getUgoiraMetadata(illustId: Int) async throws -> PixivUgoiraMetadata {
@@ -422,10 +400,17 @@ public actor PixivAPIClient {
         return resp.bookmarkDetail
     }
 
-    public func postLikeIllust(id: Int, restrict: String = "public", tags: [String]? = nil) async throws {
+    public func postLikeIllust(
+        id: Int,
+        restrict: String = "public",
+        tags: [String]? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        let requestScope = expectedScope ?? auth.activeScopeSnapshot
         if settings.isDemoMode {
             await demo.setBookmark(illustId: id, bookmarked: true, restrict: restrict, tags: tags)
-            updateCachedBookmark(illustId: id, bookmarked: true)
+            commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
             return
         }
         var form: [String: String] = [
@@ -436,18 +421,23 @@ public actor PixivAPIClient {
             // Exact Pixiv protocol quirk: space-joined single `tags[]` form field
             form["tags[]"] = tags.joined(separator: " ")
         }
-        _ = try await postForm(path: "/v2/illust/bookmark/add", form: form)
-        updateCachedBookmark(illustId: id, bookmarked: true)
+        _ = try await postForm(path: "/v2/illust/bookmark/add", form: form, expectedScope: requestScope)
+        commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
     }
 
-    public func postUnlikeIllust(id: Int) async throws {
+    public func postUnlikeIllust(
+        id: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws {
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        let requestScope = expectedScope ?? auth.activeScopeSnapshot
         if settings.isDemoMode {
             await demo.setBookmark(illustId: id, bookmarked: false)
-            updateCachedBookmark(illustId: id, bookmarked: false)
+            commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
             return
         }
-        _ = try await postForm(path: "/v1/illust/bookmark/delete", form: ["illust_id": String(id)])
-        updateCachedBookmark(illustId: id, bookmarked: false)
+        _ = try await postForm(path: "/v1/illust/bookmark/delete", form: ["illust_id": String(id)], expectedScope: requestScope)
+        commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
     }
 
     public func getUserBookmarks(
@@ -457,21 +447,19 @@ public actor PixivAPIClient {
         nextURL: String? = nil
     ) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.userBookmarks(restrict: restrict, tag: tag, offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.userBookmarks(restrict: restrict, tag: tag, offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
             var q: [String: String] = ["user_id": String(userId), "restrict": restrict]
             if let tag, !tag.isEmpty { q["tag"] = tag }
-            resp = try await getJSON(path: "/v1/user/bookmarks/illust", query: q)
+            (resp, ctx) = try await getJSONWithContext(path: "/v1/user/bookmarks/illust", query: q)
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getUserBookmarkTags(userId: Int, restrict: String = "public") async throws -> [PixivBookmarkTag] {
@@ -487,19 +475,17 @@ public actor PixivAPIClient {
 
     public func getFollowIllusts(restrict: String = "all", nextURL: String? = nil) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.followIllusts(restrict: restrict, offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.followIllusts(restrict: restrict, offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(path: "/v2/illust/follow", query: ["restrict": restrict])
+            (resp, ctx) = try await getJSONWithContext(path: "/v2/illust/follow", query: ["restrict": restrict])
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     // MARK: - Users, Artists & Profiles
@@ -520,34 +506,31 @@ public actor PixivAPIClient {
         nextURL: String? = nil
     ) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let offset = Self.extractDemoIntParam(nextURL, name: "offset") ?? 0
-            let resp = await demo.userIllusts(userId: userId, type: type, offset: offset)
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(await demo.userIllusts(userId: userId, type: type, offset: offset), context: ctx)
         }
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/user/illusts",
                 query: ["filter": "for_android", "user_id": String(userId), "type": type]
             )
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     public func getUserRecommended() async throws -> PixivUserPreviewsResponse {
         if settings.isDemoMode {
             return await demo.userPreviews(onlyFollowing: false)
         }
-        let resp: PixivUserPreviewsResponse = try await getJSON(
+        let (resp, ctx): (PixivUserPreviewsResponse, IllustFetchContext) = try await getJSONWithContext(
             path: "/v1/user/recommended",
             query: ["filter": "for_android"]
         )
-        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
-        return resp
+        return cacheFetchedUserPreviews(resp, context: ctx)
     }
 
     public func getUserFollowing(
@@ -558,41 +541,39 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             return await demo.userPreviews(onlyFollowing: true)
         }
-        let resp: PixivUserPreviewsResponse
+        let (resp, ctx): (PixivUserPreviewsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/user/following",
                 query: ["filter": "for_android", "user_id": String(userId), "restrict": restrict]
             )
         }
-        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
-        return resp
+        return cacheFetchedUserPreviews(resp, context: ctx)
     }
 
     public func getRelatedUsers(seedUserId: Int, nextURL: String? = nil) async throws -> PixivUserPreviewsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let resp: PixivUserPreviewsResponse
             if let nextURL, !nextURL.isEmpty {
                 resp = PixivUserPreviewsResponse(userPreviews: [], nextUrl: nil)
             } else {
                 resp = await demo.relatedUsers(seedUserId: seedUserId)
             }
-            for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
-            return resp
+            return cacheFetchedUserPreviews(resp, context: ctx)
         }
-        let resp: PixivUserPreviewsResponse
+        let (resp, ctx): (PixivUserPreviewsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/user/related",
                 query: ["filter": "for_ios", "seed_user_id": String(seedUserId)]
             )
         }
-        for preview in resp.userPreviews { cacheIllusts(preview.illusts) }
-        return resp
+        return cacheFetchedUserPreviews(resp, context: ctx)
     }
 
     public func postFollowUser(userId: Int, restrict: String = "public") async throws {
@@ -621,11 +602,11 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             return await demo.trendTags()
         }
-        let resp: PixivTrendTagsResponse = try await getJSON(
+        let (resp, ctx): (PixivTrendTagsResponse, IllustFetchContext) = try await getJSONWithContext(
             path: "/v1/trending-tags/illust",
             query: ["filter": "for_android"]
         )
-        cacheIllusts(resp.trendTags.compactMap(\.illust))
+        _ = cacheFetchedIllusts(resp.trendTags.compactMap(\.illust), context: ctx)
         return resp.trendTags
     }
 
@@ -711,14 +692,14 @@ public actor PixivAPIClient {
 
     public func searchIllusts(_ query: SearchIllustQuery) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let resp = await demo.searchIllusts(
                 word: query.word,
                 sort: query.sort,
                 ugoiraFilter: query.ugoiraFilter,
                 searchAIType: query.searchAIType
             )
-            cacheIllusts(resp.illusts)
-            return resp
+            return cacheFetchedResponse(resp, context: ctx)
         }
 
         let effectiveWord = query.starValue > 0 ? "\(query.word) \(query.starValue)users入り" : query.word
@@ -728,28 +709,28 @@ public actor PixivAPIClient {
             return try await fetchEstimatedPopularityBatch(query: query, effectiveWord: effectiveWord)
         }
 
-        let resp: PixivIllustsResponse
+        let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextUrl = query.nextUrl, !nextUrl.isEmpty {
-            resp = try await getNext(nextUrl)
+            (resp, ctx) = try await getNextWithContext(nextUrl)
         } else if query.popularPreview {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/search/popular-preview/illust",
                 query: Self.searchIllustQueryParameters(for: query)
             )
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/search/illust",
                 query: Self.searchIllustQueryParameters(for: query)
             )
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        return cacheFetchedResponse(resp, context: ctx)
     }
 
     private func fetchEstimatedPopularityBatch(
         query: SearchIllustQuery,
         effectiveWord: String
     ) async throws -> PixivIllustsResponse {
+        let batchContext = captureIllustFetchContext()
         let sessionKey = query.sessionKey ?? effectiveWord
         if query.nextUrl == nil || query.force {
             estimatedSessions[sessionKey] = EstimatedSession()
@@ -761,21 +742,24 @@ public actor PixivAPIClient {
         var cursor = query.nextUrl
         var collected: [PixivIllust] = []
         var pagesFetched = 0
+        var earliestBookmarkSeq = batchContext.bookmarkSeq
 
         while pagesFetched < Self.estimatedPagesPerBatch {
             let page: PixivIllustsResponse
+            let pageCtx: IllustFetchContext
             if let next = cursor, !next.isEmpty {
                 if session.visitedCursors.contains(next) { break }
                 session.visitedCursors.insert(next)
-                page = try await getNext(next)
+                (page, pageCtx) = try await getNextWithContext(next)
             } else if pagesFetched == 0 {
-                page = try await getJSON(
+                (page, pageCtx) = try await getJSONWithContext(
                     path: "/v1/search/illust",
                     query: Self.searchIllustQueryParameters(for: query, sortOverride: "date_desc")
                 )
             } else {
                 break
             }
+            earliestBookmarkSeq = min(earliestBookmarkSeq, pageCtx.bookmarkSeq)
 
             pagesFetched += 1
             for item in page.illusts where !session.seenIllustIds.contains(item.id) {
@@ -793,8 +777,11 @@ public actor PixivAPIClient {
             }
             return lhs.id > rhs.id
         }
-        cacheIllusts(collected)
-        return PixivIllustsResponse(illusts: collected, nextUrl: cursor)
+        let reconciled = cacheFetchedIllusts(
+            collected,
+            context: IllustFetchContext(scope: batchContext.scope, bookmarkSeq: earliestBookmarkSeq)
+        )
+        return PixivIllustsResponse(illusts: reconciled, nextUrl: cursor)
     }
 
     private func pruneEstimatedSessions() {
@@ -811,17 +798,16 @@ public actor PixivAPIClient {
         if settings.isDemoMode {
             return await demo.userPreviews(onlyFollowing: false, query: word)
         }
-        let resp: PixivUserPreviewsResponse
+        let (resp, ctx): (PixivUserPreviewsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(
+            (resp, ctx) = try await getJSONWithContext(
                 path: "/v1/search/user",
                 query: ["filter": "for_android", "word": word]
             )
         }
-        for p in resp.userPreviews { cacheIllusts(p.illusts) }
-        return resp
+        return cacheFetchedUserPreviews(resp, context: ctx)
     }
 
     // MARK: - Spotlights, Watchlist, Series & Account Preferences
@@ -860,18 +846,19 @@ public actor PixivAPIClient {
 
     public func getIllustSeries(seriesId: Int, nextURL: String? = nil) async throws -> PixivIllustSeriesResponse {
         if settings.isDemoMode {
+            let ctx = captureIllustFetchContext()
             let resp = await demo.illustSeries(seriesId: seriesId)
-            cacheIllusts(resp.illusts)
-            return resp
+            let reconciled = cacheFetchedIllusts(resp.illusts, context: ctx)
+            return PixivIllustSeriesResponse(illustSeriesDetail: resp.illustSeriesDetail, illusts: reconciled, nextUrl: resp.nextUrl)
         }
-        let resp: PixivIllustSeriesResponse
+        let (resp, ctx): (PixivIllustSeriesResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            resp = try await getNext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL)
         } else {
-            resp = try await getJSON(path: "/v1/illust/series", query: ["illust_series_id": String(seriesId)])
+            (resp, ctx) = try await getJSONWithContext(path: "/v1/illust/series", query: ["illust_series_id": String(seriesId)])
         }
-        cacheIllusts(resp.illusts)
-        return resp
+        let reconciled = cacheFetchedIllusts(resp.illusts, context: ctx)
+        return PixivIllustSeriesResponse(illustSeriesDetail: resp.illustSeriesDetail, illusts: reconciled, nextUrl: resp.nextUrl)
     }
 
     public func getUserAIShowSettings() async throws -> Bool {
@@ -1194,8 +1181,29 @@ public actor PixivAPIClient {
         requiresAuth: Bool,
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> Data {
+        try await sendAuthorizedWithContext(
+            method: method,
+            url: url,
+            body: body,
+            contentType: contentType,
+            requiresAuth: requiresAuth,
+            expectedScope: expectedScope
+        ).data
+    }
+
+    func sendAuthorizedWithContext(
+        method: String,
+        url: URL,
+        body: Data?,
+        contentType: String?,
+        requiresAuth: Bool,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async throws -> (data: Data, context: IllustFetchContext) {
         try verifyExpectedWriteScopeIfNeeded(expectedScope)
+        let requestScope = expectedScope ?? auth.activeScopeSnapshot
+        let callBookmarkSeq = currentBookmarkMutationSequence()
         let accountKey = await syncAccountContext()
+        try verifyExpectedWriteScopeIfNeeded(expectedScope)
 
         if let until = rateLimitedUntil {
             let remaining = until.timeIntervalSinceNow
@@ -1209,14 +1217,16 @@ public actor PixivAPIClient {
             rateLimitedUntil = nil
         }
 
-        // Single-flight deduplication for identical concurrent GET requests scoped by active account,
+        // Single-flight deduplication for identical concurrent GET requests scoped by active account + epoch,
         // network mode, auth requirement, and Accept-Language so rapid UI events cannot stampede Pixiv
-        // or cross-contaminate results across accounts.
+        // or cross-contaminate results across accounts (including A->B->A switches).
         if method == "GET", body == nil {
             let networkModeKey = settings.networkMode.rawValue
-            let dedupKey = "\(accountKey)|\(networkModeKey)|\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
+            let dedupKey = "\(accountKey)|e\(requestScope.epoch)|\(networkModeKey)|\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
             if let existing = inFlightGETs[dedupKey] {
-                return try await existing.value
+                let data = try await existing.task.value
+                let effectiveSeq = min(callBookmarkSeq, existing.startedAtBookmarkSeq)
+                return (data, IllustFetchContext(scope: existing.scope, bookmarkSeq: effectiveSeq))
             }
             let task = Task<Data, Error> {
                 try await self.performAuthorizedRequest(
@@ -1224,19 +1234,22 @@ public actor PixivAPIClient {
                     url: url,
                     body: nil,
                     contentType: contentType,
-                    requiresAuth: requiresAuth
+                    requiresAuth: requiresAuth,
+                    expectedScope: expectedScope
                 )
             }
-            inFlightGETs[dedupKey] = task
+            let entry = InFlightGET(task: task, startedAtBookmarkSeq: callBookmarkSeq, scope: requestScope)
+            inFlightGETs[dedupKey] = entry
             defer {
-                if inFlightGETs[dedupKey] == task {
+                if inFlightGETs[dedupKey]?.task == task {
                     inFlightGETs.removeValue(forKey: dedupKey)
                 }
             }
-            return try await task.value
+            let data = try await task.value
+            return (data, IllustFetchContext(scope: requestScope, bookmarkSeq: callBookmarkSeq))
         }
 
-        return try await performAuthorizedRequest(
+        let data = try await performAuthorizedRequest(
             method: method,
             url: url,
             body: body,
@@ -1244,6 +1257,7 @@ public actor PixivAPIClient {
             requiresAuth: requiresAuth,
             expectedScope: expectedScope
         )
+        return (data, IllustFetchContext(scope: requestScope, bookmarkSeq: callBookmarkSeq))
     }
 
     private func performAuthorizedRequest(
@@ -1291,7 +1305,11 @@ public actor PixivAPIClient {
 
             let resp: PixAPHTTPResponse
             do {
-                resp = try await network.send(req, policy: policy)
+                if let override = requestOverride {
+                    resp = try await override(req)
+                } else {
+                    resp = try await network.send(req, policy: policy)
+                }
             } catch {
                 if Self.isCancellationError(error) || Task.isCancelled {
                     throw error
@@ -1340,7 +1358,7 @@ public actor PixivAPIClient {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try decoder.decode(type, from: data)
         } catch {

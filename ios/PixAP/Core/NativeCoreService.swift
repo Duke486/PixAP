@@ -7,7 +7,7 @@ import UIKit
 final class NativeCoreService: Sendable {
     static let shared = NativeCoreService()
 
-    private var runtime: PixAPRuntime { PixAPRuntime.shared }
+    var runtime: PixAPRuntime { PixAPRuntime.shared }
 
     // MARK: - Feed Display Config & Model Mapping Helpers
 
@@ -49,7 +49,7 @@ final class NativeCoreService: Sendable {
         resolveLocalOrRemote(ref, runtime: runtime)
     }
 
-    private func resolveLocalOrRemote(_ ref: String?, runtime rt: PixAPRuntime) -> (path: String?, url: String?) {
+    func resolveLocalOrRemote(_ ref: String?, runtime rt: PixAPRuntime) -> (path: String?, url: String?) {
         guard let ref, !ref.isEmpty else { return (nil, nil) }
         if DemoAssetBundle.extractIndex(from: ref) != nil || ref.hasPrefix("assets/") {
             return (ref, nil)
@@ -301,12 +301,14 @@ final class NativeCoreService: Sendable {
         includeUgoiraFrames: Bool = true
     ) async -> ArtworkDetailPayload? {
         let rt = self.runtime
+        let requestScope = rt.auth.activeScopeSnapshot
+        let capturedBookmarkSeq = rt.historyStore.currentBookmarkMutationSequence()
         guard id > 0,
-              let ill = try? await rt.api.getIllustDetail(id: id, preferCache: true) else {
+              let ill = try? await rt.api.getIllustDetail(id: id, preferCache: true, expectedScope: requestScope) else {
             return nil
         }
-        if recordHistory && rt === PixAPRuntime.shared {
-            rt.recordHistory(illust: ill)
+        if recordHistory && rt === PixAPRuntime.shared && rt.auth.activeScopeSnapshot.matchesActiveSession(requestScope) {
+            rt.recordHistory(illust: ill, expectedScope: requestScope, capturedBookmarkSeq: capturedBookmarkSeq)
         }
 
         let selectedQuality = ill.isManga ? rt.settings.mangaQuality : rt.settings.pictureQuality
@@ -744,28 +746,6 @@ final class NativeCoreService: Sendable {
 
     // MARK: - History
 
-    func fetchHistory(query: String = "") async -> HistorySnapshot {
-        let rt = self.runtime
-        let records = await Self.filteredIllustHistoryRecords(query: query, store: rt.historyStore)
-        let items: [HistoryEntry] = records.map { rec in
-            let (p, u) = resolveLocalOrRemote(rec.pictureUrl, runtime: rt)
-            return HistoryEntry(
-                id: rec.illustId,
-                title: rec.title ?? "#\(rec.illustId)",
-                authorName: rec.userName ?? "",
-                authorId: rec.userId,
-                imagePath: p,
-                imageUrl: u ?? "",
-                visitedAtMs: Int(rec.time),
-                xRestrict: rec.xRestrict,
-                illustAIType: rec.illustAIType,
-                sanityLevel: rec.sanityLevel
-            )
-        }
-        let cfg = await MainActor.run { self.currentDisplayConfig() }
-        return HistorySnapshot(config: cfg, items: items)
-    }
-
     @discardableResult
     func deleteHistoryItem(illustId: Int) -> Bool {
         do {
@@ -865,11 +845,17 @@ final class NativeCoreService: Sendable {
     // MARK: - Artwork & Author Actions
 
     @discardableResult
-    func setArtworkBookmarked(id: Int, bookmarked: Bool, isPrivate: Bool? = nil) async -> Bool {
+    func setArtworkBookmarked(
+        id: Int,
+        bookmarked: Bool,
+        isPrivate: Bool? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async -> Bool {
         let rt = self.runtime
-        guard id > 0, await rt.auth.isLoggedIn() else { return false }
+        let effectiveScope = expectedScope ?? rt.auth.activeScopeSnapshot
+        guard id > 0, rt.auth.activeScopeSnapshot.matchesActiveSession(effectiveScope), await rt.auth.isLoggedIn() else { return false }
         do {
-            _ = try await rt.setBookmarked(illustId: id, bookmarked: bookmarked, forcePrivate: isPrivate)
+            _ = try await rt.setBookmarked(illustId: id, bookmarked: bookmarked, forcePrivate: isPrivate, expectedScope: effectiveScope)
             return true
         } catch {
             return false
@@ -877,15 +863,17 @@ final class NativeCoreService: Sendable {
     }
 
     @discardableResult
-    func toggleArtworkBookmark(id: Int, currentlyBookmarked: Bool?, forcePrivate: Bool? = nil) async -> Bool? {
+    func toggleArtworkBookmark(
+        id: Int,
+        currentlyBookmarked: Bool?,
+        forcePrivate: Bool? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async -> Bool? {
         let rt = self.runtime
-        guard id > 0, await rt.auth.isLoggedIn() else { return nil }
+        let effectiveScope = expectedScope ?? rt.auth.activeScopeSnapshot
+        guard id > 0, rt.auth.activeScopeSnapshot.matchesActiveSession(effectiveScope), await rt.auth.isLoggedIn() else { return nil }
         do {
-            return try await rt.toggleBookmark(
-                illustId: id,
-                currentlyBookmarked: currentlyBookmarked,
-                forcePrivate: forcePrivate
-            )
+            return try await rt.toggleBookmark(illustId: id, currentlyBookmarked: currentlyBookmarked, forcePrivate: forcePrivate, expectedScope: effectiveScope)
         } catch {
             return nil
         }

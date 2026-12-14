@@ -21,6 +21,35 @@ extension ArtworkDetailViewController {
         return pageImageViews.indices.contains(index) ? pageImageViews[index] : nil
     }
 
+    private func cachedSeedForPage(
+        _ page: ArtworkDetailPayload.PageImage,
+        at index: Int,
+        preserved: [Int: UIImage],
+        previousTiers: [Int: Int]
+    ) -> (img: UIImage, tier: Int)? {
+        let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
+        if let target = NativeArtworkImageLoader.shared.cachedImage(
+            path: page.previewPath, url: page.previewUrl, blurred: false, maxPixelDimension: pageMaxPx
+        ) {
+            return (target, 3)
+        }
+        let hasLower = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
+        if hasLower, let lower = NativeArtworkImageLoader.shared.cachedImage(
+            path: page.lowPreviewPath, url: page.lowPreviewUrl, blurred: false, maxPixelDimension: 1024
+        ) {
+            return (lower, 2)
+        }
+        if let prev = preserved[index] {
+            return (prev, max(1, previousTiers[index] ?? 1))
+        }
+        if index == 0, let thumb = NativeArtworkImageLoader.shared.cachedBestAvailableImage(
+            path: initialCard.imagePath, url: initialCard.imageUrl
+        ) {
+            return (thumb, 1)
+        }
+        return nil
+    }
+
     private func pagesSignature(for pages: [ArtworkDetailPayload.PageImage]) -> String {
         pages.map { "\($0.lowPreviewUrl ?? $0.lowPreviewPath ?? "")|\($0.previewUrl ?? $0.previewPath ?? "")" }
             .joined(separator: ";")
@@ -65,6 +94,18 @@ extension ArtworkDetailViewController {
         renderedPages = pages
         lastViewportWindowY = -.greatestFiniteMagnitude
         wasInDetailsZone = false
+        let previousLoadedTiers = pageLoadedTiers
+        if didCompleteDetailFetch {
+            // Drop any Tier 1 thumbnail-derived ratio once server dimensions have arrived so
+            // cropped 1:1 `square_medium` seeds never override the artwork's true aspect ratio.
+            for idx in Array(measuredPageRatios.keys) where (previousLoadedTiers[idx] ?? 0) < 2 {
+                measuredPageRatios.removeValue(forKey: idx)
+            }
+        }
+        let isCroppedSquareCardThumb = ArtworkDetailPayload.isCroppedSquareThumbnail(
+            path: initialCard.imagePath,
+            url: initialCard.imageUrl
+        )
         pageImageViews.removeAll()
         pageContainers.removeAll()
         pageAspectConstraints.removeAll()
@@ -92,34 +133,14 @@ extension ArtworkDetailViewController {
             var page0Seed: (img: UIImage, tier: Int)?
             for (index, page) in pages.enumerated() {
                 if index == 0 {
-                    let pageMaxPx = detailMaxPixelDimension(for: page, at: 0)
-                    let targetCached = NativeArtworkImageLoader.shared.cachedImage(
-                        path: page.previewPath,
-                        url: page.previewUrl,
-                        blurred: false,
-                        maxPixelDimension: pageMaxPx
-                    )
-                    let hasLowerTier = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
-                    let lowerCached = hasLowerTier
-                        ? NativeArtworkImageLoader.shared.cachedImage(
-                            path: page.lowPreviewPath,
-                            url: page.lowPreviewUrl,
-                            blurred: false,
-                            maxPixelDimension: 1024
-                        )
-                        : nil
-                    let cardThumbCached = preservedImages[0] ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(
-                        path: initialCard.imagePath,
-                        url: initialCard.imageUrl
-                    )
-                    if let immediateImg = targetCached ?? lowerCached ?? cardThumbCached,
-                       immediateImg.size.width > 1, immediateImg.size.height > 1 {
-                        measuredPageRatios[0] = min(max(immediateImg.size.height / immediateImg.size.width, 0.22), 5.0)
-                        let seedTier = targetCached != nil ? 3 : (lowerCached != nil ? 2 : 1)
-                        page0Seed = (immediateImg, seedTier)
+                    if let seed = cachedSeedForPage(page, at: 0, preserved: preservedImages, previousTiers: previousLoadedTiers),
+                       seed.img.size.width > 1, seed.img.size.height > 1 {
+                        if seed.tier >= 2 || (!didCompleteDetailFetch && !isCroppedSquareCardThumb) {
+                            measuredPageRatios[0] = min(max(seed.img.size.height / seed.img.size.width, 0.22), 5.0)
+                        }
+                        page0Seed = seed
                     }
-                } else if let prevImg = preservedImages[index],
-                          prevImg.size.width > 1, prevImg.size.height > 1 {
+                } else if let prevImg = preservedImages[index], prevImg.size.width > 1, prevImg.size.height > 1 {
                     measuredPageRatios[index] = min(max(prevImg.size.height / prevImg.size.width, 0.22), 5.0)
                 }
                 ratios.append(resolvedRatioForPage(at: index, page: page))
@@ -165,33 +186,11 @@ extension ArtworkDetailViewController {
             container.translatesAutoresizingMaskIntoConstraints = false
 
             // Only peek RAM cache for ratio estimation; NEVER trigger eager network loads for all pages!
-            let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
-            let targetCached = NativeArtworkImageLoader.shared.cachedImage(
-                path: page.previewPath,
-                url: page.previewUrl,
-                blurred: false,
-                maxPixelDimension: pageMaxPx
-            )
-            let hasLowerTier = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
-            let lowerCached = hasLowerTier
-                ? NativeArtworkImageLoader.shared.cachedImage(
-                    path: page.lowPreviewPath,
-                    url: page.lowPreviewUrl,
-                    blurred: false,
-                    maxPixelDimension: 1024
-                )
-                : nil
-            let cardThumbCached: UIImage? = index == 0
-                ? (preservedImages[0] ?? NativeArtworkImageLoader.shared.cachedBestAvailableImage(
-                    path: initialCard.imagePath,
-                    url: initialCard.imageUrl
-                ))
-                : preservedImages[index]
-
-            if let immediateImg = targetCached ?? lowerCached ?? cardThumbCached,
-               immediateImg.size.width > 1, immediateImg.size.height > 1 {
-                let realRatio = min(max(immediateImg.size.height / immediateImg.size.width, 0.22), 5.0)
-                measuredPageRatios[index] = realRatio
+            let pageSeed = cachedSeedForPage(page, at: index, preserved: preservedImages, previousTiers: previousLoadedTiers)
+            if let seed = pageSeed, seed.img.size.width > 1, seed.img.size.height > 1 {
+                if seed.tier >= 2 || index > 0 || (!didCompleteDetailFetch && !isCroppedSquareCardThumb) {
+                    measuredPageRatios[index] = min(max(seed.img.size.height / seed.img.size.width, 0.22), 5.0)
+                }
             }
             let clampedRatio = resolvedRatioForPage(at: index, page: page)
 
@@ -318,9 +317,8 @@ extension ArtworkDetailViewController {
             }
 
             // Seed page 0 immediately from RAM cache for 0ms zoom-in frame fidelity.
-            if index == 0, let seed = targetCached ?? lowerCached ?? cardThumbCached {
-                let seedTier = targetCached != nil ? 3 : (lowerCached != nil ? 2 : 1)
-                applyLoadedImage(seed, at: 0, tier: seedTier, tag: "seed", animated: false)
+            if index == 0, let seed = pageSeed {
+                applyLoadedImage(seed.img, at: 0, tier: seed.tier, tag: "seed", animated: false)
             }
         }
         }
@@ -982,7 +980,13 @@ extension ArtworkDetailViewController {
         loadingBar?.isHidden = true
         container?.backgroundColor = .clear
         imageView.setArtworkImage(img, animated: animated, duration: 0.20)
-        updatePageAspectRatioIfNeeded(at: index, for: img)
+        let isCroppedSquareThumb = index == 0 && ArtworkDetailPayload.isCroppedSquareThumbnail(
+            path: initialCard.imagePath,
+            url: initialCard.imageUrl
+        )
+        if tier >= 2 || (index == 0 && !didCompleteDetailFetch && !isCroppedSquareThumb) {
+            updatePageAspectRatioIfNeeded(at: index, for: img)
+        }
 
         // 用户决策：最后一张图只要有任何已加载图像（含缩略图/预览图）即刻展示底部模糊，无需等待高清版。
         if index == renderedPages.count - 1 {
@@ -1060,69 +1064,45 @@ extension ArtworkDetailViewController {
 
         if let host = virtualizedPagesHost {
             let previousRatio = measuredPageRatios[index] ?? host.ratioForPage(at: index) ?? actualRatio
-            let threshold: CGFloat = hadMeasuredRatio ? 0.025 : 0.01
-            guard abs(actualRatio - previousRatio) > threshold else { return }
-
+            guard abs(actualRatio - previousRatio) > (hadMeasuredRatio ? 0.025 : 0.01) else { return }
             let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
             measuredPageRatios[index] = actualRatio
             UIView.performWithoutAnimation {
                 if let change = host.updateRatio(at: index, to: actualRatio) {
                     let hostMinY = host.convert(CGPoint(x: 0, y: change.oldMinY), to: activeScroll).y
-                    let delta = change.newHeight - change.oldHeight
-                    if change.oldHeight > 1, hostMinY < activeScroll.contentOffset.y + 4, abs(delta) > 0.5 {
-                        activeScroll.layoutIfNeeded()
-                        activeScroll.contentOffset.y += delta
+                    if let newY = ArtworkDetailScrollAnchor.applyPageResizeCompensation(
+                        in: activeScroll, pageMinYInScroll: hostMinY, oldHeight: change.oldHeight, newHeight: change.newHeight
+                    ) {
+                        if isTwoColumnActive { lastPadLeftScrollY = newY } else { lastPhoneScrollY = newY }
                     }
                 }
             }
-            if index == 0 {
-                applyLandscapeTopSafeInsetIfNeeded()
-            }
-            if isTwoColumnActive {
-                updatePadLeftVerticalAlignment()
-            }
-            updateJumpButtonState(animated: false)
-            return
-        }
+        } else {
+            guard let container = pageContainers[index] else { return }
+            let previousRatio = measuredPageRatios[index] ?? pageAspectConstraints[index]?.multiplier ?? actualRatio
+            guard abs(actualRatio - previousRatio) > (hadMeasuredRatio ? 0.025 : 0.01) || pageAspectConstraints[index] == nil else { return }
 
-        guard let container = pageContainers[index] else { return }
-        let previousRatio = measuredPageRatios[index] ?? pageAspectConstraints[index]?.multiplier ?? actualRatio
-        let threshold: CGFloat = hadMeasuredRatio ? 0.025 : 0.01
-        guard abs(actualRatio - previousRatio) > threshold || pageAspectConstraints[index] == nil else {
-            return
-        }
+            let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
+            let oldHeight = container.bounds.height
+            let hostView = (index == renderedPages.count - 1) ? (container.superview ?? container) : container
+            let hostMinY = hostView.convert(CGPoint.zero, to: activeScroll).y
 
-        let activeScroll = isTwoColumnActive ? padLeftScroll : phoneScrollView
-        let oldHeight = container.bounds.height
-        let hostView = (index == renderedPages.count - 1) ? (container.superview ?? container) : container
-        let hostMinY = hostView.frame.minY
-        let shouldCompensateOffset = oldHeight > 1 && hostMinY < activeScroll.contentOffset.y + 4
-
-        measuredPageRatios[index] = actualRatio
-        UIView.performWithoutAnimation {
-            if let oldConstraint = pageAspectConstraints[index] {
-                oldConstraint.isActive = false
-            }
-            let nextConstraint = container.heightAnchor.constraint(equalTo: container.widthAnchor, multiplier: actualRatio)
-            nextConstraint.isActive = true
-            pageAspectConstraints[index] = nextConstraint
-
-            if shouldCompensateOffset && container.bounds.width > 1 {
-                let newHeight = container.bounds.width * actualRatio
-                let delta = newHeight - oldHeight
-                if abs(delta) > 0.5 {
-                    activeScroll.layoutIfNeeded()
-                    activeScroll.contentOffset.y += delta
+            measuredPageRatios[index] = actualRatio
+            UIView.performWithoutAnimation {
+                pageAspectConstraints[index]?.isActive = false
+                let nextConstraint = container.heightAnchor.constraint(equalTo: container.widthAnchor, multiplier: actualRatio)
+                nextConstraint.isActive = true
+                pageAspectConstraints[index] = nextConstraint
+                if container.bounds.width > 1,
+                   let newY = ArtworkDetailScrollAnchor.applyPageResizeCompensation(
+                       in: activeScroll, pageMinYInScroll: hostMinY, oldHeight: oldHeight, newHeight: container.bounds.width * actualRatio
+                   ) {
+                    if isTwoColumnActive { lastPadLeftScrollY = newY } else { lastPhoneScrollY = newY }
                 }
             }
         }
-
-        if index == 0 {
-            applyLandscapeTopSafeInsetIfNeeded()
-        }
-        if isTwoColumnActive {
-            updatePadLeftVerticalAlignment()
-        }
+        if index == 0 { applyLandscapeTopSafeInsetIfNeeded() }
+        if isTwoColumnActive { updatePadLeftVerticalAlignment() }
         updateJumpButtonState(animated: false)
     }
 

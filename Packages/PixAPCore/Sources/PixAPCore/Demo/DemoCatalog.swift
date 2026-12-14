@@ -184,7 +184,7 @@ public actor DemoCatalog {
         "2026-11-24T19:10:00+09:00",
     ]
 
-    private struct DemoMangaDefinition {
+    struct DemoMangaDefinition {
         let id: Int
         let title: String
         let authorId: Int
@@ -195,7 +195,7 @@ public actor DemoCatalog {
         let seriesTitle: String?
     }
 
-    private static let mangaCatalog: [DemoMangaDefinition] = [
+    static let mangaCatalog: [DemoMangaDefinition] = [
         DemoMangaDefinition(
             id: 1001,
             title: "放課後のメロンソーダ約束",
@@ -298,16 +298,14 @@ public actor DemoCatalog {
         ),
     ]
 
-    private var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
-    private var bookmarkRestrictByIllust: [Int: String] = [
-        14: "private",
-        23: "private",
-    ]
-    private var bookmarkTagsByIllust: [Int: [String]] = [
+    var bookmarks: Set<Int> = [1, 3, 5, 8, 11, 14, 17, 23, 29]
+    var bookmarkRestrictByIllust: [Int: String] = [14: "private", 23: "private"]
+    var bookmarkTagsByIllust: [Int: [String]] = [
         1: ["オリジナル", "青空"],
         3: ["風景", "夕焼け"],
         5: ["冬", "星空"],
     ]
+    let bookmarkPersistenceURL: URL?
     private var novelBookmarks: Set<Int> = [101, 103, 105, 108]
     private var novelMarkersById: [Int: Int] = [101: 2]
     private var following: Set<Int> = [2, 3, 4, 6, 8]
@@ -321,7 +319,7 @@ public actor DemoCatalog {
     private var nextCommentId = 90_000
 
     // 用户决策：每次开启演示模式或冷启动时，将 40 张多元风格演示插画洗牌一次以保持发现页新鲜感，但每张作品的标题、标签、简介、画师身份、头像与主页横幅均与其真实画面精确绑定，杜绝图文错配。
-    private var shuffledArtworks: [DemoGalleryItem]
+    var shuffledArtworks: [DemoGalleryItem]
     private var shuffledAvatars: [DemoGalleryItem]
     // 用户决策：演示模式排行页「剧透」（`day_r18`）分栏使用无害演示图库随机顺序展示并启用模糊遮罩。
     private var shuffledR18RankingIds: [Int]
@@ -338,18 +336,19 @@ public actor DemoCatalog {
 
     public init(
         shuffledArtworks: [DemoGalleryItem]? = nil,
-        shuffledAvatars: [DemoGalleryItem]? = nil
+        shuffledAvatars: [DemoGalleryItem]? = nil,
+        bookmarkPersistenceURL: URL? = nil
     ) {
-        self.shuffledArtworks = (shuffledArtworks?.isEmpty == false)
-            ? shuffledArtworks!
-            : Self.makeShuffledArtworks()
-        self.shuffledAvatars = (shuffledAvatars?.isEmpty == false)
-            ? shuffledAvatars!
-            : DemoGalleryCatalog.avatars
+        self.bookmarkPersistenceURL = bookmarkPersistenceURL
+        self.shuffledArtworks = (shuffledArtworks?.isEmpty == false) ? shuffledArtworks! : Self.makeShuffledArtworks()
+        self.shuffledAvatars = (shuffledAvatars?.isEmpty == false) ? shuffledAvatars! : DemoGalleryCatalog.avatars
         let uniqueCount = max(1, self.shuffledArtworks.count)
         let firstWave = Array(1...uniqueCount).shuffled()
         let secondWave = uniqueCount < 72 ? Array((uniqueCount + 1)...72).shuffled() : []
         self.shuffledR18RankingIds = firstWave + secondWave
+        if let restored = Self.loadResolvedBookmarkState(from: bookmarkPersistenceURL, shuffledArtworks: self.shuffledArtworks) {
+            (self.bookmarks, self.bookmarkRestrictByIllust, self.bookmarkTagsByIllust) = restored
+        }
     }
 
     public func currentArtworkSequence() -> [DemoGalleryItem] {
@@ -358,7 +357,7 @@ public actor DemoCatalog {
 
     // MARK: - Session-Shuffled Gallery Helpers
 
-    private func artwork(for slot: Int) -> DemoGalleryItem {
+    func artwork(for slot: Int) -> DemoGalleryItem {
         let count = shuffledArtworks.count
         guard count > 0 else { return DemoGalleryCatalog.artworks[0] }
         let idx = ((slot % count) + count) % count
@@ -1318,12 +1317,11 @@ public actor DemoCatalog {
             bookmarkRestrictByIllust.removeValue(forKey: illustId)
             bookmarkTagsByIllust.removeValue(forKey: illustId)
         }
+        persistBookmarkStateIfConfigured()
     }
 
-    public func isBookmarked(_ illustId: Int) -> Bool {
-        bookmarks.contains(illustId)
-    }
-
+    public func isBookmarked(_ illustId: Int) -> Bool { bookmarks.contains(illustId) }
+    public func bookmarkedIds() -> Set<Int> { bookmarks }
     public func setFollow(userId: Int, follow: Bool) {
         if follow { following.insert(userId) } else { following.remove(userId) }
     }

@@ -134,6 +134,56 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
             related: nil
         )
     }
+    /// Returns `true` when the thumbnail URL/path appears to be a center-cropped Pixiv square
+    /// preview (`square_medium`, `c/360x360`, `c/540x540`, etc.) whose aspect ratio is 1:1
+    /// regardless of the artwork's true dimensions.
+    static func isCroppedSquareThumbnail(path: String?, url: String?) -> Bool {
+        let candidate = (url ?? path ?? "").lowercased()
+        guard !candidate.isEmpty else { return false }
+        return candidate.contains("_square")
+            || candidate.contains("/c/360x360")
+            || candidate.contains("/c/540x540")
+            || candidate.contains("/c/240x240")
+            || candidate.contains("/c/128x128")
+    }
+}
+
+/// Pure scroll-anchor helper used when an artwork detail page adjusts its aspect ratio
+/// after loading its real bitmap.
+enum ArtworkDetailScrollAnchor {
+    /// Compensates `scrollView.contentOffset.y` ONLY when the user has already scrolled
+    /// away from the top AND the resized page begins strictly above the current viewport top.
+    /// Returns the newly applied `contentOffset.y` if an adjustment was made, or `nil` otherwise.
+    @MainActor
+    @discardableResult
+    static func applyPageResizeCompensation(
+        in scrollView: UIScrollView,
+        pageMinYInScroll: CGFloat,
+        oldHeight: CGFloat,
+        newHeight: CGFloat
+    ) -> CGFloat? {
+        guard oldHeight > 1 else { return nil }
+        let delta = newHeight - oldHeight
+        guard abs(delta) > 0.5 else { return nil }
+
+        let minOffsetY = -scrollView.contentInset.top
+        let currentY = scrollView.contentOffset.y
+        // Never push the viewport away from the top while resting at the top
+        // (e.g., page 0 resolving from a placeholder/square thumbnail to its real portrait ratio).
+        guard currentY > minOffsetY + 4 else { return nil }
+        // Only compensate pages whose top edge sits strictly above the current viewport top.
+        guard pageMinYInScroll < currentY - 1 else { return nil }
+
+        scrollView.layoutIfNeeded()
+        let maxOffsetY = max(
+            minOffsetY,
+            scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom
+        )
+        let targetY = min(max(minOffsetY, currentY + delta), maxOffsetY)
+        guard abs(targetY - currentY) > 0.5 else { return nil }
+        scrollView.contentOffset.y = targetY
+        return targetY
+    }
 }
 
 /// Protocol implemented by feed view controllers (`HomeFeedViewController`,

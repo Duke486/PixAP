@@ -4097,4 +4097,154 @@ final class PixAPStorageTests: XCTestCase {
         XCTAssertEqual(demo.sauceNaoApiKey, "demo_only_key")
         XCTAssertEqual(live.sauceNaoApiKey, "")
     }
+
+    func testIllustHistoryBookmarkPersistenceAccountIsolationRaceGuardAndCleanup() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-history-bm-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let locations = StorageLocations(documentsDirectory: dir, demoMode: false, appGroupDirectory: nil, cachesDirectory: dir)
+        let store = IllustHistoryStore(locations: locations)
+
+        // 1) Existing history item bookmarked directly on History card survives close + reopen (Issue #5).
+        let rec101 = IllustHistoryRecord(
+            illustId: 101,
+            userId: 7,
+            pictureUrl: "https://i.pximg.net/101.jpg",
+            title: "Artwork 101",
+            userName: "Artist",
+            time: 1_000
+        )
+        _ = try store.insert(rec101, accountKey: "user:100", isBookmarked: false)
+        XCTAssertEqual(try store.bookmarkStates(forAccountKey: "user:100")[101], false)
+
+        // Toggling bookmark on a non-history artwork does not create a history row or leak bookmark state.
+        try store.setBookmarkState(illustId: 999, isBookmarked: true, accountKey: "user:100")
+        XCTAssertNil(try store.bookmarkStates(forAccountKey: "user:100")[999])
+        XCTAssertEqual(try store.all().map(\.illustId), [101])
+
+        // Toggling bookmark on artwork #101 persists for user:100 without leaking into user:200 or guest.
+        try store.setBookmarkState(illustId: 101, isBookmarked: true, accountKey: "user:100")
+        XCTAssertEqual(try store.bookmarkStates(forAccountKey: "user:100")[101], true)
+        XCTAssertNil(try store.bookmarkStates(forAccountKey: "user:200")[101])
+        XCTAssertNil(try store.bookmarkStates(forAccountKey: BrowsingStatsAccountScope.guestKey)[101])
+
+        // Simulate app restart (close + fresh IllustHistoryStore instance).
+        store.close()
+        let reopened = IllustHistoryStore(locations: locations)
+        defer { reopened.close() }
+        XCTAssertEqual(try reopened.bookmarkStates(forAccountKey: "user:100")[101], true)
+        XCTAssertNil(try reopened.bookmarkStates(forAccountKey: "user:200")[101])
+
+        // 2) Race guard: user opens brand-new artwork #202 (initial isBookmarked == false, capturedSeq = s1),
+        // immediately taps heart before delayed `recordHistory` runs -> delayed `insert` must NOT clobber true!
+        let olderSeq = reopened.captureBookmarkMutationSequence()
+        try reopened.setBookmarkState(illustId: 202, isBookmarked: true, accountKey: "user:100")
+        let rec202 = IllustHistoryRecord(
+            illustId: 202,
+            userId: 8,
+            pictureUrl: "https://i.pximg.net/202.jpg",
+            title: "Artwork 202",
+            userName: "Artist 2",
+            time: 2_000
+        )
+        _ = try reopened.insert(rec202, accountKey: "user:100", isBookmarked: false, capturedMutationSeq: olderSeq)
+        XCTAssertEqual(try reopened.bookmarkStates(forAccountKey: "user:100")[202], true)
+
+        // 3) `syncBookmarkStates` updates only existing history rows and respects `capturedMutationSeq`.
+        let staleSyncSeq = reopened.captureBookmarkMutationSequence()
+        try reopened.setBookmarkState(illustId: 101, isBookmarked: false, accountKey: "user:100")
+        try reopened.syncBookmarkStates(
+            [(101, true), (202, false), (303, true)],
+            accountKey: "user:100",
+            capturedMutationSeq: staleSyncSeq
+        )
+        let afterStaleSync = try reopened.bookmarkStates(forAccountKey: "user:100")
+        XCTAssertEqual(afterStaleSync[101], false, "Stale feed sync must not overwrite newer explicit unbookmark")
+        XCTAssertEqual(afterStaleSync[202], false, "Non-stale sync updates existing history artwork")
+        XCTAssertNil(afterStaleSync[303], "Sync must never store bookmark states for artworks outside history")
+
+        // 4) Deleting a single history item or clearing all history purges associated bookmark states.
+        try reopened.delete(illustId: 202)
+        XCTAssertNil(try reopened.bookmarkStates(forAccountKey: "user:100")[202])
+        try reopened.setBookmarkState(illustId: 101, isBookmarked: true, accountKey: "user:100")
+        try reopened.deleteAll()
+        XCTAssertTrue(try reopened.bookmarkStates(forAccountKey: "user:100").isEmpty)
+    }
+
+    func testPixivAPIClientBookmarkMutationPersistsToHistoryStoreAndNotifiesAcrossRestart() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-rt-bm-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suite = "com.duke486.pixap.rtbm.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let runtime1 = PixAPRuntime(
+            demoModeOverride: true,
+            defaults: defaults,
+            documentsDirectory: dir,
+            appGroupDirectory: nil,
+            cachesDirectory: dir
+        )
+        let accountKey = try XCTUnwrap(runtime1.auth.activeScopeSnapshot.persistenceAccountKey)
+
+        // Seed artwork #2 (not initially bookmarked in DemoCatalog) into browsing history.
+        _ = try runtime1.historyStore.insert(
+            IllustHistoryRecord(
+                illustId: 2,
+                userId: 1,
+                pictureUrl: "demo://art-02",
+                title: "Demo Artwork 2",
+                userName: "Demo Artist",
+                time: 5_000
+            ),
+            accountKey: accountKey,
+            isBookmarked: false
+        )
+
+        let exp = expectation(description: "Bookmark notification posted")
+        final class Box: @unchecked Sendable {
+            var illustId: Int?
+            var isBookmarked: Bool?
+        }
+        let box = Box()
+        let token = NotificationCenter.default.addObserver(
+            forName: .pixapIllustBookmarkDidChange,
+            object: nil,
+            queue: .main
+        ) { note in
+            if (note.userInfo?["illustId"] as? Int) == 2 {
+                box.illustId = note.userInfo?["illustId"] as? Int
+                box.isBookmarked = note.userInfo?["isBookmarked"] as? Bool
+                exp.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let newState = try await runtime1.toggleBookmark(illustId: 2, currentlyBookmarked: false)
+        XCTAssertTrue(newState)
+        await fulfillment(of: [exp], timeout: 2.0)
+        XCTAssertEqual(box.illustId, 2)
+        XCTAssertEqual(box.isBookmarked, true)
+
+        // Simulate full app restart with a brand-new `PixAPRuntime` pointing at the same documents dir.
+        runtime1.closeAllDatabases()
+        let runtime2 = PixAPRuntime(
+            demoModeOverride: true,
+            defaults: defaults,
+            documentsDirectory: dir,
+            appGroupDirectory: nil,
+            cachesDirectory: dir
+        )
+        defer { runtime2.closeAllDatabases() }
+
+        let restartedKey = try XCTUnwrap(runtime2.auth.activeScopeSnapshot.persistenceAccountKey)
+        XCTAssertEqual(restartedKey, accountKey)
+        let persisted = try runtime2.historyStore.bookmarkStates(forAccountKey: restartedKey)
+        XCTAssertEqual(persisted[2], true, "Bookmarked state toggled on history card must survive app restart")
+    }
 }

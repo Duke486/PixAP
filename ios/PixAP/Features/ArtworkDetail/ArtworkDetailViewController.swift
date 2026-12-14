@@ -201,8 +201,8 @@ final class ArtworkDetailViewController: UIViewController,
     private let commentBarButton = CommentCountBarButton()
     private let shareButton = UIButton(type: .system)
     private var bottomBarHidden = false
-    private var lastPhoneScrollY: CGFloat = 0
-    private var lastPadLeftScrollY: CGFloat = 0
+    var lastPhoneScrollY: CGFloat = 0
+    var lastPadLeftScrollY: CGFloat = 0
     private var lastPadRightScrollY: CGFloat = 0
     private var didFetchDetail = false
     var didCompleteDetailFetch = false
@@ -856,9 +856,11 @@ final class ArtworkDetailViewController: UIViewController,
 
         if abs(padLeftScroll.contentInset.top - targetInset.top) > 0.5 ||
             abs(padLeftScroll.contentInset.bottom - targetInset.bottom) > 0.5 {
-            let wasAtInitialTop = padLeftScroll.contentOffset.y <= -padLeftScroll.contentInset.top + 4
+            let wasAtInitialTop = !padLeftScroll.isDragging && !padLeftScroll.isDecelerating
+                && padLeftScroll.contentOffset.y <= -padLeftScroll.contentInset.top + 4
             padLeftScroll.contentInset = targetInset
             if wasAtInitialTop {
+                lastPadLeftScrollY = -targetInset.top
                 padLeftScroll.contentOffset = CGPoint(x: 0, y: -targetInset.top)
             }
         }
@@ -956,6 +958,7 @@ final class ArtworkDetailViewController: UIViewController,
                 && phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 4
             phoneScrollView.contentInset.top = topInset
             if wasNearTop {
+                lastPhoneScrollY = -topInset
                 phoneScrollView.contentOffset = CGPoint(x: 0, y: -topInset)
             }
         }
@@ -1914,10 +1917,10 @@ final class ArtworkDetailViewController: UIViewController,
             let pagesChanged = decoded.pages != self.detail.pages || decoded.isUgoira != self.detail.isUgoira
             self.detail = decoded
             self.rebuildMoreMenu()
-            self.applyLandscapeTopSafeInsetIfNeeded()
             if pagesChanged {
                 self.renderMediaPages()
             }
+            self.applyLandscapeTopSafeInsetIfNeeded()
             if decoded.isUgoira {
                 self.fetchUgoiraFramesAsyncIfNeeded()
             }

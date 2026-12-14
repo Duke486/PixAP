@@ -130,6 +130,14 @@ struct HistoryEntry: Hashable, Sendable {
     let xRestrict: Int
     let illustAIType: Int
     let sanityLevel: Int
+    /// Authoritative bookmark state when known (`true`/`false`), or `nil` for legacy history records
+    /// whose server state has not been observed yet.
+    let bookmarkState: Bool?
+    /// True only when `bookmarkState` has been verified against live session state (DemoMode,
+    /// live API cache, or a confirmed bookmark mutation in this session) rather than only a cold-start disk snapshot.
+    let isBookmarkVerifiedInSession: Bool
+
+    var isBookmarked: Bool { bookmarkState ?? false }
 
     init(
         id: Int,
@@ -141,7 +149,9 @@ struct HistoryEntry: Hashable, Sendable {
         visitedAtMs: Int,
         xRestrict: Int = 0,
         illustAIType: Int = 0,
-        sanityLevel: Int = 0
+        sanityLevel: Int = 0,
+        bookmarkState: Bool? = nil,
+        isBookmarkVerifiedInSession: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -153,12 +163,33 @@ struct HistoryEntry: Hashable, Sendable {
         self.xRestrict = xRestrict
         self.illustAIType = illustAIType
         self.sanityLevel = sanityLevel
+        self.bookmarkState = bookmarkState
+        self.isBookmarkVerifiedInSession = isBookmarkVerifiedInSession
+    }
+
+    func withBookmarked(_ bookmarked: Bool) -> HistoryEntry {
+        HistoryEntry(
+            id: id,
+            title: title,
+            authorName: authorName,
+            authorId: authorId,
+            imagePath: imagePath,
+            imageUrl: imageUrl,
+            visitedAtMs: visitedAtMs,
+            xRestrict: xRestrict,
+            illustAIType: illustAIType,
+            sanityLevel: sanityLevel,
+            bookmarkState: bookmarked,
+            isBookmarkVerifiedInSession: true
+        )
     }
 }
 
 struct HistorySnapshot: Sendable {
     let config: FeedDisplayConfig
     let items: [HistoryEntry]
+    let scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    let capturedBookmarkSeq: UInt64
 }
 
 struct ReverseSearchEntry: Sendable {

@@ -46,14 +46,16 @@ final class HistoryViewController: UIViewController,
     var scrollDirectionAnchorY: CGFloat = 0
 
     private var selectedCategory: HistoryCategory = .illust
-    private var lastHistoryItems: [HistoryEntry] = []
+    var lastHistoryItems: [HistoryEntry] = []
     var allNovelHistoryRecords: [NovelHistoryRecord] = []
     private var hasAnyIllustHistory: Bool = false
     var hasAnyNovelHistory: Bool = false
     private var groups: [HistoryGroup] = []
-    private var flatCards: [ArtworkCardItem] = []
-    private var bookmarkedOverrides: [Int: Bool] = [:]
-    private var pendingBookmarkIds: Set<Int> = []
+    var flatCards: [ArtworkCardItem] = []
+    var bookmarkedOverrides: [Int: Bool] = [:]
+    var pendingBookmarkTokens: [Int: UUID] = [:]
+    var confirmedBookmarkEvents: [Int: (isBookmarked: Bool, seq: UInt64)] = [:]
+    var bookmarkBackfillTask: Task<Void, Never>?
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     var searchQuery: String = ""
     private var searchDebounce: DispatchWorkItem?
@@ -85,6 +87,7 @@ final class HistoryViewController: UIViewController,
 
     deinit {
         searchDebounce?.cancel()
+        bookmarkBackfillTask?.cancel()
         if let overlay = privacyOverlayView {
             DispatchQueue.main.async {
                 overlay.removeFromSuperview()
@@ -125,6 +128,7 @@ final class HistoryViewController: UIViewController,
             name: .pixapSettingsDidChange,
             object: nil
         )
+        registerBookmarkAndAccountObservers()
 
         // 用户决策：历史记录隐私防线与统计页对齐，退后台立即重锁并关闭顶层模态页；失活期间仅叠加临时防窥模糊，避免拉通知中心误锁。
         NotificationCenter.default.addObserver(
@@ -549,7 +553,10 @@ final class HistoryViewController: UIViewController,
             flatCards = []
             novelListModel.records = []
             bookmarkedOverrides.removeAll()
-            pendingBookmarkIds.removeAll()
+            pendingBookmarkTokens.removeAll()
+            confirmedBookmarkEvents.removeAll()
+            bookmarkBackfillTask?.cancel()
+            bookmarkBackfillTask = nil
             collectionView.reloadData()
         }
         notifyCanClearChanged()
@@ -657,19 +664,30 @@ final class HistoryViewController: UIViewController,
             let snapshot = await illustSnapshotTask
             let novelResult = await novelFilteredTask
             let anyIllust = (try? PixAPRuntime.shared.historyStore.hasAnyData()) ?? !snapshot.items.isEmpty
-            guard self.isUnlocked, self.fetchGeneration == generation else { return }
+            guard self.isUnlocked, self.fetchGeneration == generation,
+                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(snapshot.scope) else { return }
+            let mergedItems = self.mergeConfirmedBookmarkEvents(into: snapshot.items, capturedBookmarkSeq: snapshot.capturedBookmarkSeq)
             self.allNovelHistoryRecords = novelResult.allRecords
             self.hasAnyNovelHistory = !novelResult.allRecords.isEmpty
             self.novelListModel.searchQuery = word
             self.novelListModel.records = novelResult.filteredRecords
             self.config = snapshot.config
-            self.lastHistoryItems = snapshot.items
+            self.lastHistoryItems = mergedItems
+            self.bookmarkedOverrides = self.bookmarkedOverrides.filter { self.pendingBookmarkTokens[$0.key] != nil }
             self.hasAnyIllustHistory = anyIllust
-            self.rebuildGroups(from: snapshot.items)
+            self.rebuildGroups(from: mergedItems)
             self.updateEmptyState()
             self.collectionView.reloadData()
             self.notifyCanClearChanged()
+            self.triggerBookmarkBackfillIfNeeded(items: mergedItems, scope: snapshot.scope)
         }
+    }
+
+    func invalidateDisplayedIllustHistoryForAccountSwitch() {
+        fetchGeneration &+= 1; bookmarkBackfillTask?.cancel(); bookmarkBackfillTask = nil
+        lastHistoryItems = []; groups = []; flatCards = []
+        bookmarkedOverrides.removeAll(); pendingBookmarkTokens.removeAll(); confirmedBookmarkEvents.removeAll()
+        collectionView.reloadData()
     }
 
     private func rebuildGroups(from items: [HistoryEntry]) {
@@ -717,7 +735,7 @@ final class HistoryViewController: UIViewController,
                 maskMode = "show"
             }
             let visitedMs = Int64(item.visitedAtMs)
-            let card = item.asCardItem(isBookmarked: bookmarkedOverrides[item.id] ?? false, maskMode: maskMode)
+            let card = item.asCardItem(isBookmarked: bookmarkedOverrides[item.id] ?? item.isBookmarked, maskMode: maskMode)
             if visitedMs >= todayStartMs {
                 todayItems.append(item)
                 todayCards.append(card)
@@ -752,31 +770,15 @@ final class HistoryViewController: UIViewController,
         flatCards = orderedCards
     }
 
-    private func handleToggleBookmark(artworkId: Int) {
-        guard !pendingBookmarkIds.contains(artworkId) else { return }
-        pendingBookmarkIds.insert(artworkId)
-        let previous = bookmarkedOverrides[artworkId] ?? false
-        let optimistic = !previous
-        applyBookmarkedState(artworkId: artworkId, isBookmarked: optimistic)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.pendingBookmarkIds.remove(artworkId) }
-            let result = await NativeCoreService.shared.toggleArtworkBookmark(
-                id: artworkId,
-                currentlyBookmarked: previous
-            )
-            if let actual = result {
-                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: actual)
-                PixAPHaptics.impact(.light)
-            } else {
-                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: previous)
-                NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
+    func applyBookmarkedState(artworkId: Int, isBookmarked: Bool, commitToEntries: Bool = true) {
+        if commitToEntries {
+            bookmarkedOverrides.removeValue(forKey: artworkId)
+            for idx in lastHistoryItems.indices where lastHistoryItems[idx].id == artworkId {
+                lastHistoryItems[idx] = lastHistoryItems[idx].withBookmarked(isBookmarked)
             }
+        } else {
+            bookmarkedOverrides[artworkId] = isBookmarked
         }
-    }
-
-    private func applyBookmarkedState(artworkId: Int, isBookmarked: Bool) {
-        bookmarkedOverrides[artworkId] = isBookmarked
         var updatedIndexPaths: [IndexPath] = []
         for secIdx in groups.indices {
             var cards = groups[secIdx].cards
@@ -799,19 +801,7 @@ final class HistoryViewController: UIViewController,
         }
         for ip in updatedIndexPaths {
             if let cell = collectionView.cellForItem(at: ip) as? ArtworkGridCell {
-                let card = groups[ip.section].cards[ip.item]
-                // 用户决策：默认不对历史记录卡片叠加遮罩；仅当开启「内容分级与过滤 → 过滤历史记录」时应用上述过滤与遮罩规则。
-                let cellNsfwMode = PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show"
-                cell.configure(
-                    with: card,
-                    pureImageMode: false,
-                    showAIBadge: config.showAIBadge,
-                    nsfwMode: cellNsfwMode,
-                    translationPriority: .high,
-                    translationDebounceMs: 25
-                ) { [weak self] in
-                    self?.handleToggleBookmark(artworkId: card.id)
-                }
+                cell.updateBookmarked(isBookmarked, animated: false)
             }
         }
     }

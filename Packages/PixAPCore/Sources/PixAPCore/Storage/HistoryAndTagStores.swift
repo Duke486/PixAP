@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-// MARK: - Illust Browsing History (`illustpersist.db`, v3, table: `illustpersist`)
+// MARK: - Illust Browsing History (`illustpersist.db`, v4, tables: `illustpersist`, `illust_bookmark_state`)
 
 public struct IllustHistoryRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: Int?
@@ -74,15 +74,56 @@ public final class IllustHistoryStore: @unchecked Sendable {
     private let connLock = NSLock()
     private var connection: SQLiteConnection?
 
+    struct BookmarkMutationState {
+        var nextSeq: UInt64 = 0
+        /// Tracks explicit user bookmark mutations in the current process (`accountKey -> illustId -> (state, seq)`)
+        /// so delayed background `recordHistory` / feed-cache sync tasks can never clobber a newer explicit toggle.
+        var explicitByAccount: [String: [Int: (isBookmarked: Bool, seq: UInt64)]] = [:]
+    }
+
+    let bookmarkMutationLock = OSAllocatedUnfairLock<BookmarkMutationState>(initialState: BookmarkMutationState())
+
     public init(locations: StorageLocations) {
         self.path = locations.databasePath(named: Self.filename)
     }
 
-    private func db() throws -> SQLiteConnection {
+    /// Returns the current bookmark mutation sequence without advancing it (captured *before* starting
+    /// an async fetch so late-arriving responses can be reconciled against newer explicit toggles).
+    public func currentBookmarkMutationSequence() -> UInt64 {
+        bookmarkMutationLock.withLock { $0.nextSeq }
+    }
+
+    /// Allocates a monotonically increasing sequence token used to order background history/feed bookmark syncs
+    /// against explicit user bookmark toggles.
+    public func captureBookmarkMutationSequence() -> UInt64 {
+        bookmarkMutationLock.withLock { state in
+            state.nextSeq &+= 1
+            return state.nextSeq
+        }
+    }
+
+    /// Returns the newest explicit user bookmark state for `(accountKey, illustId)` if it was committed
+    /// strictly after `afterSeq`, or `nil` when no newer explicit toggle exists.
+    public func newerExplicitBookmarkState(
+        accountKey: String,
+        illustId: Int,
+        afterSeq: UInt64
+    ) -> Bool? {
+        guard !accountKey.isEmpty, illustId > 0 else { return nil }
+        return bookmarkMutationLock.withLock { state in
+            guard let entry = state.explicitByAccount[accountKey]?[illustId],
+                  entry.seq > afterSeq else {
+                return nil
+            }
+            return entry.isBookmarked
+        }
+    }
+
+    func db() throws -> SQLiteConnection {
         try connLock.withLock {
             if let connection { return connection }
             let c = try SQLiteConnection(path: path)
-            try c.migrate(to: 3, onCreate: { db in
+            try c.migrate(to: 4, onCreate: { db in
                 try db.execute("""
                 CREATE TABLE IF NOT EXISTS illustpersist (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,6 +140,7 @@ public final class IllustHistoryStore: @unchecked Sendable {
                 """)
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_time ON illustpersist(time DESC);")
                 try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_illust_id ON illustpersist(illust_id);")
+                try Self.createBookmarkStateTable(on: db)
             }, onUpgrade: { db, oldVersion, _ in
                 if oldVersion < 2 {
                     if try !db.hasColumn(table: "illustpersist", column: "title") {
@@ -121,19 +163,48 @@ public final class IllustHistoryStore: @unchecked Sendable {
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_time ON illustpersist(time DESC);")
                     try db.execute("CREATE INDEX IF NOT EXISTS idx_illustpersist_illust_id ON illustpersist(illust_id);")
                 }
+                if oldVersion < 4 {
+                    try Self.createBookmarkStateTable(on: db)
+                }
             })
+            // Belt-and-suspenders: guarantee `illust_bookmark_state` exists even if an older DB's user_version was already >= 4.
+            try Self.createBookmarkStateTable(on: c)
             connection = c
             return c
         }
     }
 
     @discardableResult
-    public func insert(_ record: IllustHistoryRecord, expectedClearEpoch: UInt64? = nil) throws -> IllustHistoryRecord {
+    public func insert(
+        _ record: IllustHistoryRecord,
+        accountKey: String? = nil,
+        isBookmarked: Bool? = nil,
+        capturedMutationSeq: UInt64? = nil,
+        expectedClearEpoch: UInt64? = nil
+    ) throws -> IllustHistoryRecord {
         if let expectedClearEpoch, currentClearEpoch != expectedClearEpoch { return record }
         let c = try db()
         return try c.transaction {
             if let expectedClearEpoch, currentClearEpoch != expectedClearEpoch { return record }
-            return try upsertUnlocked(record, on: c)
+            let saved = try upsertUnlocked(record, on: c)
+            if let accountKey, !accountKey.isEmpty, let isBookmarked {
+                let seq = capturedMutationSeq ?? 0
+                let resolvedBookmarked: Bool = bookmarkMutationLock.withLock { state in
+                    if let newer = state.explicitByAccount[accountKey]?[record.illustId], newer.seq > seq {
+                        return newer.isBookmarked
+                    }
+                    return isBookmarked
+                }
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                try upsertBookmarkStateUnlocked(
+                    accountKey: accountKey,
+                    illustId: record.illustId,
+                    isBookmarked: resolvedBookmarked,
+                    updatedAt: nowMs,
+                    on: c
+                )
+            }
+            return saved
         }
     }
 
@@ -213,9 +284,18 @@ public final class IllustHistoryStore: @unchecked Sendable {
         return rows.map(Self.decodeRow)
     }
 
-    /// Matches Dart `IllustPersistProvider.delete(id)`: deletes by `illust_id`!
+    /// Matches Dart `IllustPersistProvider.delete(id)`: deletes by `illust_id` and purges associated bookmark states.
     public func delete(illustId: Int) throws {
-        try db().execute("DELETE FROM illustpersist WHERE illust_id = ?;", params: [.int(illustId)])
+        let c = try db()
+        try c.transaction {
+            try c.execute("DELETE FROM illustpersist WHERE illust_id = ?;", params: [.int(illustId)])
+            try c.execute("DELETE FROM illust_bookmark_state WHERE illust_id = ?;", params: [.int(illustId)])
+            bookmarkMutationLock.withLock { state in
+                for key in state.explicitByAccount.keys {
+                    state.explicitByAccount[key]?.removeValue(forKey: illustId)
+                }
+            }
+        }
     }
 
     private let clearEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
@@ -225,6 +305,10 @@ public final class IllustHistoryStore: @unchecked Sendable {
         let c = try db()
         try c.transaction {
             try c.execute("DELETE FROM illustpersist;")
+            try c.execute("DELETE FROM illust_bookmark_state;")
+            bookmarkMutationLock.withLock { state in
+                state.explicitByAccount.removeAll()
+            }
             clearEpochLock.withLock { $0 &+= 1 }
         }
     }

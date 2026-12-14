@@ -28,6 +28,7 @@ public extension Notification.Name {
     static let pixapAccountDidChange = Notification.Name("com.duke486.pixap.accountDidChange")
     static let pixapMuteDidChange = Notification.Name("com.duke486.pixap.muteDidChange")
     static let pixapBrowsingStatsDidChange = Notification.Name("com.duke486.pixap.browsingStatsDidChange")
+    static let pixapIllustBookmarkDidChange = Notification.Name("com.duke486.pixap.illustBookmarkDidChange")
     static let pixapDemoModeRestartRequested = Notification.Name("com.duke486.pixap.demoModeRestartRequested")
 }
 
