@@ -83,6 +83,10 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         ioTimeoutSeconds: TimeInterval = 30
     ) async throws -> CompatTLSStream {
         try Task.checkCancellation()
+        guard let trimmedHost = verifyHostname?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmedHost.isEmpty else {
+            throw PixAPTransportError.invalidURL("Missing TLS verification hostname")
+        }
         let tlsOptions = NWProtocolTLS.Options()
         let secOptions = tlsOptions.securityProtocolOptions
         sec_protocol_options_add_tls_application_protocol(secOptions, "http/1.1")
@@ -90,12 +94,13 @@ final class CompatTLSStream: AsyncByteStream, @unchecked Sendable {
         let verifyQueue = DispatchQueue(label: "com.duke486.pixap.compat.verify", qos: .userInitiated)
         sec_protocol_options_set_verify_block(secOptions, { _, trustRef, complete in
             let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
-            let trimmedHost = verifyHostname?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let policyHost: CFString? = (trimmedHost?.isEmpty == false) ? (trimmedHost! as CFString) : nil
-            let policy = SecPolicyCreateSSL(true, policyHost)
+            let policy = SecPolicyCreateSSL(true, trimmedHost as CFString)
             SecTrustSetPolicies(trust, policy)
-            SecTrustEvaluateAsyncWithError(trust, verifyQueue) { _, ok, _ in
+            let status = SecTrustEvaluateAsyncWithError(trust, verifyQueue) { _, ok, _ in
                 complete(ok)
+            }
+            if status != errSecSuccess {
+                complete(false)
             }
         }, verifyQueue)
 
@@ -563,14 +568,14 @@ enum HTTP11WireCodec {
                 }
                 break
             }
+            guard chunkSize <= PixAPHTTPWireSanitizer.maxResponseBodyBytes - output.count else {
+                throw PixAPTransportError.malformedHTTPResponse("Chunked response exceeds maximum size")
+            }
             try await ensureBytes(chunkSize + 2)
             let crIndex = buf.index(buf.startIndex, offsetBy: chunkSize)
             let lfIndex = buf.index(after: crIndex)
             guard buf[crIndex] == 0x0D && buf[lfIndex] == 0x0A else {
                 throw PixAPTransportError.malformedHTTPResponse("Missing CRLF after chunk payload")
-            }
-            guard output.count + chunkSize <= PixAPHTTPWireSanitizer.maxResponseBodyBytes else {
-                throw PixAPTransportError.malformedHTTPResponse("Chunked response exceeds maximum size")
             }
             output.append(buf.prefix(chunkSize))
             buf.removeFirst(chunkSize + 2) // chunk payload + \r\n
@@ -1060,7 +1065,10 @@ public actor AliDnsECHConfigProvider {
         let trimmed = record.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("\\#") else { return nil }
         let tokens = trimmed.split(whereSeparator: { $0.isWhitespace })
-        guard tokens.count >= 3, let declaredLength = Int(tokens[1]), declaredLength > 0 else {
+        guard tokens.count >= 3,
+              let declaredLength = Int(tokens[1]),
+              declaredLength > 0,
+              declaredLength <= 65_535 else {
             return nil
         }
         let hexString = tokens.dropFirst(2).joined()

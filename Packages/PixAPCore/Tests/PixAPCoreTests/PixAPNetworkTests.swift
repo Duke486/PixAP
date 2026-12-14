@@ -691,6 +691,69 @@ final class PixAPNetworkTests: XCTestCase {
         XCTAssertFalse(HosterStore.isGlobalUnicastIPv4("224.0.0.1"))
     }
 
+    func testSecurityOverflowSanitizerSliceAndHosterPrivateIPDefenses() async throws {
+        // 1) QPACK string length = Int.max must throw cleanly (no arithmetic overflow trap)
+        // Required Insert Count = 0, Delta Base = 0, Literal Header Field With Name Reference (static idx 0),
+        // then 7-bit prefixed int encoding Int.max (0x7F followed by 0x80, 0xFF*7, 0x7F).
+        let qpackIntMaxPayload = Data([
+            0x00, 0x00, 0x50,
+            0x7F, 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F,
+        ])
+        XCTAssertThrowsError(try QPACKStaticCodec.decode(qpackIntMaxPayload))
+
+        // 2) HTTP3FrameCodec.decodeNextFrame rejects negative maxPayloadBytes without trapping
+        var off = 0
+        XCTAssertThrowsError(
+            try HTTP3FrameCodec.decodeNextFrame(from: Data([0x00, 0x01, 0xAA]), offset: &off, maxPayloadBytes: -1)
+        )
+
+        // 3) RFC 3597 HTTPS record with declaredLength > Int.max / 2 returns nil (no multiplication overflow trap)
+        XCTAssertNil(AliDnsECHConfigProvider.parseRFC3597HTTPSRecord("\\# 5000000000000000000 aa"))
+        XCTAssertNil(AliDnsECHConfigProvider.parseRFC3597HTTPSRecord("\\# 70000 aabb"))
+
+        // 4) sanitizeMethod strips embedded spaces & controls (RFC 9110 tchar only)
+        XCTAssertEqual(PixAPHTTPWireSanitizer.sanitizeMethod("GET /admin HTTP/1.1"), "GETadminHTTP1.1")
+        XCTAssertEqual(PixAPHTTPWireSanitizer.sanitizeMethod("   \t\r\n  "), "GET")
+
+        // 5) ECHConfig.parseList works on non-zero-startIndex Data slices
+        var list = Data()
+        let fakeConfigBody = Data([
+            0x01, // config_id
+            0x00, 0x20, // kem_id = X25519
+            0x00, 0x04, 1, 2, 3, 4, // pubkey
+            0x00, 0x04, 0x00, 0x01, 0x00, 0x01, // cipher suite
+            0x20, // max_name_len
+            0x0B, // public_name len ("example.com")
+        ]) + Data("example.com".utf8) + Data([0x00, 0x00])
+        var single = Data([0xFE, 0x0D])
+        single.append(UInt8((fakeConfigBody.count >> 8) & 0xFF))
+        single.append(UInt8(fakeConfigBody.count & 0xFF))
+        single.append(fakeConfigBody)
+        list.append(UInt8((single.count >> 8) & 0xFF))
+        list.append(UInt8(single.count & 0xFF))
+        list.append(single)
+        let prefixed = Data([0xAA, 0xBB, 0xCC, 0xDD]) + list
+        let slice = prefixed.dropFirst(4)
+        XCTAssertGreaterThan(slice.startIndex, 0)
+        let parsed = try ECHConfig.parseList(slice)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].publicName, "example.com")
+        XCTAssertEqual(parsed[0].rawConfigBytes, single)
+
+        // 6) HosterStore rejects private/loopback IPv4 both on updateIP and on cold init from stale defaults
+        let suite = "com.duke486.pixap.test.hoster.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettingsStore(defaults: defaults, isDemoMode: false)
+        settings.setHosterIP("127.0.0.1", for: PixivHosts.image)
+        let hoster = HosterStore(settings: settings)
+        let initialIP = await hoster.resolvedIP(for: PixivHosts.image)
+        XCTAssertNotEqual(initialIP, "127.0.0.1")
+        await hoster.updateIP("192.168.1.50", for: PixivHosts.image)
+        let afterPrivateUpdate = await hoster.resolvedIP(for: PixivHosts.image)
+        XCTAssertNotEqual(afterPrivateUpdate, "192.168.1.50")
+    }
+
     private static func gzipCompress(_ input: Data) throws -> Data {
         var stream = z_stream()
         let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))

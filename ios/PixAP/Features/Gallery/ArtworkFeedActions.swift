@@ -36,17 +36,21 @@ enum ArtworkContextMenuFactory {
                 onBookmark(legacyIsPrivate)
                 return
             }
+            let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
             Task { @MainActor in
                 let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
                 guard loggedIn else {
                     PixAPNavigationBus.navigate(.login)
                     return
                 }
+                guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
                 let ok = await NativeCoreService.shared.setArtworkBookmarked(
                     id: item.id,
                     bookmarked: targetBookmarked,
-                    isPrivate: forcePrivate
+                    isPrivate: forcePrivate,
+                    expectedScope: requestScope
                 )
+                guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
                 if ok {
                     PixAPHaptics.notification(.success)
                 } else {
@@ -159,16 +163,19 @@ enum ArtworkContextMenuFactory {
                 if isPrivate == true {
                     onPrivateBookmark()
                 } else {
+                    let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
                     Task { @MainActor in
                         let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
                         guard loggedIn else {
                             PixAPNavigationBus.navigate(.login)
                             return
                         }
+                        guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
                         _ = await NativeCoreService.shared.setArtworkBookmarked(
                             id: item.id,
                             bookmarked: bookmarked,
-                            isPrivate: isPrivate
+                            isPrivate: isPrivate,
+                            expectedScope: requestScope
                         )
                     }
                 }

@@ -67,6 +67,7 @@ public actor PixAPImagePipeline {
     private var cacheEpoch: UInt64 = 0
     private var writesSincePrune = 0
     private var activePrune: ActivePruneState?
+    private var activeClearCount = 0
     private let settingsObserverBox = ObserverTokenBox()
 
     public static let defaultMaxDiskCacheBytes: Int64 = Int64(AppSettingsStore.defaultImageCacheLimitMB) * 1024 * 1024
@@ -622,7 +623,7 @@ public actor PixAPImagePipeline {
         maxBytes: Int64? = nil,
         maxAge: TimeInterval = PixAPImagePipeline.defaultMaxDiskCacheAge
     ) {
-        guard !settings.isDemoMode else { return }
+        guard !settings.isDemoMode, activeClearCount == 0 else { return }
         guard activePrune == nil else { return }
         let effectiveMaxBytes = maxBytes ?? configuredMaxDiskCacheBytes
         let imageDir = locations.imageCacheDirectory
@@ -648,10 +649,12 @@ public actor PixAPImagePipeline {
         maxBytes: Int64? = nil,
         maxAge: TimeInterval = PixAPImagePipeline.defaultMaxDiskCacheAge
     ) async {
-        guard !settings.isDemoMode else { return }
-        if let existing = activePrune {
+        guard !settings.isDemoMode, activeClearCount == 0 else { return }
+        while let existing = activePrune {
             await existing.task.value
+            guard !settings.isDemoMode, activeClearCount == 0 else { return }
         }
+        guard !settings.isDemoMode, activeClearCount == 0 else { return }
         let effectiveMaxBytes = maxBytes ?? configuredMaxDiskCacheBytes
         let imageDir = locations.imageCacheDirectory
         let ugoiraDir = locations.ugoiraCacheDirectory
@@ -853,18 +856,33 @@ public actor PixAPImagePipeline {
     }
 
     public func clearCache() async {
-        // Bump epoch and cancel pre-clear downloads so no older fetch writes stale files into the
-        // freshly recreated directory, then atomically rotate directories into sibling trash folders
-        // and delete the trash off-actor (eliminating in-place delete vs. concurrent write races).
-        cacheEpoch &+= 1
-        if let prune = activePrune {
-            prune.task.cancel()
-            activePrune = nil
-            await prune.task.value
-        }
+        // Reject new prune/trim tasks while clearing (reference-counted for concurrent callers),
+        // cancel all in-flight fetches & prunes, wait until every prune exits, THEN bump `cacheEpoch`
+        // and atomically rotate directories so neither an orphaned prune nor a reentrant fetch can
+        // touch the freshly recreated directory.
+        activeClearCount += 1
+        defer { activeClearCount -= 1 }
+
         let cancelledEntries = inFlight.values
         inFlight.removeAll()
         for entry in cancelledEntries {
+            entry.task.cancel()
+            for (_, continuation) in entry.waiters {
+                continuation.resume(throwing: CancellationError())
+            }
+        }
+        while let prune = activePrune {
+            prune.task.cancel()
+            await prune.task.value
+            if activePrune?.id == prune.id {
+                activePrune = nil
+            }
+        }
+        cacheEpoch &+= 1
+        // Cancel any new in-flight fetches that arrived while awaiting prune cancellation.
+        let lateEntries = inFlight.values
+        inFlight.removeAll()
+        for entry in lateEntries {
             entry.task.cancel()
             for (_, continuation) in entry.waiters {
                 continuation.resume(throwing: CancellationError())

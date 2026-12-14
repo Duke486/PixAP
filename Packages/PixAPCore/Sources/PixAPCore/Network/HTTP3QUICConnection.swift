@@ -583,7 +583,9 @@ public enum QPACKStaticCodec {
         let huffmanMask = UInt8(1 << prefixBits)
         let isHuffman = (bytes[offset] & huffmanMask) != 0
         let length = try decodePrefixedInt(bytes, offset: &offset, prefixBits: prefixBits)
-        guard length >= 0, offset + length <= bytes.count else {
+        guard length >= 0,
+              length <= HTTP3FrameCodec.maxHeaderFrameBytes,
+              length <= bytes.count - offset else {
             throw HTTP3Error.malformedHeaders("Truncated QPACK string literal")
         }
         let slice = bytes[offset..<(offset + length)]
@@ -675,11 +677,11 @@ public enum HTTP3FrameCodec {
             offset = saved
             return nil
         }
-        guard length <= UInt64(maxPayloadBytes) else {
+        guard maxPayloadBytes >= 0, length <= UInt64(maxPayloadBytes) else {
             throw HTTP3Error.malformedFrame("HTTP/3 frame payload \(length) exceeds limit \(maxPayloadBytes)")
         }
         let lenInt = Int(length)
-        guard offset + lenInt <= bytes.count else {
+        guard lenInt <= bytes.count - offset else {
             offset = saved
             return nil
         }
@@ -1098,9 +1100,21 @@ final class HTTP3QUICClient: @unchecked Sendable {
         let port: UInt16
     }
 
+    private final class InFlightConnect: @unchecked Sendable {
+        let generation: UInt64
+        var task: Task<Void, Never>?
+        var waiters: [UUID: CheckedContinuation<HTTP3QUICSession, Error>] = [:]
+        var finished = false
+
+        init(generation: UInt64) {
+            self.generation = generation
+        }
+    }
+
     private struct PoolState {
+        var generation: UInt64 = 0
         var sessions: [SessionKey: HTTP3QUICSession] = [:]
-        var inFlightConnects: [SessionKey: Task<HTTP3QUICSession, Error>] = [:]
+        var inFlightConnects: [SessionKey: InFlightConnect] = [:]
     }
 
     private let poolState = OSAllocatedUnfairLock<PoolState>(initialState: PoolState())
@@ -1110,12 +1124,24 @@ final class HTTP3QUICClient: @unchecked Sendable {
     }
 
     func closeAll() {
-        let (sessions, tasks) = poolState.withLock { s -> ([HTTP3QUICSession], [Task<HTTP3QUICSession, Error>]) in
+        let (sessions, tasks, waiters) = poolState.withLock {
+            s -> ([HTTP3QUICSession], [Task<Void, Never>], [CheckedContinuation<HTTP3QUICSession, Error>]) in
+            s.generation &+= 1
             let allSessions = Array(s.sessions.values)
-            let allTasks = Array(s.inFlightConnects.values)
+            var allTasks: [Task<Void, Never>] = []
+            var allWaiters: [CheckedContinuation<HTTP3QUICSession, Error>] = []
+            for entry in s.inFlightConnects.values {
+                entry.finished = true
+                if let t = entry.task { allTasks.append(t) }
+                allWaiters.append(contentsOf: entry.waiters.values)
+                entry.waiters.removeAll()
+            }
             s.sessions.removeAll()
             s.inFlightConnects.removeAll()
-            return (allSessions, allTasks)
+            return (allSessions, allTasks, allWaiters)
+        }
+        for waiter in waiters {
+            waiter.resume(throwing: CancellationError())
         }
         for task in tasks {
             task.cancel()
@@ -1158,10 +1184,14 @@ final class HTTP3QUICClient: @unchecked Sendable {
                     }
                 )
             } catch {
-                evictSession(cached, for: key)
                 if error is CancellationError || Task.isCancelled {
+                    // Single-stream cancellation must NEVER tear down a shared multiplexed QUIC session.
+                    if !cached.isUsable {
+                        evictSession(cached, for: key)
+                    }
                     throw error
                 }
+                evictSession(cached, for: key)
                 let didWrite = wrote.withLock { $0 }
                 let didReceive = gotByte.withLock { $0 }
                 if !(isIdempotent || !didWrite) || (didReceive && !isIdempotent) {
@@ -1185,6 +1215,12 @@ final class HTTP3QUICClient: @unchecked Sendable {
                 onFirstByte: onFirstByte
             )
         } catch {
+            if error is CancellationError || Task.isCancelled {
+                if !session.isUsable {
+                    evictSession(session, for: key)
+                }
+                throw error
+            }
             evictSession(session, for: key)
             throw error
         }
@@ -1216,64 +1252,90 @@ final class HTTP3QUICClient: @unchecked Sendable {
         innerHost: String,
         connectTimeoutSeconds: TimeInterval
     ) async throws -> HTTP3QUICSession {
-        enum Lookup {
-            case existing(HTTP3QUICSession)
-            case inFlight(Task<HTTP3QUICSession, Error>)
-            case startNew(Task<HTTP3QUICSession, Error>)
-        }
+        try Task.checkCancellation()
+        let waiterId = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let action: (existing: HTTP3QUICSession?, startEntry: InFlightConnect?, cancelled: Bool) = poolState.withLock { s in
+                    if Task.isCancelled {
+                        return (nil, nil, true)
+                    }
+                    if let existing = s.sessions[key], existing.isUsable {
+                        return (existing, nil, false)
+                    }
+                    if let existingEntry = s.inFlightConnects[key], !existingEntry.finished {
+                        existingEntry.waiters[waiterId] = continuation
+                        return (nil, nil, false)
+                    }
+                    let entry = InFlightConnect(generation: s.generation)
+                    entry.waiters[waiterId] = continuation
+                    s.inFlightConnects[key] = entry
+                    return (nil, entry, false)
+                }
 
-        let lookup: Lookup = poolState.withLock { s in
-            if let existing = s.sessions[key], existing.isUsable {
-                return .existing(existing)
-            }
-            if let existingTask = s.inFlightConnects[key] {
-                return .inFlight(existingTask)
-            }
-            let connectTask = Task<HTTP3QUICSession, Error> {
-                try await HTTP3QUICSession.connect(
-                    innerHost: innerHost,
-                    targetIP: key.targetIP,
-                    port: key.port,
-                    timeoutSeconds: connectTimeoutSeconds
-                )
-            }
-            s.inFlightConnects[key] = connectTask
-            return .startNew(connectTask)
-        }
+                if action.cancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if let existing = action.existing {
+                    continuation.resume(returning: existing)
+                    return
+                }
+                guard let entry = action.startEntry else { return }
 
-        switch lookup {
-        case .existing(let session):
-            return session
-        case .inFlight(let task):
-            return try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                // Do not cancel a shared in-flight handshake used by other callers
+                let gen = entry.generation
+                let connectTask = Task<Void, Never> {
+                    do {
+                        let session = try await HTTP3QUICSession.connect(
+                            innerHost: innerHost, targetIP: key.targetIP, port: key.port, timeoutSeconds: connectTimeoutSeconds
+                        )
+                        let res: (admitted: Bool, prev: HTTP3QUICSession?, waiters: [CheckedContinuation<HTTP3QUICSession, Error>]) =
+                            self.poolState.withLock { s in
+                                let pending = Array(entry.waiters.values)
+                                entry.waiters.removeAll(); entry.finished = true
+                                let isCurrent = s.inFlightConnects[key] === entry
+                                if isCurrent { s.inFlightConnects.removeValue(forKey: key) }
+                                guard s.generation == gen, isCurrent, !pending.isEmpty else { return (false, nil, pending) }
+                                let prev = s.sessions.updateValue(session, forKey: key)
+                                return (true, prev === session ? nil : prev, pending)
+                            }
+                        res.prev?.close()
+                        if res.admitted {
+                            res.waiters.forEach { $0.resume(returning: session) }
+                        } else {
+                            session.close()
+                            res.waiters.forEach { $0.resume(throwing: CancellationError()) }
+                        }
+                    } catch {
+                        let waiters: [CheckedContinuation<HTTP3QUICSession, Error>] = self.poolState.withLock { s in
+                            let pending = Array(entry.waiters.values)
+                            entry.waiters.removeAll(); entry.finished = true
+                            if s.inFlightConnects[key] === entry { s.inFlightConnects.removeValue(forKey: key) }
+                            return pending
+                        }
+                        waiters.forEach { $0.resume(throwing: error) }
+                    }
+                }
+                if poolState.withLock({ _ in entry.task = connectTask; return entry.finished || entry.waiters.isEmpty }) {
+                    connectTask.cancel()
+                }
             }
-        case .startNew(let task):
-            do {
-                let session = try await withTaskCancellationHandler {
-                    try await task.value
-                } onCancel: {
-                    task.cancel()
-                }
+        } onCancel: {
+            let cancelled: (waiter: CheckedContinuation<HTTP3QUICSession, Error>?, taskToCancel: Task<Void, Never>?) =
                 poolState.withLock { s in
-                    if s.inFlightConnects[key] == task {
+                    guard let entry = s.inFlightConnects[key],
+                          let waiter = entry.waiters.removeValue(forKey: waiterId) else {
+                        return (nil, nil)
+                    }
+                    if entry.waiters.isEmpty {
+                        entry.finished = true
                         s.inFlightConnects.removeValue(forKey: key)
+                        return (waiter, entry.task)
                     }
-                    if let prev = s.sessions.updateValue(session, forKey: key), prev !== session {
-                        prev.close()
-                    }
+                    return (waiter, nil)
                 }
-                return session
-            } catch {
-                poolState.withLock { s in
-                    if s.inFlightConnects[key] == task {
-                        s.inFlightConnects.removeValue(forKey: key)
-                    }
-                }
-                throw error
-            }
+            cancelled.taskToCancel?.cancel()
+            cancelled.waiter?.resume(throwing: CancellationError())
         }
     }
 }
@@ -1375,6 +1437,10 @@ private final class HTTP3QUICSession: @unchecked Sendable {
         timeoutSeconds: TimeInterval = 12
     ) async throws -> HTTP3QUICSession {
         try Task.checkCancellation()
+        let trimmedHost = innerHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else {
+            throw HTTP3Error.connectionFailed("Missing TLS verification hostname")
+        }
 
         let quicOptions = NWProtocolQUIC.Options(alpn: ["h3"])
         quicOptions.direction = .bidirectional
@@ -1388,16 +1454,19 @@ private final class HTTP3QUICSession: @unchecked Sendable {
         quicOptions.initialMaxStreamsUnidirectional = 16
 
         let secOptions = quicOptions.securityProtocolOptions
-        sec_protocol_options_set_tls_server_name(secOptions, innerHost)
+        sec_protocol_options_set_tls_server_name(secOptions, trimmedHost)
         sec_protocol_options_set_min_tls_protocol_version(secOptions, .TLSv13)
 
         let verifyQueue = DispatchQueue(label: "com.duke486.pixap.h3.verify", qos: .userInitiated)
         sec_protocol_options_set_verify_block(secOptions, { _, trustRef, complete in
             let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
-            let policy = SecPolicyCreateSSL(true, innerHost as CFString)
+            let policy = SecPolicyCreateSSL(true, trimmedHost as CFString)
             SecTrustSetPolicies(trust, policy)
-            SecTrustEvaluateAsyncWithError(trust, verifyQueue) { _, ok, _ in
+            let status = SecTrustEvaluateAsyncWithError(trust, verifyQueue) { _, ok, _ in
                 complete(ok)
+            }
+            if status != errSecSuccess {
+                complete(false)
             }
         }, verifyQueue)
 

@@ -90,21 +90,41 @@ export async function persistDownloadSummary(db, summary, dayKey, options = {}) 
           const prev = JSON.parse(existingRow.payload);
           prevRev = Number(prev?.rev) || 0;
           if (Array.isArray(prev?.releases) && Array.isArray(summary.releases)) {
-            const byTag = new Map();
+            const prevByTag = new Map();
             for (const r of prev.releases) {
-              if (r && typeof r.tag_name === "string") byTag.set(r.tag_name, r);
+              if (r && typeof r.tag_name === "string") prevByTag.set(r.tag_name, r);
             }
+            // Preserve incoming newest-first release ordering so newly published versions always
+            // sit at index 0 ("最新"), while carrying over monotonic historical download counts.
+            const mergedByTag = new Map();
             for (const r of summary.releases) {
               if (!r || typeof r.tag_name !== "string") continue;
-              const old = byTag.get(r.tag_name);
-              byTag.set(r.tag_name, {
+              const old = prevByTag.get(r.tag_name);
+              mergedByTag.set(r.tag_name, {
                 tag_name: r.tag_name,
                 published_at: r.published_at || old?.published_at || null,
                 ipa: Math.max(Number(r.ipa) || 0, Number(old?.ipa) || 0),
                 total: Math.max(Number(r.total) || 0, Number(old?.total) || 0),
               });
             }
-            mergedSummary = finalizeDownloadSummary(Array.from(byTag.values()), summary.source);
+            for (const r of prev.releases) {
+              if (r && typeof r.tag_name === "string" && !mergedByTag.has(r.tag_name)) {
+                mergedByTag.set(r.tag_name, r);
+              }
+            }
+            const indexed = Array.from(mergedByTag.values()).map((r, idx) => ({
+              r,
+              idx,
+              ts: r.published_at ? Date.parse(r.published_at) : NaN,
+            }));
+            indexed.sort((a, b) => {
+              const aValid = Number.isFinite(a.ts);
+              const bValid = Number.isFinite(b.ts);
+              if (aValid && bValid && b.ts !== a.ts) return b.ts - a.ts;
+              if (aValid !== bValid) return aValid ? -1 : 1;
+              return a.idx - b.idx;
+            });
+            mergedSummary = finalizeDownloadSummary(indexed.map((item) => item.r), summary.source);
           }
         } catch (parseErr) {
           if (!updateFetchedAt) {

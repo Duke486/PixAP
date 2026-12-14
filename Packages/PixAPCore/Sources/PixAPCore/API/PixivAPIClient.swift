@@ -101,9 +101,11 @@ public actor PixivAPIClient {
     var localBookmarkMutationSeq: UInt64 = 0
     var localExplicitBookmarks: [String: [Int: (isBookmarked: Bool, seq: UInt64)]] = [:]
     var lastHistorySyncTask: Task<Void, Never>?
+    var bookmarkWriteQueues: [String: Task<Void, Never>] = [:]
     var requestOverride: (@Sendable (PixAPHTTPRequest) async throws -> PixAPHTTPResponse)?
     private var estimatedSessions: [String: EstimatedSession] = [:]
     private var inFlightGETs: [String: InFlightGET] = [:]
+    var coalescedGETJoinCountForTesting: Int = 0
     private var rateLimitedUntil: Date?
     private var lastObservedAccountKey: String?
     private var accountChangeToken: NotificationToken?
@@ -408,21 +410,24 @@ public actor PixivAPIClient {
     ) async throws {
         try verifyExpectedWriteScopeIfNeeded(expectedScope)
         let requestScope = expectedScope ?? auth.activeScopeSnapshot
-        if settings.isDemoMode {
-            await demo.setBookmark(illustId: id, bookmarked: true, restrict: restrict, tags: tags)
-            commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
-            return
+        try await runSerializedBookmarkWrite(illustId: id, requestScope: requestScope) {
+            try self.verifyExpectedWriteScopeIfNeeded(requestScope)
+            if self.settings.isDemoMode {
+                await self.demo.setBookmark(illustId: id, bookmarked: true, restrict: restrict, tags: tags)
+                self.commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
+                return
+            }
+            var form: [String: String] = [
+                "illust_id": String(id),
+                "restrict": restrict,
+            ]
+            if let tags, !tags.isEmpty {
+                // Exact Pixiv protocol quirk: space-joined single `tags[]` form field
+                form["tags[]"] = tags.joined(separator: " ")
+            }
+            _ = try await self.postForm(path: "/v2/illust/bookmark/add", form: form, expectedScope: requestScope)
+            self.commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
         }
-        var form: [String: String] = [
-            "illust_id": String(id),
-            "restrict": restrict,
-        ]
-        if let tags, !tags.isEmpty {
-            // Exact Pixiv protocol quirk: space-joined single `tags[]` form field
-            form["tags[]"] = tags.joined(separator: " ")
-        }
-        _ = try await postForm(path: "/v2/illust/bookmark/add", form: form, expectedScope: requestScope)
-        commitConfirmedBookmarkMutation(illustId: id, bookmarked: true, requestScope: requestScope)
     }
 
     public func postUnlikeIllust(
@@ -431,20 +436,24 @@ public actor PixivAPIClient {
     ) async throws {
         try verifyExpectedWriteScopeIfNeeded(expectedScope)
         let requestScope = expectedScope ?? auth.activeScopeSnapshot
-        if settings.isDemoMode {
-            await demo.setBookmark(illustId: id, bookmarked: false)
-            commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
-            return
+        try await runSerializedBookmarkWrite(illustId: id, requestScope: requestScope) {
+            try self.verifyExpectedWriteScopeIfNeeded(requestScope)
+            if self.settings.isDemoMode {
+                await self.demo.setBookmark(illustId: id, bookmarked: false)
+                self.commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
+                return
+            }
+            _ = try await self.postForm(path: "/v1/illust/bookmark/delete", form: ["illust_id": String(id)], expectedScope: requestScope)
+            self.commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
         }
-        _ = try await postForm(path: "/v1/illust/bookmark/delete", form: ["illust_id": String(id)], expectedScope: requestScope)
-        commitConfirmedBookmarkMutation(illustId: id, bookmarked: false, requestScope: requestScope)
     }
 
     public func getUserBookmarks(
         userId: Int,
         restrict: String = "public",
         tag: String? = nil,
-        nextURL: String? = nil
+        nextURL: String? = nil,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> PixivIllustsResponse {
         if settings.isDemoMode {
             let ctx = captureIllustFetchContext()
@@ -453,11 +462,15 @@ public actor PixivAPIClient {
         }
         let (resp, ctx): (PixivIllustsResponse, IllustFetchContext)
         if let nextURL, !nextURL.isEmpty {
-            (resp, ctx) = try await getNextWithContext(nextURL)
+            (resp, ctx) = try await getNextWithContext(nextURL, expectedScope: expectedScope)
         } else {
             var q: [String: String] = ["user_id": String(userId), "restrict": restrict]
             if let tag, !tag.isEmpty { q["tag"] = tag }
-            (resp, ctx) = try await getJSONWithContext(path: "/v1/user/bookmarks/illust", query: q)
+            (resp, ctx) = try await getJSONWithContext(
+                path: "/v1/user/bookmarks/illust",
+                query: q,
+                expectedScope: expectedScope
+            )
         }
         return cacheFetchedResponse(resp, context: ctx)
     }
@@ -1224,6 +1237,7 @@ public actor PixivAPIClient {
             let networkModeKey = settings.networkMode.rawValue
             let dedupKey = "\(accountKey)|e\(requestScope.epoch)|\(networkModeKey)|\(requiresAuth ? "1" : "0")|\(settings.language.acceptLanguage)|\(url.absoluteString)"
             if let existing = inFlightGETs[dedupKey] {
+                coalescedGETJoinCountForTesting += 1
                 let data = try await existing.task.value
                 let effectiveSeq = min(callBookmarkSeq, existing.startedAtBookmarkSeq)
                 return (data, IllustFetchContext(scope: existing.scope, bookmarkSeq: effectiveSeq))

@@ -214,6 +214,39 @@ extension PixivAPIClient {
         }
     }
 
+    /// Serializes concurrent bookmark writes (`postLikeIllust` / `postUnlikeIllust`) for the same
+    /// `(accountScope, illustId)` so rapid double-taps cannot complete out of order and corrupt SQLite/cache.
+    func runSerializedBookmarkWrite(
+        illustId: Int,
+        requestScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        operation: @escaping () async throws -> Void
+    ) async throws {
+        let scopeKey = "\(requestScope.persistenceAccountKey ?? "unreadable")|e\(requestScope.epoch)"
+        let queueKey = "\(scopeKey)|\(illustId)"
+        let previous = bookmarkWriteQueues[queueKey]
+        let workTask = Task<Result<Void, Error>, Never> {
+            if let previous {
+                await previous.value
+            }
+            do {
+                try await operation()
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        }
+        let tailTask = Task<Void, Never> {
+            _ = await workTask.value
+        }
+        bookmarkWriteQueues[queueKey] = tailTask
+        defer {
+            if bookmarkWriteQueues[queueKey] == tailTask {
+                bookmarkWriteQueues.removeValue(forKey: queueKey)
+            }
+        }
+        try await workTask.value.get()
+    }
+
     func commitConfirmedBookmarkMutation(
         illustId: Int,
         bookmarked: Bool,
@@ -278,7 +311,8 @@ extension PixivAPIClient {
 
     func getNextWithContext<T: Decodable>(
         _ nextURLString: String,
-        requiresAuth: Bool = true
+        requiresAuth: Bool = true,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async throws -> (value: T, context: IllustFetchContext) {
         guard let url = Self.validatedNextURL(nextURLString) else {
             throw PixAPTransportError.invalidURL(nextURLString)
@@ -288,7 +322,8 @@ extension PixivAPIClient {
             url: url,
             body: nil,
             contentType: nil,
-            requiresAuth: requiresAuth
+            requiresAuth: requiresAuth,
+            expectedScope: expectedScope
         )
         return (try decode(T.self, from: data), context)
     }

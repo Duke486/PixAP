@@ -1441,7 +1441,7 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if isAuthFlow, let callback = extractPixivAuthCallback(from: url) {
+            if isAuthFlow, navigationAction.sourceFrame.isMainFrame, let callback = extractPixivAuthCallback(from: url) {
                 if !handledAuthCallback {
                     handledAuthCallback = true
                     dismiss(animated: true) { [onAuthCallback] in
@@ -1450,10 +1450,9 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
                 }
                 return nil
             }
-            if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? false) {
-                if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                    lastRequestedURL = url
-                }
+            if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? false),
+               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                lastRequestedURL = url
                 webView.load(navigationAction.request)
             }
         }
@@ -1469,7 +1468,7 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
             decisionHandler(.allow)
             return
         }
-        if isAuthFlow, let callback = extractPixivAuthCallback(from: url) {
+        if isAuthFlow, navigationAction.targetFrame?.isMainFrame == true, let callback = extractPixivAuthCallback(from: url) {
             if !handledAuthCallback {
                 handledAuthCallback = true
                 dismiss(animated: true) { [onAuthCallback] in
@@ -1492,7 +1491,8 @@ final class NativeWebViewController: UIViewController, WKNavigationDelegate, WKU
             return url.absoluteString
         }
         // Handle Pixiv's https redirect wrapper carrying `?code=...`
-        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        if url.scheme?.lowercased() == "https",
+           let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let host = url.host?.lowercased(), (host == "app-api.pixiv.net" || host.hasSuffix(".pixiv.net")),
            url.path == "/web/v1/users/auth/pixiv/callback",
            let code = components.queryItems?.first(where: { $0.name == "code" })?.value, !code.isEmpty {

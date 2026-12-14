@@ -98,6 +98,7 @@ final class UpdateManager: ObservableObject {
     @Published var isLoadingRecentReleases = false
     @Published var recentReleasesLoadFailed = false
     var recentReleasesTask: Task<Void, Never>?
+    var recentReleasesGeneration: UInt64 = 0
 
     // Debug simulation state (ephemeral, never mutates real `ignoreUpdateVersion`).
     @Published private(set) var debugSimulateUpdate = false
@@ -628,6 +629,7 @@ final class UpdateManager: ObservableObject {
         aboutStatus = .idle
         pendingDownloadURL = nil
         detailSheetInfo = nil
+        recentReleasesGeneration &+= 1
         recentReleasesTask?.cancel(); recentReleasesTask = nil
         recentReleases = []; isLoadingRecentReleases = false; recentReleasesLoadFailed = false
         isBannerDismissedForSession = false

@@ -55,7 +55,9 @@ final class HistoryViewController: UIViewController,
     var bookmarkedOverrides: [Int: Bool] = [:]
     var pendingBookmarkTokens: [Int: UUID] = [:]
     var confirmedBookmarkEvents: [Int: (isBookmarked: Bool, seq: UInt64)] = [:]
-    var bookmarkBackfillTask: Task<Void, Never>?
+    var lastLoadedAccountScope: AuthSessionManager.ActiveAccountScopeSnapshot?
+    var bookmarkBackfillListenerId: UUID?
+    private var skipNextViewDidAppearReload = false
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     var searchQuery: String = ""
     private var searchDebounce: DispatchWorkItem?
@@ -87,7 +89,9 @@ final class HistoryViewController: UIViewController,
 
     deinit {
         searchDebounce?.cancel()
-        bookmarkBackfillTask?.cancel()
+        if let listenerId = bookmarkBackfillListenerId {
+            Task { await HistoryBookmarkBackfillCoordinator.shared.removeListener(id: listenerId) }
+        }
         if let overlay = privacyOverlayView {
             DispatchQueue.main.async {
                 overlay.removeFromSuperview()
@@ -107,6 +111,7 @@ final class HistoryViewController: UIViewController,
         if isHistoryLockRequired {
             lockHistory(clearData: true)
         } else {
+            skipNextViewDidAppearReload = true
             unlockAndLoad()
         }
 
@@ -236,7 +241,7 @@ final class HistoryViewController: UIViewController,
         setContentScrollView(collectionView, for: .all)
         if !isHistoryLockRequired {
             if isUnlocked {
-                fetchHistory(word: searchQuery)
+                if skipNextViewDidAppearReload { skipNextViewDidAppearReload = false } else { fetchHistory(word: searchQuery) }
             } else {
                 unlockAndLoad()
             }
@@ -534,6 +539,7 @@ final class HistoryViewController: UIViewController,
         fetchGeneration &+= 1
         searchDebounce?.cancel()
         isUnlocked = false
+        skipNextViewDidAppearReload = false
         isShowingAuthFailedHint = false
         collectionView.isHidden = true
         novelHostingController?.view.isHidden = true
@@ -555,8 +561,9 @@ final class HistoryViewController: UIViewController,
             bookmarkedOverrides.removeAll()
             pendingBookmarkTokens.removeAll()
             confirmedBookmarkEvents.removeAll()
-            bookmarkBackfillTask?.cancel()
-            bookmarkBackfillTask = nil
+            if let id = bookmarkBackfillListenerId {
+                Task { await HistoryBookmarkBackfillCoordinator.shared.removeListener(id: id) }
+            }
             collectionView.reloadData()
         }
         notifyCanClearChanged()
@@ -672,6 +679,7 @@ final class HistoryViewController: UIViewController,
             self.novelListModel.searchQuery = word
             self.novelListModel.records = novelResult.filteredRecords
             self.config = snapshot.config
+            self.lastLoadedAccountScope = snapshot.scope
             self.lastHistoryItems = mergedItems
             self.bookmarkedOverrides = self.bookmarkedOverrides.filter { self.pendingBookmarkTokens[$0.key] != nil }
             self.hasAnyIllustHistory = anyIllust
@@ -684,7 +692,8 @@ final class HistoryViewController: UIViewController,
     }
 
     func invalidateDisplayedIllustHistoryForAccountSwitch() {
-        fetchGeneration &+= 1; bookmarkBackfillTask?.cancel(); bookmarkBackfillTask = nil
+        fetchGeneration &+= 1; lastLoadedAccountScope = nil
+        if let id = bookmarkBackfillListenerId { Task { await HistoryBookmarkBackfillCoordinator.shared.removeListener(id: id) } }
         lastHistoryItems = []; groups = []; flatCards = []
         bookmarkedOverrides.removeAll(); pendingBookmarkTokens.removeAll(); confirmedBookmarkEvents.removeAll()
         collectionView.reloadData()

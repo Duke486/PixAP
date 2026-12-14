@@ -145,7 +145,14 @@ extension HistoryViewController {
 
     @objc private func handleAccountDidChangeForHistory() {
         guard isViewLoaded else { return }
+        let liveScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        if let lastScope = lastLoadedAccountScope, liveScope.matchesActiveSession(lastScope) {
+            // Routine OAuth token refresh or profile metadata sync within the same active account session:
+            // keep displayed history, in-flight bookmark ops, and background backfill intact.
+            return
+        }
         invalidateDisplayedIllustHistoryForAccountSwitch()
+        Task { await HistoryBookmarkBackfillCoordinator.shared.cancelInactiveSessions() }
         if isUnlocked {
             fetchHistory(word: searchQuery)
         }
@@ -163,13 +170,17 @@ extension HistoryViewController {
               !uidStr.isEmpty else {
             return
         }
-        let historyIds = Set(items.map(\.id))
-        let hasUnverified = items.contains { !$0.isBookmarkVerifiedInSession }
-        guard hasUnverified else { return }
-        bookmarkBackfillTask?.cancel()
-        bookmarkBackfillTask = Task { @MainActor [weak self] in
+        let unverifiedIds = Set(items.filter { !$0.isBookmarkVerifiedInSession }.map(\.id))
+        guard !unverifiedIds.isEmpty else { return }
+        let listenerId = bookmarkBackfillListenerId ?? {
+            let created = UUID()
+            bookmarkBackfillListenerId = created
+            return created
+        }()
+        Task { @MainActor [weak self] in
             await NativeCoreService.shared.syncRecentBookmarksForHistoryIfNeeded(
-                historyIds: historyIds,
+                listenerId: listenerId,
+                historyIds: unverifiedIds,
                 expectedScope: scope
             ) { [weak self] bookmarkedIds in
                 guard let self,
@@ -177,7 +188,10 @@ extension HistoryViewController {
                       PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else {
                     return
                 }
-                for id in bookmarkedIds where self.pendingBookmarkTokens[id] == nil && self.confirmedBookmarkEvents[id] == nil {
+                let unverifiedSet = Set(self.lastHistoryItems.filter { !$0.isBookmarkVerifiedInSession }.map(\.id))
+                for id in bookmarkedIds where unverifiedSet.contains(id)
+                    && self.pendingBookmarkTokens[id] == nil
+                    && self.confirmedBookmarkEvents[id] == nil {
                     self.applyBookmarkedState(artworkId: id, isBookmarked: true, commitToEntries: true)
                 }
             }
@@ -410,86 +424,197 @@ extension HistoryViewController {
     }
 }
 
-private actor HistoryBookmarkBackfillCoordinator {
+actor HistoryBookmarkBackfillCoordinator {
     static let shared = HistoryBookmarkBackfillCoordinator()
-    private var completedSessionKeys: Set<String> = []
-    private var inFlightSessionKeys: Set<String> = []
 
-    func beginIfNeeded(sessionKey: String) -> Bool {
-        if completedSessionKeys.contains(sessionKey) || inFlightSessionKeys.contains(sessionKey) {
-            return false
-        }
-        inFlightSessionKeys.insert(sessionKey)
-        return true
+    struct Listener {
+        let sessionKey: String
+        var historyIds: Set<Int>
+        let callback: @MainActor @Sendable ([Int]) -> Void
     }
 
-    func finish(sessionKey: String, completed: Bool) {
-        inFlightSessionKeys.remove(sessionKey)
-        if completed {
-            completedSessionKeys.insert(sessionKey)
-        }
-    }
-}
+    private var completedFullSweepSessions: Set<String> = []
+    private var discoveredBySession: [String: Set<Int>] = [:]
+    private var inFlightTasks: [String: Task<Void, Never>] = [:]
+    private var listeners: [UUID: Listener] = [:]
+    private var observersInstalled = false
 
-extension NativeCoreService {
-    /// Background-syncs the signed-in user's recent Pixiv bookmarks (public + private) into `illust_bookmark_state`
-    /// once per account session so artworks already bookmarked before v4 (or on another device) light up in History.
-    func syncRecentBookmarksForHistoryIfNeeded(
-        historyIds: Set<Int>,
-        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
-        onDiscoveredBookmarked: @MainActor @escaping ([Int]) -> Void
-    ) async {
-        let rt = self.runtime
-        guard !rt.isDemoMode,
-              !historyIds.isEmpty,
-              rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
-              let uidStr = expectedScope.userId,
-              let uid = Int(uidStr),
-              uid > 0 else {
-            return
-        }
-        let sessionKey = "\(ObjectIdentifier(rt))|\(uid)|e\(expectedScope.epoch)"
-        guard await HistoryBookmarkBackfillCoordinator.shared.beginIfNeeded(sessionKey: sessionKey) else {
-            return
-        }
-        var completedAll = true
-        defer {
-            let finalCompleted = completedAll
+    private func ensureObserversInstalled() {
+        guard !observersInstalled else { return }
+        observersInstalled = true
+        NotificationCenter.default.addObserver(
+            forName: .pixapIllustBookmarkDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard let illustId = notification.userInfo?["illustId"] as? Int,
+                  let isBookmarked = notification.userInfo?["isBookmarked"] as? Bool else {
+                return
+            }
             Task {
-                await HistoryBookmarkBackfillCoordinator.shared.finish(sessionKey: sessionKey, completed: finalCompleted)
+                await HistoryBookmarkBackfillCoordinator.shared.recordExplicitBookmarkChange(
+                    illustId: illustId,
+                    isBookmarked: isBookmarked
+                )
             }
         }
-        var discovered = Set<Int>()
+        NotificationCenter.default.addObserver(
+            forName: .pixapAccountDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in
+            Task {
+                await HistoryBookmarkBackfillCoordinator.shared.cancelInactiveSessions()
+            }
+        }
+    }
+
+    func recordExplicitBookmarkChange(illustId: Int, isBookmarked: Bool) {
+        guard !isBookmarked else { return }
+        // Remove unbookmarked artworks immediately from cached discovery sets so later replays
+        // can never resurrect a hollow heart back to red.
+        for key in Array(discoveredBySession.keys) {
+            discoveredBySession[key]?.remove(illustId)
+        }
+    }
+
+    nonisolated static func sessionKey(
+        for runtime: PixAPRuntime,
+        scope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) -> String? {
+        guard !runtime.isDemoMode,
+              scope.accountStoreReadable,
+              let uidStr = scope.userId,
+              let uid = Int(uidStr),
+              uid > 0 else {
+            return nil
+        }
+        return "r\(runtime.runtimeInstanceID)|u\(uid)|e\(scope.epoch)"
+    }
+
+    func removeListener(id: UUID) {
+        listeners.removeValue(forKey: id)
+    }
+
+    func cancelInactiveSessions() {
+        let rt = PixAPRuntime.shared
+        let liveKey = Self.sessionKey(for: rt, scope: rt.auth.activeScopeSnapshot)
+        cancelOtherSessions(keeping: liveKey)
+    }
+
+    func cancelOtherSessions(keeping activeSessionKey: String?) {
+        for (key, task) in inFlightTasks where key != activeSessionKey {
+            task.cancel()
+            inFlightTasks.removeValue(forKey: key)
+        }
+        if let activeSessionKey {
+            completedFullSweepSessions = completedFullSweepSessions.filter { $0 == activeSessionKey }
+            discoveredBySession = discoveredBySession.filter { $0.key == activeSessionKey }
+            listeners = listeners.filter { $0.value.sessionKey == activeSessionKey }
+        } else {
+            completedFullSweepSessions.removeAll()
+            discoveredBySession.removeAll()
+            listeners.removeAll()
+        }
+    }
+
+    func registerAndEnsureRunning(
+        listenerId: UUID,
+        historyIds: Set<Int>,
+        runtime: PixAPRuntime,
+        userId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        callback: @MainActor @Sendable @escaping ([Int]) -> Void
+    ) async {
+        ensureObserversInstalled()
+        guard !runtime.isRetired,
+              runtime.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+              let sessionKey = Self.sessionKey(for: runtime, scope: expectedScope) else {
+            return
+        }
+        cancelOtherSessions(keeping: sessionKey)
+        listeners[listenerId] = Listener(sessionKey: sessionKey, historyIds: historyIds, callback: callback)
+
+        // Immediately replay any bookmarks already discovered during this session (e.g. after clearing search
+        // or importing history backups), excluding any item explicitly unbookmarked in this session.
+        if let known = discoveredBySession[sessionKey], !known.isEmpty {
+            let accountKey = expectedScope.persistenceAccountKey
+            let matched = historyIds.intersection(known).filter { id in
+                guard let accountKey else { return true }
+                return runtime.historyStore.latestSessionExplicitBookmarkState(accountKey: accountKey, illustId: id) != false
+            }
+            if !matched.isEmpty {
+                await callback(Array(matched))
+            }
+        }
+
+        guard !runtime.isRetired,
+              runtime.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+              !completedFullSweepSessions.contains(sessionKey),
+              inFlightTasks[sessionKey] == nil else {
+            return
+        }
+        let task = Task<Void, Never> {
+            await self.runFullSweep(
+                sessionKey: sessionKey,
+                runtime: runtime,
+                userId: userId,
+                expectedScope: expectedScope
+            )
+        }
+        inFlightTasks[sessionKey] = task
+    }
+
+    private func runFullSweep(
+        sessionKey: String,
+        runtime: PixAPRuntime,
+        userId: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot
+    ) async {
+        var completedAll = true
         let passes: [(restrict: String, maxPages: Int)] = [("public", 5), ("private", 3)]
-        for pass in passes {
+        outer: for pass in passes {
             var nextUrl: String?
             for _ in 0..<pass.maxPages {
-                if Task.isCancelled || !rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
+                if Task.isCancelled || runtime.isRetired || !runtime.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
                     completedAll = false
-                    return
+                    break outer
                 }
                 do {
-                    let resp = try await rt.api.getUserBookmarks(
-                        userId: uid,
+                    let resp = try await runtime.api.getUserBookmarks(
+                        userId: userId,
                         restrict: pass.restrict,
-                        nextURL: nextUrl
+                        nextURL: nextUrl,
+                        expectedScope: expectedScope
                     )
-                    guard rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else {
+                    guard !Task.isCancelled, !runtime.isRetired,
+                          runtime.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) else {
                         completedAll = false
-                        return
+                        break outer
                     }
-                    let newlyMatched = resp.illusts.compactMap { ill -> Int? in
-                        guard ill.isBookmarked,
-                              historyIds.contains(ill.id),
-                              discovered.insert(ill.id).inserted else {
-                            return nil
+                    var newlyDiscovered: [Int] = []
+                    let accountKey = expectedScope.persistenceAccountKey
+                    for ill in resp.illusts where ill.isBookmarked {
+                        if let accountKey,
+                           runtime.historyStore.latestSessionExplicitBookmarkState(accountKey: accountKey, illustId: ill.id) == false {
+                            discoveredBySession[sessionKey]?.remove(ill.id)
+                            continue
                         }
-                        return ill.id
+                        if discoveredBySession[sessionKey, default: []].insert(ill.id).inserted {
+                            newlyDiscovered.append(ill.id)
+                        }
                     }
-                    if !newlyMatched.isEmpty {
-                        await onDiscoveredBookmarked(newlyMatched)
+                    if !newlyDiscovered.isEmpty {
+                        let newlySet = Set(newlyDiscovered)
+                        let activeListeners = listeners.values.filter { $0.sessionKey == sessionKey }
+                        for listener in activeListeners {
+                            let matched = listener.historyIds.intersection(newlySet)
+                            if !matched.isEmpty {
+                                await listener.callback(Array(matched))
+                            }
+                        }
                     }
-                    if let next = resp.nextUrl, !next.isEmpty, discovered.count < historyIds.count {
+                    if let next = resp.nextUrl, !next.isEmpty {
                         nextUrl = next
                     } else {
                         break
@@ -500,12 +625,45 @@ extension NativeCoreService {
                 }
             }
         }
+        inFlightTasks.removeValue(forKey: sessionKey)
+        if completedAll && !runtime.isRetired && runtime.auth.activeScopeSnapshot.matchesActiveSession(expectedScope) {
+            completedFullSweepSessions.insert(sessionKey)
+        }
+    }
+}
+
+extension NativeCoreService {
+    /// Background-syncs the signed-in user's recent Pixiv bookmarks (public + private) into `illust_bookmark_state`
+    /// once per account session so artworks already bookmarked before v4 (or on another device) light up in History.
+    func syncRecentBookmarksForHistoryIfNeeded(
+        listenerId: UUID,
+        historyIds: Set<Int>,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot,
+        onDiscoveredBookmarked: @MainActor @Sendable @escaping ([Int]) -> Void
+    ) async {
+        let rt = self.runtime
+        guard !rt.isDemoMode,
+              !historyIds.isEmpty,
+              rt.auth.activeScopeSnapshot.matchesActiveSession(expectedScope),
+              let uidStr = expectedScope.userId,
+              let uid = Int(uidStr),
+              uid > 0 else {
+            return
+        }
+        await HistoryBookmarkBackfillCoordinator.shared.registerAndEnsureRunning(
+            listenerId: listenerId,
+            historyIds: historyIds,
+            runtime: rt,
+            userId: uid,
+            expectedScope: expectedScope,
+            callback: onDiscoveredBookmarked
+        )
     }
 
     func fetchHistory(query: String = "") async -> HistorySnapshot {
         let rt = self.runtime
         if rt.isDemoMode {
-            await rt.syncDemoHistoryToCurrentCatalog()
+            await rt.ensureDemoHistorySyncedIfNeeded()
         }
         let scope = rt.auth.activeScopeSnapshot
         let capturedBookmarkSeq = rt.historyStore.currentBookmarkMutationSequence()
@@ -530,6 +688,13 @@ extension NativeCoreService {
                 verifiedInSession = true
             } else if let cached = cachedBookmarks[rec.illustId] {
                 bookmarkState = cached
+                verifiedInSession = true
+            } else if let accountKey = scope.persistenceAccountKey,
+                      let explicit = rt.historyStore.latestSessionExplicitBookmarkState(
+                          accountKey: accountKey,
+                          illustId: rec.illustId
+                      ) {
+                bookmarkState = explicit
                 verifiedInSession = true
             } else if let persisted = persistedBookmarks[rec.illustId] {
                 bookmarkState = persisted

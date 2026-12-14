@@ -424,9 +424,11 @@ async function refreshReleaseCache(env) {
 
   // Never downgrade an existing complete cache entry for the same release tag to an empty-notes degraded payload.
   if (!hasNotes) {
+    const backoffFetchedAt = Math.max(0, nowSec - CACHE_TTL_SECONDS + DEGRADED_CACHE_TTL_SECONDS);
     if (memoryReleaseCache && memoryReleaseCache.hasNotes) {
       const prevMeta = inspectPayloadMeta(memoryReleaseCache.payload);
       if (prevMeta.tagName === latest.tag_name) {
+        memoryReleaseCache.fetchedAt = Math.max(memoryReleaseCache.fetchedAt, backoffFetchedAt);
         return {
           payload: memoryReleaseCache.payload,
           etag: memoryReleaseCache.etag,
@@ -447,7 +449,7 @@ async function refreshReleaseCache(env) {
             memoryReleaseCache = {
               payload: existingRow.payload,
               etag: existingRow.etag,
-              fetchedAt: nowSec,
+              fetchedAt: backoffFetchedAt,
               hasNotes: true,
             };
             return {
@@ -573,11 +575,11 @@ async function fetchFromGitHubAPI(env) {
     });
     if (!resp.ok) return null;
     const data = await resp.json();
-    if (!data || typeof data.tag_name !== "string" || !data.tag_name.trim()) return null;
-    if (data.prerelease || data.draft) return null;
+    const tag = typeof data?.tag_name === "string" ? data.tag_name.trim() : "";
+    if (!tag || data.prerelease || data.draft || isPrereleaseTag(tag)) return null;
     const localizedNotesUrl = findLocalizedNotesAssetURL(data.assets);
     return {
-      tag_name: data.tag_name.trim(),
+      tag_name: tag,
       html_url: data.html_url || GITHUB_WEB_LATEST,
       body: typeof data.body === "string" ? data.body : "",
       published_at: data.published_at || data.created_at || null,

@@ -899,12 +899,12 @@ final class MoreSettingsModel: ObservableObject {
             guard let self else { return }
             Task {
                 let rt = self.runtime
-                // Ugoira cache is live-mode only (`PixAPUgoira`) and owned solely by `UgoiraEngine`;
-                // never touch live Ugoira cache from DemoMode.
+                // Clear `imagePipeline` FIRST so any in-flight disk prune touching `ugoiraCacheDirectory`
+                // is cancelled and awaited before `UgoiraEngine` rotates/recreates `PixAPUgoira`.
+                await rt.imagePipeline.clearCache()
                 if !rt.isDemoMode {
                     await rt.ugoira.clearAllCache()
                 }
-                await rt.imagePipeline.clearCache()
                 var widgetPurgeOK = true
                 if !rt.isDemoMode {
                     widgetPurgeOK = await rt.widgetPublisher.purgeAll()

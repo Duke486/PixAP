@@ -14,7 +14,7 @@ public actor HosterStore {
         self.settings = settings
         var initial = PixivHosts.defaultCompatibleIPs
         for host in Self.persistedHosts {
-            if let saved = settings.hosterIP(for: host), Self.isValidIPv4(saved) {
+            if let saved = settings.hosterIP(for: host), Self.isGlobalUnicastIPv4(saved) {
                 initial[host] = saved
             }
         }
@@ -27,7 +27,7 @@ public actor HosterStore {
 
     public func updateIP(_ ip: String, for host: String) {
         let lower = host.lowercased()
-        guard Self.isValidIPv4(ip) else { return }
+        guard Self.isGlobalUnicastIPv4(ip) else { return }
         ipMap[lower] = ip
         settings.setHosterIP(ip, for: lower)
     }
@@ -86,6 +86,7 @@ public actor HosterStore {
         }
         let sorted = answers.sorted { ($0["TTL"] as? Int ?? 0) > ($1["TTL"] as? Int ?? 0) }
         for item in sorted {
+            if let rrType = item["type"] as? Int, rrType != 1 { continue }
             if let ip = item["data"] as? String, isGlobalUnicastIPv4(ip) {
                 return ip
             }

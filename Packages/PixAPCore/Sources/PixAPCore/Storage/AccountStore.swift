@@ -53,11 +53,14 @@ public struct AccountRecord: Codable, Equatable, Sendable, Identifiable {
 
 public enum AccountStoreError: Error, LocalizedError, Sendable {
     case credentialVaultSaveFailed(userId: String)
+    case credentialVaultReadFailed(userId: String, status: Int32)
 
     public var errorDescription: String? {
         switch self {
         case .credentialVaultSaveFailed(let userId):
             return "Failed to persist credentials securely in Keychain for user \(userId)"
+        case .credentialVaultReadFailed(let userId, let status):
+            return "Failed to read credentials from Keychain for user \(userId) (status=\(status))"
         }
     }
 }
@@ -262,7 +265,7 @@ public final class AccountStore: @unchecked Sendable {
     public func allAccounts() throws -> [AccountRecord] {
         let conn = try db()
         let rows = try conn.query("SELECT * FROM \(Self.table) ORDER BY id ASC;")
-        let accounts = rows.map { decodeAndMigrateRow($0, on: conn) }
+        let accounts = try rows.map { try decodeAndMigrateRow($0, on: conn) }
         if shouldPurgeBackupAfterMigration {
             _ = purgePreMigrationBackupIfMigrated(on: conn)
         }
@@ -272,13 +275,13 @@ public final class AccountStore: @unchecked Sendable {
     public func account(id: Int) throws -> AccountRecord? {
         let conn = try db()
         let rows = try conn.query("SELECT * FROM \(Self.table) WHERE id = ? LIMIT 1;", params: [.int(id)])
-        return rows.first.map { decodeAndMigrateRow($0, on: conn) }
+        return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
     }
 
     public func account(userId: String) throws -> AccountRecord? {
         let conn = try db()
         let rows = try conn.query("SELECT * FROM \(Self.table) WHERE user_id = ? LIMIT 1;", params: [.text(userId)])
-        return rows.first.map { decodeAndMigrateRow($0, on: conn) }
+        return try rows.first.map { try decodeAndMigrateRow($0, on: conn) }
     }
 
     @discardableResult
@@ -302,6 +305,18 @@ public final class AccountStore: @unchecked Sendable {
     private func storedTokensForSQLite(_ record: AccountRecord) throws -> (access: String, refresh: String, device: String, password: String) {
         guard let vault = credentialVault, !record.userId.isEmpty else {
             return (record.accessToken, record.refreshToken, record.deviceToken, record.password)
+        }
+        // Never allow an empty-token record (e.g. stale/degraded memory state) to wipe valid
+        // credentials already persisted in Keychain.
+        if record.accessToken.isEmpty && record.refreshToken.isEmpty {
+            switch vault.loadOutcome(userId: record.userId) {
+            case .value(let existing) where !existing.accessToken.isEmpty || !existing.refreshToken.isEmpty:
+                return (Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel, Self.keychainSentinel)
+            case .failure(let status):
+                throw AccountStoreError.credentialVaultReadFailed(userId: record.userId, status: status)
+            case .value, .notFound:
+                break
+            }
         }
         let payload = AccountCredentialPayload(
             accessToken: record.accessToken,
@@ -386,6 +401,22 @@ public final class AccountStore: @unchecked Sendable {
         try update(record, on: conn)
     }
 
+    /// Updates non-credential profile fields (`user_image`, `name`, `account`) directly in SQLite
+    /// without touching the Keychain credential vault.
+    public func updateProfileMetadata(id: Int, userImage: String, name: String, account: String) throws {
+        let conn = try db(forWrite: true)
+        try conn.execute("""
+        UPDATE \(Self.table)
+        SET user_image = ?, name = ?, account = ?
+        WHERE id = ?;
+        """, params: [
+            .text(userImage),
+            .text(name),
+            .text(account),
+            .int(id),
+        ])
+    }
+
     private func update(_ record: AccountRecord, on conn: SQLiteConnection) throws {
         guard let id = record.id else {
             _ = try insert(record, on: conn)
@@ -444,22 +475,25 @@ public final class AccountStore: @unchecked Sendable {
         old?.close()
     }
 
-    private func decodeAndMigrateRow(_ row: SQLiteRow, on conn: SQLiteConnection) -> AccountRecord {
+    private func decodeAndMigrateRow(_ row: SQLiteRow, on conn: SQLiteConnection) throws -> AccountRecord {
         var record = Self.decodeRow(row)
         guard let vault = credentialVault, !record.userId.isEmpty else {
             return record
         }
         let isRedacted = record.accessToken == Self.keychainSentinel || record.refreshToken == Self.keychainSentinel
         if isRedacted {
-            if let secret = vault.load(userId: record.userId) {
+            switch vault.loadOutcome(userId: record.userId) {
+            case .value(let secret):
                 record.accessToken = secret.accessToken
                 record.refreshToken = secret.refreshToken
                 record.deviceToken = secret.deviceToken
                 record.password = secret.password
-            } else {
+            case .notFound:
                 record.accessToken = ""
                 record.refreshToken = ""
                 record.deviceToken = ""
+            case .failure(let status):
+                throw AccountStoreError.credentialVaultReadFailed(userId: record.userId, status: status)
             }
             return record
         }

@@ -490,6 +490,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        Task {
+            _ = await PixAPRuntime.shared.auth.recoverAccountsIfUnreadable()
+        }
         UpdateManager.shared.checkOnAppLaunchIfNeeded(isColdLaunch: false)
         let s = PixAPRuntime.shared.settings
         defer { lastBackgroundedUptime = nil }

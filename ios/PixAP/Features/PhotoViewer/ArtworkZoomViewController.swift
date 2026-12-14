@@ -1727,7 +1727,10 @@ final class ArtworkZoomViewController: UIViewController,
             case .cancelled:
                 return
             case .translated(let renderedBlocks, let lang):
-                guard lang == self.currentTranslationTargetLanguage else { return }
+                guard lang == self.currentTranslationTargetLanguage else {
+                    self.clearOCROverlay(endAutoSession: !self.isAutoTranslateSessionActive)
+                    return
+                }
                 guard let activePage = self.currentPageController, activePage.pageIndex == targetPageIndex else {
                     if !self.isAutoTranslateSessionActive {
                         self.clearOCROverlay(endAutoSession: true)

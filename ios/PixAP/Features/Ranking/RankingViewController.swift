@@ -823,8 +823,8 @@ final class RankingViewController: UIViewController,
 
     private func toggleBookmark(id: Int, isPrivate: Bool? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let current = items[idx]
-        let previousBookmarked = current.isBookmarked
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let current = items[idx], previousBookmarked = current.isBookmarked
         let nextBookmarked = isPrivate != nil ? true : !previousBookmarked
         items[idx] = current.withBookmarked(nextBookmarked)
         collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
@@ -833,19 +833,13 @@ final class RankingViewController: UIViewController,
             guard let self else { return }
             let actual: Bool?
             if let isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: true,
-                    isPrivate: isPrivate
-                )
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: isPrivate, expectedScope: requestScope)
                 actual = ok ? true : nil
             } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked
-                )
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
             }
-            guard let currentIdx = self.items.firstIndex(where: { $0.id == id }) else { return }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  let currentIdx = self.items.firstIndex(where: { $0.id == id }) else { return }
             if let actual {
                 self.items[currentIdx] = self.items[currentIdx].withBookmarked(actual)
                 self.collectionView.reloadItems(at: [IndexPath(item: currentIdx, section: 0)])

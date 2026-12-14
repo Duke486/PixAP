@@ -19,6 +19,8 @@ public actor WidgetTimelinePublisher {
     /// active login session (protecting against an app termination after an unpurged account switch).
     private var lastConfirmedAccountScope: AuthSessionManager.ActiveAccountScopeSnapshot?
     private var publishEpoch: UInt64 = 0
+    private var fullPurgeEpoch: UInt64 = 0
+    private var pendingFilterPurge = false
     private var sourcePublishGeneration: [String: UInt64] = [:]
     private var lastAppliedWidgetPolicy: WidgetNsfwPolicy
     private var lastAppliedHideSpoiler: Bool
@@ -111,6 +113,9 @@ public actor WidgetTimelinePublisher {
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
     ) async {
         guard !settings.isDemoMode, isScopeStillValid(expectedScope) else { return }
+        if pendingFilterPurge {
+            guard await reconcileWithCurrentSettings() else { return }
+        }
         guard await ensureAccountTransitionPurgedIfNeeded() else { return }
         guard !settings.isDemoMode, isScopeStillValid(expectedScope) else { return }
         let expectedEpoch = publishEpoch
@@ -268,7 +273,8 @@ public actor WidgetTimelinePublisher {
 
     @discardableResult
     private func executeStoreWriteWithRetry(
-        expectedEpoch: UInt64,
+        expectedEpoch: UInt64? = nil,
+        expectedFullPurgeEpoch: UInt64? = nil,
         sourceType: String? = nil,
         expectedSourceGen: UInt64? = nil,
         expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil,
@@ -282,7 +288,10 @@ public actor WidgetTimelinePublisher {
             } else {
                 sourceGenMatches = true
             }
-            guard publishEpoch == expectedEpoch,
+            let publishEpochMatches = expectedEpoch.map { publishEpoch == $0 } ?? true
+            let fullPurgeMatches = expectedFullPurgeEpoch.map { fullPurgeEpoch == $0 } ?? true
+            guard publishEpochMatches,
+                  fullPurgeMatches,
                   sourceGenMatches,
                   !Task.isCancelled,
                   (allowInDemoMode || !settings.isDemoMode),
@@ -353,14 +362,17 @@ public actor WidgetTimelinePublisher {
         let filterTightened = (!lastAppliedHideSpoiler && newHideSpoiler) || (!lastAppliedHideAI && newHideAI)
         let typeChanged = (newType != lastAppliedWidgetType)
 
-        if policyTightened || filterTightened {
+        if policyTightened || filterTightened || pendingFilterPurge {
+            pendingFilterPurge = true
             publishEpoch &+= 1
-            let targetEpoch = publishEpoch
-            let owner = currentOwnerScopeKey()
-            let ok = await executeStoreWriteWithRetry(expectedEpoch: targetEpoch) { [glanceStore] in
+            fullPurgeEpoch &+= 1
+            let targetFullPurgeEpoch = fullPurgeEpoch
+            let ok = await executeStoreWriteWithRetry(expectedFullPurgeEpoch: targetFullPurgeEpoch) { [glanceStore, auth] in
+                let owner = auth.map { Self.persistedOwnerKey(for: $0.activeScopeSnapshot) }
                 try glanceStore.deleteAll(ownerScope: owner)
             }
             guard ok else { return false }
+            pendingFilterPurge = false
             if policyTightened {
                 lastPurgedForPolicy = newPolicy
             }
@@ -400,13 +412,19 @@ public actor WidgetTimelinePublisher {
     @discardableResult
     public func purgeAll() async -> Bool {
         publishEpoch &+= 1
+        fullPurgeEpoch &+= 1
         let targetEpoch = publishEpoch
+        let targetFullPurgeEpoch = fullPurgeEpoch
         let liveScope = auth?.activeScopeSnapshot
-        let owner = auth != nil ? Self.persistedOwnerKey(for: liveScope) : nil
-        let ok = await executeStoreWriteWithRetry(expectedEpoch: targetEpoch, allowInDemoMode: true) { [glanceStore] in
+        let ok = await executeStoreWriteWithRetry(
+            expectedFullPurgeEpoch: targetFullPurgeEpoch,
+            allowInDemoMode: true
+        ) { [glanceStore, auth] in
+            let owner = auth.map { Self.persistedOwnerKey(for: $0.activeScopeSnapshot) }
             try glanceStore.deleteAll(ownerScope: owner)
         }
         if ok {
+            pendingFilterPurge = false
             if publishEpoch == targetEpoch {
                 lastConfirmedAccountScope = liveScope
             }
@@ -444,6 +462,12 @@ public actor WidgetTimelinePublisher {
     private func performAccountPurge(
         targetScope: AuthSessionManager.ActiveAccountScopeSnapshot?
     ) async -> Bool {
+        if pendingFilterPurge {
+            // Drain any pending full NSFW/filter purge so disallowed public feeds (e.g. `rank`)
+            // are never left behind when an account switch interleaves with a policy tightening.
+            let fullOK = await reconcileWithCurrentSettings()
+            if !fullOK { return false }
+        }
         publishEpoch &+= 1
         let targetEpoch = publishEpoch
         let resolvedTarget = targetScope ?? auth?.activeScopeSnapshot

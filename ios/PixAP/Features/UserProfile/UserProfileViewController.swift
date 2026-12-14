@@ -1571,6 +1571,7 @@ final class UserProfileViewController: UIViewController,
             ?? mangaItems.first(where: { $0.id == id })
             ?? bookmarkItems.first(where: { $0.id == id })
         guard let existingItem else { return }
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previousBookmarked = existingItem.isBookmarked
         let nextState = isPrivate ? true : !previousBookmarked
 
@@ -1580,18 +1581,12 @@ final class UserProfileViewController: UIViewController,
             guard let self else { return }
             let actual: Bool?
             if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: true,
-                    isPrivate: true
-                )
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
                 actual = ok ? true : nil
             } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked
-                )
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
             }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
             if let actual {
                 self.applyArtworkBookmarkUpdate(id: id, isBookmarked: actual)
             } else {

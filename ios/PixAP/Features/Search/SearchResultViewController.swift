@@ -2506,17 +2506,15 @@ final class SearchResultViewController: UIViewController,
         let isManga = (selectedTab == 1)
         let list = isManga ? mangaArtworks : illustArtworks
         guard let index = list.firstIndex(where: { $0.id == artworkId }) else { return }
-        let current = list[index]
-        let previousBookmarked = current.isBookmarked
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let current = list[index], previousBookmarked = current.isBookmarked
         let optimistic = current.withBookmarked(!previousBookmarked)
         applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: optimistic.isBookmarked)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await NativeCoreService.shared.toggleArtworkBookmark(
-                id: artworkId,
-                currentlyBookmarked: previousBookmarked
-            )
+            let result = await NativeCoreService.shared.toggleArtworkBookmark(id: artworkId, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
             if let actual = result {
                 self.applyArtworkBookmarkUpdate(artworkId: artworkId, isManga: isManga, isBookmarked: actual)
             } else {

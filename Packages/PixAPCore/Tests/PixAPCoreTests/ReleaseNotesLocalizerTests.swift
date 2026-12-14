@@ -638,4 +638,64 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         )
         XCTAssertEqual(degraded.mergingNotes(from: otherTagEntry), degraded)
     }
+
+    func testFetchRecentReleasesSkipsDegradedEmptyWorkerNotesAndFallsBackToGitHubAPI() async throws {
+        final class MockDegradedRecentProtocol: URLProtocol {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+                func respond(_ status: Int, _ ct: String, _ body: String) {
+                    let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": ct])!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+                if url.host == "update.test.invalid" {
+                    respond(200, "application/json", """
+                    {
+                      "tag_name": "v2.9.1",
+                      "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.9.1",
+                      "body": "",
+                      "recent_releases": [
+                        {"tag_name": "v2.9.1", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.9.1", "body": ""}
+                      ]
+                    }
+                    """)
+                    return
+                }
+                if url.absoluteString == ReleaseNotesLocalizer.releasesListAPI.absoluteString {
+                    respond(200, "application/json", """
+                    [
+                      {"tag_name": "v2.9.1", "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.9.1", "body": "## 简体中文\\n- 真实回退日志\\n\\n## English\\n- Real fallback notes", "assets": []}
+                    ]
+                    """)
+                    return
+                }
+                respond(404, "text/plain", "Not Found")
+            }
+
+            override func stopLoading() {}
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockDegradedRecentProtocol.self]
+        let session = URLSession(configuration: cfg)
+        MockDegradedRecentProtocol.requestedURLs = []
+
+        let endpoint = try XCTUnwrap(URL(string: "https://update.test.invalid/latest.json"))
+        let entries = try await ReleaseNotesLocalizer.fetchRecentReleases(
+            allowAnonymousEndpoint: true,
+            anonymousEndpointOverride: endpoint,
+            limit: 5,
+            session: session
+        )
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertTrue(entries[0].hasUsableReleaseNotes)
+        XCTAssertEqual(entries[0].resolvedReleaseNotes(for: .zhCN), "- 真实回退日志")
+        XCTAssertEqual(MockDegradedRecentProtocol.requestedURLs.count, 2)
+    }
 }

@@ -1624,6 +1624,7 @@ final class ArtworkDetailViewController: UIViewController,
     /// with optimistic UI update, rollback on failure, haptics, and `settings.defaultPrivateLike`.
     private func handleRelatedCardBookmarkToggle(_ item: ArtworkCardItem) {
         let id = item.id
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task { @MainActor [weak self] in
             guard let self else { return }
             let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
@@ -1631,6 +1632,7 @@ final class ArtworkDetailViewController: UIViewController,
                 PixAPNavigationBus.navigate(.login)
                 return
             }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
             guard var related = self.detail.related,
                   let idx = related.firstIndex(where: { $0.id == id }) else {
                 return
@@ -1648,9 +1650,11 @@ final class ArtworkDetailViewController: UIViewController,
             let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
                 id: id,
                 currentlyBookmarked: previous,
-                forcePrivate: nil
+                forcePrivate: nil,
+                expectedScope: requestScope
             )
-            guard self.relatedBookmarkGenerations[id] == gen else { return }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  self.relatedBookmarkGenerations[id] == gen else { return }
 
             if let confirmed {
                 if var latest = self.detail.related,
@@ -1881,6 +1885,7 @@ final class ArtworkDetailViewController: UIViewController,
 
         let id = artworkID
         let initialIsAI = initialCard.isAI
+        let bookmarkGenAtFetchStart = bookmarkRequestGeneration
 
         if initialCard.isUgoira {
             fetchUgoiraFramesAsyncIfNeeded()
@@ -1897,11 +1902,11 @@ final class ArtworkDetailViewController: UIViewController,
                 includeUgoiraFrames: false
             )
             guard let self else { return }
-            self.didCompleteDetailFetch = true
             guard var decoded = fetched else {
                 self.releaseScrollLockIfMultiPageGuideUnavailable()
                 return
             }
+            self.didCompleteDetailFetch = true
             if let cached = await PixAPRuntime.shared.api.cachedIllust(id: id) {
                 self.isMangaArtwork = cached.isManga
             }
@@ -1914,12 +1919,15 @@ final class ArtworkDetailViewController: UIViewController,
             } else {
                 self.commentCountIsLowerBound = false
             }
-            let pagesChanged = decoded.pages != self.detail.pages || decoded.isUgoira != self.detail.isUgoira
+            if self.bookmarkRequestGeneration != bookmarkGenAtFetchStart {
+                // Preserve in-flight or confirmed user bookmark mutation triggered while detail was loading.
+                decoded.isBookmarked = self.detail.isBookmarked
+            }
             self.detail = decoded
             self.rebuildMoreMenu()
-            if pagesChanged {
-                self.renderMediaPages()
-            }
+            // Always run `renderMediaPages()` once full detail arrives (`|f0` -> `|f1`) so even same-URL
+            // medium-quality artworks promote from placeholder Tier 1 to Tier 3 and apply authoritative ratios.
+            self.renderMediaPages()
             self.applyLandscapeTopSafeInsetIfNeeded()
             if decoded.isUgoira {
                 self.fetchUgoiraFramesAsyncIfNeeded()
@@ -2015,6 +2023,7 @@ final class ArtworkDetailViewController: UIViewController,
             initiallyBookmarked: detail.isBookmarked
         ) { [weak self] bookmarked in
             guard let self else { return }
+            self.bookmarkRequestGeneration &+= 1
             self.detail.isBookmarked = bookmarked
             self.updateBookmarkAppearance()
             self.onBookmarkChanged(self.artworkID, bookmarked)
@@ -2032,6 +2041,7 @@ final class ArtworkDetailViewController: UIViewController,
     }
 
     private func setBookmarked(_ bookmarked: Bool, isPrivate: Bool) {
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previous = detail.isBookmarked
         bookmarkRequestGeneration &+= 1
         let gen = bookmarkRequestGeneration
@@ -2045,9 +2055,12 @@ final class ArtworkDetailViewController: UIViewController,
             let ok = await NativeCoreService.shared.setArtworkBookmarked(
                 id: id,
                 bookmarked: bookmarked,
-                isPrivate: isPrivate
+                isPrivate: isPrivate,
+                expectedScope: requestScope
             )
-            guard let self, self.bookmarkRequestGeneration == gen else { return }
+            guard let self,
+                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  self.bookmarkRequestGeneration == gen else { return }
             if !ok {
                 self.detail.isBookmarked = previous
                 self.updateBookmarkAppearance()
@@ -2063,8 +2076,10 @@ final class ArtworkDetailViewController: UIViewController,
         forcePrivate: Bool? = nil,
         onResult: ((Bool) -> Void)? = nil
     ) -> Bool {
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previous = detail.isBookmarked
         let optimistic = !previous
+        let verifiedCurrent: Bool? = didCompleteDetailFetch ? previous : nil
         bookmarkRequestGeneration &+= 1
         let gen = bookmarkRequestGeneration
         detail.isBookmarked = optimistic
@@ -2076,10 +2091,13 @@ final class ArtworkDetailViewController: UIViewController,
         Task { @MainActor [weak self] in
             let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
                 id: id,
-                currentlyBookmarked: previous,
-                forcePrivate: forcePrivate
+                currentlyBookmarked: verifiedCurrent,
+                forcePrivate: forcePrivate,
+                expectedScope: requestScope
             )
-            guard let self, self.bookmarkRequestGeneration == gen else { return }
+            guard let self,
+                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  self.bookmarkRequestGeneration == gen else { return }
             if let confirmed {
                 if self.detail.isBookmarked != confirmed {
                     self.detail.isBookmarked = confirmed

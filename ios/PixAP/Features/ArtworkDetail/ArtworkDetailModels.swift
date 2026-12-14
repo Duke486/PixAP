@@ -83,6 +83,7 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
         var resolvedH = max(card.height, 1)
         let looksLikePlaceholder = (resolvedW == 1000 && (resolvedH == 1000 || resolvedH == 1080))
         if looksLikePlaceholder,
+           !Self.isCroppedSquareThumbnail(path: card.imagePath, url: card.imageUrl),
            let cached = NativeArtworkImageLoader.shared.cachedImage(
                path: card.imagePath,
                url: card.imageUrl,
@@ -135,14 +136,13 @@ struct ArtworkDetailPayload: Codable, Hashable, Sendable {
         )
     }
     /// Returns `true` when the thumbnail URL/path appears to be a center-cropped Pixiv square
-    /// preview (`square_medium`, `c/360x360`, `c/540x540`, etc.) whose aspect ratio is 1:1
+    /// preview (`_square1200`, `c/360x360`, `c/240x240`, etc.) whose aspect ratio is 1:1
     /// regardless of the artwork's true dimensions.
     static func isCroppedSquareThumbnail(path: String?, url: String?) -> Bool {
         let candidate = (url ?? path ?? "").lowercased()
         guard !candidate.isEmpty else { return false }
         return candidate.contains("_square")
             || candidate.contains("/c/360x360")
-            || candidate.contains("/c/540x540")
             || candidate.contains("/c/240x240")
             || candidate.contains("/c/128x128")
     }

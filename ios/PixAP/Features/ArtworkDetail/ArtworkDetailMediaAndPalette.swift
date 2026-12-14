@@ -24,23 +24,26 @@ extension ArtworkDetailViewController {
     private func cachedSeedForPage(
         _ page: ArtworkDetailPayload.PageImage,
         at index: Int,
-        preserved: [Int: UIImage],
-        previousTiers: [Int: Int]
+        preserved: [Int: UIImage]
     ) -> (img: UIImage, tier: Int)? {
+        let isPlaceholderOrCropped = !didCompleteDetailFetch
+            || ArtworkDetailPayload.isCroppedSquareThumbnail(path: page.previewPath, url: page.previewUrl)
         let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
         if let target = NativeArtworkImageLoader.shared.cachedImage(
             path: page.previewPath, url: page.previewUrl, blurred: false, maxPixelDimension: pageMaxPx
         ) {
-            return (target, 3)
+            return (target, isPlaceholderOrCropped ? 1 : 3)
         }
         let hasLower = (page.lowPreviewPath?.isEmpty == false) || (page.lowPreviewUrl?.isEmpty == false)
         if hasLower, let lower = NativeArtworkImageLoader.shared.cachedImage(
             path: page.lowPreviewPath, url: page.lowPreviewUrl, blurred: false, maxPixelDimension: 1024
         ) {
-            return (lower, 2)
+            return (lower, isPlaceholderOrCropped ? 1 : 2)
         }
+        // Preserved bitmap belongs to a previous page signature (e.g. card thumb before full detail arrived):
+        // always seed at Tier 1 so `ensurePageLoaded` still fetches the full detail tier.
         if let prev = preserved[index] {
-            return (prev, max(1, previousTiers[index] ?? 1))
+            return (prev, 1)
         }
         if index == 0, let thumb = NativeArtworkImageLoader.shared.cachedBestAvailableImage(
             path: initialCard.imagePath, url: initialCard.imageUrl
@@ -60,7 +63,9 @@ extension ArtworkDetailViewController {
             ? [ArtworkDetailPayload.PageImage(previewPath: nil, previewUrl: nil, originalPath: nil, originalUrl: nil, width: detail.width, height: detail.height)]
             : detail.pages
 
-        let newSig = pagesSignature(for: pages) + (detail.isUgoira ? "|u1" : "|u0")
+        let newSig = pagesSignature(for: pages)
+            + (detail.isUgoira ? "|u1" : "|u0")
+            + (didCompleteDetailFetch ? "|f1" : "|f0")
         if newSig == renderedPagesKey && renderedPages.count == pages.count && hasReadyMediaPages(count: pages.count) {
             return
         }
@@ -91,15 +96,20 @@ extension ArtworkDetailViewController {
         pageLoadTokens.removeAll()
         pageFailedIndices.removeAll()
         pageRetryButtons.removeAll()
+        let previousPages = renderedPages
         renderedPages = pages
         lastViewportWindowY = -.greatestFiniteMagnitude
         wasInDetailsZone = false
         let previousLoadedTiers = pageLoadedTiers
         if didCompleteDetailFetch {
-            // Drop any Tier 1 thumbnail-derived ratio once server dimensions have arrived so
-            // cropped 1:1 `square_medium` seeds never override the artwork's true aspect ratio.
+            // Drop any Tier 1 thumbnail-derived ratio (and page 0 ratio if its URL changed from the card
+            // placeholder) once server dimensions have arrived so cropped 1:1 seeds never override truth.
             for idx in Array(measuredPageRatios.keys) where (previousLoadedTiers[idx] ?? 0) < 2 {
                 measuredPageRatios.removeValue(forKey: idx)
+            }
+            if previousPages.first?.previewUrl != pages.first?.previewUrl
+                || previousPages.first?.previewPath != pages.first?.previewPath {
+                measuredPageRatios.removeValue(forKey: 0)
             }
         }
         let isCroppedSquareCardThumb = ArtworkDetailPayload.isCroppedSquareThumbnail(
@@ -133,7 +143,7 @@ extension ArtworkDetailViewController {
             var page0Seed: (img: UIImage, tier: Int)?
             for (index, page) in pages.enumerated() {
                 if index == 0 {
-                    if let seed = cachedSeedForPage(page, at: 0, preserved: preservedImages, previousTiers: previousLoadedTiers),
+                    if let seed = cachedSeedForPage(page, at: 0, preserved: preservedImages),
                        seed.img.size.width > 1, seed.img.size.height > 1 {
                         if seed.tier >= 2 || (!didCompleteDetailFetch && !isCroppedSquareCardThumb) {
                             measuredPageRatios[0] = min(max(seed.img.size.height / seed.img.size.width, 0.22), 5.0)
@@ -186,7 +196,7 @@ extension ArtworkDetailViewController {
             container.translatesAutoresizingMaskIntoConstraints = false
 
             // Only peek RAM cache for ratio estimation; NEVER trigger eager network loads for all pages!
-            let pageSeed = cachedSeedForPage(page, at: index, preserved: preservedImages, previousTiers: previousLoadedTiers)
+            let pageSeed = cachedSeedForPage(page, at: index, preserved: preservedImages)
             if let seed = pageSeed, seed.img.size.width > 1, seed.img.size.height > 1 {
                 if seed.tier >= 2 || index > 0 || (!didCompleteDetailFetch && !isCroppedSquareCardThumb) {
                     measuredPageRatios[index] = min(max(seed.img.size.height / seed.img.size.width, 0.22), 5.0)
@@ -724,6 +734,10 @@ extension ArtworkDetailViewController {
         let page = renderedPages[index]
         let loadingBar = pageLoadingBars[index]
         let pageMaxPx = detailMaxPixelDimension(for: page, at: index)
+        let isPlaceholderOrCropped = !didCompleteDetailFetch
+            || ArtworkDetailPayload.isCroppedSquareThumbnail(path: page.previewPath, url: page.previewUrl)
+        let resolvedTargetTier = isPlaceholderOrCropped ? 1 : 3
+        let resolvedLowerTier = isPlaceholderOrCropped ? 1 : 2
 
         let targetCached = NativeArtworkImageLoader.shared.cachedImage(
             path: page.previewPath,
@@ -735,7 +749,7 @@ extension ArtworkDetailViewController {
             cancelPageLoads(at: index)
             pageFailedIndices.remove(index)
             hidePageRetryButton(at: index)
-            applyLoadedImage(targetCached, at: index, tier: 3, tag: "target", animated: false)
+            applyLoadedImage(targetCached, at: index, tier: resolvedTargetTier, tag: "target", animated: false)
             return
         }
 
@@ -749,9 +763,9 @@ extension ArtworkDetailViewController {
             )
             : nil
 
-        if let lowerCached, currentTier < 2 {
+        if let lowerCached, currentTier < resolvedLowerTier {
             hidePageRetryButton(at: index)
-            applyLoadedImage(lowerCached, at: index, tier: 2, tag: "low", animated: false)
+            applyLoadedImage(lowerCached, at: index, tier: resolvedLowerTier, tag: "low", animated: false)
         } else if index == 0, currentTier < 1,
                   let thumb = NativeArtworkImageLoader.shared.cachedBestAvailableImage(
                     path: initialCard.imagePath,
@@ -766,12 +780,16 @@ extension ArtworkDetailViewController {
         }
 
         guard pageLoadTokens[index]?.isEmpty ?? true else { return }
+        // In card-placeholder mode (`resolvedTargetTier == 1`), do not re-fetch if Tier 1 is already displayed.
+        if resolvedTargetTier <= 1, (pageLoadedTiers[index] ?? 0) >= 1, imageView.image != nil {
+            return
+        }
         var tokens: [UUID] = []
         var lowTokenRef: UUID?
         var targetCompletedSynchronously = false
 
         let targetEqualsLower = (page.lowPreviewPath == page.previewPath && page.lowPreviewUrl == page.previewUrl)
-        if hasLowerTier && !targetEqualsLower && (pageLoadedTiers[index] ?? 0) < 2 {
+        if hasLowerTier && !targetEqualsLower && (pageLoadedTiers[index] ?? 0) < resolvedLowerTier {
             if let lowToken = NativeArtworkImageLoader.shared.loadImage(
                 path: page.lowPreviewPath,
                 url: page.lowPreviewUrl,
@@ -781,7 +799,7 @@ extension ArtworkDetailViewController {
                 completion: { [weak self] image in
                     guard let self, let image else { return }
                     self.hidePageRetryButton(at: index)
-                    self.applyLoadedImage(image, at: index, tier: 2, tag: "low", animated: true)
+                    self.applyLoadedImage(image, at: index, tier: resolvedLowerTier, tag: "low", animated: true)
                 }
             ) {
                 lowTokenRef = lowToken
@@ -806,7 +824,7 @@ extension ArtworkDetailViewController {
                 if let image {
                     self.pageFailedIndices.remove(index)
                     self.hidePageRetryButton(at: index)
-                    self.applyLoadedImage(image, at: index, tier: 3, tag: "target", animated: true)
+                    self.applyLoadedImage(image, at: index, tier: resolvedTargetTier, tag: "target", animated: true)
                 } else {
                     self.pageLoadingBars[index]?.stopAnimating(animated: false)
                     self.pageLoadingBars[index]?.isHidden = true

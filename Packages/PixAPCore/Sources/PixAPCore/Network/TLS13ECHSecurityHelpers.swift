@@ -218,8 +218,19 @@ public enum PixAPHTTPWireSanitizer {
     }
 
     public static func sanitizeMethod(_ raw: String) -> String {
-        let cleaned = stripASCIIControls(raw).trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty ? "GET" : cleaned
+        var out = ""
+        out.reserveCapacity(raw.utf8.count)
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            let isTChar = (v >= 0x30 && v <= 0x39)
+                || (v >= 0x41 && v <= 0x5A)
+                || (v >= 0x61 && v <= 0x7A)
+                || v == 0x21 || v == 0x23 || v == 0x24 || v == 0x25 || v == 0x26
+                || v == 0x27 || v == 0x2A || v == 0x2B || v == 0x2D || v == 0x2E
+                || v == 0x5E || v == 0x5F || v == 0x60 || v == 0x7C || v == 0x7E
+            if isTChar { out.unicodeScalars.append(scalar) }
+        }
+        return out.isEmpty ? "GET" : out
     }
 
     public static func sanitizeHeaderName(_ raw: String) -> String {

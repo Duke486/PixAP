@@ -52,19 +52,39 @@ enum TranslationKeychain {
         return false
     }
 
-    static func loadAPIKey() -> String {
-        if let current = readAPIKey(fromService: service), !current.isEmpty {
-            return current
+    enum ReadOutcome {
+        case value(String)
+        case notFound
+        case failure(OSStatus)
+    }
+
+    static func loadAPIKeyOutcome() -> ReadOutcome {
+        switch readAPIKeyOutcome(fromService: service) {
+        case .value(let current) where !current.isEmpty:
+            return .value(current)
+        case .failure(let status):
+            return .failure(status)
+        case .value, .notFound:
+            break
         }
         // One-time transparent migration from legacy Keychain service name so existing users never lose their API key.
-        if let legacy = readAPIKey(fromService: legacyService), !legacy.isEmpty {
+        switch readAPIKeyOutcome(fromService: legacyService) {
+        case .value(let legacy) where !legacy.isEmpty:
             _ = save(apiKey: legacy)
-            return legacy
+            return .value(legacy)
+        case .failure(let status):
+            return .failure(status)
+        case .value, .notFound:
+            return .notFound
         }
+    }
+
+    static func loadAPIKey() -> String {
+        if case .value(let key) = loadAPIKeyOutcome() { return key }
         return ""
     }
 
-    private static func readAPIKey(fromService targetService: String) -> String? {
+    private static func readAPIKeyOutcome(fromService targetService: String) -> ReadOutcome {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: targetService,
@@ -74,12 +94,10 @@ enum TranslationKeychain {
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let key = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return key
+        if status == errSecItemNotFound { return .notFound }
+        guard status == errSecSuccess else { return .failure(status) }
+        guard let data = item as? Data, let key = String(data: data, encoding: .utf8) else { return .notFound }
+        return .value(key)
     }
 
     @discardableResult
@@ -215,7 +233,7 @@ final class TranslationUsageTracker: ObservableObject {
     }
 
     func recordAPIUsage(prompt: Int, cacheHit: Int, completion: Int) {
-        guard !AppSettingsStore.isDemoModeEnabled(defaults: defaults) else { return }
+        guard !AppSettingsStore.isDemoModeEnabled() else { return }
         promptTokens += max(0, prompt)
         promptCacheHitTokens += max(0, cacheHit)
         completionTokens += max(0, completion)
@@ -224,7 +242,7 @@ final class TranslationUsageTracker: ObservableObject {
     }
 
     func recordLocalCacheHit(count: Int = 1) {
-        guard !AppSettingsStore.isDemoModeEnabled(defaults: defaults) else { return }
+        guard !AppSettingsStore.isDemoModeEnabled() else { return }
         localCacheHits += max(1, count)
         markDirtyAndSchedulePersist()
     }
@@ -801,7 +819,15 @@ final class TranslationSettingsStore: ObservableObject {
         defer { isSuppressingPropertyPersistence = false }
 
         if !demo {
-            liveCachedAPIKey = TranslationKeychain.loadAPIKey()
+            switch TranslationKeychain.loadAPIKeyOutcome() {
+            case .value(let key):
+                liveCachedAPIKey = key
+            case .notFound:
+                liveCachedAPIKey = ""
+            case .failure:
+                // Preserve last known live key on transient Keychain failure (e.g. pre-first-unlock).
+                break
+            }
         }
         let activeKey = demo ? demoCachedAPIKey : liveCachedAPIKey
         hasAPIKey = !activeKey.isEmpty

@@ -73,6 +73,7 @@ public final class IllustHistoryStore: @unchecked Sendable {
     private let path: String
     private let connLock = NSLock()
     private var connection: SQLiteConnection?
+    private var isRetired = false
 
     struct BookmarkMutationState {
         var nextSeq: UInt64 = 0
@@ -121,6 +122,9 @@ public final class IllustHistoryStore: @unchecked Sendable {
 
     func db() throws -> SQLiteConnection {
         try connLock.withLock {
+            if isRetired {
+                throw SQLiteError.openFailed(path: path, message: "IllustHistoryStore retired")
+            }
             if let connection { return connection }
             let c = try SQLiteConnection(path: path)
             try c.migrate(to: 4, onCreate: { db in
@@ -284,17 +288,14 @@ public final class IllustHistoryStore: @unchecked Sendable {
         return rows.map(Self.decodeRow)
     }
 
-    /// Matches Dart `IllustPersistProvider.delete(id)`: deletes by `illust_id` and purges associated bookmark states.
+    /// Matches Dart `IllustPersistProvider.delete(id)`: deletes by `illust_id` and purges local history bookmark rows.
+    /// Does NOT erase in-memory `explicitByAccount` because deleting local browsing history does not unbookmark on Pixiv,
+    /// and in-flight slow GETs must still reconcile against confirmed session bookmark mutations.
     public func delete(illustId: Int) throws {
         let c = try db()
         try c.transaction {
             try c.execute("DELETE FROM illustpersist WHERE illust_id = ?;", params: [.int(illustId)])
             try c.execute("DELETE FROM illust_bookmark_state WHERE illust_id = ?;", params: [.int(illustId)])
-            bookmarkMutationLock.withLock { state in
-                for key in state.explicitByAccount.keys {
-                    state.explicitByAccount[key]?.removeValue(forKey: illustId)
-                }
-            }
         }
     }
 
@@ -303,12 +304,13 @@ public final class IllustHistoryStore: @unchecked Sendable {
 
     public func deleteAll() throws {
         let c = try db()
-        try c.transaction {
-            try c.execute("DELETE FROM illustpersist;")
-            try c.execute("DELETE FROM illust_bookmark_state;")
-            bookmarkMutationLock.withLock { state in
-                state.explicitByAccount.removeAll()
+        try c.withLock { conn in
+            try conn.transaction {
+                try conn.execute("DELETE FROM illustpersist;")
+                try conn.execute("DELETE FROM illust_bookmark_state;")
             }
+            // Advance clear epoch strictly AFTER COMMIT succeeds and BEFORE releasing `c.lock`
+            // so no concurrent writer waiting on `c.lock` can slip in with a stale `expectedClearEpoch`.
             clearEpochLock.withLock { $0 &+= 1 }
         }
     }
@@ -332,6 +334,18 @@ public final class IllustHistoryStore: @unchecked Sendable {
 
     public func close() {
         let old: SQLiteConnection? = connLock.withLock {
+            let existing = connection
+            connection = nil
+            return existing
+        }
+        old?.close()
+    }
+
+    /// Permanently closes this store instance so detached background tasks from a retired
+    /// `PixAPRuntime` can never lazily reopen `illustpersist.db`.
+    public func retire() {
+        let old: SQLiteConnection? = connLock.withLock {
+            isRetired = true
             let existing = connection
             connection = nil
             return existing

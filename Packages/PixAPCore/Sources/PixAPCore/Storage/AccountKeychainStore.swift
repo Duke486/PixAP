@@ -25,27 +25,68 @@ public struct AccountCredentialPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// Distinguishes an absent Keychain item (`errSecItemNotFound`) from transient/security
+/// errors (e.g. `errSecInteractionNotAllowed` during pre-first-unlock prewarming).
+public enum AccountCredentialLoadResult: Equatable, Sendable {
+    case value(AccountCredentialPayload)
+    case notFound
+    case failure(Int32)
+}
+
 /// Abstract credential vault so production uses Apple Keychain while unit tests
 /// can inject a deterministic in-memory vault without touching login keychains.
 public protocol AccountCredentialVault: Sendable {
     func load(userId: String) -> AccountCredentialPayload?
+    func loadOutcome(userId: String) -> AccountCredentialLoadResult
     @discardableResult
     func save(_ payload: AccountCredentialPayload, forUserId userId: String) -> Bool
     func delete(userId: String)
     func deleteAll()
 }
 
+public extension AccountCredentialVault {
+    func loadOutcome(userId: String) -> AccountCredentialLoadResult {
+        if let value = load(userId: userId) {
+            return .value(value)
+        }
+        return .notFound
+    }
+}
+
+enum KeychainRawReadResult: Equatable, Sendable {
+    case data(Data)
+    case notFound
+    case failure(Int32)
+}
+
 /// Storage backend abstraction for `KeychainAccountCredentialVault` so unit tests
 /// can deterministically exercise concurrent read/save/delete interleavings.
 protocol KeychainRawBackend: Sendable {
     func readData(service: String, account: String) -> Data?
+    func readDataOutcome(service: String, account: String) -> KeychainRawReadResult
     func writeData(_ data: Data, service: String, account: String) -> Bool
     func deleteData(service: String, account: String)
     func deleteAllData(service: String)
 }
 
+extension KeychainRawBackend {
+    func readDataOutcome(service: String, account: String) -> KeychainRawReadResult {
+        if let data = readData(service: service, account: account) {
+            return .data(data)
+        }
+        return .notFound
+    }
+}
+
 private struct AppleSecurityKeychainBackend: KeychainRawBackend {
     func readData(service: String, account: String) -> Data? {
+        if case .data(let data) = readDataOutcome(service: service, account: account) {
+            return data
+        }
+        return nil
+    }
+
+    func readDataOutcome(service: String, account: String) -> KeychainRawReadResult {
         #if canImport(Security)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -56,10 +97,12 @@ private struct AppleSecurityKeychainBackend: KeychainRawBackend {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        if status == errSecItemNotFound { return .notFound }
+        guard status == errSecSuccess else { return .failure(Int32(status)) }
+        guard let data = result as? Data else { return .notFound }
+        return .data(data)
         #else
-        return nil
+        return .notFound
         #endif
     }
 
@@ -161,10 +204,17 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
     }
 
     public func load(userId: String) -> AccountCredentialPayload? {
-        guard !userId.isEmpty else { return nil }
+        if case .value(let payload) = loadOutcome(userId: userId) {
+            return payload
+        }
+        return nil
+    }
+
+    public func loadOutcome(userId: String) -> AccountCredentialLoadResult {
+        guard !userId.isEmpty else { return .notFound }
         enum InitialLookup {
             case hit(AccountCredentialPayload)
-            case miss(data: Data?, epoch: UInt64, accountVersion: UInt64)
+            case miss(result: KeychainRawReadResult, epoch: UInt64, accountVersion: UInt64)
         }
         let lookup: InitialLookup = lock.withLock {
             if let cached = memoryCache[userId] {
@@ -172,25 +222,32 @@ public final class KeychainAccountCredentialVault: AccountCredentialVault, @unch
             }
             let epoch = globalEpoch
             let ver = accountVersions[userId] ?? 0
-            let data = backend.readData(service: service, account: userId)
-            return .miss(data: data, epoch: epoch, accountVersion: ver)
+            let result = backend.readDataOutcome(service: service, account: userId)
+            return .miss(result: result, epoch: epoch, accountVersion: ver)
         }
         switch lookup {
         case .hit(let cached):
-            return cached
-        case let .miss(data, expectedEpoch, expectedAccountVersion):
-            guard let data,
-                  let decoded = decodePayload(data) else {
-                return nil
-            }
-            return lock.withLock {
-                // Only publish `decoded` into `memoryCache` if no concurrent `save`/`delete`/`deleteAll`
-                // occurred while decoding; otherwise return the current authoritative cache entry.
-                if globalEpoch == expectedEpoch && (accountVersions[userId] ?? 0) == expectedAccountVersion {
-                    memoryCache[userId] = decoded
-                    return decoded
+            return .value(cached)
+        case let .miss(result, expectedEpoch, expectedAccountVersion):
+            switch result {
+            case .notFound:
+                return .notFound
+            case .failure(let status):
+                return .failure(status)
+            case .data(let data):
+                guard let decoded = decodePayload(data) else {
+                    return .notFound
                 }
-                return memoryCache[userId]
+                let published = lock.withLock { () -> AccountCredentialPayload? in
+                    // Only publish `decoded` into `memoryCache` if no concurrent `save`/`delete`/`deleteAll`
+                    // occurred while decoding; otherwise return the current authoritative cache entry.
+                    if globalEpoch == expectedEpoch && (accountVersions[userId] ?? 0) == expectedAccountVersion {
+                        memoryCache[userId] = decoded
+                        return decoded
+                    }
+                    return memoryCache[userId]
+                }
+                return published.map(AccountCredentialLoadResult.value) ?? .notFound
             }
         }
     }

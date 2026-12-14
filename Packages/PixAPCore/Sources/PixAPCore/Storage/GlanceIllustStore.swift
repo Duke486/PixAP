@@ -396,8 +396,11 @@ public final class GlanceIllustStore: @unchecked Sendable {
         guard Self.isWidgetReadAuthorized(on: c, type: type, activeOwner: resolvedActiveOwner()) else {
             return []
         }
+        let orderClause = Self.tableColumns(on: c).contains("thumbnail")
+            ? "ORDER BY (thumbnail IS NOT NULL) DESC, RANDOM()"
+            : "ORDER BY RANDOM()"
         let rows = try c.query(
-            "SELECT * FROM \(Self.table) WHERE type = ? ORDER BY (thumbnail IS NOT NULL) DESC, RANDOM() LIMIT ?;",
+            "SELECT * FROM \(Self.table) WHERE type = ? \(orderClause) LIMIT ?;",
             params: [.text(type), .int(max(1, limit))]
         )
         return rows.map {
@@ -505,8 +508,8 @@ public final class GlanceIllustStore: @unchecked Sendable {
     ) -> Data? {
         if let rowId, rowId > 0,
            let byId = (try? c.query(
-               "SELECT thumbnail FROM \(Self.table) WHERE id = ? AND type = ? LIMIT 1;",
-               params: [.int(rowId), .text(type)]
+               "SELECT thumbnail FROM \(Self.table) WHERE id = ? AND illust_id = ? AND type = ? LIMIT 1;",
+               params: [.int(rowId), .int(illustId), .text(type)]
            ))?.first?.blob("thumbnail") {
             return byId
         }

@@ -44,7 +44,7 @@ public struct ECHConfig: Equatable, Sendable {
             let contentLength = Int(try reader.readUInt16())
             let contentBytes = try reader.readBytes(contentLength)
             let configEnd = reader.offset
-            let rawConfig = data.subdata(in: configStart..<configEnd)
+            let rawConfig = data.subdata(in: (data.startIndex + configStart)..<(data.startIndex + configEnd))
 
             guard version == supportedVersion else { continue }
             var cr = ByteReader(contentBytes)
@@ -912,6 +912,7 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         // EncryptedExtensions (0x08), [CertificateRequest (0x0d)], Certificate (0x0b), CertificateVerify (0x0f), Finished (0x14)
         var verifiedLeafKey: SecKey?
         var gotEncryptedExtensions = false
+        var gotCertificateRequest = false
         var gotCertificate = false
         var gotCertificateVerify = false
         var gotServerFinished = false
@@ -920,15 +921,22 @@ public final class TLS13ECHConnection: @unchecked Sendable {
             let hs = try await readHandshakeMessage()
             switch hs.type {
             case 0x08: // EncryptedExtensions
+                guard !gotEncryptedExtensions else {
+                    throw TLS13ECHError.protocolError("Duplicate EncryptedExtensions")
+                }
                 gotEncryptedExtensions = true
                 transcript.append(hs.rawMessage)
 
             case 0x0D: // CertificateRequest (not expected for Pixiv, skip cleanly)
+                guard gotEncryptedExtensions, !gotCertificate, !gotCertificateRequest else {
+                    throw TLS13ECHError.protocolError("Unexpected CertificateRequest ordering")
+                }
+                gotCertificateRequest = true
                 transcript.append(hs.rawMessage)
 
             case 0x0B: // Certificate
-                guard gotEncryptedExtensions else {
-                    throw TLS13ECHError.protocolError("Certificate arrived before EncryptedExtensions")
+                guard gotEncryptedExtensions, !gotCertificate else {
+                    throw TLS13ECHError.protocolError("Unexpected Certificate ordering")
                 }
                 let certDERs = try Self.parseCertificateMessage(hs.body)
                 verifiedLeafKey = try await Self.verifyCertificateChain(certDERs, hostname: innerHost)
@@ -936,8 +944,8 @@ public final class TLS13ECHConnection: @unchecked Sendable {
                 transcript.append(hs.rawMessage)
 
             case 0x0F: // CertificateVerify
-                guard gotCertificate, let pubKey = verifiedLeafKey else {
-                    throw TLS13ECHError.protocolError("CertificateVerify arrived before Certificate")
+                guard gotCertificate, !gotCertificateVerify, let pubKey = verifiedLeafKey else {
+                    throw TLS13ECHError.protocolError("Unexpected CertificateVerify ordering")
                 }
                 let preVerifyHash = suite.hash(transcript)
                 try Self.verifyCertificateVerify(hs.body, publicKey: pubKey, transcriptHash: preVerifyHash)
@@ -1138,8 +1146,8 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         keyShareBody.append(keyShareEntry)
         appendExtension(to: &exts, type: 0x0033, body: keyShareBody)
 
-        // 5) signature_algorithms (0x000d)
-        let sigAlgs: [UInt16] = [0x0403, 0x0804, 0x0503, 0x0805, 0x0603, 0x0806, 0x0401, 0x0501, 0x0601]
+        // 5) signature_algorithms (0x000d) - RFC 8446 §4.2.3 (ECDSA + RSA-PSS only)
+        let sigAlgs: [UInt16] = [0x0403, 0x0804, 0x0503, 0x0805, 0x0603, 0x0806]
         var sigBody = Data()
         sigBody.appendUInt16(UInt16(sigAlgs.count * 2))
         for alg in sigAlgs { sigBody.appendUInt16(alg) }
@@ -1275,14 +1283,18 @@ public final class TLS13ECHConnection: @unchecked Sendable {
     }
 
     static func verifyCertificateChain(_ certDERs: [Data], hostname: String) async throws -> SecKey {
+        let trimmedHost = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else {
+            throw TLS13ECHError.certificateVerificationFailed("Empty verification hostname")
+        }
         let boxed: UncheckedSendableBox<SecKey> = try await withCheckedThrowingContinuation { cont in
             certVerifyQueue.async {
                 let secCerts: [SecCertificate] = certDERs.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
-                guard !secCerts.isEmpty else {
-                    cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("Empty certificate chain"))
+                guard !secCerts.isEmpty, secCerts.count == certDERs.count else {
+                    cont.resume(throwing: TLS13ECHError.certificateVerificationFailed("Invalid or empty certificate chain"))
                     return
                 }
-                let policy = SecPolicyCreateSSL(true, hostname as CFString)
+                let policy = SecPolicyCreateSSL(true, trimmedHost as CFString)
                 var trustRef: SecTrust?
                 let status = SecTrustCreateWithCertificates(secCerts as CFArray, policy, &trustRef)
                 guard status == errSecSuccess, let trust = trustRef else {
@@ -1323,9 +1335,6 @@ public final class TLS13ECHConnection: @unchecked Sendable {
         case 0x0804: secAlgorithm = .rsaSignatureMessagePSSSHA256
         case 0x0805: secAlgorithm = .rsaSignatureMessagePSSSHA384
         case 0x0806: secAlgorithm = .rsaSignatureMessagePSSSHA512
-        case 0x0401: secAlgorithm = .rsaSignatureMessagePKCS1v15SHA256
-        case 0x0501: secAlgorithm = .rsaSignatureMessagePKCS1v15SHA384
-        case 0x0601: secAlgorithm = .rsaSignatureMessagePKCS1v15SHA512
         default:
             throw TLS13ECHError.signatureVerificationFailed("Unsupported SignatureScheme 0x\(String(scheme, radix: 16))")
         }

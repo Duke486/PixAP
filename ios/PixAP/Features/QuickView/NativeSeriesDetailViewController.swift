@@ -368,6 +368,7 @@ final class NativeSeriesDetailViewController: UIViewController,
 
     private func toggleBookmark(id: Int, isPrivate: Bool) {
         guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previousBookmarked = artworks[idx].isBookmarked
         let nextState = isPrivate ? true : !previousBookmarked
         applySeriesArtworkBookmark(id: id, isBookmarked: nextState)
@@ -376,18 +377,12 @@ final class NativeSeriesDetailViewController: UIViewController,
             guard let self else { return }
             let actual: Bool?
             if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: true,
-                    isPrivate: true
-                )
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
                 actual = ok ? true : nil
             } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked
-                )
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
             }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
             if let actual {
                 self.applySeriesArtworkBookmark(id: id, isBookmarked: actual)
             } else {

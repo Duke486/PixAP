@@ -170,6 +170,9 @@ final class PixAPBookmarkSyncTests: XCTestCase {
 
         // A second recommend call coalesces onto the earlier in-flight GET (started before the toggle).
         let coalescedRecommendTask = Task { try await runtime.api.getRecommend() }
+        while await runtime.api.coalescedGETJoinCountForTesting < 1 {
+            await Task.yield()
+        }
 
         // Release both slow GETs returning stale `is_bookmarked: false`.
         await gate.releaseAll()
@@ -626,5 +629,262 @@ final class PixAPBookmarkSyncTests: XCTestCase {
         let states = try store2.bookmarkStates(forAccountKey: "user:999")
         XCTAssertEqual(states[10001], true)
         XCTAssertNil(states[10002])
+    }
+
+    func testSerializedConcurrentBookmarkWritesPreventOutOfOrderCorruption() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-serial-bm-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "com.duke486.pixap.test.serialbm.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let (rt, _) = try makeLiveRuntime(dir: dir, suite: suite, accounts: [("100", "tokA")])
+        defer { rt.closeAllDatabases() }
+
+        let firstGate = RequestGate()
+        let order = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+        await rt.api.setRequestOverrideForTesting { req in
+            let path = req.url.path
+            order.withLock { $0.append("\(req.method) \(path)") }
+            if path == "/v2/illust/bookmark/add" {
+                await firstGate.arriveAndPause()
+            }
+            return PixAPHTTPResponse(statusCode: 200, headers: [:], data: Data("{}".utf8))
+        }
+
+        // Seed history row & cache
+        try rt.historyStore.insert(IllustHistoryRecord(
+            illustId: 888, userId: 1, pictureUrl: "https://i.pximg.net/888.jpg",
+            title: "888", userName: "A", time: 1700000000000
+        ))
+
+        let addTask = Task { try await rt.api.postLikeIllust(id: 888) }
+        await firstGate.waitUntilEntered(count: 1)
+
+        // Rapid second tap (delete) starts while add is still in-flight: must queue AFTER add, not race ahead.
+        let deleteTask = Task { try await rt.api.postUnlikeIllust(id: 888) }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        // Only the first POST should have hit the network while gated.
+        XCTAssertEqual(order.withLock { $0 }, ["POST /v2/illust/bookmark/add"])
+
+        await firstGate.releaseAll()
+        try await addTask.value
+        try await deleteTask.value
+
+        XCTAssertEqual(order.withLock { $0 }, ["POST /v2/illust/bookmark/add", "POST /v1/illust/bookmark/delete"])
+        let states = try rt.historyStore.bookmarkStates(forAccountKey: "user:100")
+        XCTAssertEqual(states[888], false)
+
+        // Synchronous pre-flight scope mismatch must NOT leak a continuation or deadlock subsequent writes.
+        let wrongScope = AuthSessionManager.ActiveAccountScopeSnapshot(
+            isDemoMode: false,
+            userId: "999",
+            accountCount: 1,
+            accountStoreReadable: true,
+            epoch: 99
+        )
+        do {
+            try await rt.api.postLikeIllust(id: 888, expectedScope: wrongScope)
+            XCTFail("Expected CancellationError on mismatched scope")
+        } catch is CancellationError {}
+        // Follow-up valid write on the same illustId must succeed immediately without hanging.
+        try await rt.api.postLikeIllust(id: 888)
+        let afterRecovery = try rt.historyStore.bookmarkStates(forAccountKey: "user:100")
+        XCTAssertEqual(afterRecovery[888], true)
+    }
+
+    func testDeletingLocalHistoryPreservesExplicitBookmarkGuardAgainstSlowGET() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-del-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "com.duke486.pixap.test.delguard.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let (rt, _) = try makeLiveRuntime(dir: dir, suite: suite, accounts: [("100", "tokA")])
+        defer { rt.closeAllDatabases() }
+
+        let slowGate = RequestGate()
+        let illustJSON = makeIllustJSON(id: 777, isBookmarked: false)
+        await rt.api.setRequestOverrideForTesting { req in
+            if req.url.path == "/v1/illust/recommended" {
+                await slowGate.arriveAndPause()
+                return PixAPHTTPResponse(
+                    statusCode: 200,
+                    headers: [:],
+                    data: Data(#"{"illusts":[\#(illustJSON)],"next_url":null}"#.utf8)
+                )
+            }
+            return PixAPHTTPResponse(statusCode: 200, headers: [:], data: Data("{}".utf8))
+        }
+
+        let slowGet = Task { try await rt.api.getRecommend() }
+        await slowGate.waitUntilEntered(count: 1)
+
+        try await rt.api.postLikeIllust(id: 777)
+        try rt.historyStore.delete(illustId: 777)
+        try rt.historyStore.deleteAll()
+
+        await slowGate.releaseAll()
+        let resp = try await slowGet.value
+        XCTAssertEqual(resp.illusts.first?.isBookmarked, true)
+        let cached = await rt.api.cachedIllust(id: 777)
+        XCTAssertEqual(cached?.isBookmarked, true)
+    }
+
+    func testDemoModeColdLaunchRecordHistoryAutoRekeysBeforeInsertWithoutLosingOldHistory() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-demo-autorekey-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "com.duke486.pixap.test.demoautorekey.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let base = DemoGalleryCatalog.artworks
+        let order1 = base
+        let order2 = Array(base.reversed())
+        let targetFile = order1[1].file // Slot #2 in session 1
+
+        // Session 1: view & bookmark slot #2 (`targetFile`)
+        let defaults1 = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let rt1 = PixAPRuntime(
+            demoModeOverride: true,
+            defaults: defaults1,
+            documentsDirectory: dir,
+            appGroupDirectory: nil,
+            cachesDirectory: dir,
+            credentialVault: InMemoryAccountCredentialVault(),
+            demoShuffledArtworksOverride: order1
+        )
+        let ill1 = try await rt1.api.getIllustDetail(id: 2)
+        rt1.recordHistory(illust: ill1)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        _ = try await rt1.setBookmarked(illustId: 2, bookmarked: true)
+        rt1.closeAllDatabases()
+
+        // Session 2: reshuffled `order2` where another artwork occupies slot #2.
+        // Do NOT call `syncDemoHistoryToCurrentCatalog()` manually; browse new slot #2 directly!
+        let defaults2 = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let rt2 = PixAPRuntime(
+            demoModeOverride: true,
+            defaults: defaults2,
+            documentsDirectory: dir,
+            appGroupDirectory: nil,
+            cachesDirectory: dir,
+            credentialVault: InMemoryAccountCredentialVault(),
+            demoShuffledArtworksOverride: order2
+        )
+        defer { rt2.closeAllDatabases() }
+        let newSlot2 = try await rt2.api.getIllustDetail(id: 2)
+        XCTAssertFalse(newSlot2.imageUrls.large.hasSuffix(targetFile))
+        rt2.recordHistory(illust: newSlot2)
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        let history = try rt2.historyStore.all()
+        XCTAssertTrue(
+            history.contains(where: { $0.pictureUrl.hasSuffix(targetFile) }),
+            "Session 1 artwork must be preserved at its rekeyed slot instead of overwritten by new slot #2"
+        )
+        XCTAssertEqual(history.count, 2)
+    }
+
+    func testTransientKeychainReadErrorThrowsInsteadOfReturningEmptyTokensAndProfileUpdatePreservesVault() async throws {
+        final class TransientFailingVault: AccountCredentialVault, @unchecked Sendable {
+            private let lock = OSAllocatedUnfairLock<(failReads: Bool, payload: AccountCredentialPayload?, saveCalls: Int)>(
+                initialState: (false, nil, 0)
+            )
+
+            func setFailReads(_ fail: Bool) { lock.withLock { $0.failReads = fail } }
+            var saveCallCount: Int { lock.withLock { $0.saveCalls } }
+            var storedPayload: AccountCredentialPayload? { lock.withLock { $0.payload } }
+
+            func load(userId: String) -> AccountCredentialPayload? {
+                if case .value(let p) = loadOutcome(userId: userId) { return p }
+                return nil
+            }
+
+            func loadOutcome(userId: String) -> AccountCredentialLoadResult {
+                lock.withLock { state in
+                    if state.failReads { return .failure(-25308) }
+                    if let payload = state.payload { return .value(payload) }
+                    return .notFound
+                }
+            }
+
+            @discardableResult
+            func save(_ payload: AccountCredentialPayload, forUserId userId: String) -> Bool {
+                lock.withLock { state in
+                    state.saveCalls += 1
+                    state.payload = payload
+                    return true
+                }
+            }
+
+            func delete(userId: String) { lock.withLock { $0.payload = nil } }
+            func deleteAll() { lock.withLock { $0.payload = nil } }
+        }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pixap-kc-err-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let loc = StorageLocations(documentsDirectory: dir, demoMode: false, appGroupDirectory: nil, cachesDirectory: dir)
+        let vault = TransientFailingVault()
+        let store = AccountStore(locations: loc, credentialVault: vault)
+        defer { store.close() }
+
+        let saved = try store.insert(AccountRecord(
+            accessToken: "real_access",
+            refreshToken: "real_refresh",
+            deviceToken: "dev",
+            userId: "555",
+            userImage: "https://i.pximg.net/old.jpg",
+            name: "Old",
+            account: "old_handle",
+            mailAddress: "a@b.c",
+            isPremium: 0,
+            xRestrict: 0,
+            isMailAuthorized: 1
+        ))
+        XCTAssertEqual(vault.saveCallCount, 1)
+
+        // Simulate transient Keychain lock (-25308): allAccounts() must throw instead of silently returning empty tokens!
+        vault.setFailReads(true)
+        XCTAssertThrowsError(try store.allAccounts())
+
+        // Profile metadata update must NOT touch Keychain or overwrite real tokens.
+        let rowId = try XCTUnwrap(saved.id)
+        try store.updateProfileMetadata(id: rowId, userImage: "https://i.pximg.net/new.jpg", name: "New", account: "new_handle")
+        XCTAssertEqual(vault.saveCallCount, 1)
+
+        vault.setFailReads(false)
+        let reloaded = try store.allAccounts()
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded[0].accessToken, "real_access")
+        XCTAssertEqual(reloaded[0].refreshToken, "real_refresh")
+        XCTAssertEqual(reloaded[0].name, "New")
+        XCTAssertEqual(reloaded[0].userImage, "https://i.pximg.net/new.jpg")
+
+        // Verify AuthSessionManager heals automatically once Keychain unlocks after a pre-first-unlock launch.
+        vault.setFailReads(true)
+        let suite = "com.duke486.pixap.test.kcheal.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettingsStore(defaults: defaults, isDemoMode: false)
+        let hoster = HosterStore(settings: settings)
+        let network = PixivNetworkEngine(settings: settings, hoster: hoster)
+        let auth = AuthSessionManager(accountStore: store, settings: settings, network: network)
+        XCTAssertFalse(auth.activeScopeSnapshot.accountStoreReadable)
+        XCTAssertNil(auth.activeScopeSnapshot.persistenceAccountKey)
+
+        vault.setFailReads(false)
+        let recovered = await auth.activeAccount()
+        XCTAssertEqual(recovered?.userId, "555")
+        XCTAssertEqual(recovered?.accessToken, "real_access")
+        XCTAssertTrue(auth.activeScopeSnapshot.accountStoreReadable)
+        XCTAssertEqual(auth.activeScopeSnapshot.persistenceAccountKey, "user:555")
     }
 }

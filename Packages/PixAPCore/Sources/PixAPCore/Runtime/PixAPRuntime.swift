@@ -139,6 +139,7 @@ public final class PixAPRuntime: @unchecked Sendable {
         }
         if let old {
             old.retiredState.withLock { $0 = true }
+            old.historyStore.retire()
             old.closeAllDatabases()
             Task.detached(priority: .utility) {
                 await old.downloads.cancelAllActive()
@@ -149,6 +150,9 @@ public final class PixAPRuntime: @unchecked Sendable {
         return replacement
     }
 
+    private static let nextRuntimeInstanceIDLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    public let runtimeInstanceID: UInt64
+    private let demoHistorySyncState = OSAllocatedUnfairLock<(synced: Bool, task: Task<Void, Never>?)>(initialState: (false, nil))
     private let retiredState = OSAllocatedUnfairLock<Bool>(initialState: false)
     public var isRetired: Bool { retiredState.withLock { $0 } }
 
@@ -192,6 +196,10 @@ public final class PixAPRuntime: @unchecked Sendable {
         isPadDevice: Bool? = nil,
         demoShuffledArtworksOverride: [DemoGalleryItem]? = nil
     ) {
+        self.runtimeInstanceID = Self.nextRuntimeInstanceIDLock.withLock { id in
+            id &+= 1
+            return id
+        }
         let isPad = isPadDevice ?? Self.resolveIsPadDevice()
         let demoActive = demoModeOverride ?? AppSettingsStore.isDemoModeEnabled(defaults: defaults)
         self.locations = StorageLocations(
@@ -275,10 +283,11 @@ public final class PixAPRuntime: @unchecked Sendable {
         let network = self.network
         let downloads = self.downloads
         let isDemo = settings.isDemoMode
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { [weak self] in
             accountStore.ensurePreMigrationBackupIfNeeded()
             try? muteStore.reload()
             if isDemo {
+                await self?.ensureDemoHistorySyncedIfNeeded()
                 muteStore.seedDemoSamplesIfNeeded(settings: settings)
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 browsingStatsStore.seedDemoStatsIfNeeded(targetAccountKey: BrowsingStatsAccountScope.guestKey)
@@ -303,6 +312,8 @@ public final class PixAPRuntime: @unchecked Sendable {
         if settings.isDemoMode {
             muteStore.seedDemoSamplesIfNeeded(settings: settings)
             Task.detached(priority: .utility) { [weak self, browsingStatsStore, imagePipeline] in
+                guard self?.isRetired != true else { return }
+                await self?.ensureDemoHistorySyncedIfNeeded()
                 guard self?.isRetired != true else { return }
                 browsingStatsStore.seedDemoStatsIfNeeded()
                 guard self?.isRetired != true else { return }
@@ -437,23 +448,47 @@ public final class PixAPRuntime: @unchecked Sendable {
     }
 
     public func saveArtwork(illustId: Int, pageIndex: Int = 0, forceRetry: Bool = false) async throws -> EnqueueSaveOutcome {
-        let illust = try await api.getIllustDetail(id: illustId, preferCache: true)
+        let requestScope = auth.activeScopeSnapshot
+        let illust = try await api.getIllustDetail(id: illustId, preferCache: true, expectedScope: requestScope)
         let outcome = try await downloads.enqueue(illust: illust, pageIndex: pageIndex, forceRetry: forceRetry)
         if settings.starAfterSave && !illust.isBookmarked {
             let restrict = settings.defaultPrivateLike ? "private" : "public"
-            try? await api.postLikeIllust(id: illustId, restrict: restrict)
+            try? await api.postLikeIllust(id: illustId, restrict: restrict, expectedScope: requestScope)
         }
         return outcome
     }
 
     public func saveAllPages(illustId: Int) async throws -> Int {
-        let illust = try await api.getIllustDetail(id: illustId, preferCache: true)
+        let requestScope = auth.activeScopeSnapshot
+        let illust = try await api.getIllustDetail(id: illustId, preferCache: true, expectedScope: requestScope)
         let added = try await downloads.enqueueAllPages(illust: illust)
         if settings.starAfterSave && !illust.isBookmarked {
             let restrict = settings.defaultPrivateLike ? "private" : "public"
-            try? await api.postLikeIllust(id: illustId, restrict: restrict)
+            try? await api.postLikeIllust(id: illustId, restrict: restrict, expectedScope: requestScope)
         }
         return added
+    }
+
+    /// Runs `syncDemoHistoryToCurrentCatalog()` at most once per DemoMode session (single-flight),
+    /// ensuring persisted history rows are rekeyed to the new shuffled slots BEFORE any new
+    /// `recordHistory` write can overwrite an old slot's `illust_id`.
+    public func ensureDemoHistorySyncedIfNeeded() async {
+        guard settings.isDemoMode, !isRetired else { return }
+        let existingOrNew: Task<Void, Never>? = demoHistorySyncState.withLock { state in
+            if state.synced { return nil }
+            if let existing = state.task { return existing }
+            let task = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                await self.syncDemoHistoryToCurrentCatalog()
+                self.demoHistorySyncState.withLock { s in
+                    s.synced = true
+                    s.task = nil
+                }
+            }
+            state.task = task
+            return task
+        }
+        await existingOrNew?.value
     }
 
     /// Rekeys persisted DemoMode history records to match this session's shuffled artwork slot IDs
@@ -488,6 +523,7 @@ public final class PixAPRuntime: @unchecked Sendable {
             let cycle = max(0, rec.illustId - 1) / count
             return baseSlot + cycle * count
         }
+        demoHistorySyncState.withLock { $0.synced = true }
     }
 
     public func recordHistory(
@@ -513,8 +549,13 @@ public final class PixAPRuntime: @unchecked Sendable {
             sanityLevel: illust.sanityLevel
         )
         let isBookmarked = illust.isBookmarked
+        let isDemo = settings.isDemoMode
         Task.detached(priority: .userInitiated) { [weak self, historyStore, auth] in
             guard let self, !self.isRetired else { return }
+            if isDemo {
+                await self.ensureDemoHistorySyncedIfNeeded()
+                guard !self.isRetired else { return }
+            }
             guard auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
             _ = try? historyStore.insert(
                 record,

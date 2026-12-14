@@ -1087,15 +1087,11 @@ private struct BookmarkTagEditorSheet: View {
     private func saveBookmark() {
         guard !isSaving else { return }
         isSaving = true
-        let restrict = currentRestrict
-        let tags = Array(orderedSelectedTags.prefix(10))
+        let restrict = currentRestrict, tags = Array(orderedSelectedTags.prefix(10)), scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task {
-            let ok = await NativeCoreService.shared.saveIllustBookmark(
-                id: illustId,
-                restrict: restrict,
-                tags: tags
-            )
+            let ok = await NativeCoreService.shared.saveIllustBookmark(id: illustId, restrict: restrict, tags: tags, expectedScope: scope)
             isSaving = false
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
             if ok {
                 NativeHUD.showSuccess(l10n("bookmark_saved", fallback: "已保存收藏"))
                 onComplete(true)
@@ -1108,9 +1104,11 @@ private struct BookmarkTagEditorSheet: View {
     private func removeBookmark() {
         guard !isSaving else { return }
         isSaving = true
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task {
-            let ok = await NativeCoreService.shared.removeIllustBookmark(id: illustId)
+            let ok = await NativeCoreService.shared.removeIllustBookmark(id: illustId, expectedScope: scope)
             isSaving = false
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(scope) else { return }
             if ok {
                 NativeHUD.showSuccess(l10n("bookmark_removed", fallback: "已取消收藏"))
                 onComplete(false)

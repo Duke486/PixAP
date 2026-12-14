@@ -73,6 +73,10 @@ final class UgoiraFramePlayer {
     private var inFlightIndices: Set<Int> = []
     private var failedIndices: Set<Int> = []
     private var transientSkipIndices: Set<Int> = []
+    private var transientFailureCounts: [Int: Int] = [:]
+    private var transientRetryNotBefore: [Int: CFTimeInterval] = [:]
+    private let maxConsecutiveTransientFailures = 3
+    private let transientRetryCooldownSeconds: CFTimeInterval = 1.2
     private var didNotifyLocalDecodeFailure = false
     private var decodeOperations: [Int: BlockOperation] = [:]
     private var remoteTokens: [Int: UUID] = [:]
@@ -209,6 +213,9 @@ final class UgoiraFramePlayer {
     func handleMemoryWarning() {
         frameCache.removeAllObjects()
         cachedIndices.removeAll()
+        transientSkipIndices.removeAll()
+        transientFailureCounts.removeAll()
+        transientRetryNotBefore.removeAll()
         let hasReloadableBacking = frames.contains { ($0.path?.isEmpty == false) || ($0.url?.isEmpty == false) }
         if hasReloadableBacking {
             preloadedImages.removeAll(keepingCapacity: false)
@@ -233,6 +240,8 @@ final class UgoiraFramePlayer {
         inFlightIndices.removeAll()
         failedIndices.removeAll()
         transientSkipIndices.removeAll()
+        transientFailureCounts.removeAll()
+        transientRetryNotBefore.removeAll()
         didNotifyLocalDecodeFailure = false
         lastDecodedFrameCost = 0
         frameCache.removeAllObjects()
@@ -282,7 +291,9 @@ final class UgoiraFramePlayer {
                 displayedIndex = currentIndex
                 onFrame?(img, currentIndex, frames.count)
                 prefetchWindow(around: currentIndex)
-            } else if failedIndices.contains(currentIndex) || transientSkipIndices.remove(currentIndex) != nil {
+            } else if failedIndices.contains(currentIndex)
+                || transientSkipIndices.remove(currentIndex) != nil
+                || CACurrentMediaTime() < (transientRetryNotBefore[currentIndex] ?? 0) {
                 if let nextValid = nextNonFailedIndex(after: currentIndex) {
                     currentIndex = nextValid
                     prefetchWindow(around: currentIndex)
@@ -322,7 +333,9 @@ final class UgoiraFramePlayer {
                 onFrame?(nextImage, nextIndex, frames.count)
                 prefetchWindow(around: nextIndex)
                 steps += 1
-            } else if failedIndices.contains(nextIndex) || transientSkipIndices.remove(nextIndex) != nil {
+            } else if failedIndices.contains(nextIndex)
+                || transientSkipIndices.remove(nextIndex) != nil
+                || CACurrentMediaTime() < (transientRetryNotBefore[nextIndex] ?? 0) {
                 // Keep previous valid visual frame on screen while consuming the failed frame's
                 // own exact delay so all subsequent frames stay 100% aligned with their delays.
                 accumulatedElapsed -= currentDelay
@@ -417,10 +430,13 @@ final class UgoiraFramePlayer {
         let gen = generation
         let targetMaxPx = maxPixelDimension
 
+        let nowMedia = CACurrentMediaTime()
         for idx in ordered {
             guard cachedImage(at: idx) == nil,
                   !inFlightIndices.contains(idx),
-                  !failedIndices.contains(idx) else {
+                  !failedIndices.contains(idx),
+                  !transientSkipIndices.contains(idx),
+                  nowMedia >= (transientRetryNotBefore[idx] ?? 0) else {
                 continue
             }
             let frame = frames[idx]
@@ -497,6 +513,8 @@ final class UgoiraFramePlayer {
             lastDecodedFrameCost = max(lastDecodedFrameCost, cost)
         }
         transientSkipIndices.remove(idx)
+        transientFailureCounts.removeValue(forKey: idx)
+        transientRetryNotBefore.removeValue(forKey: idx)
         frameCache.setObject(image, forKey: NSNumber(value: idx), cost: cost)
         cachedIndices.insert(idx)
         if idx == currentIndex && displayedIndex != idx {
@@ -517,9 +535,23 @@ final class UgoiraFramePlayer {
                 onAllFramesFailed?()
             }
         } else {
-            // Transient memory-pressure or network decode failure: skip once for the current
-            // playback cycle without permanently blacklisting the frame.
-            transientSkipIndices.insert(idx)
+            // Transient memory-pressure or remote decode failure: skip once for the current
+            // cycle, but escalate to `failedIndices` after repeated consecutive failures so
+            // persistently unplayable streams cannot spin forever at 60fps.
+            let failures = (transientFailureCounts[idx] ?? 0) + 1
+            transientFailureCounts[idx] = failures
+            if failures >= maxConsecutiveTransientFailures {
+                transientSkipIndices.remove(idx)
+                transientRetryNotBefore.removeValue(forKey: idx)
+                failedIndices.insert(idx)
+                if failedIndices.count >= frames.count {
+                    pause()
+                    onAllFramesFailed?()
+                }
+            } else {
+                transientSkipIndices.insert(idx)
+                transientRetryNotBefore[idx] = CACurrentMediaTime() + transientRetryCooldownSeconds
+            }
         }
     }
 

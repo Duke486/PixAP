@@ -656,28 +656,37 @@ extension UpdateManager {
         isLoadingRecentReleases = true
         recentReleasesLoadFailed = false
         let allowAnonymous = PixAPRuntime.shared.settings.anonymousUsageCountingEnabled
+        recentReleasesGeneration &+= 1
+        let generation = recentReleasesGeneration
         recentReleasesTask?.cancel()
         recentReleasesTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isLoadingRecentReleases = false
-                self.recentReleasesTask = nil
+                if self.recentReleasesGeneration == generation {
+                    self.isLoadingRecentReleases = false
+                    self.recentReleasesTask = nil
+                }
             }
             do {
                 let fetched = try await ReleaseNotesLocalizer.fetchRecentReleases(
                     allowAnonymousEndpoint: allowAnonymous,
                     limit: 6
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.recentReleasesGeneration == generation else { return }
                 if !fetched.isEmpty {
-                    self.recentReleases = fetched
+                    let isDegradedSameTop = fetched.first?.hasUsableReleaseNotes != true
+                        && self.recentReleases.first?.hasUsableReleaseNotes == true
+                        && self.recentReleases.first?.tagName == fetched.first?.tagName
+                    if !isDegradedSameTop {
+                        self.recentReleases = fetched
+                    }
                     self.recentReleasesLoadFailed = false
                     self.backfillReleaseNotesIfNeeded(from: fetched)
                 } else if self.recentReleases.isEmpty {
                     self.recentReleasesLoadFailed = true
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.recentReleasesGeneration == generation else { return }
                 if self.recentReleases.isEmpty {
                     self.recentReleasesLoadFailed = true
                 }

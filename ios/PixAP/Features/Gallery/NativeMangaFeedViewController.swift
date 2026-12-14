@@ -697,6 +697,7 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?) {
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task { @MainActor [weak self] in
             guard let self else { return }
             let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
@@ -704,7 +705,8 @@ final class NativeMangaFeedViewController: UIViewController,
                 PixAPNavigationBus.navigate(.login)
                 return
             }
-            guard let index = self.artworks.firstIndex(where: { $0.id == id }) else { return }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  let index = self.artworks.firstIndex(where: { $0.id == id }) else { return }
             let current = self.artworks[index]
             let previousBookmarked = current.isBookmarked
             let nextBookmarked = explicitTarget ?? (forcePrivate == true ? true : !previousBookmarked)
@@ -720,21 +722,14 @@ final class NativeMangaFeedViewController: UIViewController,
 
             let confirmed: Bool?
             if let explicitTarget {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: explicitTarget,
-                    isPrivate: forcePrivate
-                )
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: explicitTarget, isPrivate: forcePrivate, expectedScope: requestScope)
                 confirmed = ok ? explicitTarget : nil
             } else {
-                confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked,
-                    forcePrivate: forcePrivate
-                )
+                confirmed = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, forcePrivate: forcePrivate, expectedScope: requestScope)
             }
 
-            guard self.bookmarkRequestGenerations[id] == requestGen else { return }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
+                  self.bookmarkRequestGenerations[id] == requestGen else { return }
             if let confirmed {
                 if let latestIdx = self.artworks.firstIndex(where: { $0.id == id }),
                    self.artworks[latestIdx].isBookmarked != confirmed {

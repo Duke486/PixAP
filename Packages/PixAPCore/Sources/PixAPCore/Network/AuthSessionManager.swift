@@ -288,16 +288,36 @@ public actor AuthSessionManager {
         }
     }
 
+    /// Automatically retries loading persisted accounts if startup occurred while Keychain
+    /// was temporarily unavailable (e.g. pre-first-unlock iOS app prewarming), healing the
+    /// session instead of leaving the user stuck logged out until force-quit.
+    @discardableResult
+    public func recoverAccountsIfUnreadable() -> Bool {
+        guard !accountStoreReadable, !settings.isDemoMode else { return accountStoreReadable }
+        guard let loaded = try? accountStore.allAccounts() else { return false }
+        cachedAccounts = loaded
+        accountStoreReadable = true
+        if settings.accountSelectIndex >= cachedAccounts.count {
+            settings.accountSelectIndex = max(0, cachedAccounts.count - 1)
+        }
+        publishScopeSnapshot(forceEpochIncrement: true)
+        NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
+        return true
+    }
+
     public func allAccounts() -> [AccountRecord] {
-        cachedAccounts
+        _ = recoverAccountsIfUnreadable()
+        return cachedAccounts
     }
 
     public func activeIndex() -> Int {
+        _ = recoverAccountsIfUnreadable()
         guard !cachedAccounts.isEmpty else { return 0 }
         return min(max(0, settings.accountSelectIndex), cachedAccounts.count - 1)
     }
 
     public func activeAccount() -> AccountRecord? {
+        _ = recoverAccountsIfUnreadable()
         guard !cachedAccounts.isEmpty else { return nil }
         return cachedAccounts[activeIndex()]
     }
@@ -339,8 +359,17 @@ public actor AuthSessionManager {
             cachedAccounts.removeAll { $0.id == id }
         } else {
             try accountStore.delete(id: id)
-            cachedAccounts = try accountStore.allAccounts()
-            accountStoreReadable = true
+            if let reloaded = try? accountStore.allAccounts() {
+                cachedAccounts = reloaded
+                accountStoreReadable = true
+            } else {
+                cachedAccounts.removeAll { $0.id == id }
+                if cachedAccounts.isEmpty {
+                    // Underlying store is still unreadable (another account's Keychain item failed);
+                    // stay fail-closed instead of treating an unknown state as guest.
+                    accountStoreReadable = false
+                }
+            }
         }
         if !removedActiveAccount,
            let previousActiveUserId,
@@ -493,8 +522,17 @@ public actor AuthSessionManager {
             }
             if stillExists {
                 try accountStore.update(refreshed)
-                cachedAccounts = try accountStore.allAccounts()
-                accountStoreReadable = true
+                if let reloaded = try? accountStore.allAccounts() {
+                    cachedAccounts = reloaded
+                    accountStoreReadable = true
+                } else if let idx = cachedAccounts.firstIndex(where: { existing in
+                    if let id = account.id {
+                        return existing.id == id && (account.userId.isEmpty || existing.userId == account.userId)
+                    }
+                    return !account.userId.isEmpty ? existing.userId == account.userId : existing.refreshToken == account.refreshToken
+                }) {
+                    cachedAccounts[idx] = refreshed
+                }
                 publishScopeSnapshot(incrementEpoch: false)
                 NotificationCenter.default.postOnMain(name: .pixapAccountDidChange)
             }
@@ -544,7 +582,14 @@ public actor AuthSessionManager {
         if settings.isDemoMode {
             cachedAccounts[idx] = updated
         } else {
-            try? accountStore.update(updated)
+            if let rowId = updated.id {
+                try? accountStore.updateProfileMetadata(
+                    id: rowId,
+                    userImage: updated.userImage,
+                    name: updated.name,
+                    account: updated.account
+                )
+            }
             if let reloaded = try? accountStore.allAccounts() {
                 cachedAccounts = reloaded
             } else {
@@ -575,8 +620,14 @@ public actor AuthSessionManager {
             )
         }
         let saved = try accountStore.upsertByUserId(record)
-        cachedAccounts = try accountStore.allAccounts()
-        accountStoreReadable = true
+        if let reloaded = try? accountStore.allAccounts() {
+            cachedAccounts = reloaded
+            accountStoreReadable = true
+        } else {
+            cachedAccounts.removeAll { $0.userId == saved.userId }
+            cachedAccounts.append(saved)
+            accountStoreReadable = !saved.userId.isEmpty
+        }
         if let idx = cachedAccounts.firstIndex(where: { $0.userId == saved.userId }) {
             settings.accountSelectIndex = idx
         }

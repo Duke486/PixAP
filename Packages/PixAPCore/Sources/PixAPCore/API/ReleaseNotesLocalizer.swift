@@ -505,6 +505,7 @@ public enum ReleaseNotesLocalizer {
     ) async throws -> [ReleaseHistoryEntry] {
         let targetCount = max(1, limit)
         var lastError: Error?
+        var degradedAnonymousFallback: [ReleaseHistoryEntry] = []
 
         if allowAnonymousEndpoint, let endpoint = anonymousEndpointOverride ?? UpdateClient.anonymousUpdateEndpoint {
             do {
@@ -514,10 +515,16 @@ public enum ReleaseNotesLocalizer {
                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     let recent = parseRecentReleasesArray(json["recent_releases"], limit: targetCount)
                     if !recent.isEmpty {
-                        return recent
-                    }
-                    if let single = try? UpdateClient.parseReleasePayload(data, currentVersion: "0.0.0") {
-                        return [single.asHistoryEntry]
+                        if recent.first?.hasUsableReleaseNotes == true {
+                            return recent
+                        }
+                        degradedAnonymousFallback = recent
+                    } else if let single = try? UpdateClient.parseReleasePayload(data, currentVersion: "0.0.0") {
+                        let entry = single.asHistoryEntry
+                        if entry.hasUsableReleaseNotes {
+                            return [entry]
+                        }
+                        degradedAnonymousFallback = [entry]
                     }
                 }
             } catch {
@@ -571,6 +578,14 @@ public enum ReleaseNotesLocalizer {
             return [info.asHistoryEntry]
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+            if !degradedAnonymousFallback.isEmpty {
+                return await enrichHistoryEntries(
+                    degradedAnonymousFallback,
+                    assetURLByTag: [:],
+                    probeDefaultAsset: true,
+                    session: session
+                )
+            }
             throw lastError ?? error
         }
     }

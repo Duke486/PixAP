@@ -1854,6 +1854,7 @@ final class QuickViewViewController: UIViewController,
     private func toggleBookmark(id: Int, isPrivate: Bool = false) {
         let items = activeArtworks
         guard let activeIndex = items.firstIndex(where: { $0.id == id }) else { return }
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previousBookmarked = items[activeIndex].isBookmarked
         let nextBookmarked = isPrivate ? true : !previousBookmarked
 
@@ -1863,18 +1864,12 @@ final class QuickViewViewController: UIViewController,
             guard let self else { return }
             let actual: Bool?
             if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                    id: id,
-                    bookmarked: true,
-                    isPrivate: true
-                )
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
                 actual = ok ? true : nil
             } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(
-                    id: id,
-                    currentlyBookmarked: previousBookmarked
-                )
+                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
             }
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
             if let actual {
                 self.applyBookmarkState(id: id, isBookmarked: actual)
             } else {

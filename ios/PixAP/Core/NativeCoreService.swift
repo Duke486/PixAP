@@ -535,11 +535,21 @@ final class NativeCoreService: Sendable {
     }
 
     @discardableResult
-    func saveIllustBookmark(id: Int, restrict: String, tags: [String]) async -> Bool {
+    func saveIllustBookmark(
+        id: Int,
+        restrict: String,
+        tags: [String],
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async -> Bool {
         let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await rt.api.postLikeIllust(id: id, restrict: restrict, tags: tags.isEmpty ? nil : tags)
+            try await rt.api.postLikeIllust(
+                id: id,
+                restrict: restrict,
+                tags: tags.isEmpty ? nil : tags,
+                expectedScope: expectedScope
+            )
             return true
         } catch {
             return false
@@ -547,11 +557,14 @@ final class NativeCoreService: Sendable {
     }
 
     @discardableResult
-    func removeIllustBookmark(id: Int) async -> Bool {
+    func removeIllustBookmark(
+        id: Int,
+        expectedScope: AuthSessionManager.ActiveAccountScopeSnapshot? = nil
+    ) async -> Bool {
         let rt = self.runtime
         guard id > 0 else { return false }
         do {
-            try await rt.api.postUnlikeIllust(id: id)
+            try await rt.api.postUnlikeIllust(id: id, expectedScope: expectedScope)
             return true
         } catch {
             return false

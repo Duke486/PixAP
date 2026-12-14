@@ -61,10 +61,15 @@ struct Provider: TimelineProvider {
         // BEFORE running ImageIO Lanczos decoding so Main App `.rollbackFull` writes never hit SQLITE_BUSY.
         let (commitToken, illusts, rawCandidates): (GlanceIllustStore.WidgetReadCommitToken, [AppWidgetIllust], [(AppWidgetIllust, Data)]) = AppWidgetDBManager.withReadSession { illusts, readThumbnail, token in
             var pairs: [(AppWidgetIllust, Data)] = []
-            pairs.reserveCapacity(min(illusts.count, 6))
+            pairs.reserveCapacity(3)
             for illust in illusts {
-                if let data = readThumbnail(illust), !data.isEmpty {
+                guard let data = readThumbnail(illust) else {
+                    // Metadata query orders `(thumbnail IS NOT NULL) DESC`, so the first nil ends BLOB rows.
+                    break
+                }
+                if !data.isEmpty {
                     pairs.append((illust, data))
+                    if pairs.count >= 3 { break }
                 }
             }
             return (token, illusts, pairs)
