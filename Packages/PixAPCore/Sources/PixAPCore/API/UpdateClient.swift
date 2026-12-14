@@ -376,7 +376,14 @@ public enum UpdateClient {
         }
         if http.statusCode == 304, let cached {
             do {
-                return try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+                let info = try parseReleasePayload(cached.payload, currentVersion: currentVersion)
+                if info.hasUsableReleaseNotes {
+                    return info
+                }
+                if useSharedCache {
+                    conditionalCacheStore.clear(channel: anonymousCacheChannel)
+                }
+                return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
             } catch {
                 conditionalCacheStore.clear(channel: anonymousCacheChannel)
                 throw error
@@ -386,8 +393,15 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid anonymous update HTTP status: \(http.statusCode)")
         }
         let info = try parseReleasePayload(data, currentVersion: currentVersion)
-        if useSharedCache, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
-            conditionalCacheStore.store(channel: anonymousCacheChannel, etag: etag, payload: data)
+        if useSharedCache {
+            if info.hasUsableReleaseNotes, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+                conditionalCacheStore.store(channel: anonymousCacheChannel, etag: etag, payload: data)
+            } else if !info.hasUsableReleaseNotes {
+                conditionalCacheStore.clear(channel: anonymousCacheChannel)
+            }
+        }
+        if !info.hasUsableReleaseNotes {
+            return await ReleaseNotesLocalizer.enrichFromDefaultAsset(info, session: session)
         }
         return info
     }
@@ -422,8 +436,10 @@ public enum UpdateClient {
             throw PixAPTransportError.malformedHTTPResponse("Invalid GitHub release HTTP status: \(http.statusCode)")
         }
         let info = try parseReleasePayload(data, currentVersion: currentVersion)
-        if let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
+        if info.hasUsableReleaseNotes, let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty {
             conditionalCacheStore.store(channel: githubAPICacheChannel, etag: etag, payload: data)
+        } else if !info.hasUsableReleaseNotes {
+            conditionalCacheStore.clear(channel: githubAPICacheChannel)
         }
         return await ReleaseNotesLocalizer.enrichFromGitHubPayload(info, payloadData: data, session: session)
     }
@@ -1036,48 +1052,6 @@ public enum UpdateClient {
         }
     }
 
-    // 用户决策：调试菜单「假装有新版本」默认把获取到的当前最新版本作为新版来假装；若无法获取最新发行版（含离线或演示模式），再回退展示本地纯示例性排版占位文案。
-    public static func simulatedRelease(
-        fromLatest latest: ReleaseUpdateInfo?,
-        currentVersion: String,
-        language: AppLanguage = .zhCN,
-        publishedAt: Date = Date()
-    ) -> ReleaseUpdateInfo {
-        if let latest {
-            return latest.asSimulatedUpdate()
-        }
-        return simulatedRelease(
-            currentVersion: currentVersion,
-            language: language,
-            publishedAt: publishedAt
-        )
-    }
-
-    /// Generates a deterministic, harmless local Release payload for Debug Menu simulation
-    /// and DemoMode preview testing (supports simple Markdown formatting).
-    public static func simulatedRelease(
-        currentVersion: String,
-        language: AppLanguage = .zhCN,
-        publishedAt: Date = Date()
-    ) -> ReleaseUpdateInfo {
-        let parsed = parseSemver(currentVersion)
-        let nextVersion = "\(parsed[0]).\(parsed[1] + 1).0"
-        let tag = "v\(nextVersion)"
-        let localizedNotes = ReleaseNotesLocalizer.simulatedLocalizedNotes(tag: tag)
-        let fallback = localizedNotes[language.acceptLanguage] ?? localizedNotes[AppLanguage.enUS.acceptLanguage] ?? ""
-        let recent = ReleaseNotesLocalizer.simulatedRecentReleases(latestVersion: nextVersion, latestDate: publishedAt, count: 6)
-        return ReleaseUpdateInfo(
-            tagName: tag,
-            version: nextVersion,
-            htmlURL: latestReleaseWebURL,
-            releaseNotes: fallback,
-            localizedReleaseNotes: localizedNotes,
-            recentReleases: recent,
-            publishedAt: publishedAt,
-            hasUpdate: true
-        )
-    }
-
     private struct SemverVersion {
         let core: [Int]
         let prerelease: [String]
@@ -1166,7 +1140,7 @@ public enum UpdateClient {
         return trimmed
     }
 
-    private static func parseSemver(_ s: String) -> [Int] {
+    internal static func parseSemver(_ s: String) -> [Int] {
         parseSemverVersion(s).core
     }
 

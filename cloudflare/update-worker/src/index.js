@@ -17,11 +17,13 @@ const MAX_LOCALIZED_NOTES_BYTES = 128 * 1024;
 const MAX_RECENT_RELEASES = 6; // Latest + up to 5 prior stable releases
 const CACHE_KEY = "latest_release_v3";
 const CACHE_TTL_SECONDS = 300; // Refresh cached release metadata at most once every 5 minutes
+const DEGRADED_CACHE_TTL_SECONDS = 30; // Short TTL when upstream degraded to tag-only payload without notes
 const UPSTREAM_TIMEOUT_MS = 4000;
+const LOCALIZED_NOTES_TIMEOUT_MS = 6000;
 const REFRESH_FAILURE_BACKOFF_SECONDS = 30;
 
 // Isolate-level memory cache & single-flight promise to prevent D1/upstream cache stampedes.
-let memoryReleaseCache = null; // { payload: string, etag: string, fetchedAt: number }
+let memoryReleaseCache = null; // { payload: string, etag: string, fetchedAt: number, hasNotes: boolean }
 let inFlightRefreshPromise = null;
 let lastRefreshFailedAt = 0;
 
@@ -88,24 +90,30 @@ async function handleLatest(request, url, env, ctx) {
   }
 
   const etag = release.etag;
+  const cacheControl =
+    disableCache || !release.hasNotes ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`;
   const ifNoneMatch = request.headers.get("If-None-Match");
-  if (!disableCache && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
+  if (!disableCache && release.hasNotes && ifNoneMatch && stripWeakETag(ifNoneMatch) === stripWeakETag(etag)) {
     return new Response(null, {
       status: 304,
       headers: {
         ETag: etag,
-        "Cache-Control": `public, max-age=${CACHE_TTL_SECONDS}`,
+        "Cache-Control": cacheControl,
       },
     });
   }
 
+  const responseHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": cacheControl,
+  };
+  if (release.hasNotes) {
+    responseHeaders.ETag = etag;
+  }
+
   return new Response(request.method === "HEAD" ? null : release.payload, {
     status: 200,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      ETag: etag,
-      "Cache-Control": disableCache ? "no-store" : `public, max-age=${CACHE_TTL_SECONDS}`,
-    },
+    headers: responseHeaders,
   });
 }
 
@@ -203,23 +211,54 @@ async function incrementDebugCount(db) {
 
 // MARK: - Cached GitHub Release Mirror
 
+function hasUsableReleaseNotes(releaseObj) {
+  if (!releaseObj || typeof releaseObj !== "object") return false;
+  if (typeof releaseObj.body === "string" && releaseObj.body.trim().length > 0) {
+    return true;
+  }
+  const loc = releaseObj.localized_bodies;
+  if (loc && typeof loc === "object" && !Array.isArray(loc)) {
+    for (const value of Object.values(loc)) {
+      if (typeof value === "string" && value.trim().length > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function inspectPayloadMeta(payloadStr) {
+  try {
+    const obj = JSON.parse(payloadStr);
+    return {
+      tagName: typeof obj?.tag_name === "string" ? obj.tag_name.trim() : "",
+      hasNotes: hasUsableReleaseNotes(obj),
+    };
+  } catch {
+    return { tagName: "", hasNotes: false };
+  }
+}
+
 async function getLatestReleaseCached(env, ctx) {
   const nowSec = Math.floor(Date.now() / 1000);
 
   // 1) Fast path: Isolate memory cache
   if (memoryReleaseCache) {
     const age = nowSec - memoryReleaseCache.fetchedAt;
-    if (age < CACHE_TTL_SECONDS) {
+    const ttl = memoryReleaseCache.hasNotes ? CACHE_TTL_SECONDS : DEGRADED_CACHE_TTL_SECONDS;
+    if (age < ttl) {
       return {
         payload: memoryReleaseCache.payload,
         etag: memoryReleaseCache.etag,
+        hasNotes: memoryReleaseCache.hasNotes,
       };
     }
-    if (age < CACHE_TTL_SECONDS * 12) {
+    if (memoryReleaseCache.hasNotes && age < CACHE_TTL_SECONDS * 12) {
       ctx.waitUntil(refreshReleaseCacheSingleFlight(env));
       return {
         payload: memoryReleaseCache.payload,
         etag: memoryReleaseCache.etag,
+        hasNotes: true,
       };
     }
   }
@@ -238,25 +277,31 @@ async function getLatestReleaseCached(env, ctx) {
     }
   }
 
+  let cachedMeta = null;
   if (cachedRow) {
     const fetchedAt = Number(cachedRow.fetched_at) || 0;
+    cachedMeta = inspectPayloadMeta(cachedRow.payload);
     memoryReleaseCache = {
       payload: cachedRow.payload,
       etag: cachedRow.etag,
       fetchedAt,
+      hasNotes: cachedMeta.hasNotes,
     };
-    if (nowSec - fetchedAt < CACHE_TTL_SECONDS) {
+    const ttl = cachedMeta.hasNotes ? CACHE_TTL_SECONDS : DEGRADED_CACHE_TTL_SECONDS;
+    if (nowSec - fetchedAt < ttl) {
       return {
         payload: cachedRow.payload,
         etag: cachedRow.etag,
+        hasNotes: cachedMeta.hasNotes,
       };
     }
     // Serve slightly stale D1 cache immediately while refreshing in background via single-flight.
-    if (nowSec - fetchedAt < CACHE_TTL_SECONDS * 12) {
+    if (cachedMeta.hasNotes && nowSec - fetchedAt < CACHE_TTL_SECONDS * 12) {
       ctx.waitUntil(refreshReleaseCacheSingleFlight(env));
       return {
         payload: cachedRow.payload,
         etag: cachedRow.etag,
+        hasNotes: true,
       };
     }
   }
@@ -270,12 +315,14 @@ async function getLatestReleaseCached(env, ctx) {
     return {
       payload: cachedRow.payload,
       etag: cachedRow.etag,
+      hasNotes: cachedMeta ? cachedMeta.hasNotes : inspectPayloadMeta(cachedRow.payload).hasNotes,
     };
   }
   if (memoryReleaseCache) {
     return {
       payload: memoryReleaseCache.payload,
       etag: memoryReleaseCache.etag,
+      hasNotes: memoryReleaseCache.hasNotes,
     };
   }
   return null;
@@ -352,13 +399,57 @@ async function refreshReleaseCache(env) {
   }
   payloadObj.recent_releases = enrichedReleases;
 
-  const payload = JSON.stringify(payloadObj);
-  const etag = await computePayloadETag(latest.tag_name, payload);
+  const hasNotes = hasUsableReleaseNotes(payloadObj);
   const nowSec = Math.floor(Date.now() / 1000);
 
-  memoryReleaseCache = { payload, etag, fetchedAt: nowSec };
+  // Never downgrade an existing complete cache entry for the same release tag to an empty-notes degraded payload.
+  if (!hasNotes) {
+    if (memoryReleaseCache && memoryReleaseCache.hasNotes) {
+      const prevMeta = inspectPayloadMeta(memoryReleaseCache.payload);
+      if (prevMeta.tagName === latest.tag_name) {
+        return {
+          payload: memoryReleaseCache.payload,
+          etag: memoryReleaseCache.etag,
+          hasNotes: true,
+        };
+      }
+    }
+    if (env.DB) {
+      try {
+        const existingRow = await env.DB.prepare(
+          "SELECT payload, etag FROM release_cache WHERE cache_key = ?1"
+        )
+          .bind(CACHE_KEY)
+          .first();
+        if (existingRow && existingRow.payload) {
+          const prevMeta = inspectPayloadMeta(existingRow.payload);
+          if (prevMeta.tagName === latest.tag_name && prevMeta.hasNotes) {
+            memoryReleaseCache = {
+              payload: existingRow.payload,
+              etag: existingRow.etag,
+              fetchedAt: nowSec,
+              hasNotes: true,
+            };
+            return {
+              payload: existingRow.payload,
+              etag: existingRow.etag,
+              hasNotes: true,
+            };
+          }
+        }
+      } catch (err) {
+        console.error("D1 release_cache guard read failed:", err);
+      }
+    }
+  }
 
-  if (env.DB) {
+  const payload = JSON.stringify(payloadObj);
+  const etag = await computePayloadETag(latest.tag_name, payload);
+
+  memoryReleaseCache = { payload, etag, fetchedAt: nowSec, hasNotes };
+
+  // Persist complete payloads to D1; skip overwriting D1 with degraded empty-notes payloads so other isolates retry quickly.
+  if (env.DB && hasNotes) {
     try {
       await env.DB.prepare(
         `INSERT INTO release_cache (cache_key, payload, etag, fetched_at)
@@ -375,7 +466,7 @@ async function refreshReleaseCache(env) {
     }
   }
 
-  return { payload, etag };
+  return { payload, etag, hasNotes };
 }
 
 async function computePayloadETag(tagName, payload) {
@@ -584,7 +675,7 @@ async function fetchLocalizedReleaseNotes(releaseObj) {
         "User-Agent": "PixAP-Update-Mirror",
       },
       redirect: "follow",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(LOCALIZED_NOTES_TIMEOUT_MS),
     });
     if (!resp.ok) return null;
     const contentLength = Number(resp.headers.get("content-length") || "0");

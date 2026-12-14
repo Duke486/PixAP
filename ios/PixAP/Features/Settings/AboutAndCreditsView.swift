@@ -648,7 +648,7 @@ extension UpdateManager {
         if PixAPRuntime.shared.isDemoMode {
             return
         }
-        if !force && recentReleases.count >= 2 {
+        if !force && recentReleases.count >= 2 && (recentReleases.first?.hasUsableReleaseNotes ?? false) {
             return
         }
         guard !isLoadingRecentReleases else { return }
@@ -672,6 +672,7 @@ extension UpdateManager {
                 if !fetched.isEmpty {
                     self.recentReleases = fetched
                     self.recentReleasesLoadFailed = false
+                    self.backfillReleaseNotesIfNeeded(from: fetched)
                 } else if self.recentReleases.isEmpty {
                     self.recentReleasesLoadFailed = true
                 }
@@ -900,6 +901,31 @@ struct ReleaseChangelogSheetView: View {
                                             markdown: bodyText,
                                             emphasis: isHighlighted ? .primary : .muted
                                         )
+                                    } else if updateManager.isLoadingRecentReleases {
+                                        Divider()
+                                            .opacity(0.45)
+                                        HStack(spacing: 8) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                            Text(model.l10n("changelog_loading", fallback: "加载中…"))
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    } else {
+                                        Divider()
+                                            .opacity(0.45)
+                                        Text(
+                                            String(
+                                                format: model.l10n(
+                                                    "update_available_message_format",
+                                                    fallback: "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"
+                                                ),
+                                                entry.tagName
+                                            )
+                                        )
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .padding(16)
@@ -931,7 +957,8 @@ struct ReleaseChangelogSheetView: View {
                 }
             }
             .task {
-                updateManager.loadRecentReleasesIfNeeded()
+                let needsNotesRefresh = entries.first.map { !$0.hasUsableReleaseNotes } ?? false
+                updateManager.loadRecentReleasesIfNeeded(force: needsNotesRefresh)
             }
         }
         .accessibilityIdentifier("settings-about-changelog-sheet")

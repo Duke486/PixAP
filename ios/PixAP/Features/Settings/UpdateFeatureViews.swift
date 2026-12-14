@@ -435,15 +435,53 @@ final class UpdateManager: ObservableObject {
 
     private func applyFetchedRelease(_ info: ReleaseUpdateInfo) {
         let fallbackVersion = fallbackSimulatedReleaseInfo.version
-        latestRelease = info
-        if !info.recentReleases.isEmpty {
-            recentReleases = info.recentReleases
+        var resolvedInfo = info
+        if !resolvedInfo.hasUsableReleaseNotes {
+            if let existing = latestRelease, existing.tagName == resolvedInfo.tagName, existing.hasUsableReleaseNotes {
+                resolvedInfo = resolvedInfo.mergingNotes(from: existing.asHistoryEntry)
+            } else if let matchingHistory = recentReleases.first(where: { $0.tagName == resolvedInfo.tagName && $0.hasUsableReleaseNotes }) {
+                resolvedInfo = resolvedInfo.mergingNotes(from: matchingHistory)
+            }
         }
-        aboutStatus = info.hasUpdate ? .updateAvailable(info) : .upToDate
+        latestRelease = resolvedInfo
+        if !resolvedInfo.recentReleases.isEmpty {
+            let incomingHasNotes = resolvedInfo.recentReleases.contains(where: \.hasUsableReleaseNotes)
+            let existingTopTag = recentReleases.first?.tagName
+            if recentReleases.isEmpty || incomingHasNotes || existingTopTag != resolvedInfo.recentReleases.first?.tagName {
+                recentReleases = resolvedInfo.recentReleases
+            }
+        }
+        aboutStatus = resolvedInfo.hasUpdate ? .updateAvailable(resolvedInfo) : .upToDate
         if debugSimulateUpdate,
            let activeDetail = detailSheetInfo,
            activeDetail.version == fallbackVersion {
             detailSheetInfo = simulatedReleaseInfo
+        } else if let activeDetail = detailSheetInfo,
+                  activeDetail.tagName == resolvedInfo.tagName,
+                  !activeDetail.hasUsableReleaseNotes,
+                  resolvedInfo.hasUsableReleaseNotes {
+            detailSheetInfo = resolvedInfo
+        }
+    }
+
+    func backfillReleaseNotesIfNeeded(from entries: [ReleaseHistoryEntry]) {
+        guard !entries.isEmpty else { return }
+        if let latest = latestRelease,
+           let match = entries.first(where: { $0.tagName == latest.tagName && $0.hasUsableReleaseNotes }) {
+            let merged = latest.mergingNotes(from: match)
+            if merged != latest {
+                latestRelease = merged
+                if case .updateAvailable = aboutStatus {
+                    aboutStatus = .updateAvailable(merged)
+                }
+            }
+        }
+        if let activeDetail = detailSheetInfo,
+           let match = entries.first(where: { $0.tagName == activeDetail.tagName && $0.hasUsableReleaseNotes }) {
+            let merged = activeDetail.mergingNotes(from: match)
+            if merged != activeDetail {
+                detailSheetInfo = merged
+            }
         }
     }
 
@@ -732,8 +770,15 @@ struct UpdateDetailSheetView: View {
     var preferredColorScheme: ColorScheme? = nil
     @ObservedObject private var updateManager = UpdateManager.shared
 
+    private var effectiveInfo: ReleaseUpdateInfo {
+        if let match = updateManager.recentReleases.first(where: { $0.tagName == info.tagName && $0.hasUsableReleaseNotes }) {
+            return info.mergingNotes(from: match)
+        }
+        return info
+    }
+
     private var formattedReleaseDate: String? {
-        guard let date = info.publishedAt else { return nil }
+        guard let date = effectiveInfo.publishedAt else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: language.localeIdentifier)
         formatter.dateStyle = .medium; formatter.timeStyle = .none
@@ -741,16 +786,16 @@ struct UpdateDetailSheetView: View {
     }
 
     private var resolvedReleaseNotes: String {
-        let trimmed = info.resolvedReleaseNotes(for: language)
+        let trimmed = effectiveInfo.resolvedReleaseNotes(for: language)
         return trimmed.isEmpty
-            ? String(format: l10n("update_available_message_format", "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"), info.tagName)
+            ? String(format: l10n("update_available_message_format", "PixAP %@ 已发布，可前往 GitHub 下载最新安装包。"), effectiveInfo.tagName)
             : trimmed
     }
 
     private var recentHistoryEntries: [ReleaseHistoryEntry] {
-        let direct = info.recentHistoryReleases(excludingLatest: true, limit: 5)
+        let direct = effectiveInfo.recentHistoryReleases(excludingLatest: true, limit: 5)
         if !direct.isEmpty { return direct }
-        return Array(updateManager.recentReleases.filter { $0.tagName != info.tagName }.prefix(5))
+        return Array(updateManager.recentReleases.filter { $0.tagName != effectiveInfo.tagName }.prefix(5))
     }
 
     var body: some View {
@@ -783,8 +828,9 @@ struct UpdateDetailSheetView: View {
                 }
             }
             .task {
-                if recentHistoryEntries.isEmpty {
-                    updateManager.loadRecentReleasesIfNeeded()
+                let needsNotesBackfill = !effectiveInfo.hasUsableReleaseNotes
+                if recentHistoryEntries.isEmpty || needsNotesBackfill {
+                    updateManager.loadRecentReleasesIfNeeded(force: needsNotesBackfill)
                 }
             }
         }

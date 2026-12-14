@@ -42,6 +42,13 @@ public struct ReleaseHistoryEntry: Codable, Equatable, Sendable, Identifiable {
         publishedAt = try c.decodeIfPresent(Date.self, forKey: .publishedAt)
     }
 
+    public var hasUsableReleaseNotes: Bool {
+        if !releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return localizedReleaseNotes.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     public func resolvedReleaseNotes(for language: AppLanguage) -> String {
         ReleaseNotesLocalizer.resolve(
             language: language,
@@ -78,6 +85,52 @@ public extension ReleaseUpdateInfo {
             releaseNotes: releaseNotes,
             localizedReleaseNotes: localizedReleaseNotes,
             publishedAt: publishedAt
+        )
+    }
+
+    var hasUsableReleaseNotes: Bool {
+        if !releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return localizedReleaseNotes.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Backfills missing release notes, localized bodies, or publish date from a richer history entry of the same tag.
+    func mergingNotes(from entry: ReleaseHistoryEntry) -> ReleaseUpdateInfo {
+        guard entry.tagName == tagName else { return self }
+        var mergedLocalized = localizedReleaseNotes
+        for (k, v) in entry.localizedReleaseNotes where !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if mergedLocalized[k]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+                mergedLocalized[k] = v
+            }
+        }
+        let mergedBody = releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? entry.releaseNotes
+            : releaseNotes
+        let mergedDate = publishedAt ?? entry.publishedAt
+        let updatedRecent = recentReleases.map { item in
+            item.tagName == tagName
+                ? ReleaseHistoryEntry(
+                    tagName: item.tagName,
+                    version: item.version,
+                    htmlURL: item.htmlURL,
+                    releaseNotes: item.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? mergedBody : item.releaseNotes,
+                    localizedReleaseNotes: item.localizedReleaseNotes.merging(mergedLocalized) { current, incoming in
+                        current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? incoming : current
+                    },
+                    publishedAt: item.publishedAt ?? mergedDate
+                )
+                : item
+        }
+        return ReleaseUpdateInfo(
+            tagName: tagName,
+            version: version,
+            htmlURL: htmlURL,
+            releaseNotes: mergedBody,
+            localizedReleaseNotes: mergedLocalized,
+            recentReleases: updatedRecent,
+            publishedAt: mergedDate,
+            hasUpdate: hasUpdate
         )
     }
 
@@ -356,7 +409,7 @@ public enum ReleaseNotesLocalizer {
         session: URLSession = .shared
     ) async -> [String: String] {
         guard sanitizeAssetDownloadURL(url.absoluteString) != nil else { return [:] }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         req.httpShouldHandleCookies = false
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PixAP", forHTTPHeaderField: "User-Agent")
@@ -378,8 +431,8 @@ public enum ReleaseNotesLocalizer {
         payloadData: Data,
         session: URLSession
     ) async -> ReleaseUpdateInfo {
-        guard info.hasUpdate,
-              info.localizedReleaseNotes.isEmpty,
+        guard info.localizedReleaseNotes.isEmpty,
+              (info.hasUpdate || !info.hasUsableReleaseNotes),
               let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
               let assetURL = releaseNotesAssetURL(fromGitHubReleaseJSON: json) else {
             return info
@@ -392,8 +445,8 @@ public enum ReleaseNotesLocalizer {
         _ info: ReleaseUpdateInfo,
         session: URLSession
     ) async -> ReleaseUpdateInfo {
-        guard info.hasUpdate,
-              info.localizedReleaseNotes.isEmpty,
+        guard info.localizedReleaseNotes.isEmpty,
+              (info.hasUpdate || !info.hasUsableReleaseNotes),
               let assetURL = defaultAssetURL(forTag: info.tagName) else {
             return info
         }
@@ -741,5 +794,49 @@ public enum ReleaseNotesLocalizer {
         return stripped.allSatisfy { $0 == "-" }
             || stripped.allSatisfy { $0 == "*" }
             || stripped.allSatisfy { $0 == "_" }
+    }
+}
+
+public extension UpdateClient {
+    // 用户决策：调试菜单「假装有新版本」默认把获取到的当前最新版本作为新版来假装；若无法获取最新发行版（含离线或演示模式），再回退展示本地纯示例性排版占位文案。
+    static func simulatedRelease(
+        fromLatest latest: ReleaseUpdateInfo?,
+        currentVersion: String,
+        language: AppLanguage = .zhCN,
+        publishedAt: Date = Date()
+    ) -> ReleaseUpdateInfo {
+        if let latest {
+            return latest.asSimulatedUpdate()
+        }
+        return simulatedRelease(
+            currentVersion: currentVersion,
+            language: language,
+            publishedAt: publishedAt
+        )
+    }
+
+    /// Generates a deterministic, harmless local Release payload for Debug Menu simulation
+    /// and DemoMode preview testing (supports simple Markdown formatting).
+    static func simulatedRelease(
+        currentVersion: String,
+        language: AppLanguage = .zhCN,
+        publishedAt: Date = Date()
+    ) -> ReleaseUpdateInfo {
+        let parsed = parseSemver(currentVersion)
+        let nextVersion = "\(parsed[0]).\(parsed[1] + 1).0"
+        let tag = "v\(nextVersion)"
+        let localizedNotes = ReleaseNotesLocalizer.simulatedLocalizedNotes(tag: tag)
+        let fallback = localizedNotes[language.acceptLanguage] ?? localizedNotes[AppLanguage.enUS.acceptLanguage] ?? ""
+        let recent = ReleaseNotesLocalizer.simulatedRecentReleases(latestVersion: nextVersion, latestDate: publishedAt, count: 6)
+        return ReleaseUpdateInfo(
+            tagName: tag,
+            version: nextVersion,
+            htmlURL: latestReleaseWebURL,
+            releaseNotes: fallback,
+            localizedReleaseNotes: localizedNotes,
+            recentReleases: recent,
+            publishedAt: publishedAt,
+            hasUpdate: true
+        )
     }
 }

@@ -516,4 +516,126 @@ final class ReleaseNotesLocalizerTests: XCTestCase {
         XCTAssertTrue(fallbackSimulated.resolvedReleaseNotes(for: .zhCN).contains("模拟更新预览"))
         XCTAssertTrue(fallbackSimulated.resolvedReleaseNotes(for: .enUS).contains("Simulated Update Preview"))
     }
+
+    func testDegradedEmptyNotesEnrichmentAndBackfillMerge() async throws {
+        final class MockDegradedWorkerProtocol: URLProtocol {
+            nonisolated(unsafe) static var requestedURLs: [String] = []
+            nonisolated(unsafe) static var assetReturns404 = false
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                Self.requestedURLs.append(url.absoluteString)
+
+                func respond(status: Int, contentType: String, body: String, headers: [String: String] = [:]) {
+                    var allHeaders = headers
+                    allHeaders["Content-Type"] = contentType
+                    let resp = HTTPURLResponse(
+                        url: url,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: allHeaders
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+
+                if url.host == "update.test.invalid" {
+                    respond(
+                        status: 200,
+                        contentType: "application/json",
+                        body: """
+                        {
+                          "tag_name": "v2.9.0",
+                          "html_url": "https://github.com/Duke486/PixAP/releases/tag/v2.9.0",
+                          "body": ""
+                        }
+                        """,
+                        headers: ["ETag": "\"degraded-empty-etag\""]
+                    )
+                    return
+                }
+
+                if url.absoluteString == "https://github.com/Duke486/PixAP/releases/download/v2.9.0/release-notes.json" {
+                    if Self.assetReturns404 {
+                        respond(status: 404, contentType: "text/plain", body: "Not Found")
+                    } else {
+                        respond(
+                            status: 200,
+                            contentType: "application/json",
+                            body: #"{"zh-CN":"补拉成功的简中日志","en-US":"Enriched English notes"}"#
+                        )
+                    }
+                    return
+                }
+
+                respond(status: 404, contentType: "text/plain", body: "Not Found")
+            }
+
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockDegradedWorkerProtocol.self]
+        let session = URLSession(configuration: config)
+        let endpoint = URL(string: "https://update.test.invalid/latest.json")!
+
+        // 1) Degraded anonymous payload with empty body & no localized_bodies triggers release-notes.json fallback.
+        MockDegradedWorkerProtocol.requestedURLs = []
+        MockDegradedWorkerProtocol.assetReturns404 = false
+        let outcome = try await UpdateClient.checkWithOutcome(
+            currentVersion: "2.4.0",
+            allowAnonymousCounting: true,
+            anonymousEndpointOverride: endpoint,
+            session: session
+        )
+        XCTAssertTrue(outcome.countedViaAnonymousEndpoint)
+        XCTAssertTrue(outcome.info.hasUsableReleaseNotes)
+        XCTAssertEqual(outcome.info.resolvedReleaseNotes(for: .zhCN), "补拉成功的简中日志")
+        XCTAssertEqual(outcome.info.resolvedReleaseNotes(for: .enUS), "Enriched English notes")
+        XCTAssertEqual(MockDegradedWorkerProtocol.requestedURLs, [
+            "https://update.test.invalid/latest.json",
+            "https://github.com/Duke486/PixAP/releases/download/v2.9.0/release-notes.json",
+        ])
+
+        // 2) mergingNotes(from:) backfills empty release notes, localized notes, and publish date for matching tag only.
+        let degraded = ReleaseUpdateInfo(
+            tagName: "v2.9.0",
+            version: "2.9.0",
+            htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.9.0",
+            releaseNotes: "",
+            localizedReleaseNotes: [:],
+            publishedAt: nil,
+            hasUpdate: true
+        )
+        XCTAssertFalse(degraded.hasUsableReleaseNotes)
+
+        let publishDate = Date(timeIntervalSince1970: 1_797_182_000)
+        let richerEntry = ReleaseHistoryEntry(
+            tagName: "v2.9.0",
+            version: "2.9.0",
+            htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.9.0",
+            releaseNotes: "Full body",
+            localizedReleaseNotes: ["zh-CN": "回填简中日志", "en-US": "Backfilled EN"],
+            publishedAt: publishDate
+        )
+        let backfilled = degraded.mergingNotes(from: richerEntry)
+        XCTAssertTrue(backfilled.hasUsableReleaseNotes)
+        XCTAssertEqual(backfilled.resolvedReleaseNotes(for: .zhCN), "回填简中日志")
+        XCTAssertEqual(backfilled.resolvedReleaseNotes(for: .enUS), "Backfilled EN")
+        XCTAssertEqual(backfilled.publishedAt, publishDate)
+
+        // Mismatched tag must not overwrite.
+        let otherTagEntry = ReleaseHistoryEntry(
+            tagName: "v2.8.0",
+            version: "2.8.0",
+            htmlURL: "https://github.com/Duke486/PixAP/releases/tag/v2.8.0",
+            releaseNotes: "Other body",
+            localizedReleaseNotes: ["zh-CN": "其他版本"]
+        )
+        XCTAssertEqual(degraded.mergingNotes(from: otherTagEntry), degraded)
+    }
 }
