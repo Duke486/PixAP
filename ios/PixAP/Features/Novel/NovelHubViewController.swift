@@ -925,6 +925,7 @@ private struct NovelHubRootView: View {
                 removal: .move(edge: tabTransitionDirection > 0 ? .leading : .trailing)
             ))
             .offset(x: swipeDragOffset)
+            .allowsHitTesting(swipeDragOffset == 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 

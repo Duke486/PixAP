@@ -66,7 +66,8 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         super.init()
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
-        pan.cancelsTouchesInView = false
+        pan.cancelsTouchesInView = true
+        pan.delaysTouchesEnded = true
         pan.delegate = self
         self.panGesture = pan
         hostView.addGestureRecognizer(pan)
@@ -80,6 +81,13 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         panGesture = nil
         hostView = nil
         hitAreaView = nil
+    }
+
+    private func clearHighlightedCells(in view: UIView?) {
+        guard let cv = view as? UICollectionView else { return }
+        for cell in cv.visibleCells where cell.isHighlighted {
+            cell.isHighlighted = false
+        }
     }
 
     private func cleanupInFlightTransition() {
@@ -208,6 +216,10 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
             activeContentElements = contentElementsProvider?() ?? []
             activeCompanionViews = companionViewsProvider?() ?? []
             activeDragControls = segmentedControlsProvider?() ?? []
+            clearHighlightedCells(in: activeContentView)
+            for element in activeContentElements {
+                clearHighlightedCells(in: element)
+            }
 
         case .changed:
             guard isEnabled() else { return }
