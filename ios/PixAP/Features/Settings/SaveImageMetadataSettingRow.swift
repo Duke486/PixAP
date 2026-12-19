@@ -141,6 +141,7 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
     private var chipViews: [ImageMetadataField: MetadataTagChipView] = [:]
 
     private var draggingField: ImageMetadataField?
+    private var orderBeforeDrag: [ImageMetadataField]?
     private var dragGrabOffset: CGPoint = .zero
     private var lastMeasuredWidth: CGFloat = 0
 
@@ -208,7 +209,7 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil && draggingField != nil {
-            finishDrag()
+            finishDrag(commit: false)
         }
     }
 
@@ -318,7 +319,7 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
 
     // MARK: - Single-Chip Long-Press Drag Reordering
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         let pt = gestureRecognizer.location(in: self)
         return field(at: pt) != nil
     }
@@ -339,6 +340,7 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
             guard let grabbed = field(at: location),
                   let chip = chipViews[grabbed] else { return }
             draggingField = grabbed
+            orderBeforeDrag = orderedFields
             dragGrabOffset = CGPoint(x: location.x - chip.center.x, y: location.y - chip.center.y)
             bringSubviewToFront(chip)
             PixAPHaptics.impact(.medium)
@@ -351,8 +353,11 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
             chip.center = newCenter
             reorderIfNeeded(forDraggedField: grabbed, at: newCenter)
 
-        case .ended, .cancelled, .failed:
-            finishDrag()
+        case .ended:
+            finishDrag(commit: true)
+
+        case .cancelled, .failed:
+            finishDrag(commit: false)
 
         default:
             break
@@ -398,10 +403,14 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
         }
     }
 
-    private func finishDrag() {
+    private func finishDrag(commit: Bool) {
         guard let grabbed = draggingField else { return }
+        if !commit, let previousOrder = orderBeforeDrag {
+            orderedFields = previousOrder
+        }
         let finalOrder = orderedFields
         draggingField = nil
+        orderBeforeDrag = nil
         let chip = chipViews[grabbed]
         UIView.animate(springDuration: 0.26, bounce: 0.12) {
             chip?.setDraggingAppearance(false)
@@ -409,7 +418,9 @@ private final class MetadataTagFlowContainerView: UIView, UIGestureRecognizerDel
         }
         for (f, c) in chipViews { updateAccessibilityActions(for: c, field: f) }
         invalidateIntrinsicContentSize()
-        onReorder?(finalOrder)
+        if commit {
+            onReorder?(finalOrder)
+        }
     }
 }
 

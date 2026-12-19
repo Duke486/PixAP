@@ -638,6 +638,7 @@ final class RankingViewController: UIViewController,
                     self.updateLoginVisibility()
                 }
             }
+            let fetchStartSeq = await MainActor.run { IllustBookmarkSyncCoordinator.shared.currentSeq }
             do {
                 let snap = try await NativeCoreService.shared.fetchRankingFeed(
                     mode: modeKey,
@@ -671,7 +672,7 @@ final class RankingViewController: UIViewController,
                     if reset && self.selectedModeIndex == 0 && self.selectedDate == nil && !merged.isEmpty {
                         NativeFeedDiskCache.save(payload, slot: "ranking")
                     }
-                    self.apply(payload, fromCache: false, isAppendOnly: !reset)
+                    self.apply(payload, fromCache: false, isAppendOnly: !reset, fetchStartSeq: fetchStartSeq)
                 }
             } catch {
                 await MainActor.run {
@@ -694,11 +695,14 @@ final class RankingViewController: UIViewController,
         }
     }
 
-    private func apply(_ payload: FeedPayload, fromCache: Bool, isAppendOnly: Bool = false) {
+    private func apply(_ payload: FeedPayload, fromCache: Bool, isAppendOnly: Bool = false, fetchStartSeq: UInt64 = 0) {
         let oldItems = items
         let oldCount = oldItems.count
 
-        items = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: payload.artworks)
+        items = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(
+            on: payload.artworks,
+            sinceSeq: fromCache ? 0 : fetchStartSeq
+        )
         // Always derive display columns and localized header chrome live from current settings
         // so stale disk snapshots from another language/orientation never poison `rank_reselect` or columns.
         config = liveDisplayConfig()

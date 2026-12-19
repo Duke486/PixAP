@@ -77,6 +77,7 @@ struct QualitySettingsView: View {
         ScrollViewReader { proxy in
             List {
                 generalSection(s: s)
+                layoutSection(s: s, adaptiveColumnTitle: adaptiveColumnTitle)
 
                 Section(header: Text(model.l10n("artwork_quality"))) {
                     qualityPicker(id: "feed_preview_quality", title: model.l10n("feed_preview_quality"), options: qualityOptions, keyPath: \.feedPreviewQuality)
@@ -85,10 +86,7 @@ struct QualitySettingsView: View {
                     qualityPicker(id: "zoom_quality", title: model.l10n("large_preview_zoom_quality"), options: [model.l10n("large"), model.l10n("source")], keyPath: \.zoomQuality)
                 }
 
-                layoutSection(s: s, adaptiveColumnTitle: adaptiveColumnTitle)
-                privacySection(s: s)
-
-                Section(header: Text(model.l10n("browsing_gestures"))) {
+                Section(header: Text(model.l10n("browsing_gestures", fallback: "手势与交互"))) {
                     // 用户决策：移除冗余的「长按保存时确认」与「详情页保存无需确认」开关，保存直接执行，多图全部保存与导出 PDF 统一收口至详情页右上角三点菜单。
                     // 用户决策：左右滑动切换作品与允许从右侧滑动返回通过边缘热区与中间安全区共存，互不冲突。
                     settingsToggle(id: "swipe_change_artwork", title: model.l10n("swipe_to_switch_artworks"), keyPath: \.swipeChangeArtwork)
@@ -108,23 +106,24 @@ struct QualitySettingsView: View {
                     }
                     .settingsRowBackground()
                     .accessibilityIdentifier("settings-quality-long_press_direct_download")
-                    SaveImageMetadataSettingRow(model: model)
                     settingsToggle(id: "haptic_feedback", title: model.l10n("haptic_feedback"), get: { s.hapticFeedback }) { enabled in
                         s.hapticFeedback = enabled
                         if enabled { PixAPHaptics.impact(.light) }
                         model.bumpRevision()
                     }
-                    settingsToggle(id: "feed_ai_badge", title: model.l10n("show_feed_ai_badge"), keyPath: \.feedAIBadge)
                 }
+
+                downloadAndSaveSection(s: s)
 
                 Section(header: Text(model.l10n("bookmark"))) {
-                    settingsToggle(id: "follow_after_star", title: model.l10n("follow_after_star"), keyPath: \.followAfterStar)
                     settingsToggle(id: "default_private_like", title: model.l10n("private_like_by_default"), keyPath: \.defaultPrivateLike)
+                    settingsToggle(id: "follow_after_star", title: model.l10n("follow_after_star"), keyPath: \.followAfterStar)
+                    settingsToggle(id: "auto_tag_when_star", title: model.l10n("automatically_tag_when_bookmarking"), keyPath: \.autoTagWhenStar)
                     settingsToggle(id: "save_after_star", title: model.l10n("automatically_download_when_bookmarking"), keyPath: \.saveAfterStar)
                     settingsToggle(id: "star_after_save", title: model.l10n("automatically_bookmark_when_downloading"), keyPath: \.starAfterSave)
-                    settingsToggle(id: "auto_tag_when_star", title: model.l10n("automatically_tag_when_bookmarking"), keyPath: \.autoTagWhenStar)
                 }
 
+                privacySection(s: s)
                 otherSection(s: s)
             }
             .alert(model.l10n("custom_host"), isPresented: $showCustomHostPrompt) {
@@ -214,6 +213,8 @@ struct QualitySettingsView: View {
             .pickerStyle(.menu)
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-language")
+
+            welcomePageMenuRow(s: s)
 
             // 用户决策：偏好设置允许设置检查更新频率（每次启动 / 六小时 / 一天 / 一周 / 永不），默认六小时。
             Picker(selection: Binding(get: { s.updateCheckFrequency }, set: {
@@ -361,7 +362,7 @@ struct QualitySettingsView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                SettingsRowLabel(title: model.l10n("welcome_page"))
+                SettingsRowLabel(title: model.l10n("welcome_page"), symbol: "house")
                     .foregroundStyle(.primary)
                     .layoutPriority(1)
                 Spacer(minLength: 8)
@@ -383,9 +384,7 @@ struct QualitySettingsView: View {
 
     @ViewBuilder
     private func layoutSection(s: AppSettingsStore, adaptiveColumnTitle: String) -> some View {
-        Section(header: Text(model.l10n("layout_mode"))) {
-            welcomePageMenuRow(s: s)
-
+        Section(header: Text(model.l10n("layout_mode", fallback: "显示与布局"))) {
             if isPhone {
                 // 用户决策：iPhone 竖屏始终单栏，通过「允许横屏浏览」开关控制横屏（开启后允许横屏且横屏双栏）。
                 settingsToggle(id: "allow_phone_landscape", title: model.l10n("allow_landscape_browsing"), get: { s.allowPhoneLandscape }) { enabled in
@@ -430,7 +429,6 @@ struct QualitySettingsView: View {
                 title: isPhone
                     ? model.l10n("artwork_column_count", fallback: "作品列数")
                     : model.l10n("portrait_column_count", fallback: "竖屏列数"),
-                symbol: "rectangle.portrait",
                 adaptiveTitle: adaptiveColumnTitle,
                 adaptKeyPath: \.crossAdapt,
                 countKeyPath: \.crossCount,
@@ -442,13 +440,22 @@ struct QualitySettingsView: View {
                     pickerId: "cross_landscape",
                     sliderId: "landscapeWidth",
                     title: model.l10n("landscape_column_count", fallback: "横屏列数"),
-                    symbol: "rectangle",
                     adaptiveTitle: adaptiveColumnTitle,
                     adaptKeyPath: \.hCrossAdapt,
                     countKeyPath: \.hCrossCount,
                     widthKeyPath: \.hCrossAdaptWidth
                 )
             }
+
+            settingsToggle(id: "feed_ai_badge", title: model.l10n("show_feed_ai_badge"), keyPath: \.feedAIBadge)
+            // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
+        }
+    }
+
+    @ViewBuilder
+    private func downloadAndSaveSection(s: AppSettingsStore) -> some View {
+        Section(header: Text(model.l10n("download_and_save", fallback: "下载与保存"))) {
+            SaveImageMetadataSettingRow(model: model)
 
             qualityPicker(
                 id: "max_running_task",
@@ -461,7 +468,7 @@ struct QualitySettingsView: View {
             let folderLabel = MacFinderSaveManager.shared.folderDisplayName ?? model.l10n("photos_library")
             Button { model.presentMacSaveFolderOptions() } label: {
                 HStack {
-                    SettingsRowLabel(title: model.l10n("finder_save_folder"), detail: folderLabel, symbol: "folder")
+                    SettingsRowLabel(title: model.l10n("finder_save_folder"), detail: folderLabel)
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
@@ -472,18 +479,6 @@ struct QualitySettingsView: View {
             .settingsRowBackground()
             .accessibilityIdentifier("settings-quality-mac_save_folder")
             #endif
-
-            if PixAPPlatformCapabilities.supportsAppGroupWidgets {
-                qualityPicker(
-                    id: "widget_type",
-                    title: model.l10n("appwidget_recommend_type"),
-                    options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
-                    selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
-                        if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
-                    })
-                )
-            }
-            // 用户决策：内容过滤与屏蔽统一收口于「更多 → 设置」，不在偏好设置重复放置。
         }
     }
 
@@ -492,7 +487,6 @@ struct QualitySettingsView: View {
         pickerId: String,
         sliderId: String,
         title: String,
-        symbol: String,
         adaptiveTitle: String,
         adaptKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Bool>,
         countKeyPath: ReferenceWritableKeyPath<AppSettingsStore, Int>,
@@ -502,7 +496,6 @@ struct QualitySettingsView: View {
         qualityPicker(
             id: pickerId,
             title: title,
-            symbol: symbol,
             options: ["2", "3", "4", adaptiveTitle],
             selection: Binding(
                 get: { s[keyPath: adaptKeyPath] ? 3 : min(max(0, s[keyPath: countKeyPath] - 2), 2) },
@@ -518,7 +511,6 @@ struct QualitySettingsView: View {
             ColumnWidthSliderRow(
                 title: model.l10n("grid_column_width"),
                 columnCountLabel: model.l10n("crosscount"),
-                symbol: symbol,
                 value: s[keyPath: widthKeyPath]
             ) { newWidth in
                 s[keyPath: widthKeyPath] = newWidth
@@ -546,7 +538,7 @@ struct QualitySettingsView: View {
                     Text(model.l10n("app_lock_timeout_1m", fallback: "1 分钟")).tag(60)
                     Text(model.l10n("app_lock_timeout_5m", fallback: "5 分钟")).tag(300)
                 } label: {
-                    SettingsRowLabel(title: model.l10n("app_lock_timeout_title", fallback: "自动锁定时间"), symbol: "timer")
+                    SettingsRowLabel(title: model.l10n("app_lock_timeout_title", fallback: "自动锁定时间"))
                 }
                 .pickerStyle(.menu)
                 .settingsRowBackground()
@@ -564,6 +556,17 @@ struct QualitySettingsView: View {
     @ViewBuilder
     private func otherSection(s: AppSettingsStore) -> some View {
         Section(header: Text(model.l10n("other", fallback: "其他"))) {
+            if PixAPPlatformCapabilities.supportsAppGroupWidgets {
+                qualityPicker(
+                    id: "widget_type",
+                    title: model.l10n("appwidget_recommend_type"),
+                    options: [model.l10n("recommend"), model.l10n("rank"), model.l10n("news")],
+                    selection: Binding(get: { widgetTypes.firstIndex(of: s.widgetIllustType) ?? 0 }, set: { idx in
+                        if widgetTypes.indices.contains(idx) { model.setWidgetRecommendType(widgetTypes[idx]) }
+                    })
+                )
+            }
+
             // 用户决策：偏好设置 → 其他 → 演示模式上方新增默认开启的「允许将我计入APP用户量」开关；
             // 下方小字提示完全匿名计数并附蓝色问号图标，点击弹出类「安全无虞」匿名隐私说明气泡。
             HStack(alignment: .center, spacing: 12) {
@@ -801,7 +804,6 @@ private struct ColumnWidthSliderRow: View {
 
     let title: String
     let columnCountLabel: String
-    let symbol: String
     let value: Int
     let submit: (Int) -> Void
 
@@ -812,7 +814,7 @@ private struct ColumnWidthSliderRow: View {
     var body: some View {
         let current = clamped(draft ?? Double(value))
         VStack(alignment: .leading) {
-            Label(title, systemImage: symbol)
+            Text(title)
             Slider(value: Binding(get: { current }, set: { draft = clamped($0) }), in: Self.minWidth...Self.maxWidth, step: 1) { editing in
                 if !editing, let draft {
                     submit(Int(clamped(draft).rounded()))

@@ -2825,35 +2825,36 @@
       }
     },
     "browsing_gestures": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Browsing gestures"
+            "value": "Gestures & Interaction"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "閲覧ジェスチャ"
+            "value": "ジェスチャと操作"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "탐색 제스처"
+            "value": "제스처 및 상호작용"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "浏览手势"
+            "value": "手势与交互"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "瀏覽手勢"
+            "value": "手勢與互動"
           }
         }
       }
@@ -8272,35 +8273,36 @@
       }
     },
     "layout_mode": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Layout mode"
+            "value": "Display & Layout"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "レイアウト方式"
+            "value": "表示とレイアウト"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "상세 페이지 레이아웃"
+            "value": "화면 및 레이아웃"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "布局方式"
+            "value": "显示与布局"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "版面配置"
+            "value": "顯示與版面"
           }
         }
       }
@@ -35446,6 +35448,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "桌面小工具"
+          }
+        }
+      }
+    },
+    "download_and_save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download & Save"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードと保存"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드 및 저장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载与保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載與儲存"
           }
         }
       }
