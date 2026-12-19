@@ -4,6 +4,8 @@ import UIKit
 enum NativeHUD {
     private static weak var current: UIView?
     private static var finish: ((Int?) -> Void)?
+    private static weak var currentBottomTip: UIView?
+    private static var finishBottomTip: (() -> Void)?
 
     private static func keyWindow() -> UIWindow? {
         UIApplication.shared.connectedScenes
@@ -29,6 +31,68 @@ enum NativeHUD {
     static func showInfo(_ message: String, in window: UIWindow? = nil) {
         guard let target = window ?? keyWindow() else { return }
         show(message, kind: "info", actions: [], in: target) { _ in }
+    }
+
+    // 用户决策：长按爱心执行私密收藏时，在屏幕底部弹出轻量小 tip（如「已私密收藏」）。
+    static func showBottomTip(_ message: String, symbol: String = "lock.fill", in window: UIWindow? = nil) {
+        guard let target = window ?? keyWindow() else { return }
+        finishBottomTip?()
+
+        var config = UIButton.Configuration.glass()
+        config.title = message
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13.5, weight: .semibold)
+            return out
+        }
+        config.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        config.imagePadding = 6
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        config.cornerStyle = .capsule
+
+        let tip = UIButton(configuration: config)
+        tip.applyLiquidGlassButtonStyle()
+        tip.isUserInteractionEnabled = false
+        tip.translatesAutoresizingMaskIntoConstraints = false
+        target.addSubview(tip)
+
+        NSLayoutConstraint.activate([
+            tip.centerXAnchor.constraint(equalTo: target.centerXAnchor),
+            tip.bottomAnchor.constraint(equalTo: target.safeAreaLayoutGuide.bottomAnchor, constant: -68),
+            tip.widthAnchor.constraint(lessThanOrEqualTo: target.safeAreaLayoutGuide.widthAnchor, constant: -32),
+            tip.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
+
+        currentBottomTip = tip
+        finishBottomTip = { [weak tip] in
+            guard let tip, currentBottomTip === tip else { return }
+            finishBottomTip = nil
+            currentBottomTip = nil
+            UIView.animate(springDuration: 0.28, bounce: 0.15, animations: {
+                tip.alpha = 0
+                tip.transform = CGAffineTransform(translationX: 0, y: 10)
+            }) { _ in
+                tip.removeFromSuperview()
+            }
+        }
+
+        tip.alpha = 0
+        tip.transform = CGAffineTransform(translationX: 0, y: 12)
+        UIView.animate(springDuration: 0.30, bounce: 0.20) {
+            tip.alpha = 1
+            tip.transform = .identity
+        }
+        UIAccessibility.post(notification: .announcement, argument: message)
+        PixAPHaptics.notification(.success)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.65) { [weak tip] in
+            if let tip, currentBottomTip === tip {
+                finishBottomTip?()
+            }
+        }
     }
 
     static func dismiss() {

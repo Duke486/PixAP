@@ -36,6 +36,11 @@ final class ArtworkGridCell: UICollectionViewCell {
     private var lastShadowBounds: CGRect = .zero
     private var lastBadgeHeight: CGFloat = -1
     var onToggleBookmark: (() -> Void)?
+    // 用户决策：长按爱心直接执行私密收藏，并弹出底部轻提示「已私密收藏」。
+    var onPrivateBookmark: (() -> Void)?
+
+    /// Exposed so card-level direct-download long-press gesture excludes the heart button region.
+    var bookmarkHitTargetView: UIView { bookmarkButton }
 
     /// Exposed for Phase 4's native zoom transition source view provider.
     /// Wraps both `artworkView` and `nsfwOverlay` so masked NSFW cards retain
@@ -87,6 +92,7 @@ final class ArtworkGridCell: UICollectionViewCell {
         representedID = nil
         representedTitle = ""
         onToggleBookmark = nil
+        onPrivateBookmark = nil
         titleLabel.text = nil
         authorLabel.text = nil
         bookmarkButton.layer.removeAllAnimations()
@@ -209,7 +215,8 @@ final class ArtworkGridCell: UICollectionViewCell {
         config: FeedDisplayConfig,
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
-        onToggleBookmark: (() -> Void)? = nil
+        onToggleBookmark: (() -> Void)? = nil,
+        onPrivateBookmark: (() -> Void)? = nil
     ) {
         configure(
             with: item,
@@ -218,7 +225,8 @@ final class ArtworkGridCell: UICollectionViewCell {
             nsfwMode: config.effectiveNsfwMode,
             translationPriority: translationPriority,
             translationDebounceMs: translationDebounceMs,
-            onToggleBookmark: onToggleBookmark
+            onToggleBookmark: onToggleBookmark,
+            onPrivateBookmark: onPrivateBookmark
         )
     }
 
@@ -229,11 +237,13 @@ final class ArtworkGridCell: UICollectionViewCell {
         nsfwMode: String = "mask",
         translationPriority: TranslationPriority = .normal,
         translationDebounceMs: Int = 200,
-        onToggleBookmark: (() -> Void)? = nil
+        onToggleBookmark: (() -> Void)? = nil,
+        onPrivateBookmark: (() -> Void)? = nil
     ) {
         representedID = item.id
         representedTitle = item.title
         self.onToggleBookmark = onToggleBookmark
+        self.onPrivateBookmark = onPrivateBookmark
         bookmarked = item.isBookmarked
         accessibilityIdentifier = "artwork-cell-\(item.id)"
 
@@ -492,6 +502,10 @@ final class ArtworkGridCell: UICollectionViewCell {
         bookmarkButton.setContentHuggingPriority(.required, for: .horizontal)
         bookmarkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         bookmarkButton.addTarget(self, action: #selector(toggleBookmark), for: .touchUpInside)
+        // 用户决策：长按爱心直接执行私密收藏，并弹出底部轻提示「已私密收藏」。
+        let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
+        heartLongPress.minimumPressDuration = 0.4
+        bookmarkButton.addGestureRecognizer(heartLongPress)
         infoContainer.addSubview(bookmarkButton)
 
         buildBadges()
@@ -651,6 +665,11 @@ final class ArtworkGridCell: UICollectionViewCell {
         // Defer visual state mutation & haptics to the owning feed controller so guests
         // are routed to login first and failed requests roll back cleanly.
         onToggleBookmark?()
+    }
+
+    @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onPrivateBookmark?()
     }
 
     private static func refreshCachedFontsIfNeeded() {

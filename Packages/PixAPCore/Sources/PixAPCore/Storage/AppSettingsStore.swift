@@ -2036,6 +2036,8 @@ public final class AppSettingsStore: @unchecked Sendable {
         public var swipeChangeArtwork: Bool
         public var artworkRightEdgeBack: Bool
         public var mangaZoomRTL: Bool
+        public var detailArtworkAvoidStatusBar, longPressDirectDownload, saveImageEmbedMetadata: Bool?
+        public var saveImageMetadataFieldOrder, saveImageMetadataEnabledFields: [String]?
         public var feedAIBadge: Bool
         public var hapticFeedback: Bool
         public var rankingModeList: [String]
@@ -2108,7 +2110,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             case illustDetailSaveSkipLongPress
             case swipeChangeArtwork
             case artworkRightEdgeBack
-            case mangaZoomRTL
+            case mangaZoomRTL, detailArtworkAvoidStatusBar, longPressDirectDownload, saveImageEmbedMetadata, saveImageMetadataFieldOrder, saveImageMetadataEnabledFields
             case feedAIBadge
             case hapticFeedback
             case rankingModeList
@@ -2187,7 +2189,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             illustDetailSaveSkipLongPress: Bool,
             swipeChangeArtwork: Bool,
             artworkRightEdgeBack: Bool,
-            mangaZoomRTL: Bool,
+            mangaZoomRTL: Bool, detailArtworkAvoidStatusBar: Bool? = nil, longPressDirectDownload: Bool? = nil, saveImageEmbedMetadata: Bool? = nil, saveImageMetadataFieldOrder: [String]? = nil, saveImageMetadataEnabledFields: [String]? = nil,
             feedAIBadge: Bool,
             hapticFeedback: Bool,
             rankingModeList: [String],
@@ -2262,7 +2264,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.illustDetailSaveSkipLongPress = illustDetailSaveSkipLongPress
             self.swipeChangeArtwork = swipeChangeArtwork
             self.artworkRightEdgeBack = artworkRightEdgeBack
-            self.mangaZoomRTL = mangaZoomRTL
+            self.mangaZoomRTL = mangaZoomRTL; self.detailArtworkAvoidStatusBar = detailArtworkAvoidStatusBar; self.longPressDirectDownload = longPressDirectDownload
+            self.saveImageEmbedMetadata = saveImageEmbedMetadata; self.saveImageMetadataFieldOrder = saveImageMetadataFieldOrder; self.saveImageMetadataEnabledFields = saveImageMetadataEnabledFields
             self.feedAIBadge = feedAIBadge
             self.hapticFeedback = hapticFeedback
             self.rankingModeList = rankingModeList
@@ -2360,6 +2363,8 @@ public final class AppSettingsStore: @unchecked Sendable {
             self.swipeChangeArtwork = try c.decodeIfPresent(Bool.self, forKey: .swipeChangeArtwork) ?? true
             self.artworkRightEdgeBack = try c.decodeIfPresent(Bool.self, forKey: .artworkRightEdgeBack) ?? true
             self.mangaZoomRTL = try c.decodeIfPresent(Bool.self, forKey: .mangaZoomRTL) ?? false
+            self.detailArtworkAvoidStatusBar = try c.decodeIfPresent(Bool.self, forKey: .detailArtworkAvoidStatusBar); self.longPressDirectDownload = try c.decodeIfPresent(Bool.self, forKey: .longPressDirectDownload)
+            self.saveImageEmbedMetadata = try c.decodeIfPresent(Bool.self, forKey: .saveImageEmbedMetadata); self.saveImageMetadataFieldOrder = try c.decodeIfPresent([String].self, forKey: .saveImageMetadataFieldOrder); self.saveImageMetadataEnabledFields = try c.decodeIfPresent([String].self, forKey: .saveImageMetadataEnabledFields)
             self.feedAIBadge = try c.decodeIfPresent(Bool.self, forKey: .feedAIBadge) ?? true
             self.hapticFeedback = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedback) ?? true
             self.rankingModeList = try c.decodeIfPresent([String].self, forKey: .rankingModeList) ?? []
@@ -2460,7 +2465,7 @@ public final class AppSettingsStore: @unchecked Sendable {
             illustDetailSaveSkipLongPress: illustDetailSaveSkipLongPress,
             swipeChangeArtwork: swipeChangeArtwork,
             artworkRightEdgeBack: artworkRightEdgeBack,
-            mangaZoomRTL: mangaZoomRTL,
+            mangaZoomRTL: mangaZoomRTL, detailArtworkAvoidStatusBar: detailArtworkAvoidStatusBar, longPressDirectDownload: longPressDirectDownload, saveImageEmbedMetadata: saveImageEmbedMetadata, saveImageMetadataFieldOrder: saveImageMetadataFieldOrder.map(\.rawValue), saveImageMetadataEnabledFields: ImageMetadataField.defaultOrder.filter { saveImageMetadataEnabledFields.contains($0) }.map(\.rawValue),
             feedAIBadge: feedAIBadge,
             hapticFeedback: hapticFeedback,
             rankingModeList: rankingModeList,
@@ -2587,6 +2592,7 @@ public final class AppSettingsStore: @unchecked Sendable {
                 swipeChangeArtwork = full.swipeChangeArtwork
                 artworkRightEdgeBack = full.artworkRightEdgeBack
                 mangaZoomRTL = full.mangaZoomRTL
+                applyIssue67BackupFields(from: full)
                 feedAIBadge = full.feedAIBadge
                 hapticFeedback = full.hapticFeedback
                 if !full.rankingModeList.isEmpty { rankingModeList = full.rankingModeList }

@@ -86,6 +86,9 @@ final class HomeFeedViewController: UIViewController,
     private let waterfallLayout: WaterfallLayout
     private let collectionView: UICollectionView
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var statusBarSoftEdge: StatusBarSoftEdgeHelper?
+    private var bookmarkSync = FeedBookmarkSyncTracker()
     private let refreshControl = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let emptyLabel = UILabel()
@@ -95,7 +98,6 @@ final class HomeFeedViewController: UIViewController,
     private var feedMode: HomeFeedMode = .recommended
     private var isLoggedIn = true
     private var fetchGeneration = 0
-    private var bookmarkRequestGenerations: [Int: Int] = [:]
     private var spotlights: [SpotlightItem] = []
     private var users: [RecommendedUserItem] = []
     private var artworks: [ArtworkCardItem] = []
@@ -203,6 +205,7 @@ final class HomeFeedViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
         nc.addObserver(self, selector: #selector(handleOOBEDidComplete), name: .pixapOOBEDidComplete, object: nil)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.waterfallLayout.invalidateLayout()
@@ -269,6 +272,7 @@ final class HomeFeedViewController: UIViewController,
         }
         if notification.name == .pixapAccountDidChange {
             artworkPrefetcher?.cancelAll()
+            bookmarkSync.reset()
             if view.window != nil {
                 pendingCoreRefetch = false
                 fetchFeed(reset: true)
@@ -432,33 +436,20 @@ final class HomeFeedViewController: UIViewController,
         collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
-        collectionView.topEdgeEffect.isHidden = true
+        // 用户决策：首页顶部状态栏添加 iOS 26 原生渐进模糊，确保画作滚动经过状态栏时清晰可读。
         collectionView.bottomEdgeEffect.style = .soft
-
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         collectionView.refreshControl = refreshControl
-
-        collectionView.register(
-            ArtworkGridCell.self,
-            forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier
-        )
-        collectionView.register(
-            HomeLoginPromptCell.self,
-            forCellWithReuseIdentifier: HomeLoginPromptCell.reuseIdentifier
-        )
-        collectionView.register(
-            SpotlightCarouselCell.self,
-            forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier
-        )
-        collectionView.register(
-            RecommendedUserStripCell.self,
-            forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier
-        )
-
+        collectionView.register(ArtworkGridCell.self, forCellWithReuseIdentifier: ArtworkGridCell.reuseIdentifier)
+        collectionView.register(HomeLoginPromptCell.self, forCellWithReuseIdentifier: HomeLoginPromptCell.reuseIdentifier)
+        collectionView.register(SpotlightCarouselCell.self, forCellWithReuseIdentifier: SpotlightCarouselCell.reuseIdentifier)
+        collectionView.register(RecommendedUserStripCell.self, forCellWithReuseIdentifier: RecommendedUserStripCell.reuseIdentifier)
         view.addSubview(collectionView)
-
-        // Bars observe the feed on every edge, so the iPhone tab bar can
-        // minimize while the waterfall scrolls.
+        statusBarSoftEdge = StatusBarSoftEdgeHelper(hostView: view, scrollView: collectionView)
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
+            guard let self, FeedSection(rawValue: indexPath.section) == .artworks, self.artworks.indices.contains(indexPath.item) else { return nil }
+            return self.artworks[indexPath.item]
+        }
         setContentScrollView(collectionView, for: .all)
     }
 
@@ -545,6 +536,7 @@ final class HomeFeedViewController: UIViewController,
         let safe = view.safeAreaInsets
         let additional = additionalSafeAreaInsets
         let topOffset = safe.top
+        statusBarSoftEdge?.updateTopInset(topOffset)
         let contentInsets = UIEdgeInsets(top: topOffset, left: 0, bottom: safe.bottom, right: 0)
         if collectionView.contentInset != contentInsets {
             collectionView.contentInset = contentInsets
@@ -743,9 +735,11 @@ final class HomeFeedViewController: UIViewController,
         ) else {
             return nil
         }
-        let filteredArtworks = NativeFeedDiskCache.reapplyLiveContentFilter(
-            to: payload.artworks ?? [],
-            allowAI: false
+        let filteredArtworks = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(
+            on: NativeFeedDiskCache.reapplyLiveContentFilter(
+                to: payload.artworks ?? [],
+                allowAI: false
+            )
         )
         guard !filteredArtworks.isEmpty else {
             return nil
@@ -890,36 +884,36 @@ final class HomeFeedViewController: UIViewController,
         fetchFeed(reset: true)
     }
 
-    private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?) {
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applyExternalBookmarkState(id: event.illustId, isBookmarked: event.isBookmarked)
+    }
+
+    private func applyExternalBookmarkState(id: Int, isBookmarked: Bool) {
+        if FeedBookmarkSyncTracker.patch(items: &artworks, id: id, isBookmarked: isBookmarked, collectionView: collectionView, section: FeedSection.artworks.rawValue) {
+            activePager?.updateItems(artworks)
+        }
+    }
+
+    private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?, showPrivateTip: Bool = false) {
         let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task { @MainActor [weak self] in
             guard let self else { return }
             let loggedIn = await PixAPRuntime.shared.auth.isLoggedIn()
             guard loggedIn else {
-                if self.isLoggedIn {
-                    self.isLoggedIn = false
-                    self.waterfallLayout.invalidateLayout()
-                    self.collectionView.reloadData()
-                }
-                if let onRequestLogin = self.onRequestLogin {
-                    onRequestLogin()
-                } else {
-                    PixAPNavigationBus.navigate(.login)
-                }
+                if self.isLoggedIn { self.isLoggedIn = false; self.waterfallLayout.invalidateLayout(); self.collectionView.reloadData() }
+                if let onRequestLogin = self.onRequestLogin { onRequestLogin() } else { PixAPNavigationBus.navigate(.login) }
                 return
             }
             guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
                   let idx = self.artworks.firstIndex(where: { $0.id == id }) else { return }
             let old = self.artworks[idx], previousBookmarked = old.isBookmarked
             let nextState = explicitTarget ?? (forcePrivate == true ? true : !previousBookmarked)
-            let requestGen = (self.bookmarkRequestGenerations[id] ?? 0) + 1
-            self.bookmarkRequestGenerations[id] = requestGen
+            let ticket = self.bookmarkSync.beginLocalRequest(id: id, baseline: previousBookmarked)
 
             self.artworks[idx] = old.withBookmarked(nextState)
             let indexPath = IndexPath(item: idx, section: FeedSection.artworks.rawValue)
-            if let cell = self.collectionView.cellForItem(at: indexPath) as? ArtworkGridCell {
-                cell.updateBookmarked(nextState, animated: true)
-            }
+            (self.collectionView.cellForItem(at: indexPath) as? ArtworkGridCell)?.updateBookmarked(nextState, animated: true)
             PixAPHaptics.impact(.light)
             self.activePager?.updateItems(self.artworks)
 
@@ -930,35 +924,17 @@ final class HomeFeedViewController: UIViewController,
             } else {
                 confirmed = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, forcePrivate: forcePrivate, expectedScope: requestScope)
             }
-
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
-                  self.bookmarkRequestGenerations[id] == requestGen else { return }
-            if let confirmed {
-                if let latestIdx = self.artworks.firstIndex(where: { $0.id == id }),
-                   self.artworks[latestIdx].isBookmarked != confirmed {
-                    self.artworks[latestIdx] = self.artworks[latestIdx].withBookmarked(confirmed)
-                    let latestPath = IndexPath(item: latestIdx, section: FeedSection.artworks.rawValue)
-                    if let cell = self.collectionView.cellForItem(at: latestPath) as? ArtworkGridCell {
-                        cell.updateBookmarked(confirmed, animated: false)
-                    }
-                    self.activePager?.updateItems(self.artworks)
-                }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
+            guard decision.shouldApply else { return }
+            if !decision.showError {
+                if showPrivateTip && forcePrivate == true && decision.targetState { PrivateBookmarkFeedback.showPrivateBookmarkedTip() }
+                self.applyExternalBookmarkState(id: id, isBookmarked: decision.targetState)
             } else {
-                if let rollbackIdx = self.artworks.firstIndex(where: { $0.id == id }) {
-                    self.artworks[rollbackIdx] = self.artworks[rollbackIdx].withBookmarked(previousBookmarked)
-                    let rollbackPath = IndexPath(item: rollbackIdx, section: FeedSection.artworks.rawValue)
-                    if let cell = self.collectionView.cellForItem(at: rollbackPath) as? ArtworkGridCell {
-                        cell.updateBookmarked(previousBookmarked, animated: false)
-                    }
-                    self.activePager?.updateItems(self.artworks)
-                }
+                self.applyExternalBookmarkState(id: id, isBookmarked: decision.targetState)
                 let lang = PixAPRuntime.shared.settings.language
-                let actionLabel = nextState
-                    ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏")
-                    : PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
+                let actionLabel = nextState ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏") : PixAPL10n.text("unbookmark", language: lang, fallback: "取消收藏")
                 let failedLabel = PixAPL10n.text("failed", language: lang, fallback: "失败")
-                let separator = (lang == .enUS || lang == .ko) ? " " : ""
-                NativeHUD.showError("\(actionLabel)\(separator)\(failedLabel)")
+                NativeHUD.showError("\(actionLabel)\((lang == .enUS || lang == .ko) ? " " : "")\(failedLabel)")
             }
         }
     }
@@ -995,9 +971,16 @@ final class HomeFeedViewController: UIViewController,
                 withReuseIdentifier: ArtworkGridCell.reuseIdentifier,
                 for: indexPath
             ) as! ArtworkGridCell
-            cell.configure(with: item, config: config) { [weak self] in
-                self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
-            }
+            cell.configure(
+                with: item,
+                config: config,
+                onToggleBookmark: { [weak self] in
+                    self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
+                },
+                onPrivateBookmark: { [weak self] in
+                    self?.handleBookmarkAction(id: item.id, explicitTarget: true, forcePrivate: true, showPrivateTip: true)
+                }
+            )
             return cell
         }
     }
@@ -1107,6 +1090,9 @@ final class HomeFeedViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode,
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applyExternalBookmarkState(id: id, isBookmarked: bookmarked)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -1159,7 +1145,12 @@ final class HomeFeedViewController: UIViewController,
                 }
             },
             onSetBookmark: { [weak self] bookmarked, isPrivate in
-                self?.handleBookmarkAction(id: item.id, explicitTarget: bookmarked, forcePrivate: isPrivate)
+                self?.handleBookmarkAction(
+                    id: item.id,
+                    explicitTarget: bookmarked,
+                    forcePrivate: isPrivate,
+                    showPrivateTip: isPrivate == true && bookmarked
+                )
             }
         )
     }

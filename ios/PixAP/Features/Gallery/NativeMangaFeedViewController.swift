@@ -74,9 +74,11 @@ final class NativeMangaFeedViewController: UIViewController,
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private var isLoading = false
     private var fetchGeneration = 0
-    private var bookmarkRequestGenerations: [Int: Int] = [:]
+    private var bookmarkSync = FeedBookmarkSyncTracker()
     private var lastSyncedBoundsSize: CGSize = .zero
     private weak var activePager: ArtworkPagerViewController?
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
 
     private let topBar = UIView()
     private let backButton = UIButton(type: .system)
@@ -148,8 +150,31 @@ final class NativeMangaFeedViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(
+            collectionView: collectionView
+        ) { [weak self] indexPath in
+            guard let self, self.artworks.indices.contains(indexPath.item) else { return nil }
+            return self.artworks[indexPath.item]
+        }
+        // 用户决策：漫画 1 级细分页（推荐 / 最新 / 排行）默认支持左右滑动切换。
+        subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(
+            hostView: view,
+            canStep: { [weak self] delta in
+                guard let self else { return false }
+                let nextRaw = self.currentTab.rawValue + delta
+                return FeedTab(rawValue: nextRaw) != nil
+            },
+            onStep: { [weak self] delta in
+                guard let self,
+                      let next = FeedTab(rawValue: self.currentTab.rawValue + delta) else { return }
+                self.segmentedControl.setSelectedIndex(next.rawValue, animated: true)
+                self.segmentedControl.sendActions(for: .valueChanged)
+            }
+        )
 
         applyLayoutMetrics()
         syncNsfwModeFromDefaults()
@@ -616,9 +641,16 @@ final class NativeMangaFeedViewController: UIViewController,
         )
         if let artworkCell = cell as? ArtworkGridCell, artworks.indices.contains(indexPath.item) {
             let item = artworks[indexPath.item]
-            artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
-            }
+            artworkCell.configure(
+                with: item,
+                config: config,
+                onToggleBookmark: { [weak self] in
+                    self?.handleBookmarkAction(id: item.id, explicitTarget: nil, forcePrivate: nil)
+                },
+                onPrivateBookmark: { [weak self] in
+                    self?.handleBookmarkAction(id: item.id, explicitTarget: true, forcePrivate: true, showPrivateTip: true)
+                }
+            )
         }
         return cell
     }
@@ -632,6 +664,9 @@ final class NativeMangaFeedViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode,
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applyExternalBookmarkState(id: id, isBookmarked: bookmarked)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -683,7 +718,12 @@ final class NativeMangaFeedViewController: UIViewController,
                 }
             },
             onSetBookmark: { [weak self] bookmarked, isPrivate in
-                self?.handleBookmarkAction(id: item.id, explicitTarget: bookmarked, forcePrivate: isPrivate)
+                self?.handleBookmarkAction(
+                    id: item.id,
+                    explicitTarget: bookmarked,
+                    forcePrivate: isPrivate,
+                    showPrivateTip: isPrivate == true && bookmarked
+                )
             }
         )
     }
@@ -696,7 +736,23 @@ final class NativeMangaFeedViewController: UIViewController,
         if remaining < 650 { fetch(reset: false) }
     }
 
-    private func handleBookmarkAction(id: Int, explicitTarget: Bool?, forcePrivate: Bool?) {
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applyExternalBookmarkState(id: event.illustId, isBookmarked: event.isBookmarked)
+    }
+
+    private func applyExternalBookmarkState(id: Int, isBookmarked: Bool) {
+        if FeedBookmarkSyncTracker.patch(items: &artworks, id: id, isBookmarked: isBookmarked, collectionView: collectionView) {
+            activePager?.updateItems(artworks)
+        }
+    }
+
+    private func handleBookmarkAction(
+        id: Int,
+        explicitTarget: Bool?,
+        forcePrivate: Bool?,
+        showPrivateTip: Bool = false
+    ) {
         let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -710,8 +766,7 @@ final class NativeMangaFeedViewController: UIViewController,
             let current = self.artworks[index]
             let previousBookmarked = current.isBookmarked
             let nextBookmarked = explicitTarget ?? (forcePrivate == true ? true : !previousBookmarked)
-            let requestGen = (self.bookmarkRequestGenerations[id] ?? 0) + 1
-            self.bookmarkRequestGenerations[id] = requestGen
+            let ticket = self.bookmarkSync.beginLocalRequest(id: id, baseline: previousBookmarked)
 
             self.artworks[index] = current.withBookmarked(nextBookmarked)
             if let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ArtworkGridCell {
@@ -728,25 +783,15 @@ final class NativeMangaFeedViewController: UIViewController,
                 confirmed = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, forcePrivate: forcePrivate, expectedScope: requestScope)
             }
 
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
-                  self.bookmarkRequestGenerations[id] == requestGen else { return }
-            if let confirmed {
-                if let latestIdx = self.artworks.firstIndex(where: { $0.id == id }),
-                   self.artworks[latestIdx].isBookmarked != confirmed {
-                    self.artworks[latestIdx] = self.artworks[latestIdx].withBookmarked(confirmed)
-                    if let cell = self.collectionView.cellForItem(at: IndexPath(item: latestIdx, section: 0)) as? ArtworkGridCell {
-                        cell.updateBookmarked(confirmed, animated: false)
-                    }
-                    self.activePager?.updateItems(self.artworks)
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
+            guard decision.shouldApply else { return }
+            if !decision.showError {
+                if showPrivateTip && forcePrivate == true && decision.targetState {
+                    PrivateBookmarkFeedback.showPrivateBookmarkedTip()
                 }
+                self.applyExternalBookmarkState(id: id, isBookmarked: decision.targetState)
             } else {
-                if let rollbackIdx = self.artworks.firstIndex(where: { $0.id == id }) {
-                    self.artworks[rollbackIdx] = self.artworks[rollbackIdx].withBookmarked(previousBookmarked)
-                    if let cell = self.collectionView.cellForItem(at: IndexPath(item: rollbackIdx, section: 0)) as? ArtworkGridCell {
-                        cell.updateBookmarked(previousBookmarked, animated: false)
-                    }
-                    self.activePager?.updateItems(self.artworks)
-                }
+                self.applyExternalBookmarkState(id: id, isBookmarked: decision.targetState)
                 let lang = PixAPRuntime.shared.settings.language
                 let actionLabel = nextBookmarked
                     ? PixAPL10n.text("bookmark", language: lang, fallback: "收藏")

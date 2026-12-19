@@ -80,13 +80,40 @@ struct HistoryNovelListView: View {
 // MARK: - History Clear Actions, Scroll Capsule & Novel History Integration
 
 extension HistoryViewController {
-    func registerBookmarkAndAccountObservers() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleIllustBookmarkDidChange(_:)),
-            name: .pixapIllustBookmarkDidChange,
-            object: nil
+    func installHistoryGestures() {
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(
+            collectionView: collectionView
+        ) { [weak self] indexPath in
+            guard let self,
+                  self.isUnlocked,
+                  self.selectedCategory == .illust,
+                  self.groups.indices.contains(indexPath.section),
+                  self.groups[indexPath.section].cards.indices.contains(indexPath.item) else {
+                return nil
+            }
+            return self.groups[indexPath.section].cards[indexPath.item]
+        }
+        // 用户决策：历史记录 1 级细分页（插画 / 小说）默认支持左右滑动切换。
+        subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(
+            hostView: view,
+            isEnabled: { [weak self] in
+                self?.isUnlocked ?? false
+            },
+            canStep: { [weak self] delta in
+                guard let self else { return false }
+                return HistoryCategory(rawValue: self.selectedCategory.rawValue + delta) != nil
+            },
+            onStep: { [weak self] delta in
+                guard let self,
+                      let next = HistoryCategory(rawValue: self.selectedCategory.rawValue + delta) else { return }
+                self.categorySegmented.setSelectedIndex(next.rawValue, animated: true)
+                self.categorySegmented.sendActions(for: .valueChanged)
+            }
         )
+    }
+
+    func registerBookmarkAndAccountObservers() {
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleAccountDidChangeForHistory),
@@ -132,6 +159,12 @@ extension HistoryViewController {
         }
         if let scopeEpoch = notification.userInfo?["scopeEpoch"] as? UInt64,
            scopeEpoch != PixAPRuntime.shared.auth.activeScopeSnapshot.epoch {
+            return
+        }
+        if notification.name == .pixapIllustBookmarkDidRollback {
+            guard pendingBookmarkTokens[illustId] == nil else { return }
+            applyBookmarkedState(artworkId: illustId, isBookmarked: isBookmarked, commitToEntries: false)
+            bookmarkedOverrides.removeValue(forKey: illustId)
             return
         }
         let mutationSeq = (notification.userInfo?["mutationSeq"] as? UInt64)
@@ -194,6 +227,50 @@ extension HistoryViewController {
                     && self.confirmedBookmarkEvents[id] == nil {
                     self.applyBookmarkedState(artworkId: id, isBookmarked: true, commitToEntries: true)
                 }
+            }
+        }
+    }
+
+    func handlePrivateBookmark(artworkId: Int) {
+        guard pendingBookmarkTokens[artworkId] == nil else { return }
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let opToken = UUID()
+        pendingBookmarkTokens[artworkId] = opToken
+        let verifiedPrevious = currentSessionVerifiedBookmarkedState(for: artworkId)
+        let displayedPrevious = flatCards.first(where: { $0.id == artworkId })?.isBookmarked ?? false
+        applyBookmarkedState(artworkId: artworkId, isBookmarked: true, commitToEntries: false)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.pendingBookmarkTokens[artworkId] == opToken {
+                    self.pendingBookmarkTokens.removeValue(forKey: artworkId)
+                }
+            }
+            let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                id: artworkId,
+                bookmarked: true,
+                isPrivate: true,
+                expectedScope: requestScope
+            )
+            guard self.pendingBookmarkTokens[artworkId] == opToken,
+                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else {
+                return
+            }
+            if ok {
+                let seq = PixAPRuntime.shared.historyStore.currentBookmarkMutationSequence()
+                if self.confirmedBookmarkEvents[artworkId]?.seq ?? 0 <= seq {
+                    self.confirmedBookmarkEvents[artworkId] = (true, seq)
+                }
+                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: true, commitToEntries: true)
+                PrivateBookmarkFeedback.showPrivateBookmarkedTip()
+            } else {
+                let rollbackTarget = self.confirmedBookmarkEvents[artworkId]?.isBookmarked
+                    ?? IllustBookmarkSyncCoordinator.shared.confirmedState(for: artworkId)
+                    ?? verifiedPrevious
+                    ?? displayedPrevious
+                self.applyBookmarkedState(artworkId: artworkId, isBookmarked: rollbackTarget, commitToEntries: false)
+                self.bookmarkedOverrides.removeValue(forKey: artworkId)
+                NativeHUD.showError(self.l10n("failed", fallback: "操作失败"))
             }
         }
     }

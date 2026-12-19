@@ -121,8 +121,16 @@ public actor DownloadManager {
     /// Optional custom saver hook for unit tests or macOS Finder export (P4).
     public var customSaveHandler: (@Sendable (Data, String, Int) async throws -> Void)?
 
+    /// Optional hook provided by the app layer to look up cached translated artwork titles
+    /// when `settings.saveImageEmbedMetadata` has `.translatedTitle` enabled.
+    public var translatedTitleProvider: (@Sendable (String) async -> String?)?
+
     public func setCustomSaveHandler(_ handler: (@Sendable (Data, String, Int) async throws -> Void)?) {
         self.customSaveHandler = handler
+    }
+
+    public func setTranslatedTitleProvider(_ provider: (@Sendable (String) async -> String?)?) {
+        self.translatedTitleProvider = provider
     }
 
     public init(
@@ -423,13 +431,14 @@ public actor DownloadManager {
                 throw PixAPTransportError.invalidURL("Downloaded image data was empty")
             }
             updateProgress(taskId: taskId, attemptID: attemptID, value: 0.9)
+            let saveData = try await prepareSaveData(data, for: record)
 
             if let custom = customSaveHandler {
-                try await custom(data, record.fileName, record.sanityLevel ?? 2)
+                try await custom(saveData, record.fileName, record.sanityLevel ?? 2)
             } else {
                 let album = (record.fileName.hasPrefix("sanity/") || (settings.overSanityLevelFolder && (record.sanityLevel ?? 0) > 2))
                     ? "PixAP_sanity" : "PixAP"
-                try await PhotosAlbumSaver.saveImageData(data, fileName: record.fileName, albumName: album)
+                try await PhotosAlbumSaver.saveImageData(saveData, fileName: record.fileName, albumName: album)
             }
 
             guard activeTasks[taskId]?.attemptID == attemptID else { return }
@@ -450,6 +459,45 @@ public actor DownloadManager {
             } else {
                 try? taskStore.updateStatus(id: taskId, status: .failed)
             }
+        }
+    }
+
+    private func prepareSaveData(_ rawData: Data, for record: DownloadTaskRecord) async throws -> Data {
+        guard settings.saveImageEmbedMetadata else { return rawData }
+        let orderedFields = settings.orderedEnabledImageMetadataFields
+        guard !orderedFields.isEmpty else { return rawData }
+
+        var translatedTitle: String?
+        if orderedFields.contains(.translatedTitle),
+           !record.title.isEmpty,
+           let provider = translatedTitleProvider {
+            translatedTitle = await provider(record.title)
+        }
+        try Task.checkCancellation()
+
+        let context = ImageMetadataContext(
+            title: record.title,
+            translatedTitle: translatedTitle,
+            illustId: record.illustId,
+            userId: record.userId,
+            part: ImageMetadataEmbedder.extractPartIndex(fromURL: record.url, fileName: record.fileName)
+        )
+        guard let description = ImageMetadataEmbedder.renderDescription(
+            orderedEnabledFields: orderedFields,
+            context: context
+        ) else {
+            return rawData
+        }
+
+        let embedTask = Task.detached(priority: .utility) {
+            ImageMetadataEmbedder.embedDescription(description, into: rawData)
+        }
+        return try await withTaskCancellationHandler {
+            let embedded = await embedTask.value
+            try Task.checkCancellation()
+            return embedded
+        } onCancel: {
+            embedTask.cancel()
         }
     }
 }

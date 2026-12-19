@@ -107,20 +107,21 @@ struct NativeJobsView: View {
                                         )
                                     )
                                     VStack(alignment: .leading, spacing: 3) {
+                                        // 用户决策：任务进度页主按钮改用 `.plain` 并使用高对比度语义标签色，避免 `.borderless` 将文字染成低辨识度主题色。
                                         Text(job.title.isEmpty ? job.fileName : job.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Color(uiColor: .label))
                                             .lineLimit(2)
                                         if !job.userName.isEmpty {
                                             Text(job.userName)
                                                 .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                                 .lineLimit(1)
                                         }
                                         if !job.fileName.isEmpty && job.fileName != job.title {
                                             Text(job.fileName)
                                                 .font(.caption2)
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                                 .lineLimit(1)
                                         }
                                         if job.status == DownloadTaskStatus.running.rawValue,
@@ -135,7 +136,7 @@ struct NativeJobsView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.plain)
 
                             if job.status == DownloadTaskStatus.failed.rawValue {
                                 Button {
@@ -147,11 +148,11 @@ struct NativeJobsView: View {
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 6)
                                         .background(
-                                            Color.accentColor.opacity(0.12),
+                                            Color.accentColor.opacity(0.14),
                                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         )
                                 }
-                                .buttonStyle(.borderless)
+                                .buttonStyle(.plain)
                                 .accessibilityLabel(l10n("retry", fallback: "重试"))
                             }
                         }

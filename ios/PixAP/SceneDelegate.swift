@@ -135,6 +135,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 PixAPRuntime.resetShared(demoMode: enabled)
                 UpdateManager.shared.resetForRuntimeSwitch()
                 MacFinderSaveManager.shared.syncDownloadManagerHook()
+                Task { await NativeCoreService.shared.wireDownloadMetadataProvider(on: PixAPRuntime.shared) }
                 self.pendingOOBEAfterUnlock = false
                 self.dismissAppLockOverlay(animated: false)
                 self.installInitialRoot(in: win, animated: true)

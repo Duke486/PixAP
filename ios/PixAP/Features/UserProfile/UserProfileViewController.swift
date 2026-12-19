@@ -123,6 +123,9 @@ final class UserProfileViewController: UIViewController,
 
     private var config: FeedDisplayConfig
     private weak var activePager: ArtworkPagerViewController?
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
+    private var bookmarkSync = FeedBookmarkSyncTracker()
     private weak var activeDetailSheet: ProfileDetailSheetViewController?
     private var translatedBio: String?
     private var showingOriginalBio = false
@@ -217,8 +220,24 @@ final class UserProfileViewController: UIViewController,
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
+            guard let self, Section(rawValue: indexPath.section) == .content, self.primaryTab != PrimaryTab.novels.rawValue else { return nil }
+            let items = self.activeArtworks
+            return items.indices.contains(indexPath.item) ? items[indexPath.item] : nil
+        }
+        // 用户决策：画师主页 1 级细分页（插画 / 漫画 / 小说 / 收藏）默认支持左右滑动切换，不切换收藏底部 2 级公开/非公开筛选。
+        subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(
+            hostView: view,
+            isEnabled: { [weak self] in self.map { $0.navigationController?.isPerformingEdgeSwipeBack != true && !$0.isPerformingEdgeSwipeBack } ?? false },
+            canStep: { [weak self] delta in self.map { PrimaryTab(rawValue: $0.primaryTab + delta) != nil } ?? false },
+            onStep: { [weak self] delta in
+                guard let self, PrimaryTab(rawValue: self.primaryTab + delta) != nil else { return }
+                self.switchPrimaryTab(to: self.primaryTab + delta)
+            }
+        )
 
         fetchProfile()
     }
@@ -1566,34 +1585,25 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func toggleArtworkBookmark(id: Int, isPrivate: Bool) {
-        let existingItem = illustItems.first(where: { $0.id == id })
-            ?? mangaItems.first(where: { $0.id == id })
-            ?? bookmarkItems.first(where: { $0.id == id })
-        guard let existingItem else { return }
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applyArtworkBookmarkUpdate(id: event.illustId, isBookmarked: event.isBookmarked, animated: false)
+    }
+
+    private func toggleArtworkBookmark(id: Int, isPrivate: Bool, showPrivateTip: Bool = false) {
+        guard let existingItem = illustItems.first(where: { $0.id == id }) ?? mangaItems.first(where: { $0.id == id }) ?? bookmarkItems.first(where: { $0.id == id }) else { return }
         let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previousBookmarked = existingItem.isBookmarked
         let nextState = isPrivate ? true : !previousBookmarked
-
-        applyArtworkBookmarkUpdate(id: id, isBookmarked: nextState)
-
-        Task { @MainActor [weak self] in
+        let ticket = bookmarkSync.beginLocalRequest(id: id, baseline: previousBookmarked)
+        applyArtworkBookmarkUpdate(id: id, isBookmarked: nextState, animated: true)
+        PixAPHaptics.impact(.light)
+        FeedBookmarkSyncTracker.commitMutation(id: id, previousBookmarked: previousBookmarked, isPrivate: isPrivate ? true : nil, showPrivateTip: showPrivateTip, requestScope: requestScope) { [weak self] actual in
             guard let self else { return }
-            let actual: Bool?
-            if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
-                actual = ok ? true : nil
-            } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
-            }
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
-            if let actual {
-                self.applyArtworkBookmarkUpdate(id: id, isBookmarked: actual)
-            } else {
-                self.applyArtworkBookmarkUpdate(id: id, isBookmarked: previousBookmarked)
-                let lang = PixAPRuntime.shared.settings.language
-                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
-            }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: actual)
+            guard decision.shouldApply else { return }
+            self.applyArtworkBookmarkUpdate(id: id, isBookmarked: decision.targetState, animated: false)
+            if decision.showError { NativeHUD.showError(PixAPL10n.text("failed", language: PixAPRuntime.shared.settings.language, fallback: "操作失败")) }
         }
     }
 
@@ -1614,31 +1624,12 @@ final class UserProfileViewController: UIViewController,
         }
     }
 
-    private func applyArtworkBookmarkUpdate(id: Int, isBookmarked: Bool) {
-        func patch(_ list: inout [ArtworkCardItem]) -> (Int, ArtworkCardItem)? {
-            guard let idx = list.firstIndex(where: { $0.id == id }) else { return nil }
-            let updated = list[idx].withBookmarked(isBookmarked)
-            list[idx] = updated
-            return (idx, updated)
-        }
-        let patchedIllust = patch(&illustItems)
-        let patchedManga = patch(&mangaItems)
-        let patchedBookmarks = patch(&bookmarkItems)
-        let activePatch: (Int, ArtworkCardItem)?
-        switch primaryTab {
-        case PrimaryTab.illust.rawValue: activePatch = patchedIllust
-        case PrimaryTab.manga.rawValue: activePatch = patchedManga
-        case PrimaryTab.bookmarks.rawValue: activePatch = patchedBookmarks
-        default: activePatch = nil
-        }
-        if let (idx, updated) = activePatch {
-            if let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: Section.content.rawValue)) as? ArtworkGridCell {
-                cell.configure(with: updated, config: config) { [weak self] in
-                    self?.toggleArtworkBookmark(id: updated.id, isPrivate: false)
-                }
-            }
-            activePager?.updateItems(activeArtworks)
-        }
+    private func applyArtworkBookmarkUpdate(id: Int, isBookmarked: Bool, animated: Bool = false) {
+        let sec = Section.content.rawValue
+        let p0 = FeedBookmarkSyncTracker.patch(items: &illustItems, id: id, isBookmarked: isBookmarked, collectionView: primaryTab == PrimaryTab.illust.rawValue ? collectionView : nil, section: sec, animated: animated)
+        let p1 = FeedBookmarkSyncTracker.patch(items: &mangaItems, id: id, isBookmarked: isBookmarked, collectionView: primaryTab == PrimaryTab.manga.rawValue ? collectionView : nil, section: sec, animated: animated)
+        let p2 = FeedBookmarkSyncTracker.patch(items: &bookmarkItems, id: id, isBookmarked: isBookmarked, collectionView: primaryTab == PrimaryTab.bookmarks.rawValue ? collectionView : nil, section: sec, animated: animated)
+        if p0 || p1 || p2 { activePager?.updateItems(activeArtworks) }
     }
 
     private func openExternalLink(_ rawURL: String, from presenter: UIViewController? = nil) {
@@ -1789,9 +1780,16 @@ final class UserProfileViewController: UIViewController,
             let items = activeArtworks
             if items.indices.contains(indexPath.item) {
                 let item = items[indexPath.item]
-                cell.configure(with: item, config: config) { [weak self] in
-                    self?.toggleArtworkBookmark(id: item.id, isPrivate: false)
-                }
+                cell.configure(
+                    with: item,
+                    config: config,
+                    onToggleBookmark: { [weak self] in
+                        self?.toggleArtworkBookmark(id: item.id, isPrivate: false)
+                    },
+                    onPrivateBookmark: { [weak self] in
+                        self?.toggleArtworkBookmark(id: item.id, isPrivate: true, showPrivateTip: true)
+                    }
+                )
             }
             return cell
         }
@@ -1824,6 +1822,9 @@ final class UserProfileViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode,
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applyArtworkBookmarkUpdate(id: id, isBookmarked: bookmarked, animated: false)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -1849,7 +1850,7 @@ final class UserProfileViewController: UIViewController,
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
             onBookmark: { [weak self] isPrivate in
-                self?.toggleArtworkBookmark(id: item.id, isPrivate: isPrivate)
+                self?.toggleArtworkBookmark(id: item.id, isPrivate: isPrivate, showPrivateTip: isPrivate)
             },
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in

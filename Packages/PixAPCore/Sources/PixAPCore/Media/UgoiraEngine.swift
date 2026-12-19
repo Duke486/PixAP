@@ -600,7 +600,11 @@ public actor UgoiraEngine {
     }
 
     /// Encodes a variable-delay animated GIF from `frames` to a temporary `.gif` URL.
-    public static func encodeGIF(frames: [UgoiraFrameAsset], outputURL: URL? = nil) throws -> URL {
+    public static func encodeGIF(
+        frames: [UgoiraFrameAsset],
+        outputURL: URL? = nil,
+        description: String? = nil
+    ) throws -> URL {
         let scheduled = resampleFramesForGIF(frames)
         guard !scheduled.isEmpty else { throw UgoiraError.emptyFrames }
         let dest = outputURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).gif")
@@ -616,6 +620,7 @@ public actor UgoiraEngine {
             kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0],
         ]
         CGImageDestinationSetProperties(destination, fileProperties as CFDictionary)
+        let gifMetadata = description.flatMap { ImageMetadataEmbedder.makeMutableMetadata(description: $0) }
 
         var addedCount = 0
         for item in scheduled {
@@ -640,7 +645,11 @@ public actor UgoiraEngine {
                         kCGImagePropertyGIFDelayTime: item.delaySeconds,
                     ],
                 ]
-                CGImageDestinationAddImage(destination, cgImage, frameProperties as CFDictionary)
+                if addedCount == 0, let gifMetadata {
+                    CGImageDestinationAddImageAndMetadata(destination, cgImage, gifMetadata, frameProperties as CFDictionary)
+                } else {
+                    CGImageDestinationAddImage(destination, cgImage, frameProperties as CFDictionary)
+                }
                 addedCount += 1
             }
         }
@@ -651,10 +660,10 @@ public actor UgoiraEngine {
         return dest
     }
 
-    public func renderGIFFile(illustId: Int) async throws -> URL {
+    public func renderGIFFile(illustId: Int, description: String? = nil) async throws -> URL {
         let frames = try await loadFrames(illustId: illustId)
         let encodeTask = Task.detached(priority: .userInitiated) {
-            try Self.encodeGIF(frames: frames)
+            try Self.encodeGIF(frames: frames, description: description)
         }
         return try await withTaskCancellationHandler {
             try await encodeTask.value
@@ -663,8 +672,12 @@ public actor UgoiraEngine {
         }
     }
 
-    public func exportGIFToPhotos(illustId: Int, albumName: String = "PixAP") async throws -> URL {
-        let gifURL = try await renderGIFFile(illustId: illustId)
+    public func exportGIFToPhotos(
+        illustId: Int,
+        albumName: String = "PixAP",
+        description: String? = nil
+    ) async throws -> URL {
+        let gifURL = try await renderGIFFile(illustId: illustId, description: description)
         defer {
             try? FileManager.default.removeItem(at: gifURL)
         }

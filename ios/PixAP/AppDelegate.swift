@@ -9,8 +9,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         PixAPRuntime.shared.bootstrapBackground()
+        IllustBookmarkSyncCoordinator.shared.start()
         Task { @MainActor in
             MacFinderSaveManager.shared.syncDownloadManagerHook()
+            await NativeCoreService.shared.wireDownloadMetadataProvider(on: PixAPRuntime.shared)
         }
         return true
     }

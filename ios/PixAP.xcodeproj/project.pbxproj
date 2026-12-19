@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		F4668D1D16955DE4A8251127 /* LiquidGlassSegmentedControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */; };
+		F4668D1D16955DE4A8259901 /* SubTabSwipeGestureSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF9901 /* SubTabSwipeGestureSupport.swift */; };
 		E385AF4AC648570FB739CBB8 /* NativeMangaFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */; };
 		79E3086C83F75B7B9CF24843 /* NativeJobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */; };
 		D48605260000000000000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D48605260000000000000001 /* Localizable.xcstrings */; };
@@ -22,6 +23,7 @@
 		AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
 		B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10600012700000100000001 /* DemoPreviewHarness.swift */; };
 		B10700022700000100000001 /* SettingsSubpagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100000001 /* SettingsSubpagesView.swift */; };
+		B10700022700000100009902 /* SaveImageMetadataSettingRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100009902 /* SaveImageMetadataSettingRow.swift */; };
 		B10700022700000200000001 /* UpdateFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000200000001 /* UpdateFeatureViews.swift */; };
 		B10800022700000100000001 /* SpotlightCategoryStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000100000001 /* SpotlightCategoryStyle.swift */; };
 		B10800022700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */; };
@@ -91,6 +93,7 @@
 		B10400012700000100000001 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC7D92F2FCE8604004A2613 /* SceneDelegate.swift */; };
 		B10400012700000200000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		B10400012700000300000001 /* LiquidGlassSegmentedControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */; };
+		B10400012700000300009901 /* SubTabSwipeGestureSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA26E35A5DAB573397AF9901 /* SubTabSwipeGestureSupport.swift */; };
 		B10400012700000400000001 /* NativeMangaFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */; };
 		B10400012700000500000001 /* NativeJobsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */; };
 		B10400012700000700000001 /* NativeHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74F82E492C5179A853156A0 /* NativeHUD.swift */; };
@@ -100,6 +103,7 @@
 		B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */; };
 		B10600032700000100000001 /* DemoPreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10600012700000100000001 /* DemoPreviewHarness.swift */; };
 		B10700032700000100000001 /* SettingsSubpagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100000001 /* SettingsSubpagesView.swift */; };
+		B10700032700000100009902 /* SaveImageMetadataSettingRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000100009902 /* SaveImageMetadataSettingRow.swift */; };
 		B10700032700000200000001 /* UpdateFeatureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10700012700000200000001 /* UpdateFeatureViews.swift */; };
 		B10800032700000100000001 /* SpotlightCategoryStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000100000001 /* SpotlightCategoryStyle.swift */; };
 		B10800032700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */; };
@@ -271,6 +275,7 @@
 
 /* Begin PBXFileReference section */
 		EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LiquidGlassSegmentedControl.swift; path = DesignSystem/LiquidGlassSegmentedControl.swift; sourceTree = "<group>"; };
+		EA26E35A5DAB573397AF9901 /* SubTabSwipeGestureSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SubTabSwipeGestureSupport.swift; path = DesignSystem/SubTabSwipeGestureSupport.swift; sourceTree = "<group>"; };
 		24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeMangaFeedViewController.swift; path = Features/Gallery/NativeMangaFeedViewController.swift; sourceTree = "<group>"; };
 		997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeJobsView.swift; path = Features/Settings/NativeJobsView.swift; sourceTree = "<group>"; };
 		D48605260000000000000001 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -284,6 +289,7 @@
 		2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/PhoneTabShellController.swift; sourceTree = "<group>"; };
 		B10600012700000100000001 /* DemoPreviewHarness.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Shell/DemoPreviewHarness.swift; sourceTree = "<group>"; };
 		B10700012700000100000001 /* SettingsSubpagesView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsSubpagesView.swift; sourceTree = "<group>"; };
+		B10700012700000100009902 /* SaveImageMetadataSettingRow.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/SaveImageMetadataSettingRow.swift; sourceTree = "<group>"; };
 		B10700012700000200000001 /* UpdateFeatureViews.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Settings/UpdateFeatureViews.swift; sourceTree = "<group>"; };
 		B10800012700000100000001 /* SpotlightCategoryStyle.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Spotlight/SpotlightCategoryStyle.swift; sourceTree = "<group>"; };
 		B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Features/Spotlight/SpotlightHeaderAndWorkCells.swift; sourceTree = "<group>"; };
@@ -475,6 +481,7 @@
 				B10A00012700000100000001 /* InfoPlist.xcstrings */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				EA26E35A5DAB573397AF1419 /* LiquidGlassSegmentedControl.swift */,
+				EA26E35A5DAB573397AF9901 /* SubTabSwipeGestureSupport.swift */,
 				24A7FD05CEF65E428E1CE15C /* NativeMangaFeedViewController.swift */,
 				997CA673BCF956C088A4B1F0 /* NativeJobsView.swift */,
 				E74F82E492C5179A853156A0 /* NativeHUD.swift */,
@@ -484,6 +491,7 @@
 				2EB486117ED7F7E29577217F /* PhoneTabShellController.swift */,
 				B10600012700000100000001 /* DemoPreviewHarness.swift */,
 				B10700012700000100000001 /* SettingsSubpagesView.swift */,
+				B10700012700000100009902 /* SaveImageMetadataSettingRow.swift */,
 				B10700012700000200000001 /* UpdateFeatureViews.swift */,
 				B10800012700000100000001 /* SpotlightCategoryStyle.swift */,
 				B10800012700000200000001 /* SpotlightHeaderAndWorkCells.swift */,
@@ -761,6 +769,7 @@
 				CFC7D9302FCE8606004A2613 /* SceneDelegate.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				F4668D1D16955DE4A8251127 /* LiquidGlassSegmentedControl.swift in Sources */,
+				F4668D1D16955DE4A8259901 /* SubTabSwipeGestureSupport.swift in Sources */,
 				E385AF4AC648570FB739CBB8 /* NativeMangaFeedViewController.swift in Sources */,
 				79E3086C83F75B7B9CF24843 /* NativeJobsView.swift in Sources */,
 				C0E4C7B0663DC7CB730768A5 /* NativeHUD.swift in Sources */,
@@ -770,6 +779,7 @@
 				AAF58759599E407EF7D0CF33 /* PhoneTabShellController.swift in Sources */,
 				B10600022700000100000001 /* DemoPreviewHarness.swift in Sources */,
 				B10700022700000100000001 /* SettingsSubpagesView.swift in Sources */,
+				B10700022700000100009902 /* SaveImageMetadataSettingRow.swift in Sources */,
 				B10700022700000200000001 /* UpdateFeatureViews.swift in Sources */,
 				B10800022700000100000001 /* SpotlightCategoryStyle.swift in Sources */,
 				B10800022700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */,
@@ -886,6 +896,7 @@
 				B10400012700000100000001 /* SceneDelegate.swift in Sources */,
 				B10400012700000200000001 /* AppDelegate.swift in Sources */,
 				B10400012700000300000001 /* LiquidGlassSegmentedControl.swift in Sources */,
+				B10400012700000300009901 /* SubTabSwipeGestureSupport.swift in Sources */,
 				B10400012700000400000001 /* NativeMangaFeedViewController.swift in Sources */,
 				B10400012700000500000001 /* NativeJobsView.swift in Sources */,
 				B10400012700000700000001 /* NativeHUD.swift in Sources */,
@@ -895,6 +906,7 @@
 				B10400012700000C00000001 /* PhoneTabShellController.swift in Sources */,
 				B10600032700000100000001 /* DemoPreviewHarness.swift in Sources */,
 				B10700032700000100000001 /* SettingsSubpagesView.swift in Sources */,
+				B10700032700000100009902 /* SaveImageMetadataSettingRow.swift in Sources */,
 				B10700032700000200000001 /* UpdateFeatureViews.swift in Sources */,
 				B10800032700000100000001 /* SpotlightCategoryStyle.swift in Sources */,
 				B10800032700000200000001 /* SpotlightHeaderAndWorkCells.swift in Sources */,

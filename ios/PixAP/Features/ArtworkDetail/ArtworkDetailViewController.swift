@@ -63,7 +63,7 @@ final class ArtworkDetailViewController: UIViewController,
         _ zoomSource: ArtworkZoomSourceProviding?,
         _ onPresented: (ArtworkPagerViewController) -> Void
     ) -> Void
-    private let onBookmarkChanged: (Int, Bool) -> Void
+    let onBookmarkChanged: (Int, Bool) -> Void
 
     // Scroll containers (single-column on iPhone/compact, two-column gallery on iPad wide).
     // `DetailScrollView` yields downward pans at top-of-scroll so interactive pull-down dismiss
@@ -133,7 +133,8 @@ final class ArtworkDetailViewController: UIViewController,
     var ugoiraPlaying = true
     weak var ugoiraPlayBadge: UIButton?
     private var lifecycleObservers: [NSObjectProtocol] = []
-    private var bookmarkRequestGeneration: UInt64 = 0
+    var bookmarkRequestGeneration: UInt64 = 0
+    var bookmarkSync = FeedBookmarkSyncTracker()
     private var followRequestGeneration: UInt64 = 0
 
     // Author / Info / Tags / Related views
@@ -154,6 +155,8 @@ final class ArtworkDetailViewController: UIViewController,
     var lastCaptionRenderedKey: String = ""
     let tagsContainer = TagWrapView()
     private var settingsObserver: NSObjectProtocol?
+    private var bookmarkObserver: NSObjectProtocol?
+    weak var activeZoomViewer: ArtworkZoomViewController?
 
     // AI Translation state
     var showingOriginalTranslation = false
@@ -180,7 +183,7 @@ final class ArtworkDetailViewController: UIViewController,
     var relatedState: RelatedLoadState = .loading
     private var relatedNextUrl: String?
     private var isLoadingMoreRelated = false
-    private weak var activeRelatedPager: ArtworkPagerViewController?
+    weak var activeRelatedPager: ArtworkPagerViewController?
     private var relatedBookmarkGenerations: [Int: UInt64] = [:]
     private var quickJumpFinishWorkItem: DispatchWorkItem?
     private var pdfExportTask: Task<Void, Never>?
@@ -196,7 +199,7 @@ final class ArtworkDetailViewController: UIViewController,
     // Centered bottom floating Liquid Glass Action Bar
     private let bottomBar = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let bottomStack = UIStackView()
-    private let bookmarkButton = UIButton(type: .system)
+    let bookmarkButton = UIButton(type: .system)
     private let saveButton = UIButton(type: .system)
     private let commentBarButton = CommentCountBarButton()
     private let shareButton = UIButton(type: .system)
@@ -282,6 +285,9 @@ final class ArtworkDetailViewController: UIViewController,
         if let observer = settingsObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = bookmarkObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
@@ -311,10 +317,19 @@ final class ArtworkDetailViewController: UIViewController,
         ) { [weak self] _ in
             guard let self else { return }
             self.updateResponsiveLayout(force: false)
+            self.applyTopSafeInsetIfNeeded()
+            self.updatePadLeftVerticalAlignment()
             self.rebuildMoreMenu()
-            self.rebuildBookmarkMenu()
             self.updateFollowAppearance()
             self.renderDetails()
+        }
+
+        bookmarkObserver = NotificationCenter.default.addObserver(
+            forName: .pixapIllustBookmarkDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleExternalBookmarkNotification(notification)
         }
 
         registerLifecycleObservers()
@@ -340,7 +355,7 @@ final class ArtworkDetailViewController: UIViewController,
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        applyLandscapeTopSafeInsetIfNeeded()
+        applyTopSafeInsetIfNeeded()
         updatePadLeftVerticalAlignment()
         updatePadRightScrollInsets()
         updateJumpButtonState(animated: false)
@@ -349,7 +364,7 @@ final class ArtworkDetailViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateResponsiveLayout(force: false)
-        applyLandscapeTopSafeInsetIfNeeded()
+        applyTopSafeInsetIfNeeded()
         updatePadLeftVerticalAlignment()
         updatePadRightScrollInsets()
         if padAmbientGlowView.bounds.size != padAmbientMaskLayer.bounds.size {
@@ -786,7 +801,7 @@ final class ArtworkDetailViewController: UIViewController,
             bottomEdgeReflectionView?.isHidden = false
             bottomEdgeVisibleHeightConstraint?.constant = 42
             virtualizedPagesHost?.setShowsBottomReflection(true)
-            applyLandscapeTopSafeInsetIfNeeded()
+            applyTopSafeInsetIfNeeded()
             phoneContentStack.addArrangedSubview(mediaStack)
             phoneContentStack.addArrangedSubview(detailsStack)
             phoneContentStack.setCustomSpacing(-42, after: mediaStack)
@@ -837,18 +852,27 @@ final class ArtworkDetailViewController: UIViewController,
             totalMediaHeight += CGFloat(expectedCount - pages.count) * viewportW * firstRatio
         }
 
+        // 用户决策：偏好设置开启「图片避让状态栏」时，iPad 双列长图/漫画顶部也保留安全区避让状态栏（Mac 端为 0pt 不受影响）。
+        let avoidStatusBar = PixAPRuntime.shared.settings.detailArtworkAvoidStatusBar
+        let minTopInset: CGFloat = avoidStatusBar ? view.safeAreaInsets.top : 0
+        padLeftScroll.topEdgeEffect.isHidden = minTopInset <= 0.5
+        if minTopInset > 0.5 {
+            padLeftScroll.topEdgeEffect.style = .soft
+        }
+
         let targetInset: UIEdgeInsets
-        let centered = totalMediaHeight < viewportH - 12
+        let centered = totalMediaHeight < (viewportH - minTopInset) - 12
         isPadVerticallyCentered = centered
-        if totalMediaHeight < viewportH {
-            let vPad = floor((viewportH - totalMediaHeight) / 2.0)
-            targetInset = UIEdgeInsets(top: vPad, left: 0, bottom: vPad, right: 0)
+        if totalMediaHeight < viewportH - minTopInset {
+            let vPad = max(minTopInset, floor((viewportH - totalMediaHeight) / 2.0))
+            let bottomPad = max(0, floor(viewportH - totalMediaHeight - vPad))
+            targetInset = UIEdgeInsets(top: vPad, left: 0, bottom: bottomPad, right: 0)
             if padLeftScroll.alwaysBounceVertical {
                 padLeftScroll.alwaysBounceVertical = false
             }
         } else {
             // Keep the bottom of the artwork column flush with the viewport edge (zero trailing blank gap).
-            targetInset = .zero
+            targetInset = UIEdgeInsets(top: minTopInset, left: 0, bottom: 0, right: 0)
             if !padLeftScroll.alwaysBounceVertical {
                 padLeftScroll.alwaysBounceVertical = true
             }
@@ -937,30 +961,6 @@ final class ArtworkDetailViewController: UIViewController,
         } else {
             padAmbientGlowView.alpha = targetAlpha
             padAmbientGlowView.isHidden = !shouldShow
-        }
-    }
-
-    /// Clears the Dynamic Island / top safe area when the first page is a
-    /// landscape illustration (`width > height`) on single-column layouts.
-    func applyLandscapeTopSafeInsetIfNeeded() {
-        guard !isTwoColumnActive else { return }
-        let isLandscape: Bool
-        if let firstRatio = measuredPageRatios[0] {
-            isLandscape = firstRatio < 0.99
-        } else {
-            let firstW = detail.pages.first?.width ?? detail.width
-            let firstH = detail.pages.first?.height ?? detail.height
-            isLandscape = firstW > firstH && firstH > 0
-        }
-        let topInset: CGFloat = isLandscape ? view.safeAreaInsets.top : 0
-        if abs(phoneScrollView.contentInset.top - topInset) > 0.5 {
-            let wasNearTop = !phoneScrollView.isDragging && !phoneScrollView.isDecelerating
-                && phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 4
-            phoneScrollView.contentInset.top = topInset
-            if wasNearTop {
-                lastPhoneScrollY = -topInset
-                phoneScrollView.contentOffset = CGPoint(x: 0, y: -topInset)
-            }
         }
     }
 
@@ -1211,6 +1211,15 @@ final class ArtworkDetailViewController: UIViewController,
             }
             self.onDismiss()
         }
+        if PixAPRuntime.shared.settings.longPressDirectDownload {
+            let editBookmark = UIAction(
+                title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
+                image: UIImage(systemName: "tag")
+            ) { [weak self] _ in
+                self?.presentBookmarkTagEditor()
+            }
+            primaryItems.append(editBookmark)
+        }
         let dangerMenu = UIMenu(options: .displayInline, children: [muteWork, muteAuthor])
         primaryItems.append(contentsOf: [copyImage, copyInfo, dangerMenu])
         moreButton.menu = UIMenu(title: "", children: primaryItems)
@@ -1227,9 +1236,13 @@ final class ArtworkDetailViewController: UIViewController,
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.contentView.addSubview(bottomStack)
 
+        // 用户决策：详情页底栏爱心长按直接执行私密收藏并弹出底部轻提示「已私密收藏」。
         configureBottomButton(bookmarkButton, symbol: "heart", label: l10n("bookmark", fallback: "收藏"), action: #selector(handleBookmarkTap))
         bookmarkButton.showsMenuAsPrimaryAction = false
-        rebuildBookmarkMenu()
+        bookmarkButton.menu = nil
+        let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
+        heartLongPress.minimumPressDuration = 0.4
+        bookmarkButton.addGestureRecognizer(heartLongPress)
 
         // 用户决策：底栏保存按钮与分享按钮均不设置长按操作；保存按钮点击永远保存全部，单张保存请点开大图再存。
         configureBottomButton(saveButton, symbol: "arrow.down.circle", label: l10n("save_original_image", fallback: "保存原图"), action: #selector(handleSaveTap))
@@ -1450,10 +1463,30 @@ final class ArtworkDetailViewController: UIViewController,
             guard let self else { return }
             self.onOpenRelated(allItems, idx, self) { [weak self] pager in
                 self?.activeRelatedPager = pager
+                pager.onBookmarkChanged = { [weak self] id, bookmarked in
+                    guard let self, var related = self.detail.related else { return }
+                    var changed = false
+                    for i in related.indices where related[i].id == id {
+                        if related[i].isBookmarked != bookmarked {
+                            related[i] = related[i].withBookmarked(bookmarked)
+                            changed = true
+                        }
+                    }
+                    if changed {
+                        self.detail.related = related
+                        self.relatedMasonryView.updateBookmarked(id: id, bookmarked: bookmarked, animated: false)
+                    }
+                }
             }
         }
         relatedMasonryView.onToggleBookmark = { [weak self] item, _ in
-            self?.handleRelatedCardBookmarkToggle(item)
+            self?.handleRelatedCardBookmarkToggle(item, forcePrivate: nil)
+        }
+        relatedMasonryView.onPrivateBookmark = { [weak self] item, _ in
+            self?.handleRelatedCardBookmarkToggle(item, forcePrivate: true)
+        }
+        relatedMasonryView.onDirectDownloadAll = { item in
+            ArtworkCardDirectDownloadLongPressHandler.triggerDirectDownloadAllPages(for: item)
         }
         relatedMasonryView.onLeadBatchSettled = { [weak self] in
             self?.advancePadLoadStageIfReady()
@@ -1622,7 +1655,7 @@ final class ArtworkDetailViewController: UIViewController,
 
     /// Direct bookmark heart toggle on a related artwork card: mirrors `ArtworkGridCell`
     /// with optimistic UI update, rollback on failure, haptics, and `settings.defaultPrivateLike`.
-    private func handleRelatedCardBookmarkToggle(_ item: ArtworkCardItem) {
+    private func handleRelatedCardBookmarkToggle(_ item: ArtworkCardItem, forcePrivate: Bool?) {
         let id = item.id
         let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         Task { @MainActor [weak self] in
@@ -1638,7 +1671,7 @@ final class ArtworkDetailViewController: UIViewController,
                 return
             }
             let previous = related[idx].isBookmarked
-            let optimistic = !previous
+            let optimistic = (forcePrivate == true) ? true : !previous
             let gen = (self.relatedBookmarkGenerations[id] ?? 0) &+ 1
             self.relatedBookmarkGenerations[id] = gen
 
@@ -1647,16 +1680,30 @@ final class ArtworkDetailViewController: UIViewController,
             self.relatedMasonryView.updateBookmarked(id: id, bookmarked: optimistic, animated: true)
             PixAPHaptics.impact(.light)
 
-            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
-                id: id,
-                currentlyBookmarked: previous,
-                forcePrivate: nil,
-                expectedScope: requestScope
-            )
+            let confirmed: Bool?
+            if forcePrivate == true {
+                let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                    id: id,
+                    bookmarked: true,
+                    isPrivate: true,
+                    expectedScope: requestScope
+                )
+                confirmed = ok ? true : nil
+            } else {
+                confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                    id: id,
+                    currentlyBookmarked: previous,
+                    forcePrivate: nil,
+                    expectedScope: requestScope
+                )
+            }
             guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
                   self.relatedBookmarkGenerations[id] == gen else { return }
 
             if let confirmed {
+                if forcePrivate == true && confirmed {
+                    PrivateBookmarkFeedback.showPrivateBookmarkedTip()
+                }
                 if var latest = self.detail.related,
                    let latestIdx = latest.firstIndex(where: { $0.id == id }),
                    latest[latestIdx].isBookmarked != confirmed {
@@ -1839,7 +1886,7 @@ final class ArtworkDetailViewController: UIViewController,
         followButton.showsMenuAsPrimaryAction = false
     }
 
-    private func updateBookmarkAppearance() {
+    func updateBookmarkAppearance() {
         var cfg = bookmarkButton.configuration
         cfg?.image = UIImage(
             systemName: detail.isBookmarked ? "heart.fill" : "heart",
@@ -1847,34 +1894,6 @@ final class ArtworkDetailViewController: UIViewController,
         )
         cfg?.baseForegroundColor = detail.isBookmarked ? .systemPink : .label
         bookmarkButton.configuration = cfg
-        rebuildBookmarkMenu()
-    }
-
-    private func rebuildBookmarkMenu() {
-        let wasBookmarked = detail.isBookmarked
-        let editTags = UIAction(
-            title: l10n("edit_bookmark_tags", fallback: "编辑收藏与标签"),
-            image: UIImage(systemName: "tag")
-        ) { [weak self] _ in
-            self?.presentBookmarkTagEditor()
-        }
-        let publicBookmark = UIAction(
-            title: wasBookmarked
-                ? l10n("remove_bookmark", fallback: "取消收藏")
-                : l10n("public_bookmark", fallback: "公开收藏"),
-            image: UIImage(systemName: wasBookmarked ? "heart.slash" : "heart"),
-            attributes: wasBookmarked ? .destructive : []
-        ) { [weak self] _ in
-            // Explicit public bookmark passes `isPrivate: false` so `defaultPrivateLike` never overrides it.
-            self?.setBookmarked(!wasBookmarked, isPrivate: false)
-        }
-        let privateBookmark = UIAction(
-            title: l10n("private_bookmark", fallback: "私密收藏"),
-            image: UIImage(systemName: "lock")
-        ) { [weak self] _ in
-            self?.setBookmarked(true, isPrivate: true)
-        }
-        bookmarkButton.menu = UIMenu(title: "", children: [editTags, publicBookmark, privateBookmark])
     }
 
     // MARK: - Instant Non-Blocking Core Fetch
@@ -1886,6 +1905,7 @@ final class ArtworkDetailViewController: UIViewController,
         let id = artworkID
         let initialIsAI = initialCard.isAI
         let bookmarkGenAtFetchStart = bookmarkRequestGeneration
+        let bookmarkSeqAtFetchStart = IllustBookmarkSyncCoordinator.shared.currentSeq
 
         if initialCard.isUgoira {
             fetchUgoiraFramesAsyncIfNeeded()
@@ -1922,13 +1942,16 @@ final class ArtworkDetailViewController: UIViewController,
             if self.bookmarkRequestGeneration != bookmarkGenAtFetchStart {
                 // Preserve in-flight or confirmed user bookmark mutation triggered while detail was loading.
                 decoded.isBookmarked = self.detail.isBookmarked
+            } else if let confirmed = IllustBookmarkSyncCoordinator.shared.confirmedEntry(for: id),
+                      confirmed.seq > bookmarkSeqAtFetchStart {
+                decoded.isBookmarked = confirmed.isBookmarked
             }
             self.detail = decoded
             self.rebuildMoreMenu()
             // Always run `renderMediaPages()` once full detail arrives (`|f0` -> `|f1`) so even same-URL
             // medium-quality artworks promote from placeholder Tier 1 to Tier 3 and apply authoritative ratios.
             self.renderMediaPages()
-            self.applyLandscapeTopSafeInsetIfNeeded()
+            self.applyTopSafeInsetIfNeeded()
             if decoded.isUgoira {
                 self.fetchUgoiraFramesAsyncIfNeeded()
             }
@@ -1961,7 +1984,7 @@ final class ArtworkDetailViewController: UIViewController,
             if !page.items.isEmpty {
                 guard let self else { return }
                 self.relatedNextUrl = page.nextUrl
-                self.detail.related = page.items
+                self.detail.related = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: page.items, sinceSeq: bookmarkSeqAtFetchStart)
                 self.relatedState = .loaded
                 self.renderRelatedArtworks()
                 DispatchQueue.main.async { [weak self] in
@@ -1979,7 +2002,7 @@ final class ArtworkDetailViewController: UIViewController,
             let retryPage = await NativeCoreService.shared.fetchRelatedArtworks(id: id, nextUrl: nil, isAI: isAI)
             guard let self else { return }
             self.relatedNextUrl = retryPage.nextUrl
-            self.detail.related = retryPage.items
+            self.detail.related = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: retryPage.items, sinceSeq: bookmarkSeqAtFetchStart)
             self.relatedState = retryPage.items.isEmpty ? .empty : .loaded
             self.renderRelatedArtworks()
             if !retryPage.items.isEmpty {
@@ -2006,115 +2029,17 @@ final class ArtworkDetailViewController: UIViewController,
         toggleBookmark(forcePrivate: nil)
     }
 
+    @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        setBookmarked(true, isPrivate: true, showPrivateTip: true)
+    }
+
     func triggerToggleBookmarkFromKeyboard() {
         toggleBookmark(forcePrivate: nil)
     }
 
     func triggerSaveFromKeyboard() {
         handleSaveTap()
-    }
-
-    private func presentBookmarkTagEditor() {
-        PixAPHaptics.impact(.light)
-        BookmarkTagEditorController.present(
-            from: self,
-            illustId: artworkID,
-            initialTags: detail.tags.map(\.name),
-            initiallyBookmarked: detail.isBookmarked
-        ) { [weak self] bookmarked in
-            guard let self else { return }
-            self.bookmarkRequestGeneration &+= 1
-            self.detail.isBookmarked = bookmarked
-            self.updateBookmarkAppearance()
-            self.onBookmarkChanged(self.artworkID, bookmarked)
-        }
-    }
-
-    private func animateBookmarkBounce() {
-        UIView.animate(springDuration: 0.32, bounce: 0.25) {
-            self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
-        } completion: { _ in
-            UIView.animate(springDuration: 0.28, bounce: 0.2) {
-                self.bookmarkButton.transform = .identity
-            }
-        }
-    }
-
-    private func setBookmarked(_ bookmarked: Bool, isPrivate: Bool) {
-        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        let previous = detail.isBookmarked
-        bookmarkRequestGeneration &+= 1
-        let gen = bookmarkRequestGeneration
-        detail.isBookmarked = bookmarked
-        updateBookmarkAppearance()
-        onBookmarkChanged(artworkID, bookmarked)
-        PixAPHaptics.notification(.success)
-        animateBookmarkBounce()
-        let id = artworkID
-        Task { @MainActor [weak self] in
-            let ok = await NativeCoreService.shared.setArtworkBookmarked(
-                id: id,
-                bookmarked: bookmarked,
-                isPrivate: isPrivate,
-                expectedScope: requestScope
-            )
-            guard let self,
-                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
-                  self.bookmarkRequestGeneration == gen else { return }
-            if !ok {
-                self.detail.isBookmarked = previous
-                self.updateBookmarkAppearance()
-                self.onBookmarkChanged(self.artworkID, previous)
-                PixAPHaptics.notification(.error)
-                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
-            }
-        }
-    }
-
-    @discardableResult
-    private func toggleBookmark(
-        forcePrivate: Bool? = nil,
-        onResult: ((Bool) -> Void)? = nil
-    ) -> Bool {
-        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        let previous = detail.isBookmarked
-        let optimistic = !previous
-        let verifiedCurrent: Bool? = didCompleteDetailFetch ? previous : nil
-        bookmarkRequestGeneration &+= 1
-        let gen = bookmarkRequestGeneration
-        detail.isBookmarked = optimistic
-        updateBookmarkAppearance()
-        onBookmarkChanged(artworkID, optimistic)
-        PixAPHaptics.notification(.success)
-        animateBookmarkBounce()
-        let id = artworkID
-        Task { @MainActor [weak self] in
-            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
-                id: id,
-                currentlyBookmarked: verifiedCurrent,
-                forcePrivate: forcePrivate,
-                expectedScope: requestScope
-            )
-            guard let self,
-                  PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
-                  self.bookmarkRequestGeneration == gen else { return }
-            if let confirmed {
-                if self.detail.isBookmarked != confirmed {
-                    self.detail.isBookmarked = confirmed
-                    self.updateBookmarkAppearance()
-                    self.onBookmarkChanged(self.artworkID, confirmed)
-                }
-                onResult?(confirmed)
-            } else {
-                self.detail.isBookmarked = previous
-                self.updateBookmarkAppearance()
-                self.onBookmarkChanged(self.artworkID, previous)
-                onResult?(previous)
-                PixAPHaptics.notification(.error)
-                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
-            }
-        }
-        return optimistic
     }
 
     private func currentVisibleMediaPageIndex() -> Int {
@@ -2145,7 +2070,7 @@ final class ArtworkDetailViewController: UIViewController,
         return min(max(0, bestIndex), max(0, detail.pages.count - 1))
     }
 
-    private func performSave(pageIndex: Int) {
+    func performSave(pageIndex: Int) {
         let id = artworkID
         let safePage = min(max(0, pageIndex), max(0, detail.pages.count - 1))
         if detail.isUgoira {
@@ -2184,11 +2109,11 @@ final class ArtworkDetailViewController: UIViewController,
 
     // MARK: - Media Page Long-Press Context Menu (Aligned with Photo Viewer, without Translate)
 
-    // 用户决策：作品详情页长按某张图，行为与大图查看页长按一致（保存原图 / 复制原图 / 以图搜图），不含翻译图片项。
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
+        if PixAPRuntime.shared.settings.longPressDirectDownload { return nil }
         guard let targetView = interaction.view else { return nil }
         let pageIndex = targetView.tag
         guard !detail.pages.isEmpty else { return nil }
@@ -2785,6 +2710,9 @@ final class ArtworkDetailViewController: UIViewController,
                         viewerRef?.syncBookmarkedState(confirmed)
                     } ?? false
                 },
+                onPrivateBookmark: { [weak self] in
+                    self?.setBookmarked(true, isPrivate: true, showPrivateTip: true)
+                },
                 onSharePage: { [weak self] pageIndex, sourceView in
                     self?.presentShareSheet(from: sourceView, pageIndex: pageIndex, presenter: viewerRef)
                 },
@@ -2797,6 +2725,7 @@ final class ArtworkDetailViewController: UIViewController,
             )
         )
         viewerRef = viewer
+        activeZoomViewer = viewer
         // Do not call `scrollToMediaPage` while the full-screen viewer completely occludes Detail:
         // `resolveZoomSourceView` below scrolls and seeds the target image right when dismissal begins,
         // preventing occluded Detail decodes from starving the visible Zoom viewer's 3-slot decode queue.

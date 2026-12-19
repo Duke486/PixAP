@@ -251,6 +251,8 @@ final class RelatedMasonryGridView: UIView {
         private var bookmarked: Bool = false
         var onSelect: (() -> Void)?
         var onToggleBookmark: (() -> Void)?
+        var onPrivateBookmark: (() -> Void)?
+        var onDirectDownloadAll: (() -> Void)?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -298,6 +300,10 @@ final class RelatedMasonryGridView: UIView {
             tapButton.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             tapButton.backgroundColor = .clear
             tapButton.addTarget(self, action: #selector(handleCardTap), for: .touchUpInside)
+            let cardDirectLP = UILongPressGestureRecognizer(target: self, action: #selector(handleCardLongPress(_:)))
+            cardDirectLP.minimumPressDuration = 0.45
+            cardDirectLP.delegate = DirectDownloadLongPressGate.shared
+            tapButton.addGestureRecognizer(cardDirectLP)
             addSubview(tapButton)
 
             // 用户决策：相关推荐卡片右下角爱心移除圆形底色并略微放大，采用预渲染多向阴影（类 YouTube 字幕边缘阴影）凸显轮廓且 0 滚动开销。
@@ -305,6 +311,9 @@ final class RelatedMasonryGridView: UIView {
             bookmarkButton.backgroundColor = .clear
             bookmarkButton.clipsToBounds = false
             bookmarkButton.addTarget(self, action: #selector(handleBookmarkTap), for: .touchUpInside)
+            let heartLP = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
+            heartLP.minimumPressDuration = 0.4
+            bookmarkButton.addGestureRecognizer(heartLP)
             addSubview(bookmarkButton)
 
             NSLayoutConstraint.activate([
@@ -430,6 +439,8 @@ final class RelatedMasonryGridView: UIView {
             bookmarked = false
             onSelect = nil
             onToggleBookmark = nil
+            onPrivateBookmark = nil
+            onDirectDownloadAll = nil
             imageView.layer.removeAllAnimations()
             imageView.image = nil
             imageView.alpha = 0
@@ -444,8 +455,19 @@ final class RelatedMasonryGridView: UIView {
             onSelect?()
         }
 
+        @objc private func handleCardLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began,
+                  PixAPRuntime.shared.settings.longPressDirectDownload else { return }
+            onDirectDownloadAll?()
+        }
+
         @objc private func handleBookmarkTap() {
             onToggleBookmark?()
+        }
+
+        @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began else { return }
+            onPrivateBookmark?()
         }
     }
 
@@ -459,6 +481,8 @@ final class RelatedMasonryGridView: UIView {
 
     var onSelectItem: (([ArtworkCardItem], Int) -> Void)?
     var onToggleBookmark: ((_ item: ArtworkCardItem, _ index: Int) -> Void)?
+    var onPrivateBookmark: ((_ item: ArtworkCardItem, _ index: Int) -> Void)?
+    var onDirectDownloadAll: ((_ item: ArtworkCardItem) -> Void)?
     var onLeadBatchSettled: (() -> Void)?
 
     private var items: [ArtworkCardItem] = []
@@ -663,6 +687,14 @@ final class RelatedMasonryGridView: UIView {
         card.onToggleBookmark = { [weak self] in
             guard let self, self.items.indices.contains(index) else { return }
             self.onToggleBookmark?(self.items[index], index)
+        }
+        card.onPrivateBookmark = { [weak self] in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.onPrivateBookmark?(self.items[index], index)
+        }
+        card.onDirectDownloadAll = { [weak self] in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.onDirectDownloadAll?(self.items[index])
         }
         addSubview(card)
         mountedCards[index] = card

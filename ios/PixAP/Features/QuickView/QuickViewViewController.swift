@@ -260,6 +260,9 @@ final class QuickViewViewController: UIViewController,
     private let waterfallLayout = WaterfallLayout()
     private lazy var artworkCollectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfallLayout)
     private let artworkRefresh = UIRefreshControl()
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
+    private var bookmarkSync = FeedBookmarkSyncTracker()
 
     private let listLayout = UICollectionViewFlowLayout()
     private lazy var listCollectionView = UICollectionView(frame: .zero, collectionViewLayout: listLayout)
@@ -343,11 +346,23 @@ final class QuickViewViewController: UIViewController,
             name: .pixapMuteDidChange,
             object: nil
         )
-        nc.addObserver(
-            self,
-            selector: #selector(handleCoreStateDidChange(_:)),
-            name: .pixapSettingsDidChange,
-            object: nil
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: artworkCollectionView) { [weak self] indexPath in
+            guard let self else { return nil }
+            let items = self.activeArtworks
+            return items.indices.contains(indexPath.item) ? items[indexPath.item] : nil
+        }
+        // 用户决策：速览 1 级细分页（收藏 / 动态 / 追更 / 关注）默认支持左右滑动切换，严格不切换 2 级公开/非公开筛选。
+        subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(
+            hostView: view,
+            isEnabled: { [weak self] in self?.loggedIn ?? false },
+            canStep: { [weak self] delta in self.map { SubTab(rawValue: $0.currentTab.rawValue + delta) != nil } ?? false },
+            onStep: { [weak self] delta in
+                guard let self, let next = SubTab(rawValue: self.currentTab.rawValue + delta) else { return }
+                self.primaryControl.setSelectedIndex(next.rawValue, animated: true)
+                self.primaryControl.sendActions(for: .valueChanged)
+            }
         )
     }
 
@@ -1501,10 +1516,10 @@ final class QuickViewViewController: UIViewController,
         switch tab {
         case .bookmark:
             guard let items = cached.artworks, !items.isEmpty else { return false }
-            bookmarkItems = items
+            bookmarkItems = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: items)
         case .activity:
             guard let items = cached.artworks, !items.isEmpty else { return false }
-            activityItems = items
+            activityItems = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: items)
         case .watchlist:
             guard let items = cached.series, !items.isEmpty else { return false }
             watchlistItems = items.map { $0.toModel() }
@@ -1618,9 +1633,16 @@ final class QuickViewViewController: UIViewController,
                 return cell
             }
             let item = items[indexPath.item]
-            artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(id: item.id)
-            }
+            artworkCell.configure(
+                with: item,
+                config: config,
+                onToggleBookmark: { [weak self] in
+                    self?.toggleBookmark(id: item.id)
+                },
+                onPrivateBookmark: { [weak self] in
+                    self?.toggleBookmark(id: item.id, isPrivate: true, showPrivateTip: true)
+                }
+            )
             return artworkCell
         }
 
@@ -1680,6 +1702,9 @@ final class QuickViewViewController: UIViewController,
                 nsfwMode: config.effectiveNsfwMode,
                 zoomSource: self
             )
+            pager.onBookmarkChanged = { [weak self] id, bookmarked in
+                self?.applyBookmarkState(id: id, isBookmarked: bookmarked, animated: false)
+            }
             pager.modalPresentationStyle = .fullScreen
             let options = pager.makeZoomOptions()
             pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -1729,7 +1754,7 @@ final class QuickViewViewController: UIViewController,
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
             onBookmark: { [weak self] isPrivate in
-                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate, showPrivateTip: isPrivate)
             },
             onMuteWork: { [weak self] in
                 Task {
@@ -1851,52 +1876,32 @@ final class QuickViewViewController: UIViewController,
 
     // MARK: - Helpers
 
-    private func toggleBookmark(id: Int, isPrivate: Bool = false) {
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applyBookmarkState(id: event.illustId, isBookmarked: event.isBookmarked, animated: false)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool = false, showPrivateTip: Bool = false) {
         let items = activeArtworks
         guard let activeIndex = items.firstIndex(where: { $0.id == id }) else { return }
-        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        let previousBookmarked = items[activeIndex].isBookmarked
-        let nextBookmarked = isPrivate ? true : !previousBookmarked
-
-        applyBookmarkState(id: id, isBookmarked: nextBookmarked)
-
-        Task { @MainActor [weak self] in
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot, previous = items[activeIndex].isBookmarked
+        let ticket = bookmarkSync.beginLocalRequest(id: id, baseline: previous)
+        applyBookmarkState(id: id, isBookmarked: isPrivate ? true : !previous, animated: true)
+        PixAPHaptics.impact(.light)
+        FeedBookmarkSyncTracker.commitMutation(id: id, previousBookmarked: previous, isPrivate: isPrivate ? true : nil, showPrivateTip: showPrivateTip, requestScope: scope) { [weak self] actual in
             guard let self else { return }
-            let actual: Bool?
-            if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
-                actual = ok ? true : nil
-            } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
-            }
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
-            if let actual {
-                self.applyBookmarkState(id: id, isBookmarked: actual)
-            } else {
-                self.applyBookmarkState(id: id, isBookmarked: previousBookmarked)
-                let lang = PixAPRuntime.shared.settings.language
-                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
-            }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: actual)
+            guard decision.shouldApply else { return }
+            self.applyBookmarkState(id: id, isBookmarked: decision.targetState, animated: false)
+            if decision.showError { NativeHUD.showError(PixAPL10n.text("failed", language: PixAPRuntime.shared.settings.language, fallback: "操作失败")) }
         }
     }
 
-    private func applyBookmarkState(id: Int, isBookmarked: Bool) {
-        for idx in bookmarkItems.indices where bookmarkItems[idx].id == id {
-            bookmarkItems[idx] = bookmarkItems[idx].withBookmarked(isBookmarked)
-        }
-        for idx in activityItems.indices where activityItems[idx].id == id {
-            activityItems[idx] = activityItems[idx].withBookmarked(isBookmarked)
-        }
-        if let activeIndex = activeArtworks.firstIndex(where: { $0.id == id }),
-           let cell = artworkCollectionView.cellForItem(at: IndexPath(item: activeIndex, section: 0)) as? ArtworkGridCell {
-            let updatedActive = activeArtworks[activeIndex]
-            cell.configure(with: updatedActive, config: config) { [weak self] in
-                self?.toggleBookmark(id: id)
-            }
-        }
-        if activeArtistZoomID == nil {
-            activePager?.updateItems(activeArtworks)
-        }
+    private func applyBookmarkState(id: Int, isBookmarked: Bool, animated: Bool = false) {
+        _ = FeedBookmarkSyncTracker.patch(items: &bookmarkItems, id: id, isBookmarked: isBookmarked, collectionView: currentTab == .bookmark ? artworkCollectionView : nil, animated: animated)
+        _ = FeedBookmarkSyncTracker.patch(items: &activityItems, id: id, isBookmarked: isBookmarked, collectionView: currentTab == .activity ? artworkCollectionView : nil, animated: animated)
+        FeedBookmarkSyncTracker.patchArtistPreviews(&followingItems, id: id, isBookmarked: isBookmarked)
+        if activeArtistZoomID == nil { activePager?.updateItems(activeArtworks) }
     }
 
     private func syncDiskSnapshotForCurrentArtworkTab() {

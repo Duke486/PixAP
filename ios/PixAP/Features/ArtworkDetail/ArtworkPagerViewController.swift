@@ -29,9 +29,13 @@ final class ArtworkPagerViewController: UIViewController,
     private weak var initialZoomSourceView: UIView?
     private var fallbackRightEdgePan: UIScreenEdgePanGestureRecognizer?
     private var settingsObserver: NSObjectProtocol?
+    private var bookmarkObserver: NSObjectProtocol?
     private var lastAppliedPageScrollEnabled: Bool?
     private var needsPageCacheInvalidation = false
     var zoomAnchorCleanup: (() -> Void)?
+    /// Optional callback notifying the presenting feed immediately (0ms optimistic / rollback)
+    /// when bookmark state changes inside the detail pager.
+    var onBookmarkChanged: ((Int, Bool) -> Void)?
 
     // 用户决策：详情页邻页预取严格让位于本页（尤其多图作品），仅在本页首屏/可见图片加载空闲后轻量预取 1 个邻页的首图预览，禁止过度预载。
     private var neighborPrefetchDebounce: DispatchWorkItem?
@@ -47,6 +51,9 @@ final class ArtworkPagerViewController: UIViewController,
             NativeArtworkImageLoader.shared.cancel(token)
         }
         if let observer = settingsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = bookmarkObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         if let cleanup = zoomAnchorCleanup {
@@ -182,6 +189,19 @@ final class ArtworkPagerViewController: UIViewController,
             queue: .main
         ) { [weak self] _ in
             self?.syncGestureSettings()
+        }
+        bookmarkObserver = NotificationCenter.default.addObserver(
+            forName: .pixapIllustBookmarkDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let event = IllustBookmarkSyncCoordinator.parseEvent(from: notification) else { return }
+            for idx in self.items.indices where self.items[idx].id == event.illustId {
+                if self.items[idx].isBookmarked != event.isBookmarked {
+                    self.items[idx] = self.items[idx].withBookmarked(event.isBookmarked)
+                }
+            }
         }
     }
 
@@ -737,8 +757,11 @@ final class ArtworkPagerViewController: UIViewController,
                 )
             },
             onBookmarkChanged: { [weak self] id, bookmarked in
-                guard let self, let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
-                self.items[idx] = self.items[idx].withBookmarked(bookmarked)
+                guard let self else { return }
+                for idx in self.items.indices where self.items[idx].id == id {
+                    self.items[idx] = self.items[idx].withBookmarked(bookmarked)
+                }
+                self.onBookmarkChanged?(id, bookmarked)
             }
         )
         detail.onMultiPageJumpGuideVisibilityChanged = { [weak self] _ in

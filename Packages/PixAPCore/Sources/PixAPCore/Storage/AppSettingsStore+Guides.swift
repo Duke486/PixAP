@@ -235,4 +235,90 @@ extension AppSettingsStore {
             notifyChange([.contentFilter, .layout])
         }
     }
+
+    /// 用户决策：偏好设置新增「图片避让状态栏」开关（默认关闭，同时适用于 iPhone 与 iPad）；
+    /// 关闭时保持横图避让、竖图全屏贴顶以保留氛围感，开启后竖图与漫画顶部也保留状态栏安全区。
+    public var detailArtworkAvoidStatusBar: Bool {
+        get { defaults.bool(forKey: k("detail_artwork_avoid_status_bar")) }
+        set {
+            guard newValue != detailArtworkAvoidStatusBar else { return }
+            defaults.set(newValue, forKey: k("detail_artwork_avoid_status_bar"))
+            notifyChange(.layout)
+        }
+    }
+
+    /// 用户决策：偏好设置新增单个「长按作品直接下载」开关（默认关闭）；开启后作品卡片长按下载全部图片，
+    /// 作品详情页作品图与大图查看器长按下载当前单张图片，同时停用原有长按菜单。
+    public var longPressDirectDownload: Bool {
+        get { defaults.bool(forKey: k("long_press_direct_download")) }
+        set {
+            guard newValue != longPressDirectDownload else { return }
+            defaults.set(newValue, forKey: k("long_press_direct_download"))
+            notifyChange(.other)
+        }
+    }
+
+    /// 用户决策：偏好设置新增「保存图片时写入作品信息」开关（默认开启），开启后将勾选并排序后的作品信息无损写入相册说明元数据。
+    public var saveImageEmbedMetadata: Bool {
+        get {
+            let key = k("save_image_embed_metadata")
+            guard defaults.object(forKey: key) != nil else { return true }
+            return defaults.bool(forKey: key)
+        }
+        set {
+            let key = k("save_image_embed_metadata")
+            if defaults.object(forKey: key) != nil && defaults.bool(forKey: key) == newValue { return }
+            defaults.set(newValue, forKey: key)
+            notifyChange(.other)
+        }
+    }
+
+    public var saveImageMetadataFieldOrder: [ImageMetadataField] {
+        get {
+            ImageMetadataField.normalizedOrder(
+                from: defaults.stringArray(forKey: k("save_image_metadata_order"))
+            )
+        }
+        set {
+            let normalized = ImageMetadataField.normalizedOrder(from: newValue.map(\.rawValue))
+            let raw = normalized.map(\.rawValue)
+            if defaults.stringArray(forKey: k("save_image_metadata_order")) == raw { return }
+            defaults.set(raw, forKey: k("save_image_metadata_order"))
+            notifyChange(.other)
+        }
+    }
+
+    public var saveImageMetadataEnabledFields: Set<ImageMetadataField> {
+        get {
+            guard let stored = defaults.stringArray(forKey: k("save_image_metadata_enabled")) else {
+                return Set(ImageMetadataField.defaultEnabled)
+            }
+            return Set(stored.compactMap(ImageMetadataField.init(rawValue:)))
+        }
+        set {
+            let orderedRaw = ImageMetadataField.defaultOrder
+                .filter { newValue.contains($0) }
+                .map(\.rawValue)
+            if defaults.stringArray(forKey: k("save_image_metadata_enabled")) == orderedRaw { return }
+            defaults.set(orderedRaw, forKey: k("save_image_metadata_enabled"))
+            notifyChange(.other)
+        }
+    }
+
+    public var orderedEnabledImageMetadataFields: [ImageMetadataField] {
+        let enabled = saveImageMetadataEnabledFields
+        return saveImageMetadataFieldOrder.filter { enabled.contains($0) }
+    }
+
+    internal func applyIssue67BackupFields(from full: FullSettingsBackupPayload) {
+        if let avoidStatusBar = full.detailArtworkAvoidStatusBar { detailArtworkAvoidStatusBar = avoidStatusBar }
+        if let directDownload = full.longPressDirectDownload { longPressDirectDownload = directDownload }
+        if let embedMeta = full.saveImageEmbedMetadata { saveImageEmbedMetadata = embedMeta }
+        if let metaOrder = full.saveImageMetadataFieldOrder {
+            saveImageMetadataFieldOrder = ImageMetadataField.normalizedOrder(from: metaOrder)
+        }
+        if let metaEnabled = full.saveImageMetadataEnabledFields {
+            saveImageMetadataEnabledFields = Set(metaEnabled.compactMap(ImageMetadataField.init(rawValue:)))
+        }
+    }
 }

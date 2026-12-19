@@ -288,7 +288,7 @@ struct UserPreviewItem: Hashable, Sendable {
     let avatarPath: String?
     let avatarUrl: String?
     var isFollowed: Bool
-    let illusts: [ArtworkCardItem]
+    var illusts: [ArtworkCardItem]
 }
 
 struct UserSearchSnapshot: Sendable {

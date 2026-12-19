@@ -18,6 +18,8 @@ final class NativeSeriesDetailViewController: UIViewController,
     private var lastSyncedBoundsSize: CGSize = .zero
     private var config = FeedDisplayConfig(columns: 2, pureImageMode: false, showAIBadge: true)
     private weak var activePager: ArtworkPagerViewController?
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var bookmarkSync = FeedBookmarkSyncTracker()
 
     private let waterfall = WaterfallLayout()
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
@@ -85,6 +87,14 @@ final class NativeSeriesDetailViewController: UIViewController,
         refresh.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         collectionView.refreshControl = refresh
         view.addSubview(collectionView)
+
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(
+            collectionView: collectionView
+        ) { [weak self] indexPath in
+            guard let self, self.artworks.indices.contains(indexPath.item) else { return nil }
+            return self.artworks[indexPath.item]
+        }
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
 
         loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
@@ -366,41 +376,38 @@ final class NativeSeriesDetailViewController: UIViewController,
         }
     }
 
-    private func toggleBookmark(id: Int, isPrivate: Bool) {
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applySeriesArtworkBookmark(id: event.illustId, isBookmarked: event.isBookmarked, animated: false)
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool, showPrivateTip: Bool = false) {
         guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
         let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
         let previousBookmarked = artworks[idx].isBookmarked
         let nextState = isPrivate ? true : !previousBookmarked
-        applySeriesArtworkBookmark(id: id, isBookmarked: nextState)
+        let ticket = bookmarkSync.beginLocalRequest(id: id, baseline: previousBookmarked)
+        applySeriesArtworkBookmark(id: id, isBookmarked: nextState, animated: true)
+        PixAPHaptics.impact(.light)
 
-        Task { @MainActor [weak self] in
+        FeedBookmarkSyncTracker.commitMutation(id: id, previousBookmarked: previousBookmarked, isPrivate: isPrivate ? true : nil, showPrivateTip: showPrivateTip, requestScope: requestScope) { [weak self] actual in
             guard let self else { return }
-            let actual: Bool?
-            if isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: true, expectedScope: requestScope)
-                actual = ok ? true : nil
-            } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
-            }
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
-            if let actual {
-                self.applySeriesArtworkBookmark(id: id, isBookmarked: actual)
-            } else {
-                self.applySeriesArtworkBookmark(id: id, isBookmarked: previousBookmarked)
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: actual)
+            guard decision.shouldApply else { return }
+            self.applySeriesArtworkBookmark(id: id, isBookmarked: decision.targetState, animated: false)
+            if decision.showError {
                 let lang = PixAPRuntime.shared.settings.language
                 NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
             }
         }
     }
 
-    private func applySeriesArtworkBookmark(id: Int, isBookmarked: Bool) {
+    private func applySeriesArtworkBookmark(id: Int, isBookmarked: Bool, animated: Bool = false) {
         guard let idx = artworks.firstIndex(where: { $0.id == id }) else { return }
         let updated = artworks[idx].withBookmarked(isBookmarked)
         artworks[idx] = updated
         if let cell = collectionView.cellForItem(at: IndexPath(item: idx, section: 0)) as? ArtworkGridCell {
-            cell.configure(with: updated, config: config) { [weak self] in
-                self?.toggleBookmark(id: id, isPrivate: false)
-            }
+            cell.updateBookmarked(isBookmarked, animated: animated)
         }
         activePager?.updateItems(artworks)
     }
@@ -416,9 +423,16 @@ final class NativeSeriesDetailViewController: UIViewController,
         )
         if let artworkCell = cell as? ArtworkGridCell, artworks.indices.contains(indexPath.item) {
             let item = artworks[indexPath.item]
-            artworkCell.configure(with: item, config: config) { [weak self] in
-                self?.toggleBookmark(id: item.id, isPrivate: false)
-            }
+            artworkCell.configure(
+                with: item,
+                config: config,
+                onToggleBookmark: { [weak self] in
+                    self?.toggleBookmark(id: item.id, isPrivate: false)
+                },
+                onPrivateBookmark: { [weak self] in
+                    self?.toggleBookmark(id: item.id, isPrivate: true, showPrivateTip: true)
+                }
+            )
         }
         return cell
     }
@@ -432,6 +446,9 @@ final class NativeSeriesDetailViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode,
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applySeriesArtworkBookmark(id: id, isBookmarked: bookmarked, animated: false)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -471,7 +488,7 @@ final class NativeSeriesDetailViewController: UIViewController,
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
             onBookmark: { [weak self] isPrivate in
-                self?.toggleBookmark(id: item.id, isPrivate: isPrivate)
+                self?.toggleBookmark(id: item.id, isPrivate: isPrivate, showPrivateTip: isPrivate)
             },
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in

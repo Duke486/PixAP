@@ -4247,4 +4247,39 @@ final class PixAPStorageTests: XCTestCase {
         let persisted = try runtime2.historyStore.bookmarkStates(forAccountKey: restartedKey)
         XCTAssertEqual(persisted[2], true, "Bookmarked state toggled on history card must survive app restart")
     }
+
+    func testNewPreferenceDefaultsAndFullBackupRoundTrip() throws {
+        let suiteA = "com.duke486.pixap.newprefs.a.\(UUID().uuidString)"
+        let suiteB = "com.duke486.pixap.newprefs.b.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+
+        let storeA = AppSettingsStore(defaults: defaultsA, appGroupDefaults: defaultsA, isDemoMode: false)
+        XCTAssertFalse(storeA.detailArtworkAvoidStatusBar)
+        XCTAssertFalse(storeA.longPressDirectDownload)
+        XCTAssertTrue(storeA.saveImageEmbedMetadata)
+        XCTAssertEqual(storeA.saveImageMetadataFieldOrder, ImageMetadataField.defaultOrder)
+        XCTAssertEqual(storeA.orderedEnabledImageMetadataFields, [.title, .translatedTitle, .illustId, .part])
+
+        storeA.detailArtworkAvoidStatusBar = true
+        storeA.longPressDirectDownload = true
+        storeA.saveImageEmbedMetadata = false
+        storeA.saveImageMetadataFieldOrder = [.artworkUrl, .userId, .title, .part, .illustId, .translatedTitle]
+        storeA.saveImageMetadataEnabledFields = [.artworkUrl, .title, .userId]
+        XCTAssertEqual(storeA.orderedEnabledImageMetadataFields, [.artworkUrl, .userId, .title])
+
+        let backup = try storeA.exportFullBackupJSON()
+        let storeB = AppSettingsStore(defaults: defaultsB, appGroupDefaults: defaultsB, isDemoMode: false)
+        _ = try storeB.importFullBackupJSON(backup)
+
+        XCTAssertTrue(storeB.detailArtworkAvoidStatusBar)
+        XCTAssertTrue(storeB.longPressDirectDownload)
+        XCTAssertFalse(storeB.saveImageEmbedMetadata)
+        XCTAssertEqual(storeB.saveImageMetadataFieldOrder, [.artworkUrl, .userId, .title, .part, .illustId, .translatedTitle])
+        XCTAssertEqual(storeB.orderedEnabledImageMetadataFields, [.artworkUrl, .userId, .title])
+    }
 }

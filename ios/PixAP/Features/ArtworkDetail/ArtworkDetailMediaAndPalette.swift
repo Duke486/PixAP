@@ -159,8 +159,8 @@ extension ArtworkDetailViewController {
             let host = VirtualizedMangaPagesHostView()
             host.makeSlotGestures = { [weak self] slot in
                 guard let self else { return }
-                let tap = UITapGestureRecognizer(target: self, action: #selector(self.handleImageTap(_:)))
-                slot.addGestureRecognizer(tap)
+                slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.handleImageTap(_:))))
+                self.attachDirectDownloadLongPress(to: slot)
                 slot.addInteraction(UIContextMenuInteraction(delegate: self))
             }
             host.onLayoutWidthDidChange = { [weak self] in
@@ -282,8 +282,8 @@ extension ArtworkDetailViewController {
                 ugoiraPlayBadge = playBtn
             }
 
-            let tap = UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:)))
-            container.addGestureRecognizer(tap)
+            container.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:))))
+            attachDirectDownloadLongPress(to: container)
             container.addInteraction(UIContextMenuInteraction(delegate: self))
             pageImageViews.append(imageView)
 
@@ -1119,7 +1119,7 @@ extension ArtworkDetailViewController {
                 }
             }
         }
-        if index == 0 { applyLandscapeTopSafeInsetIfNeeded() }
+        if index == 0 { applyTopSafeInsetIfNeeded() }
         if isTwoColumnActive { updatePadLeftVerticalAlignment() }
         updateJumpButtonState(animated: false)
     }

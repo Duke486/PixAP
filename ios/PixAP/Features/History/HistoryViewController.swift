@@ -17,18 +17,20 @@ final class HistoryViewController: UIViewController,
     UITextFieldDelegate,
     ArtworkZoomSourceProviding {
 
-    private enum HistoryCategory: Int {
+    enum HistoryCategory: Int {
         case illust = 0
         case novel = 1
     }
 
-    private struct HistoryGroup {
+    struct HistoryGroup {
         let title: String
         let items: [HistoryEntry]
         let cards: [ArtworkCardItem]
     }
 
-    private var collectionView: UICollectionView!
+    var collectionView: UICollectionView!
+    var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     let novelListModel = HistoryNovelListModel()
     private var novelHostingController: UIHostingController<HistoryNovelListView>!
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -45,12 +47,12 @@ final class HistoryViewController: UIViewController,
     var scrollTrackingY: CGFloat = 0
     var scrollDirectionAnchorY: CGFloat = 0
 
-    private var selectedCategory: HistoryCategory = .illust
+    var selectedCategory: HistoryCategory = .illust
     var lastHistoryItems: [HistoryEntry] = []
     var allNovelHistoryRecords: [NovelHistoryRecord] = []
     private var hasAnyIllustHistory: Bool = false
     var hasAnyNovelHistory: Bool = false
-    private var groups: [HistoryGroup] = []
+    var groups: [HistoryGroup] = []
     var flatCards: [ArtworkCardItem] = []
     var bookmarkedOverrides: [Int: Bool] = [:]
     var pendingBookmarkTokens: [Int: UUID] = [:]
@@ -134,6 +136,7 @@ final class HistoryViewController: UIViewController,
             object: nil
         )
         registerBookmarkAndAccountObservers()
+        installHistoryGestures()
 
         // 用户决策：历史记录隐私防线与统计页对齐，退后台立即重锁并关闭顶层模态页；失活期间仅叠加临时防窥模糊，避免拉通知中心误锁。
         NotificationCenter.default.addObserver(
@@ -849,16 +852,11 @@ final class HistoryViewController: UIViewController,
         ) as! ArtworkGridCell
         // 用户决策：默认不对历史记录卡片叠加遮罩；仅当开启「内容分级与过滤 → 过滤历史记录」时应用上述过滤与遮罩规则。
         let cellNsfwMode = PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show"
-        cell.configure(
-            with: card,
-            pureImageMode: false,
-            showAIBadge: config.showAIBadge,
-            nsfwMode: cellNsfwMode,
-            translationPriority: .high,
-            translationDebounceMs: 25
-        ) { [weak self] in
+        cell.configure(with: card, pureImageMode: false, showAIBadge: config.showAIBadge, nsfwMode: cellNsfwMode, translationPriority: .high, translationDebounceMs: 25, onToggleBookmark: { [weak self] in
             self?.handleToggleBookmark(artworkId: card.id)
-        }
+        }, onPrivateBookmark: { [weak self] in
+            self?.handlePrivateBookmark(artworkId: card.id)
+        })
         return cell
     }
 
@@ -887,6 +885,9 @@ final class HistoryViewController: UIViewController,
             nsfwMode: PixAPRuntime.shared.settings.filterHistoryEnabled ? config.effectiveNsfwMode : "show",
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applyBookmarkedState(artworkId: id, isBookmarked: bookmarked, commitToEntries: false)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -917,6 +918,7 @@ final class HistoryViewController: UIViewController,
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
+        if PixAPRuntime.shared.settings.longPressDirectDownload { return nil }
         let raw = groups[indexPath.section].items[indexPath.item]
         let authorActionTitle = l10n("history_view_artist_profile", fallback: "查看画师主页")
         let deleteActionTitle = l10n("history_remove_item", fallback: "从历史记录移除")

@@ -33,6 +33,9 @@ final class RankingViewController: UIViewController,
 
     private weak var activePager: ArtworkPagerViewController?
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
+    private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
+    private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
+    private var bookmarkSync = FeedBookmarkSyncTracker()
 
     private let headerBar = RankingHeaderBar()
     private let waterfallLayout = WaterfallLayout()
@@ -143,35 +146,25 @@ final class RankingViewController: UIViewController,
             apply(pending, fromCache: true)
         }
         let nc = NotificationCenter.default
-        nc.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationStateDidChange,
-            object: nil
-        )
-        nc.addObserver(
-            self,
-            selector: #selector(handleTranslationStateChanged),
-            name: .pixapTranslationCacheDidClear,
-            object: nil
-        )
-        nc.addObserver(
-            self,
-            selector: #selector(handleCoreStateDidChange(_:)),
-            name: .pixapSettingsDidChange,
-            object: nil
-        )
-        nc.addObserver(
-            self,
-            selector: #selector(handleCoreStateDidChange(_:)),
-            name: .pixapAccountDidChange,
-            object: nil
-        )
-        nc.addObserver(
-            self,
-            selector: #selector(handleCoreStateDidChange(_:)),
-            name: .pixapMuteDidChange,
-            object: nil
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleTranslationStateChanged), name: .pixapTranslationCacheDidClear, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapSettingsDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapAccountDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleCoreStateDidChange(_:)), name: .pixapMuteDidChange, object: nil)
+        FeedBookmarkSyncTracker.observe(target: self, selector: #selector(handleIllustBookmarkDidChange(_:)))
+        directDownloadLongPressHandler = ArtworkCardDirectDownloadLongPressHandler(collectionView: collectionView) { [weak self] indexPath in
+            guard let self, self.items.indices.contains(indexPath.item) else { return nil }
+            return self.items[indexPath.item]
+        }
+        // 用户决策：排行榜相邻榜单默认支持左右滑动切换（不设开关），边缘返回与顶部横向胶囊栏严格优先让位。
+        subTabSwipeCoordinator = SubTabHorizontalSwipeCoordinator(
+            hostView: view,
+            isEnabled: { [weak self] in (self?.loggedIn ?? false) && (self?.activeModeKeys.count ?? 0) > 1 },
+            canStep: { [weak self] delta in self.map { $0.activeModeKeys.indices.contains($0.selectedModeIndex + delta) } ?? false },
+            onStep: { [weak self] delta in
+                guard let self, self.activeModeKeys.indices.contains(self.selectedModeIndex + delta) else { return }
+                self.selectedModeIndex += delta; self.refreshHeaderChrome(); self.resetListAndScrollToTop(); self.fetchRanking(reset: true)
+            }
         )
         fetchRanking(reset: true)
     }
@@ -296,7 +289,7 @@ final class RankingViewController: UIViewController,
               !payload.artworks.isEmpty else {
             return
         }
-        items = payload.artworks
+        items = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: payload.artworks)
         config = liveDisplayConfig()
         hasContent = true
         cachedInitialPayload = payload
@@ -467,6 +460,7 @@ final class RankingViewController: UIViewController,
     func refreshForAccountChange() {
         guard isViewLoaded else { return }
         artworkPrefetcher?.cancelAll()
+        bookmarkSync.reset()
         pendingCoreRefetch = false
         syncModeCatalogFromSettings()
         refreshHeaderChrome()
@@ -704,7 +698,7 @@ final class RankingViewController: UIViewController,
         let oldItems = items
         let oldCount = oldItems.count
 
-        items = payload.artworks
+        items = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: payload.artworks)
         // Always derive display columns and localized header chrome live from current settings
         // so stale disk snapshots from another language/orientation never poison `rank_reselect` or columns.
         config = liveDisplayConfig()
@@ -821,36 +815,30 @@ final class RankingViewController: UIViewController,
         fetchRanking(reset: true)
     }
 
-    private func toggleBookmark(id: Int, isPrivate: Bool? = nil) {
+    @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {
+        guard isViewLoaded, let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        applyExternalBookmarkState(id: event.illustId, isBookmarked: event.isBookmarked)
+    }
+
+    private func applyExternalBookmarkState(id: Int, isBookmarked: Bool) {
+        if FeedBookmarkSyncTracker.patch(items: &items, id: id, isBookmarked: isBookmarked, collectionView: collectionView) {
+            activePager?.updateItems(items)
+        }
+    }
+
+    private func toggleBookmark(id: Int, isPrivate: Bool? = nil, showPrivateTip: Bool = false) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
-        let current = items[idx], previousBookmarked = current.isBookmarked
-        let nextBookmarked = isPrivate != nil ? true : !previousBookmarked
-        items[idx] = current.withBookmarked(nextBookmarked)
-        collectionView.reloadItems(at: [IndexPath(item: idx, section: 0)])
+        let scope = PixAPRuntime.shared.auth.activeScopeSnapshot, previous = items[idx].isBookmarked
+        let ticket = bookmarkSync.beginLocalRequest(id: id, baseline: previous)
+        _ = FeedBookmarkSyncTracker.patch(items: &items, id: id, isBookmarked: isPrivate != nil ? true : !previous, collectionView: collectionView, animated: true)
+        PixAPHaptics.impact(.light)
         activePager?.updateItems(items)
-        Task { @MainActor [weak self] in
+        FeedBookmarkSyncTracker.commitMutation(id: id, previousBookmarked: previous, isPrivate: isPrivate, showPrivateTip: showPrivateTip, requestScope: scope) { [weak self] actual in
             guard let self else { return }
-            let actual: Bool?
-            if let isPrivate {
-                let ok = await NativeCoreService.shared.setArtworkBookmarked(id: id, bookmarked: true, isPrivate: isPrivate, expectedScope: requestScope)
-                actual = ok ? true : nil
-            } else {
-                actual = await NativeCoreService.shared.toggleArtworkBookmark(id: id, currentlyBookmarked: previousBookmarked, expectedScope: requestScope)
-            }
-            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope),
-                  let currentIdx = self.items.firstIndex(where: { $0.id == id }) else { return }
-            if let actual {
-                self.items[currentIdx] = self.items[currentIdx].withBookmarked(actual)
-                self.collectionView.reloadItems(at: [IndexPath(item: currentIdx, section: 0)])
-                self.activePager?.updateItems(self.items)
-            } else {
-                self.items[currentIdx] = self.items[currentIdx].withBookmarked(previousBookmarked)
-                self.collectionView.reloadItems(at: [IndexPath(item: currentIdx, section: 0)])
-                self.activePager?.updateItems(self.items)
-                let lang = PixAPRuntime.shared.settings.language
-                NativeHUD.showError(PixAPL10n.text("failed", language: lang, fallback: "操作失败"))
-            }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: actual)
+            guard decision.shouldApply else { return }
+            self.applyExternalBookmarkState(id: id, isBookmarked: decision.targetState)
+            if decision.showError { NativeHUD.showError(PixAPL10n.text("failed", language: PixAPRuntime.shared.settings.language, fallback: "操作失败")) }
         }
     }
 
@@ -872,9 +860,16 @@ final class RankingViewController: UIViewController,
             return cell
         }
         let item = items[indexPath.item]
-        artworkCell.configure(with: item, config: config) { [weak self] in
-            self?.toggleBookmark(id: item.id)
-        }
+        artworkCell.configure(
+            with: item,
+            config: config,
+            onToggleBookmark: { [weak self] in
+                self?.toggleBookmark(id: item.id)
+            },
+            onPrivateBookmark: { [weak self] in
+                self?.toggleBookmark(id: item.id, isPrivate: true, showPrivateTip: true)
+            }
+        )
         return artworkCell
     }
 
@@ -889,6 +884,9 @@ final class RankingViewController: UIViewController,
             nsfwMode: config.effectiveNsfwMode,
             zoomSource: self
         )
+        pager.onBookmarkChanged = { [weak self] id, bookmarked in
+            self?.applyExternalBookmarkState(id: id, isBookmarked: bookmarked)
+        }
         pager.modalPresentationStyle = .fullScreen
         let options = pager.makeZoomOptions()
         pager.preferredTransition = .zoom(options: options) { [weak self, weak pager] _ in
@@ -943,7 +941,7 @@ final class RankingViewController: UIViewController,
         return ArtworkContextMenuFactory.makeConfiguration(
             for: item,
             onBookmark: { [weak self] privateBookmark in
-                self?.toggleBookmark(id: item.id, isPrivate: privateBookmark)
+                self?.toggleBookmark(id: item.id, isPrivate: privateBookmark, showPrivateTip: privateBookmark)
             },
             onMuteWork: { [weak self] in
                 Task { @MainActor [weak self] in

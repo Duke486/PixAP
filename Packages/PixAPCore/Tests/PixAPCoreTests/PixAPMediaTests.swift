@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 import zlib
 @testable import PixAPCore
@@ -1579,5 +1580,117 @@ final class PixAPMediaTests: XCTestCase {
         let committedRankId = await rankTimelineTask.value
         XCTAssertNil(committedRecomId, "Stale Account A candidate fetched before account switch must be dropped before WidgetKit commit")
         XCTAssertEqual(committedRankId, 202, "Public rank candidate must remain committable across account switches")
+    }
+
+    func testImageMetadataEmbedderLosslessJPEGAndPNGAndFallback() throws {
+        #if canImport(ImageIO) && canImport(CoreGraphics) && canImport(UniformTypeIdentifiers)
+        func makeSolidImageData(uti: CFString) throws -> Data {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil,
+                width: 8,
+                height: 8,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            let cgImg = try XCTUnwrap(ctx.makeImage())
+            let out = NSMutableData()
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, uti, 1, nil))
+            CGImageDestinationAddImage(dest, cgImg, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return out as Data
+        }
+
+        let context = ImageMetadataContext(
+            title: "星降る夜の約束",
+            translatedTitle: "星降之夜的约定",
+            illustId: 123456789,
+            userId: 987654,
+            part: ImageMetadataEmbedder.extractPartIndex(
+                fromURL: "https://i.pximg.net/img-original/img/2026/01/01/00/00/00/123456789_p2.png",
+                fileName: "123456789_p2.png"
+            )
+        )
+        XCTAssertEqual(context.part, 2)
+
+        let rendered = try XCTUnwrap(ImageMetadataEmbedder.renderDescription(
+            orderedEnabledFields: [.title, .translatedTitle, .illustId, .part, .userId, .artworkUrl],
+            context: context
+        ))
+        XCTAssertEqual(
+            rendered,
+            "星降る夜の約束\n星降之夜的约定\nPID: 123456789\nPart: 2\nUID: 987654\nhttps://www.pixiv.net/artworks/123456789"
+        )
+
+        // When translated title equals original title or is nil, it should be omitted cleanly.
+        let sameTranslated = try XCTUnwrap(ImageMetadataEmbedder.renderDescription(
+            orderedEnabledFields: ImageMetadataField.defaultEnabled,
+            context: ImageMetadataContext(title: "SameTitle", translatedTitle: "sametitle", illustId: 42, userId: 7, part: 0)
+        ))
+        XCTAssertEqual(sameTranslated, "SameTitle\nPID: 42\nPart: 0")
+
+        // JPEG lossless embed & read-back verification (IPTC Caption/Abstract + XMP dc:description)
+        let rawJPEG = try makeSolidImageData(uti: UTType.jpeg.identifier as CFString)
+        let embeddedJPEG = ImageMetadataEmbedder.embedDescription(rendered, into: rawJPEG)
+        let jpegSource = try XCTUnwrap(CGImageSourceCreateWithData(embeddedJPEG as CFData, nil))
+        let jpegProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(jpegSource, 0, nil) as NSDictionary?)
+        let jpegIPTC = jpegProps[kCGImagePropertyIPTCDictionary] as? NSDictionary
+        XCTAssertEqual(jpegIPTC?[kCGImagePropertyIPTCCaptionAbstract] as? String, rendered)
+        let jpegXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(jpegSource, 0, nil))
+        XCTAssertEqual(CGImageMetadataCopyStringValueWithPath(jpegXMP, nil, "dc:description" as CFString) as String?, rendered)
+
+        // PNG lossless embed & read-back verification (IPTC Caption/Abstract + PNG Description + XMP dc:description)
+        let rawPNG = try makeSolidImageData(uti: UTType.png.identifier as CFString)
+        let embeddedPNG = ImageMetadataEmbedder.embedDescription(rendered, into: rawPNG)
+        let pngSource = try XCTUnwrap(CGImageSourceCreateWithData(embeddedPNG as CFData, nil))
+        let pngProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(pngSource, 0, nil) as NSDictionary?)
+        let pngIPTC = pngProps[kCGImagePropertyIPTCDictionary] as? NSDictionary
+        let pngDict = pngProps[kCGImagePropertyPNGDictionary] as? NSDictionary
+        XCTAssertEqual(pngIPTC?[kCGImagePropertyIPTCCaptionAbstract] as? String, rendered)
+        XCTAssertEqual(pngDict?[kCGImagePropertyPNGDescription] as? String, rendered)
+        let pngXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(pngSource, 0, nil))
+        XCTAssertEqual(CGImageMetadataCopyStringValueWithPath(pngXMP, nil, "dc:description" as CFString) as String?, rendered)
+
+        // Corrupt bytes must safely fall back without crashing or losing bytes
+        let corrupt = Data([0x01, 0x02, 0x03, 0x04])
+        XCTAssertEqual(ImageMetadataEmbedder.embedDescription(rendered, into: corrupt), corrupt)
+
+        // Animated GIF metadata via native CGImageDestinationAddImageAndMetadata preserving frames, delays, and loop count
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("pixap-gif-meta-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let frame1URL = tmpDir.appendingPathComponent("f1.png")
+        let frame2URL = tmpDir.appendingPathComponent("f2.png")
+        try rawPNG.write(to: frame1URL)
+        try rawPNG.write(to: frame2URL)
+        let gifDesc = "星降る夜の約束 / 별밤 ✨ & <tag>\nPID: 123456789\nPart: 0"
+        let gifOutURL = tmpDir.appendingPathComponent("out.gif")
+        _ = try UgoiraEngine.encodeGIF(
+            frames: [
+                UgoiraFrameAsset(path: frame1URL.path, delayMs: 120),
+                UgoiraFrameAsset(path: frame2URL.path, delayMs: 240),
+            ],
+            outputURL: gifOutURL,
+            description: gifDesc
+        )
+        let gifData = try Data(contentsOf: gifOutURL)
+        let gifSource = try XCTUnwrap(CGImageSourceCreateWithData(gifData as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetCount(gifSource), 2, "GIF frame count must remain intact")
+        let gifTopProps = try XCTUnwrap(CGImageSourceCopyProperties(gifSource, nil) as NSDictionary?)
+        let gifLoopDict = gifTopProps[kCGImagePropertyGIFDictionary] as? NSDictionary
+        XCTAssertEqual(gifLoopDict?[kCGImagePropertyGIFLoopCount] as? Int, 0, "GIF loop count must remain intact")
+        let frame0Props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(gifSource, 0, nil) as NSDictionary?)
+        let frame0Gif = frame0Props[kCGImagePropertyGIFDictionary] as? NSDictionary
+        XCTAssertEqual((frame0Gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? 0, 0.12, accuracy: 0.01)
+        let frame0IPTC = frame0Props[kCGImagePropertyIPTCDictionary] as? NSDictionary
+        XCTAssertEqual(frame0IPTC?[kCGImagePropertyIPTCCaptionAbstract] as? String, gifDesc)
+        let gifXMP = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(gifSource, 0, nil))
+        let readGIFDesc = CGImageMetadataCopyStringValueWithPath(gifXMP, nil, "dc:description" as CFString) as String?
+        XCTAssertEqual(readGIFDesc, gifDesc, "ImageIO must read back UTF-8 CJK/Emoji/XML-escaped description from GIF XMP extension")
+        #endif
     }
 }

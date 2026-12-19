@@ -920,6 +920,19 @@ private struct NovelHubRootView: View {
 
             floatingHeaderOverlay
         }
+        // 用户决策：小说模块 1 级细分页（推荐 / 排行 / 动态 / 搜索）默认支持左右滑动切换，不切换 2 级榜单与公开/非公开筛选。
+        .subTabHorizontalSwipe(
+            isEnabled: true,
+            canStep: { delta in
+                let next = viewModel.selectedTab + delta
+                return (0...3).contains(next)
+            },
+            onStep: { delta in
+                let next = viewModel.selectedTab + delta
+                guard (0...3).contains(next) else { return }
+                viewModel.selectedTab = next
+            }
+        )
         .onAppear {
             viewModel.handleHubAppear()
             viewModel.loadInitialIfNeeded(for: viewModel.selectedTab)

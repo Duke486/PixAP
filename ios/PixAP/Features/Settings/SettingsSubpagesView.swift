@@ -95,6 +95,20 @@ struct QualitySettingsView: View {
                     settingsToggle(id: "artwork_right_edge_back", title: model.l10n("artwork_right_edge_back"), keyPath: \.artworkRightEdgeBack)
                     // 用户决策：默认关闭「漫画向右翻页」开关，文案极简无副标题。
                     settingsToggle(id: "manga_zoom_rtl", title: model.l10n("manga_zoom_rtl", fallback: "漫画向右翻页"), keyPath: \.mangaZoomRTL)
+                    // 用户决策：新增单个「长按作品直接下载」开关（默认关闭）；开启后卡片下载全部图片、详情图与大图查看器下载当前单张图，并使原长按菜单失效。
+                    Toggle(isOn: Binding(get: { s.longPressDirectDownload }, set: {
+                        model.triggerHaptic()
+                        s.longPressDirectDownload = $0
+                        model.bumpRevision()
+                    })) {
+                        SettingsRowLabel(
+                            title: model.l10n("long_press_direct_download", fallback: "长按作品直接下载"),
+                            detail: model.l10n("long_press_direct_download_subtitle", fallback: "开启后将停用原有长按菜单")
+                        )
+                    }
+                    .settingsRowBackground()
+                    .accessibilityIdentifier("settings-quality-long_press_direct_download")
+                    SaveImageMetadataSettingRow(model: model)
                     settingsToggle(id: "haptic_feedback", title: model.l10n("haptic_feedback"), get: { s.hapticFeedback }) { enabled in
                         s.hapticFeedback = enabled
                         if enabled { PixAPHaptics.impact(.light) }
@@ -401,6 +415,13 @@ struct QualitySettingsView: View {
                 .settingsRowBackground()
                 .accessibilityIdentifier("settings-quality-pad_portrait_layout")
             }
+
+            // 用户决策：偏好设置新增「图片避让状态栏」开关（默认关闭，同时适用于 iPhone 与 iPad），横图默认已避让，开启后竖图与漫画也避让状态栏。
+            settingsToggle(
+                id: "detail_artwork_avoid_status_bar",
+                title: model.l10n("detail_artwork_avoid_status_bar", fallback: "图片避让状态栏"),
+                keyPath: \.detailArtworkAvoidStatusBar
+            )
 
             // 用户决策：自适应列宽滑块直接内联在「布局」分组对应列数选择器下方；iPhone 显示「作品列数」，iPad/Mac 分别显示「竖屏列数」与「横屏列数」。
             columnCountControls(

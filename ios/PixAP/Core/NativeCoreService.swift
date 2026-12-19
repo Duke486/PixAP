@@ -945,9 +945,10 @@ final class NativeCoreService: Sendable {
         let lang = rt.settings.language
         await MainActor.run { NativeHUD.showInfo(PixAPL10n.text("ugoira_encoding_gif", language: lang)) }
         do {
+            let description = await buildUgoiraMetadataDescription(id: id, runtime: rt)
             let useFinder = await MainActor.run { MacFinderSaveManager.shared.hasConfiguredFolder }
             if useFinder {
-                let gifURL = try await rt.ugoira.renderGIFFile(illustId: id)
+                let gifURL = try await rt.ugoira.renderGIFFile(illustId: id, description: description)
                 defer { try? FileManager.default.removeItem(at: gifURL) }
                 if !rt.isDemoMode && rt === PixAPRuntime.shared {
                     let data = try Data(contentsOf: gifURL)
@@ -955,7 +956,7 @@ final class NativeCoreService: Sendable {
                 }
                 await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_finder", language: lang)) }
             } else {
-                let gifURL = try await rt.ugoira.exportGIFToPhotos(illustId: id)
+                let gifURL = try await rt.ugoira.exportGIFToPhotos(illustId: id, description: description)
                 try? FileManager.default.removeItem(at: gifURL)
                 await MainActor.run { NativeHUD.showSuccess(PixAPL10n.text("ugoira_gif_saved_photos", language: lang)) }
             }

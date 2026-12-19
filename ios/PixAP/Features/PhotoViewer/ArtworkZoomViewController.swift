@@ -36,6 +36,7 @@ final class ArtworkZoomViewController: UIViewController,
     struct Callbacks {
         let onSavePage: (_ pageIndex: Int) -> Void
         let onToggleBookmark: () -> Bool
+        let onPrivateBookmark: (() -> Void)?
         let onSharePage: (_ pageIndex: Int, _ sourceView: UIView) -> Void
         let onCopyPage: ((_ pageIndex: Int) -> Void)?
         let onReverseSearchPage: ((_ pageIndex: Int, _ image: UIImage) -> Void)?
@@ -43,12 +44,14 @@ final class ArtworkZoomViewController: UIViewController,
         init(
             onSavePage: @escaping (_ pageIndex: Int) -> Void,
             onToggleBookmark: @escaping () -> Bool,
+            onPrivateBookmark: (() -> Void)? = nil,
             onSharePage: @escaping (_ pageIndex: Int, _ sourceView: UIView) -> Void,
             onCopyPage: ((_ pageIndex: Int) -> Void)? = nil,
             onReverseSearchPage: ((_ pageIndex: Int, _ image: UIImage) -> Void)? = nil
         ) {
             self.onSavePage = onSavePage
             self.onToggleBookmark = onToggleBookmark
+            self.onPrivateBookmark = onPrivateBookmark
             self.onSharePage = onSharePage
             self.onCopyPage = onCopyPage
             self.onReverseSearchPage = onReverseSearchPage
@@ -1025,7 +1028,11 @@ final class ArtworkZoomViewController: UIViewController,
         bottomBar.contentView.addSubview(bottomStack)
 
         configureActionButton(saveButton, symbol: "arrow.down.circle", label: l10n("save_original_image", fallback: "保存原图"), action: #selector(handleSave))
+        // 用户决策：大图查看页底栏爱心长按直接执行私密收藏并弹出底部轻提示「已私密收藏」。
         configureActionButton(bookmarkButton, symbol: "heart", label: l10n("bookmark", fallback: "收藏"), action: #selector(handleBookmark))
+        let heartLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleBookmarkLongPress(_:)))
+        heartLongPress.minimumPressDuration = 0.4
+        bookmarkButton.addGestureRecognizer(heartLongPress)
         // 用户决策：开启图片翻译功能后，在大图浏览底部工具栏的收藏（爱心）与分享按钮之间展示无对话气泡的纯净「文A」图标入口。
         // 保留单入口直达底栏（不重复堆回右上角菜单）：4 按钮总宽仅 228pt（4×46 + 3×8 + 20），在 375pt 小屏也留有充足余量，且加载菊花/高亮/引导防误触均由 `updateTranslateButtonAppearance()` 统一同步。
         configureActionButton(translateButton, symbol: "translate", label: l10n("ocr_translate_image", fallback: "翻译图片文字"), action: #selector(handleTranslateButtonTap))
@@ -2071,6 +2078,22 @@ final class ArtworkZoomViewController: UIViewController,
         }
     }
 
+    @objc private func handleBookmarkLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              !isBlockingInteractionForComicTranslationGuide,
+              let onPrivateBookmark = callbacks.onPrivateBookmark else { return }
+        isBookmarked = true
+        updateBookmarkAppearance()
+        UIView.animate(springDuration: 0.32, bounce: 0.28) {
+            self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
+        } completion: { _ in
+            UIView.animate(springDuration: 0.28, bounce: 0.2) {
+                self.bookmarkButton.transform = .identity
+            }
+        }
+        onPrivateBookmark()
+    }
+
     @objc private func handleShare() {
         guard !isBlockingInteractionForComicTranslationGuide else { return }
         callbacks.onSharePage(currentIndex, shareButton)
@@ -3089,6 +3112,10 @@ final class ZoomableImagePageController: UIViewController,
         imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.isUserInteractionEnabled = true
+        let directLP = UILongPressGestureRecognizer(target: self, action: #selector(handleDirectDownloadLongPress(_:)))
+        directLP.minimumPressDuration = 0.45
+        directLP.delegate = DirectDownloadLongPressGate.shared
+        imageView.addGestureRecognizer(directLP)
         imageView.addInteraction(UIContextMenuInteraction(delegate: self))
         scrollView.addSubview(imageView)
 
@@ -3527,11 +3554,21 @@ final class ZoomableImagePageController: UIViewController,
 
     // MARK: - UIContextMenuInteractionDelegate
 
+    // 用户决策：开启「长按作品直接下载」后大图查看器原长按菜单失效，长按直接下载当前单张图。
+    @objc private func handleDirectDownloadLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              !isInteractionLockedForGuide,
+              PixAPRuntime.shared.settings.longPressDirectDownload else { return }
+        PixAPHaptics.impact(.medium)
+        onContextSave?()
+    }
+
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard !isInteractionLockedForGuide else { return nil }
+        guard !isInteractionLockedForGuide,
+              !PixAPRuntime.shared.settings.longPressDirectDownload else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             let saveAction = UIAction(

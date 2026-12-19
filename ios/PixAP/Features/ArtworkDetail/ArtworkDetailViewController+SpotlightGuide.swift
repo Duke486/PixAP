@@ -41,8 +41,7 @@ extension ArtworkDetailViewController {
             estimatedMediaH = CGFloat(effectivePageCount) * viewportW * ratio
         }
 
-        let firstRatio: CGFloat = pages.first.map { resolvedRatioForPage(at: 0, page: $0) } ?? 1.0
-        let topInset: CGFloat = firstRatio < 0.99 ? view.safeAreaInsets.top : 0
+        let topInset: CGFloat = shouldAvoidTopSafeAreaForSingleColumn() ? view.safeAreaInsets.top : 0
         let estimatedInfoTop = topInset + estimatedMediaH - 30
         return estimatedInfoTop > viewportH - 44
     }
@@ -228,5 +227,229 @@ extension ArtworkDetailViewController {
         if wasShowing {
             onMultiPageJumpGuideVisibilityChanged?(false)
         }
+    }
+
+    // MARK: - Top Safe Area Avoidance, Direct-Download Long-Press & External Bookmark Sync
+
+    /// Single source of truth for single-column top safe-area avoidance across initial layout,
+    /// post-decode layout, rotation, and spotlight guide estimation (`height / width < 0.99` avoids
+    /// near-square aspect jitter between metadata and decoded bitmap dimensions).
+    func shouldAvoidTopSafeAreaForSingleColumn() -> Bool {
+        if PixAPRuntime.shared.settings.detailArtworkAvoidStatusBar {
+            return true
+        }
+        if let firstRatio = measuredPageRatios[0] {
+            return firstRatio < 0.99
+        }
+        let firstW = detail.pages.first?.width ?? detail.width
+        let firstH = detail.pages.first?.height ?? detail.height
+        guard firstW > 0, firstH > 0 else { return false }
+        return (CGFloat(firstH) / CGFloat(firstW)) < 0.99
+    }
+
+    /// Clears the Dynamic Island / top safe area on single-column layouts:
+    /// - Landscape illustrations (`height / width < 0.99`) always clear the top safe area;
+    /// - Portrait artworks & manga clear the top safe area when `detailArtworkAvoidStatusBar` is enabled.
+    // 用户决策：横图默认避让状态栏/灵动岛，竖图默认全屏贴顶保留氛围；开启「图片避让状态栏」后竖图与漫画顶部也避让状态栏。
+    func applyTopSafeInsetIfNeeded() {
+        guard !isTwoColumnActive else { return }
+        let topInset: CGFloat = shouldAvoidTopSafeAreaForSingleColumn() ? view.safeAreaInsets.top : 0
+        phoneScrollView.topEdgeEffect.isHidden = topInset <= 0.5
+        if topInset > 0.5 {
+            phoneScrollView.topEdgeEffect.style = .soft
+        }
+        if abs(phoneScrollView.contentInset.top - topInset) > 0.5 {
+            let wasNearTop = !phoneScrollView.isDragging && !phoneScrollView.isDecelerating
+                && phoneScrollView.contentOffset.y <= -phoneScrollView.contentInset.top + 4
+            phoneScrollView.contentInset.top = topInset
+            phoneScrollView.verticalScrollIndicatorInsets.top = topInset
+            if wasNearTop {
+                lastPhoneScrollY = -topInset
+                phoneScrollView.contentOffset = CGPoint(x: 0, y: -topInset)
+            }
+        }
+    }
+
+    func attachDirectDownloadLongPress(to view: UIView) {
+        let lp = UILongPressGestureRecognizer(
+            target: self,
+            action: #selector(handleMediaPageDirectDownloadLongPress(_:))
+        )
+        lp.minimumPressDuration = 0.45
+        lp.delegate = DirectDownloadLongPressGate.shared
+        view.addGestureRecognizer(lp)
+    }
+
+    // 用户决策：作品详情页长按某张图，默认呼出原生菜单（保存原图 / 复制原图 / 以图搜图）；
+    // 开启「长按作品直接下载」后原长按菜单失效，长按直接下载当前单张图。
+    @objc func handleMediaPageDirectDownloadLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              PixAPRuntime.shared.settings.longPressDirectDownload,
+              !isBlockingInteractionForMultiPageJumpGuide,
+              let targetView = gesture.view,
+              !detail.pages.isEmpty else { return }
+        let safeIndex = min(max(0, targetView.tag), detail.pages.count - 1)
+        PixAPHaptics.impact(.medium)
+        performSave(pageIndex: safeIndex)
+    }
+
+    func handleExternalBookmarkNotification(_ notification: Notification) {
+        guard let event = bookmarkSync.acceptExternalEvent(from: notification) else { return }
+        if event.illustId == artworkID, detail.isBookmarked != event.isBookmarked {
+            detail.isBookmarked = event.isBookmarked
+            updateBookmarkAppearance()
+            activeZoomViewer?.syncBookmarkedState(event.isBookmarked)
+            onBookmarkChanged(artworkID, event.isBookmarked)
+        }
+        if var related = detail.related {
+            var changed = false
+            for idx in related.indices where related[idx].id == event.illustId {
+                if related[idx].isBookmarked != event.isBookmarked {
+                    related[idx] = related[idx].withBookmarked(event.isBookmarked)
+                    changed = true
+                }
+            }
+            if changed {
+                detail.related = related
+                relatedMasonryView.updateBookmarked(id: event.illustId, bookmarked: event.isBookmarked, animated: false)
+                activeRelatedPager?.updateItems(related)
+            }
+        }
+    }
+
+    func presentBookmarkTagEditor() {
+        PixAPHaptics.impact(.light)
+        BookmarkTagEditorController.present(
+            from: self,
+            illustId: artworkID,
+            initialTags: detail.tags.map(\.name),
+            initiallyBookmarked: detail.isBookmarked
+        ) { [weak self] bookmarked in
+            guard let self else { return }
+            self.bookmarkRequestGeneration &+= 1
+            self.detail.isBookmarked = bookmarked
+            self.updateBookmarkAppearance()
+            self.onBookmarkChanged(self.artworkID, bookmarked)
+        }
+    }
+
+    func animateBookmarkBounce() {
+        UIView.animate(springDuration: 0.32, bounce: 0.25) {
+            self.bookmarkButton.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
+        } completion: { _ in
+            UIView.animate(springDuration: 0.28, bounce: 0.2) {
+                self.bookmarkButton.transform = .identity
+            }
+        }
+    }
+
+    func setBookmarked(_ bookmarked: Bool, isPrivate: Bool, showPrivateTip: Bool = false) {
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let previous = detail.isBookmarked
+        bookmarkRequestGeneration &+= 1
+        let ticket = bookmarkSync.beginLocalRequest(id: artworkID, baseline: previous)
+        detail.isBookmarked = bookmarked
+        updateBookmarkAppearance()
+        activeZoomViewer?.syncBookmarkedState(bookmarked)
+        onBookmarkChanged(artworkID, bookmarked)
+        if !showPrivateTip {
+            PixAPHaptics.notification(.success)
+        }
+        animateBookmarkBounce()
+        let id = artworkID
+        let upstreamNotify = onBookmarkChanged
+        Task { @MainActor [weak self] in
+            let ok = await NativeCoreService.shared.setArtworkBookmarked(
+                id: id,
+                bookmarked: bookmarked,
+                isPrivate: isPrivate,
+                expectedScope: requestScope
+            )
+            let confirmed: Bool? = ok ? bookmarked : nil
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
+            guard let self else {
+                if confirmed == nil {
+                    let rollback = IllustBookmarkSyncCoordinator.shared.confirmedState(for: id) ?? ticket.baseline
+                    upstreamNotify(id, rollback)
+                    IllustBookmarkSyncCoordinator.shared.postRollback(illustId: id, isBookmarked: rollback, scopeEpoch: requestScope.epoch)
+                }
+                return
+            }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
+            guard decision.shouldApply else { return }
+            if !decision.showError {
+                if self.detail.isBookmarked != decision.targetState {
+                    self.detail.isBookmarked = decision.targetState
+                    self.updateBookmarkAppearance()
+                    self.activeZoomViewer?.syncBookmarkedState(decision.targetState)
+                    self.onBookmarkChanged(self.artworkID, decision.targetState)
+                }
+                if showPrivateTip && isPrivate && decision.targetState {
+                    PrivateBookmarkFeedback.showPrivateBookmarkedTip()
+                }
+            } else {
+                self.detail.isBookmarked = decision.targetState
+                self.updateBookmarkAppearance()
+                self.activeZoomViewer?.syncBookmarkedState(decision.targetState)
+                self.onBookmarkChanged(self.artworkID, decision.targetState)
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
+            }
+        }
+    }
+
+    @discardableResult
+    func toggleBookmark(
+        forcePrivate: Bool? = nil,
+        onResult: ((Bool) -> Void)? = nil
+    ) -> Bool {
+        let requestScope = PixAPRuntime.shared.auth.activeScopeSnapshot
+        let previous = detail.isBookmarked
+        let optimistic = !previous
+        let verifiedCurrent: Bool? = didCompleteDetailFetch ? previous : nil
+        bookmarkRequestGeneration &+= 1
+        let ticket = bookmarkSync.beginLocalRequest(id: artworkID, baseline: previous)
+        detail.isBookmarked = optimistic
+        updateBookmarkAppearance()
+        onBookmarkChanged(artworkID, optimistic)
+        PixAPHaptics.notification(.success)
+        animateBookmarkBounce()
+        let id = artworkID
+        let upstreamNotify = onBookmarkChanged
+        Task { @MainActor [weak self] in
+            let confirmed = await NativeCoreService.shared.toggleArtworkBookmark(
+                id: id,
+                currentlyBookmarked: verifiedCurrent,
+                forcePrivate: forcePrivate,
+                expectedScope: requestScope
+            )
+            guard PixAPRuntime.shared.auth.activeScopeSnapshot.matchesActiveSession(requestScope) else { return }
+            guard let self else {
+                if confirmed == nil {
+                    let rollback = IllustBookmarkSyncCoordinator.shared.confirmedState(for: id) ?? ticket.baseline
+                    upstreamNotify(id, rollback)
+                    IllustBookmarkSyncCoordinator.shared.postRollback(illustId: id, isBookmarked: rollback, scopeEpoch: requestScope.epoch)
+                }
+                return
+            }
+            let decision = self.bookmarkSync.finishLocalRequest(ticket, confirmed: confirmed)
+            guard decision.shouldApply else { return }
+            if !decision.showError {
+                if self.detail.isBookmarked != decision.targetState {
+                    self.detail.isBookmarked = decision.targetState
+                    self.updateBookmarkAppearance()
+                    self.onBookmarkChanged(self.artworkID, decision.targetState)
+                }
+                onResult?(decision.targetState)
+            } else {
+                self.detail.isBookmarked = decision.targetState
+                self.updateBookmarkAppearance()
+                self.onBookmarkChanged(self.artworkID, decision.targetState)
+                onResult?(decision.targetState)
+                PixAPHaptics.notification(.error)
+                NativeHUD.showError(self.l10n("failed", fallback: "失败"))
+            }
+        }
+        return optimistic
     }
 }
