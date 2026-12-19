@@ -24,6 +24,7 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
     var horizontalItemPadding: CGFloat = 14
     var fillsProposedWidth: Bool = false
     var fontSize: CGFloat = 14
+    var interactiveSwipeProgress: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -47,20 +48,20 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
 
     func updateUIView(_ uiView: LiquidGlassSegmentedControl, context: Context) {
         context.coordinator.parent = self
-        if uiView.preferredControlHeight != height {
-            uiView.preferredControlHeight = height
-        }
-        if uiView.apportionsSegmentWidthsByContent != apportionsByContent {
-            uiView.apportionsSegmentWidthsByContent = apportionsByContent
-        }
-        if uiView.horizontalItemPadding != horizontalItemPadding {
-            uiView.horizontalItemPadding = horizontalItemPadding
-        }
+        if uiView.preferredControlHeight != height { uiView.preferredControlHeight = height }
+        if uiView.apportionsSegmentWidthsByContent != apportionsByContent { uiView.apportionsSegmentWidthsByContent = apportionsByContent }
+        if uiView.horizontalItemPadding != horizontalItemPadding { uiView.horizontalItemPadding = horizontalItemPadding }
         if abs(uiView.titleFont.pointSize - fontSize) > 0.1 {
             uiView.titleFont = .systemFont(ofSize: fontSize, weight: .medium)
             uiView.selectedTitleFont = .systemFont(ofSize: fontSize, weight: .semibold)
         }
-        syncSegments(on: uiView)
+        let rebuilt = syncSegments(on: uiView)
+        if let progress = interactiveSwipeProgress {
+            context.coordinator.wasSwiping = true; uiView.setInteractiveSwipeProgress(progress)
+        } else if context.coordinator.wasSwiping {
+            context.coordinator.wasSwiping = false
+            if !rebuilt { uiView.endInteractiveSwipe(commitToIndex: nil, animated: true) }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LiquidGlassSegmentedControl, context: Context) -> CGSize? {
@@ -78,7 +79,8 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
         return CGSize(width: width, height: height)
     }
 
-    private func syncSegments(on control: LiquidGlassSegmentedControl) {
+    @discardableResult
+    private func syncSegments(on control: LiquidGlassSegmentedControl) -> Bool {
         var needsRebuild = control.numberOfSegments != titles.count
         if !needsRebuild {
             for (idx, title) in titles.enumerated() where control.titleForSegment(at: idx) != title {
@@ -99,12 +101,14 @@ struct LiquidGlassSegmentedBar: UIViewRepresentable {
             clamped = min(max(0, selectedIndex), titles.count - 1)
         }
         if control.selectedSegmentIndex != clamped {
-            control.selectedSegmentIndex = clamped
+            control.setSelectedIndex(clamped, animated: !needsRebuild && control.window != nil)
         }
+        return needsRebuild
     }
 
     final class Coordinator: NSObject {
         var parent: LiquidGlassSegmentedBar
+        var wasSwiping = false
         init(_ parent: LiquidGlassSegmentedBar) {
             self.parent = parent
         }

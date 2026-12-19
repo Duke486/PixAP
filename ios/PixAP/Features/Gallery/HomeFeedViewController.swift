@@ -90,7 +90,7 @@ final class HomeFeedViewController: UIViewController,
     private var statusBarSoftEdge: StatusBarSoftEdgeHelper?
     private var bookmarkSync = FeedBookmarkSyncTracker()
     private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let loadingIndicator = TopDropLoadingIndicatorView()
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private weak var activePager: ArtworkPagerViewController?
@@ -454,7 +454,6 @@ final class HomeFeedViewController: UIViewController,
     }
 
     private func configureStatusViews() {
-        loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingIndicator)
 
@@ -471,7 +470,7 @@ final class HomeFeedViewController: UIViewController,
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            loadingIndicator.topAnchor.constraint(equalTo: safe.topAnchor, constant: 14),
 
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),

@@ -510,9 +510,10 @@ final class ProfileHeaderCell: UICollectionViewCell {
         layoutAttributes
     }
 
+    var swipeSegmentedControl: LiquidGlassSegmentedControl { primaryControl }
+
     func setSelectedPrimaryTab(_ index: Int, animated: Bool) {
         primaryControl.setSelectedIndex(index, animated: animated)
-        primaryControl.setNeedsLayout()
     }
 
     @objc private func tapFollow() {

@@ -75,6 +75,7 @@ final class NativeMangaFeedViewController: UIViewController,
     private var isLoading = false
     private var fetchGeneration = 0
     private var bookmarkSync = FeedBookmarkSyncTracker()
+    private var tabCache = FeedPageSessionCache()
     private var lastSyncedBoundsSize: CGSize = .zero
     private weak var activePager: ArtworkPagerViewController?
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
@@ -92,7 +93,7 @@ final class NativeMangaFeedViewController: UIViewController,
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: waterfall)
     private var artworkPrefetcher: ArtworkFeedPrefetcher?
     private let refreshControl = UIRefreshControl()
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
 
@@ -173,7 +174,9 @@ final class NativeMangaFeedViewController: UIViewController,
                       let next = FeedTab(rawValue: self.currentTab.rawValue + delta) else { return }
                 self.segmentedControl.setSelectedIndex(next.rawValue, animated: true)
                 self.segmentedControl.sendActions(for: .valueChanged)
-            }
+            },
+            contentViewProvider: { [weak self] in self?.collectionView },
+            segmentedControlsProvider: { [weak self] in self.map { [$0.segmentedControl] } ?? [] }
         )
 
         applyLayoutMetrics()
@@ -243,8 +246,10 @@ final class NativeMangaFeedViewController: UIViewController,
                 return
             }
             guard category.requiresFeedRefetch else { return }
+            tabCache.clear()
         }
         if notification.name == .pixapMuteDidChange {
+            tabCache.clear()
             if isPixAPActivelyVisible {
                 filterArtworksInPlaceForLiveMutes()
             } else {
@@ -254,6 +259,11 @@ final class NativeMangaFeedViewController: UIViewController,
         }
         if notification.name == .pixapAccountDidChange {
             artworkPrefetcher?.cancelAll()
+            tabCache.clear()
+            fetchGeneration += 1
+            artworks = []
+            nextUrl = nil
+            collectionView.reloadData()
         }
         if !RankModeOption.available.contains(where: { $0.key == selectedRankModeKey }) {
             selectedRankModeKey = RankModeOption.available.first?.key ?? "day_manga"
@@ -433,7 +443,14 @@ final class NativeMangaFeedViewController: UIViewController,
     private func buildStatusViews() {
         loadingIndicator.hidesWhenStopped = true
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(loadingIndicator)
+        let bg = UIView()
+        bg.backgroundColor = .clear
+        bg.addSubview(loadingIndicator)
+        collectionView.backgroundView = bg
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: bg.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: bg.centerYAnchor),
+        ])
 
         emptyLabel.font = .preferredFont(forTextStyle: .callout)
         emptyLabel.textColor = .secondaryLabel
@@ -447,9 +464,6 @@ final class NativeMangaFeedViewController: UIViewController,
 
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-
             emptyLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
@@ -520,8 +534,19 @@ final class NativeMangaFeedViewController: UIViewController,
             collectionView.setContentOffset(top, animated: !UIAccessibility.isReduceMotionEnabled)
             return
         }
+        tabCache.store(key: "\(currentTab.rawValue)|\(selectedRankModeKey)", items: artworks, nextUrl: nextUrl, sourceEpoch: tabCache.currentContentEpoch)
         currentTab = nextTab
         updateRankModeButtonVisibility()
+        let allowAI = currentTab == .ranking && selectedRankModeKey.contains("ai")
+        if let cached = tabCache.load(key: "\(currentTab.rawValue)|\(selectedRankModeKey)", allowAI: allowAI) {
+            artworkPrefetcher?.cancelAll(); refreshControl.endRefreshing()
+            fetchGeneration += 1; isLoading = false; loadingIndicator.stopAnimating(); errorStateView.hide()
+            artworks = cached.items; nextUrl = cached.nextUrl; emptyLabel.isHidden = !artworks.isEmpty
+            waterfall.invalidateLayout(); collectionView.reloadData()
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+            activePager?.updateItems(artworks)
+            return
+        }
         artworks = []
         nextUrl = nil
         errorStateView.hide()
@@ -532,6 +557,7 @@ final class NativeMangaFeedViewController: UIViewController,
     }
 
     @objc private func handleRefresh() {
+        tabCache.clear()
         fetch(reset: true)
     }
 
@@ -550,6 +576,7 @@ final class NativeMangaFeedViewController: UIViewController,
             isLoading = true
         }
         let gen = fetchGeneration
+        let fetchEpoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
         let tab = currentTab
         let rankKey = selectedRankModeKey
         let cursor = reset ? nil : nextUrl
@@ -564,7 +591,8 @@ final class NativeMangaFeedViewController: UIViewController,
             case .ranking:
                 snapshot = await NativeCoreService.shared.fetchMangaRanking(mode: rankKey, date: nil, nextUrl: cursor)
             }
-            guard self.fetchGeneration == gen else { return }
+            guard self.fetchGeneration == gen,
+                  PixAPRuntime.shared.auth.activeScopeSnapshot.epoch == fetchEpoch else { return }
             self.isLoading = false
             self.loadingIndicator.stopAnimating()
             self.refreshControl.endRefreshing()
@@ -587,6 +615,8 @@ final class NativeMangaFeedViewController: UIViewController,
             let lang = PixAPRuntime.shared.settings.language
             self.emptyLabel.text = tab.emptyMessage(language: lang)
             if reset {
+                self.tabCache.markContentLoaded(epoch: fetchEpoch)
+                self.tabCache.store(key: "\(tab.rawValue)|\(rankKey)", items: snapshot.artworks, nextUrl: snapshot.nextUrl, sourceEpoch: fetchEpoch)
                 self.artworks = snapshot.artworks
                 self.emptyLabel.isHidden = !self.artworks.isEmpty
                 self.waterfall.defaultColumns = targetColumns

@@ -880,6 +880,9 @@ private struct NovelHubRootView: View {
     @State private var secondaryBarHidden: Bool = false
     @State private var scrollTrackingOffsetY: CGFloat = 0
     @State private var scrollDirectionAnchorY: CGFloat = 0
+    @State private var swipeDragOffset: CGFloat = 0
+    @State private var swipeTabProgress: CGFloat? = nil
+    @State private var tabTransitionDirection: Int = 1
 
     private var gridColumns: [GridItem] {
         if UIDevice.current.isPadOrMac {
@@ -916,7 +919,14 @@ private struct NovelHubRootView: View {
                 default: searchTab
                 }
             }
+            .id(viewModel.selectedTab)
+            .transition(.asymmetric(
+                insertion: .move(edge: tabTransitionDirection > 0 ? .trailing : .leading),
+                removal: .move(edge: tabTransitionDirection > 0 ? .leading : .trailing)
+            ))
+            .offset(x: swipeDragOffset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
             floatingHeaderOverlay
         }
@@ -930,7 +940,19 @@ private struct NovelHubRootView: View {
             onStep: { delta in
                 let next = viewModel.selectedTab + delta
                 guard (0...3).contains(next) else { return }
-                viewModel.selectedTab = next
+                tabTransitionDirection = delta
+                withAnimation(.spring(duration: 0.34, bounce: 0.0)) {
+                    viewModel.selectedTab = next
+                }
+            },
+            onDragChanged: { tx, progress in
+                swipeDragOffset = tx
+                swipeTabProgress = progress
+            },
+            onDragEnded: { committedDelta in
+                if let d = committedDelta { tabTransitionDirection = d }
+                swipeTabProgress = nil
+                withAnimation(.spring(duration: 0.34, bounce: 0.0)) { swipeDragOffset = 0 }
             }
         )
         .onAppear {
@@ -1106,7 +1128,8 @@ private struct NovelHubRootView: View {
                     novelHubL10n("search", fallback: "搜索"),
                 ],
                 selectedIndex: $viewModel.selectedTab,
-                height: 40
+                height: 40,
+                interactiveSwipeProgress: swipeTabProgress
             )
             .frame(maxWidth: UIDevice.current.isPadOrMac ? 400 : 268)
             .frame(height: 40)

@@ -269,7 +269,7 @@ final class QuickViewViewController: UIViewController,
     private let listRefresh = UIRefreshControl()
 
     // Status & Guest UI
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private let emptyLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private let guestContainer = UIStackView()
@@ -360,10 +360,11 @@ final class QuickViewViewController: UIViewController,
             canStep: { [weak self] delta in self.map { SubTab(rawValue: $0.currentTab.rawValue + delta) != nil } ?? false },
             onStep: { [weak self] delta in
                 guard let self, let next = SubTab(rawValue: self.currentTab.rawValue + delta) else { return }
-                self.primaryControl.setSelectedIndex(next.rawValue, animated: true)
-                self.primaryControl.sendActions(for: .valueChanged)
-            }
-        )
+                self.primaryControl.setSelectedIndex(next.rawValue, animated: true); self.primaryControl.sendActions(for: .valueChanged)
+            },
+            contentViewProvider: { [weak self] in self?.activeScrollView },
+            companionViewsProvider: { [weak self] in self.map { [$0.loadingIndicator, $0.emptyLabel] } ?? [] },
+            segmentedControlsProvider: { [weak self] in self.map { [$0.primaryControl] } ?? [] })
     }
 
     @objc private func handleCoreStateDidChange(_ notification: Notification) {

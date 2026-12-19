@@ -76,6 +76,8 @@ final class LiquidGlassSegmentedControl: UIControl {
     private var cachedNaturalWidths: [CGFloat]?
     private var lastRestingThumbShadowBounds: CGRect = .zero
     private var lastActiveLensShadowBounds: CGRect = .zero
+    private var lastLayoutBoundsSize: CGSize = .zero
+    private var isInteractiveSwipeActive = false
 
     private(set) var titles: [String] = []
 
@@ -276,9 +278,54 @@ final class LiquidGlassSegmentedControl: UIControl {
             ? UISegmentedControl.noSegment
             : min(max(0, index), titles.count - 1)
         guard clamped != _selectedIndex else { return }
+        isInteractiveSwipeActive = false
         _selectedIndex = clamped
         updateVisualState(animated: animated)
         syncAccessibilityElements()
+    }
+
+    /// Drives the resting glass pill continuously from the current segment toward the adjacent segment
+    /// during horizontal sub-tab swipe (`progress` in `-1...1`, where `+1` is the next segment).
+    func setInteractiveSwipeProgress(_ progress: CGFloat) {
+        guard !isFingerDown, segmentFrames.indices.contains(_selectedIndex) else { return }
+        isInteractiveSwipeActive = true
+        restingThumbView.layer.removeAllAnimations()
+        let clamped = min(max(progress, -1), 1)
+        let delta = clamped > 0 ? 1 : (clamped < 0 ? -1 : 0)
+        let targetIdx = _selectedIndex + delta
+        guard delta != 0, segmentFrames.indices.contains(targetIdx) else {
+            applyThumbGeometry(forIndex: _selectedIndex)
+            return
+        }
+        let t = abs(clamped)
+        let a = segmentFrames[_selectedIndex]
+        let b = segmentFrames[targetIdx]
+        let rect = CGRect(
+            x: a.origin.x + (b.origin.x - a.origin.x) * t,
+            y: a.origin.y + (b.origin.y - a.origin.y) * t,
+            width: a.size.width + (b.size.width - a.size.width) * t,
+            height: a.size.height + (b.size.height - a.size.height) * t
+        )
+        restingThumbView.isHidden = false
+        restingThumbView.frame = rect
+        let radius = rect.height / 2
+        restingThumbView.layer.cornerRadius = radius
+        let localBounds = CGRect(origin: .zero, size: rect.size)
+        if localBounds != lastRestingThumbShadowBounds {
+            lastRestingThumbShadowBounds = localBounds
+            restingThumbView.layer.shadowPath = UIBezierPath(roundedRect: localBounds, cornerRadius: radius).cgPath
+        }
+    }
+
+    /// Finishes an interactive horizontal sub-tab swipe by either committing to `commitToIndex`
+    /// or springing cleanly back to the currently selected segment.
+    func endInteractiveSwipe(commitToIndex: Int? = nil, animated: Bool = true) {
+        isInteractiveSwipeActive = false
+        if let idx = commitToIndex {
+            setSelectedIndex(idx, animated: animated)
+        } else {
+            updateVisualState(animated: animated)
+        }
     }
 
     func segmentMidX(at index: Int) -> CGFloat? {
@@ -407,8 +454,10 @@ final class LiquidGlassSegmentedControl: UIControl {
             x += segW
         }
         segmentFrames = frames
+        let boundsChanged = bounds.size != lastLayoutBoundsSize
+        lastLayoutBoundsSize = bounds.size
 
-        if !isFingerDown {
+        if !isFingerDown && !isInteractiveSwipeActive && (boundsChanged || restingThumbView.isHidden || restingThumbView.layer.animationKeys() == nil) {
             applyThumbGeometry(forIndex: _selectedIndex)
         }
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning {

@@ -705,3 +705,149 @@ final class StatusBarSoftEdgeHelper {
         container.isHidden = topInset <= 0.5
     }
 }
+
+// MARK: - Top Drop-Down Liquid Glass Loading Pill (Home Cold Start)
+
+/// Compact circular Liquid Glass loading pill anchored just under the top safe area.
+/// Drops smoothly down from the top when loading begins and shrinks away when finished.
+@MainActor
+final class TopDropLoadingIndicatorView: UIView {
+    private let glassView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private var isCurrentlyLoading = false
+    private var animGen: UInt64 = 0
+
+    var isAnimating: Bool { isCurrentlyLoading }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isHidden = true
+        alpha = 0
+        translatesAutoresizingMaskIntoConstraints = false
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 8
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        glassView.cornerConfiguration = .capsule()
+        glassView.isUserInteractionEnabled = false
+        addSubview(glassView)
+
+        spinner.hidesWhenStopped = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        glassView.contentView.addSubview(spinner)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 38),
+            heightAnchor.constraint(equalToConstant: 38),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            spinner.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: glassView.contentView.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func startAnimating() {
+        guard !isCurrentlyLoading else { return }
+        isCurrentlyLoading = true
+        animGen &+= 1
+        isHidden = false
+        spinner.startAnimating()
+        if UIAccessibility.isReduceMotionEnabled {
+            transform = .identity
+            alpha = 1
+        } else {
+            transform = CGAffineTransform(translationX: 0, y: -32).scaledBy(x: 0.72, y: 0.72)
+            alpha = 0
+            UIView.animate(
+                springDuration: 0.34,
+                bounce: 0.16,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.transform = .identity
+                self.alpha = 1
+            }
+        }
+    }
+
+    func stopAnimating() {
+        guard isCurrentlyLoading || !isHidden else { return }
+        isCurrentlyLoading = false
+        animGen &+= 1
+        let gen = animGen
+        if UIAccessibility.isReduceMotionEnabled {
+            spinner.stopAnimating()
+            alpha = 0
+            isHidden = true
+            transform = .identity
+        } else {
+            UIView.animate(
+                springDuration: 0.24,
+                bounce: 0.0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.transform = CGAffineTransform(scaleX: 0.32, y: 0.32)
+                self.alpha = 0
+            } completion: { [weak self] _ in
+                guard let self, self.animGen == gen else { return }
+                self.spinner.stopAnimating()
+                self.isHidden = true
+                self.transform = .identity
+            }
+        }
+    }
+}
+
+// MARK: - Lightweight Per-Tab Session Cache for Multi-Mode Feeds
+
+@MainActor
+struct FeedPageSessionCache {
+    private var activeEpoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+    private(set) var currentContentEpoch: UInt64 = 0
+    private var entries: [String: (items: [ArtworkCardItem], nextUrl: String?)] = [:]
+
+    private mutating func syncEpochIfNeeded() {
+        let liveEpoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+        if liveEpoch != activeEpoch {
+            activeEpoch = liveEpoch
+            currentContentEpoch = 0
+            entries.removeAll()
+        }
+    }
+
+    mutating func markContentLoaded(epoch: UInt64) {
+        syncEpochIfNeeded()
+        if epoch == activeEpoch {
+            currentContentEpoch = epoch
+        }
+    }
+
+    mutating func store(key: String, items: [ArtworkCardItem], nextUrl: String?, sourceEpoch: UInt64) {
+        syncEpochIfNeeded()
+        guard sourceEpoch == activeEpoch, !items.isEmpty else { return }
+        entries[key] = (items, nextUrl)
+    }
+
+    mutating func load(key: String, allowAI: Bool = false) -> (items: [ArtworkCardItem], nextUrl: String?)? {
+        syncEpochIfNeeded()
+        guard let entry = entries[key] else { return nil }
+        let filtered = NativeFeedDiskCache.reapplyLiveContentFilter(to: entry.items, allowAI: allowAI)
+        let overlaid = IllustBookmarkSyncCoordinator.shared.overlayConfirmedStates(on: filtered)
+        return (overlaid, entry.nextUrl)
+    }
+
+    mutating func clear() {
+        activeEpoch = PixAPRuntime.shared.auth.activeScopeSnapshot.epoch
+        currentContentEpoch = 0
+        entries.removeAll()
+    }
+}

@@ -108,7 +108,12 @@ extension HistoryViewController {
                       let next = HistoryCategory(rawValue: self.selectedCategory.rawValue + delta) else { return }
                 self.categorySegmented.setSelectedIndex(next.rawValue, animated: true)
                 self.categorySegmented.sendActions(for: .valueChanged)
-            }
+            },
+            contentViewProvider: { [weak self] in
+                guard let self else { return nil }
+                return self.selectedCategory == .illust ? self.collectionView : self.novelHostingController.view
+            },
+            segmentedControlsProvider: { [weak self] in self.map { [$0.categorySegmented] } ?? [] }
         )
     }
 

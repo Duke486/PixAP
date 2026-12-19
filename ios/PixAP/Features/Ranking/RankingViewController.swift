@@ -36,6 +36,7 @@ final class RankingViewController: UIViewController,
     private var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     private var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     private var bookmarkSync = FeedBookmarkSyncTracker()
+    private var modeCache = FeedPageSessionCache()
 
     private let headerBar = RankingHeaderBar()
     private let waterfallLayout = WaterfallLayout()
@@ -44,7 +45,7 @@ final class RankingViewController: UIViewController,
         frame: .zero,
         collectionViewLayout: waterfallLayout
     )
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private let emptyStateLabel = UILabel()
     private let errorStateView = NativeErrorStateView()
     private let guestContainer = UIStackView()
@@ -162,9 +163,10 @@ final class RankingViewController: UIViewController,
             isEnabled: { [weak self] in (self?.loggedIn ?? false) && (self?.activeModeKeys.count ?? 0) > 1 },
             canStep: { [weak self] delta in self.map { $0.activeModeKeys.indices.contains($0.selectedModeIndex + delta) } ?? false },
             onStep: { [weak self] delta in
-                guard let self, self.activeModeKeys.indices.contains(self.selectedModeIndex + delta) else { return }
-                self.selectedModeIndex += delta; self.refreshHeaderChrome(); self.resetListAndScrollToTop(); self.fetchRanking(reset: true)
-            }
+                self?.switchMode(to: (self?.selectedModeIndex ?? 0) + delta, animatedHeader: true)
+            },
+            contentViewProvider: { [weak self] in self?.collectionView },
+            segmentedControlsProvider: { [weak self] in self.map { [$0.headerBar.swipeSegmentedControl] } ?? [] }
         )
         fetchRanking(reset: true)
     }
@@ -221,9 +223,10 @@ final class RankingViewController: UIViewController,
             }
             guard category.requiresFeedRefetch else { return }
         }
+        if notification.name == .pixapMuteDidChange { modeCache.clear() }
         if notification.name == .pixapAccountDidChange {
-            artworkPrefetcher?.cancelAll()
-            syncModeCatalogFromSettings()
+            artworkPrefetcher?.cancelAll(); modeCache.clear(); fetchGeneration += 1; items = []; nextUrl = nil
+            collectionView.reloadData(); syncModeCatalogFromSettings()
             refreshHeaderChrome()
             updateGuestCopy()
             if view.window != nil {
@@ -340,9 +343,9 @@ final class RankingViewController: UIViewController,
     }
 
     private func buildStatusViews() {
-        loadingIndicator.hidesWhenStopped = true
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(loadingIndicator)
+        loadingIndicator.hidesWhenStopped = true; loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        let bg = UIView(); bg.backgroundColor = .clear; bg.addSubview(loadingIndicator); collectionView.backgroundView = bg
+        NSLayoutConstraint.activate([loadingIndicator.centerXAnchor.constraint(equalTo: bg.centerXAnchor), loadingIndicator.centerYAnchor.constraint(equalTo: bg.centerYAnchor)])
 
         emptyStateLabel.font = .systemFont(ofSize: 15, weight: .medium)
         emptyStateLabel.textColor = .secondaryLabel
@@ -388,9 +391,6 @@ final class RankingViewController: UIViewController,
         view.addSubview(errorStateView)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            loadingIndicator.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-
             emptyStateLabel.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             emptyStateLabel.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             emptyStateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
@@ -459,24 +459,15 @@ final class RankingViewController: UIViewController,
 
     func refreshForAccountChange() {
         guard isViewLoaded else { return }
-        artworkPrefetcher?.cancelAll()
-        bookmarkSync.reset()
-        pendingCoreRefetch = false
-        syncModeCatalogFromSettings()
-        refreshHeaderChrome()
-        updateGuestCopy()
-        fetchRanking(reset: true)
+        artworkPrefetcher?.cancelAll(); modeCache.clear(); bookmarkSync.reset()
+        pendingCoreRefetch = false; syncModeCatalogFromSettings()
+        refreshHeaderChrome(); updateGuestCopy(); fetchRanking(reset: true)
     }
 
     private func buildHeaderBar() {
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         headerBar.accessibilityIdentifier = "ranking-header"
-        headerBar.onSelectIndex = { [weak self] index in
-            guard let self, self.activeModeKeys.indices.contains(index), index != self.selectedModeIndex else { return }
-            self.selectedModeIndex = index
-            self.resetListAndScrollToTop()
-            self.fetchRanking(reset: true)
-        }
+        headerBar.onSelectIndex = { [weak self] index in self?.switchMode(to: index, animatedHeader: false) }
         headerBar.onPickDate = { [weak self] in
             self?.presentDatePicker()
         }
@@ -562,13 +553,26 @@ final class RankingViewController: UIViewController,
         return PixAPL10n.text("rank_restore_latest", language: lang, fallback: "恢复最新")
     }
 
+    private func modeCacheKey(mode: String? = nil, date: String? = nil) -> String {
+        "\(mode ?? (activeModeKeys.indices.contains(selectedModeIndex) ? activeModeKeys[selectedModeIndex] : "day"))|\(date ?? formattedSelectedDate ?? "")"
+    }
+
+    private func switchMode(to newIndex: Int, animatedHeader: Bool) {
+        guard activeModeKeys.indices.contains(newIndex), newIndex != selectedModeIndex else { return }
+        modeCache.store(key: modeCacheKey(), items: items, nextUrl: nextUrl, sourceEpoch: modeCache.currentContentEpoch); selectedModeIndex = newIndex
+        if animatedHeader { headerBar.setSelectedIndex(newIndex, animated: true) } else { refreshHeaderChrome() }
+        let modeKey = activeModeKeys[selectedModeIndex]
+        if let cached = modeCache.load(key: modeCacheKey(), allowAI: modeKey.contains("ai")) {
+            artworkPrefetcher?.cancelAll(); refreshControl.endRefreshing(); fetchGeneration += 1; isFetching = false; loadingIndicator.stopAnimating(); errorStateView.hide()
+            items = cached.items; nextUrl = cached.nextUrl; loadMoreArmed = true; waterfallLayout.invalidateLayout(); collectionView.reloadData()
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false); updateEmptyState(); activePager?.updateItems(items)
+        } else { resetListAndScrollToTop(); fetchRanking(reset: true) }
+    }
+
     private func resetToLatestDate() {
         guard selectedDate != nil else { return }
-        PixAPHaptics.selection()
-        selectedDate = nil
-        refreshHeaderChrome()
-        resetListAndScrollToTop()
-        fetchRanking(reset: true)
+        PixAPHaptics.selection(); selectedDate = nil; modeCache.clear()
+        refreshHeaderChrome(); resetListAndScrollToTop(); fetchRanking(reset: true)
     }
 
     private func resetListAndScrollToTop() {
@@ -638,7 +642,7 @@ final class RankingViewController: UIViewController,
                     self.updateLoginVisibility()
                 }
             }
-            let fetchStartSeq = await MainActor.run { IllustBookmarkSyncCoordinator.shared.currentSeq }
+            let (fetchStartSeq, fetchEpoch) = await MainActor.run { (IllustBookmarkSyncCoordinator.shared.currentSeq, PixAPRuntime.shared.auth.activeScopeSnapshot.epoch) }
             do {
                 let snap = try await NativeCoreService.shared.fetchRankingFeed(
                     mode: modeKey,
@@ -646,7 +650,7 @@ final class RankingViewController: UIViewController,
                     nextURL: cursor
                 )
                 await MainActor.run {
-                    guard self.fetchGeneration == gen else { return }
+                    guard self.fetchGeneration == gen, PixAPRuntime.shared.auth.activeScopeSnapshot.epoch == fetchEpoch else { return }
                     self.isFetching = false
                     self.loadingIndicator.stopAnimating()
                     self.errorStateView.hide()
@@ -669,6 +673,7 @@ final class RankingViewController: UIViewController,
                         artworks: merged,
                         config: snap.config
                     )
+                    if reset { self.modeCache.markContentLoaded(epoch: fetchEpoch); self.modeCache.store(key: self.modeCacheKey(mode: modeKey, date: dateStr ?? ""), items: merged, nextUrl: snap.nextUrl, sourceEpoch: fetchEpoch) }
                     if reset && self.selectedModeIndex == 0 && self.selectedDate == nil && !merged.isEmpty {
                         NativeFeedDiskCache.save(payload, slot: "ranking")
                     }
@@ -803,10 +808,8 @@ final class RankingViewController: UIViewController,
                 comps.month = parts[1]
                 comps.day = parts[2]
                 if let picked = jstCalendar.date(from: comps) {
-                    self.selectedDate = min(maxDate, max(minDate, picked))
-                    self.refreshHeaderChrome()
-                    self.resetListAndScrollToTop()
-                    self.fetchRanking(reset: true)
+                    self.selectedDate = min(maxDate, max(minDate, picked)); self.modeCache.clear()
+                    self.refreshHeaderChrome(); self.resetListAndScrollToTop(); self.fetchRanking(reset: true)
                 }
             }
         ) else { return }
@@ -815,8 +818,7 @@ final class RankingViewController: UIViewController,
     }
 
     @objc private func handleRefresh() {
-        loadMoreArmed = true
-        fetchRanking(reset: true)
+        loadMoreArmed = true; modeCache.clear(); fetchRanking(reset: true)
     }
 
     @objc private func handleIllustBookmarkDidChange(_ notification: Notification) {

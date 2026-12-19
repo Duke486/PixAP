@@ -20,8 +20,21 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
     private let isEnabled: () -> Bool
     private let canStep: (_ delta: Int) -> Bool
     private let onStep: (_ delta: Int) -> Void
+    private let contentViewProvider: (() -> UIView?)?
+    private let contentElementsProvider: (() -> [UIView])?
+    private let companionViewsProvider: (() -> [UIView])?
+    private let snapshotClipMinYProvider: (() -> CGFloat)?
+    private let segmentedControlsProvider: (() -> [LiquidGlassSegmentedControl])?
+    private let onLiveDragChanged: ((_ translationX: CGFloat, _ progress: CGFloat) -> Void)?
+    private let onLiveDragEnded: ((_ committedDelta: Int?) -> Void)?
 
     private var didConsumeCurrentGesture = false
+    private var transitionGen: UInt64 = 0
+    private weak var activeContentView: UIView?
+    private var activeContentElements: [UIView] = []
+    private var activeCompanionViews: [UIView] = []
+    private weak var activeOutgoingSnapshot: UIView?
+    private var activeDragControls: [LiquidGlassSegmentedControl] = []
     private nonisolated(unsafe) var panGesture: UIPanGestureRecognizer?
 
     init(
@@ -29,13 +42,27 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
         hitAreaView: UIView? = nil,
         isEnabled: @escaping () -> Bool = { true },
         canStep: @escaping (_ delta: Int) -> Bool,
-        onStep: @escaping (_ delta: Int) -> Void
+        onStep: @escaping (_ delta: Int) -> Void,
+        contentViewProvider: (() -> UIView?)? = nil,
+        contentElementsProvider: (() -> [UIView])? = nil,
+        companionViewsProvider: (() -> [UIView])? = nil,
+        snapshotClipMinYProvider: (() -> CGFloat)? = nil,
+        segmentedControlsProvider: (() -> [LiquidGlassSegmentedControl])? = nil,
+        onLiveDragChanged: ((_ translationX: CGFloat, _ progress: CGFloat) -> Void)? = nil,
+        onLiveDragEnded: ((_ committedDelta: Int?) -> Void)? = nil
     ) {
         self.hostView = hostView
         self.hitAreaView = hitAreaView
         self.isEnabled = isEnabled
         self.canStep = canStep
         self.onStep = onStep
+        self.contentViewProvider = contentViewProvider
+        self.contentElementsProvider = contentElementsProvider
+        self.companionViewsProvider = companionViewsProvider
+        self.snapshotClipMinYProvider = snapshotClipMinYProvider
+        self.segmentedControlsProvider = segmentedControlsProvider
+        self.onLiveDragChanged = onLiveDragChanged
+        self.onLiveDragEnded = onLiveDragEnded
         super.init()
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
@@ -46,12 +73,34 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
     }
 
     func detach() {
+        cleanupInFlightTransition()
         if let pan = panGesture, let view = pan.view {
             view.removeGestureRecognizer(pan)
         }
         panGesture = nil
         hostView = nil
         hitAreaView = nil
+    }
+
+    private func cleanupInFlightTransition() {
+        transitionGen &+= 1
+        activeOutgoingSnapshot?.layer.removeAllAnimations()
+        activeOutgoingSnapshot?.removeFromSuperview()
+        activeOutgoingSnapshot = nil
+        if let content = activeContentView {
+            content.layer.removeAllAnimations()
+            content.transform = .identity
+        }
+        for element in activeContentElements {
+            element.layer.removeAllAnimations()
+            element.transform = .identity
+        }
+        activeContentElements = []
+        for companion in activeCompanionViews {
+            companion.layer.removeAllAnimations()
+            companion.transform = .identity
+        }
+        activeCompanionViews = []
     }
 
     deinit {
@@ -150,31 +199,204 @@ final class SubTabHorizontalSwipeCoordinator: NSObject, UIGestureRecognizerDeleg
 
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
         guard let hostView else { return }
+        let width = max(hostView.bounds.width, 200)
         switch pan.state {
         case .began:
+            cleanupInFlightTransition()
             didConsumeCurrentGesture = false
+            activeContentView = contentViewProvider?()
+            activeContentElements = contentElementsProvider?() ?? []
+            activeCompanionViews = companionViewsProvider?() ?? []
+            activeDragControls = segmentedControlsProvider?() ?? []
+
+        case .changed:
+            guard isEnabled() else { return }
+            let tx = pan.translation(in: hostView).x
+            let delta = tx < 0 ? 1 : -1
+            let allowed = canStep(delta)
+            let effectiveTx: CGFloat = allowed ? min(max(tx, -width * 0.88), width * 0.88) : tx * 0.16
+            let progress: CGFloat = allowed ? min(max(-tx / (width * 0.55), -1), 1) : 0
+            if !UIAccessibility.isReduceMotionEnabled {
+                let shift = CGAffineTransform(translationX: effectiveTx, y: 0)
+                if contentElementsProvider != nil {
+                    for el in activeContentElements { el.transform = shift }
+                } else {
+                    activeContentView?.transform = shift
+                }
+                for companion in activeCompanionViews { companion.transform = shift }
+            }
+            for control in activeDragControls {
+                control.setInteractiveSwipeProgress(progress)
+            }
+            onLiveDragChanged?(effectiveTx, progress)
+
         case .ended:
-            guard !didConsumeCurrentGesture, isEnabled() else { return }
             let translation = pan.translation(in: hostView)
             let velocity = pan.velocity(in: hostView)
             let absDx = abs(translation.x)
             let absDy = abs(translation.y)
-            guard absDx > absDy * 1.15 else { return }
-
             let passedDistance = absDx >= Self.commitTranslationThreshold
             let passedVelocity = abs(velocity.x) >= Self.commitVelocityThreshold && absDx >= 18
-            guard passedDistance || passedVelocity else { return }
-
             let delta = translation.x < 0 ? 1 : -1
-            guard canStep(delta) else { return }
-            didConsumeCurrentGesture = true
-            PixAPHaptics.selection()
-            onStep(delta)
+            let shouldCommit = !didConsumeCurrentGesture
+                && isEnabled()
+                && absDx > absDy * 1.15
+                && (passedDistance || passedVelocity)
+                && canStep(delta)
+
+            if shouldCommit {
+                didConsumeCurrentGesture = true
+                PixAPHaptics.selection()
+                if let onLiveDragEnded {
+                    onLiveDragEnded(delta)
+                    onStep(delta)
+                    activeDragControls = []
+                    activeContentElements = []
+                    return
+                }
+                performUIKitAnimatedCommit(delta: delta, width: width)
+            } else {
+                snapBackCancelledDrag()
+            }
+
         case .cancelled, .failed:
             didConsumeCurrentGesture = false
+            snapBackCancelledDrag()
+
         default:
             break
         }
+    }
+
+    private func performUIKitAnimatedCommit(delta: Int, width: CGFloat) {
+        let currentTx = activeContentElements.first?.transform.tx ?? activeContentView?.transform.tx ?? 0
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let outgoingView = activeContentView
+        let outgoingElements = activeContentElements
+        let outgoingCompanions = activeCompanionViews
+        var snapshot: UIView?
+
+        for companion in outgoingCompanions {
+            companion.layer.removeAllAnimations()
+            companion.transform = .identity
+        }
+
+        if !reduceMotion,
+           let outgoing = outgoingView,
+           let superview = outgoing.superview,
+           outgoing.bounds.width > 1,
+           outgoing.bounds.height > 1 {
+            outgoing.transform = .identity
+            for el in outgoingElements { el.transform = .identity }
+            let clipMinY = max(0, min(outgoing.bounds.height, snapshotClipMinYProvider?() ?? 0))
+            let cropRect = CGRect(
+                x: outgoing.bounds.origin.x,
+                y: outgoing.bounds.origin.y + clipMinY,
+                width: outgoing.bounds.width,
+                height: outgoing.bounds.height - clipMinY
+            )
+            if cropRect.height > 1,
+               let snap = outgoing.resizableSnapshotView(from: cropRect, afterScreenUpdates: false, withCapInsets: .zero) {
+                snap.frame = CGRect(x: outgoing.frame.minX, y: outgoing.frame.minY + clipMinY, width: cropRect.width, height: cropRect.height)
+                snap.backgroundColor = hostView?.backgroundColor ?? outgoing.superview?.backgroundColor ?? .pixapGroupedBackground
+                snap.isUserInteractionEnabled = false
+                snap.transform = CGAffineTransform(translationX: currentTx, y: 0)
+                superview.insertSubview(snap, aboveSubview: outgoing)
+                activeOutgoingSnapshot = snap
+                snapshot = snap
+            }
+        } else {
+            outgoingView?.transform = .identity
+            for el in outgoingElements { el.transform = .identity }
+        }
+
+        // Calling `onStep` updates the segmented control via `setSelectedIndex(_, animated: true)`,
+        // smoothly gliding from the finger-dragged pill position to the destination segment.
+        onStep(delta)
+
+        var incomingViews: [UIView]
+        if let elementsProvider = contentElementsProvider {
+            outgoingView?.layoutIfNeeded()
+            incomingViews = elementsProvider()
+        } else {
+            let incoming = contentViewProvider?() ?? outgoingView
+            if outgoingView !== incoming {
+                outgoingView?.transform = .identity
+            }
+            incomingViews = incoming.map { [$0] } ?? []
+        }
+
+        let incomingCompanions = companionViewsProvider?() ?? []
+        for companion in incomingCompanions where !incomingViews.contains(where: { $0 === companion }) {
+            incomingViews.append(companion)
+        }
+
+        activeContentElements = incomingViews
+        activeCompanionViews = incomingCompanions
+        activeDragControls = []
+
+        if !reduceMotion {
+            transitionGen &+= 1
+            let gen = transitionGen
+            let startOffset = currentTx + CGFloat(delta) * width
+            for v in incomingViews {
+                v.layer.removeAllAnimations()
+                v.transform = CGAffineTransform(translationX: startOffset, y: 0)
+            }
+            let exitOffset = -CGFloat(delta) * width
+            UIView.animate(
+                springDuration: 0.34,
+                bounce: 0.0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                snapshot?.transform = CGAffineTransform(translationX: exitOffset, y: 0)
+                for v in incomingViews { v.transform = .identity }
+            } completion: { [weak self, weak snapshot] _ in
+                if let self, self.activeOutgoingSnapshot === snapshot {
+                    self.activeOutgoingSnapshot = nil
+                }
+                snapshot?.removeFromSuperview()
+                if let self, self.transitionGen == gen {
+                    self.activeContentElements = []
+                    self.activeCompanionViews = []
+                }
+            }
+        } else {
+            for v in incomingViews { v.transform = .identity }
+            snapshot?.removeFromSuperview()
+            activeOutgoingSnapshot = nil
+            activeContentElements = []
+            activeCompanionViews = []
+        }
+    }
+
+    private func snapBackCancelledDrag() {
+        let viewToReset = activeContentView
+        let elementsToReset = activeContentElements
+        let companionsToReset = activeCompanionViews
+        let controls = activeDragControls
+        activeContentElements = []
+        activeCompanionViews = []
+        activeDragControls = []
+        if UIAccessibility.isReduceMotionEnabled {
+            viewToReset?.transform = .identity
+            for el in elementsToReset { el.transform = .identity }
+            for c in companionsToReset { c.transform = .identity }
+        } else {
+            UIView.animate(
+                springDuration: 0.28,
+                bounce: 0.08,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                viewToReset?.transform = .identity
+                for el in elementsToReset { el.transform = .identity }
+                for c in companionsToReset { c.transform = .identity }
+            }
+        }
+        for control in controls {
+            control.endInteractiveSwipe(commitToIndex: nil, animated: true)
+        }
+        onLiveDragEnded?(nil)
     }
 }
 
@@ -184,13 +406,17 @@ struct SubTabHorizontalSwipeModifier: ViewModifier {
     let isEnabled: Bool
     let canStep: (Int) -> Bool
     let onStep: (Int) -> Void
+    let onDragChanged: ((CGFloat, CGFloat) -> Void)?
+    let onDragEnded: ((Int?) -> Void)?
 
     func body(content: Content) -> some View {
         content.background(
             SubTabSwipeHostRepresentable(
                 isEnabled: isEnabled,
                 canStep: canStep,
-                onStep: onStep
+                onStep: onStep,
+                onDragChanged: onDragChanged,
+                onDragEnded: onDragEnded
             )
             .allowsHitTesting(false)
         )
@@ -201,9 +427,17 @@ private struct SubTabSwipeHostRepresentable: UIViewRepresentable {
     let isEnabled: Bool
     let canStep: (Int) -> Bool
     let onStep: (Int) -> Void
+    let onDragChanged: ((CGFloat, CGFloat) -> Void)?
+    let onDragEnded: ((Int?) -> Void)?
 
     func makeCoordinator() -> Holder {
-        Holder(isEnabled: isEnabled, canStep: canStep, onStep: onStep)
+        Holder(
+            isEnabled: isEnabled,
+            canStep: canStep,
+            onStep: onStep,
+            onDragChanged: onDragChanged,
+            onDragEnded: onDragEnded
+        )
     }
 
     func makeUIView(context: Context) -> AnchorView {
@@ -220,6 +454,8 @@ private struct SubTabSwipeHostRepresentable: UIViewRepresentable {
         context.coordinator.isEnabled = isEnabled
         context.coordinator.canStep = canStep
         context.coordinator.onStep = onStep
+        context.coordinator.onDragChanged = onDragChanged
+        context.coordinator.onDragEnded = onDragEnded
         context.coordinator.attachIfNeeded(from: uiView)
     }
 
@@ -238,13 +474,23 @@ private struct SubTabSwipeHostRepresentable: UIViewRepresentable {
         var isEnabled: Bool
         var canStep: (Int) -> Bool
         var onStep: (Int) -> Void
+        var onDragChanged: ((CGFloat, CGFloat) -> Void)?
+        var onDragEnded: ((Int?) -> Void)?
         private weak var attachedHost: UIView?
         private var swipeCoordinator: SubTabHorizontalSwipeCoordinator?
 
-        init(isEnabled: Bool, canStep: @escaping (Int) -> Bool, onStep: @escaping (Int) -> Void) {
+        init(
+            isEnabled: Bool,
+            canStep: @escaping (Int) -> Bool,
+            onStep: @escaping (Int) -> Void,
+            onDragChanged: ((CGFloat, CGFloat) -> Void)?,
+            onDragEnded: ((Int?) -> Void)?
+        ) {
             self.isEnabled = isEnabled
             self.canStep = canStep
             self.onStep = onStep
+            self.onDragChanged = onDragChanged
+            self.onDragEnded = onDragEnded
         }
 
         func attachIfNeeded(from anchor: UIView) {
@@ -266,7 +512,9 @@ private struct SubTabSwipeHostRepresentable: UIViewRepresentable {
                 hitAreaView: anchor,
                 isEnabled: { [weak self] in self?.isEnabled ?? false },
                 canStep: { [weak self] delta in self?.canStep(delta) ?? false },
-                onStep: { [weak self] delta in self?.onStep(delta) }
+                onStep: { [weak self] delta in self?.onStep(delta) },
+                onLiveDragChanged: { [weak self] tx, progress in self?.onDragChanged?(tx, progress) },
+                onLiveDragEnded: { [weak self] committedDelta in self?.onDragEnded?(committedDelta) }
             )
         }
     }
@@ -276,8 +524,18 @@ extension View {
     func subTabHorizontalSwipe(
         isEnabled: Bool = true,
         canStep: @escaping (Int) -> Bool,
-        onStep: @escaping (Int) -> Void
+        onStep: @escaping (Int) -> Void,
+        onDragChanged: ((CGFloat, CGFloat) -> Void)? = nil,
+        onDragEnded: ((Int?) -> Void)? = nil
     ) -> some View {
-        modifier(SubTabHorizontalSwipeModifier(isEnabled: isEnabled, canStep: canStep, onStep: onStep))
+        modifier(
+            SubTabHorizontalSwipeModifier(
+                isEnabled: isEnabled,
+                canStep: canStep,
+                onStep: onStep,
+                onDragChanged: onDragChanged,
+                onDragEnded: onDragEnded
+            )
+        )
     }
 }

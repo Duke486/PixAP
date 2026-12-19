@@ -32,7 +32,7 @@ final class HistoryViewController: UIViewController,
     var directDownloadLongPressHandler: ArtworkCardDirectDownloadLongPressHandler?
     var subTabSwipeCoordinator: SubTabHorizontalSwipeCoordinator?
     let novelListModel = HistoryNovelListModel()
-    private var novelHostingController: UIHostingController<HistoryNovelListView>!
+    var novelHostingController: UIHostingController<HistoryNovelListView>!
     private let searchCapsule = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let searchField = UITextField()
     // 用户决策：历史记录搜索框下方提供「插画 / 小说」单层液态玻璃小胶囊，统一承载插画与小说浏览历史；下滑内容时隐藏，上滑或回顶立即浮现。

@@ -236,6 +236,19 @@ final class UserProfileViewController: UIViewController,
             onStep: { [weak self] delta in
                 guard let self, PrimaryTab(rawValue: self.primaryTab + delta) != nil else { return }
                 self.switchPrimaryTab(to: self.primaryTab + delta)
+            },
+            contentViewProvider: { [weak self] in self?.collectionView },
+            contentElementsProvider: { [weak self] in self.map { vc in vc.collectionView.indexPathsForVisibleItems.filter { $0.section == Section.content.rawValue }.compactMap { vc.collectionView.cellForItem(at: $0) } } ?? [] },
+            companionViewsProvider: { [weak self] in self.map { [$0.contentLoadingIndicator, $0.contentEmptyLabel] } ?? [] },
+            snapshotClipMinYProvider: { [weak self] in
+                guard let self, let hdr = self.collectionView.cellForItem(at: IndexPath(item: 0, section: Section.header.rawValue)) else { return 0 }
+                return max(0, hdr.frame.maxY - self.collectionView.contentOffset.y)
+            },
+            segmentedControlsProvider: { [weak self] in
+                guard let self else { return [] }
+                var controls = [self.pinnedSegmented]
+                if let hdr = self.collectionView.cellForItem(at: IndexPath(item: 0, section: Section.header.rawValue)) as? ProfileHeaderCell { controls.append(hdr.swipeSegmentedControl) }
+                return controls
             }
         )
 
@@ -915,7 +928,7 @@ final class UserProfileViewController: UIViewController,
         bookmarkScrollAnchorY = lastScrollY
         bookmarkScrollDirection = 0
         waterfallLayout.invalidateLayout()
-        collectionView.reloadData()
+        UIView.performWithoutAnimation { collectionView.reloadSections(IndexSet(integer: Section.content.rawValue)) }
         updatePinnedBarForCurrentScroll(animated: true)
         setBookmarkFloatingBarHidden(false, animated: true)
         updateStatusViewsPosition()
@@ -1519,7 +1532,7 @@ final class UserProfileViewController: UIViewController,
     private func switchPrimaryTab(to idx: Int) {
         guard idx != primaryTab else { return }
         primaryTab = idx
-        pinnedSegmented.selectedSegmentIndex = idx
+        pinnedSegmented.setSelectedIndex(idx, animated: true)
         PixAPHaptics.selection()
 
         updateCollectionBottomInset()
@@ -1555,7 +1568,7 @@ final class UserProfileViewController: UIViewController,
             headerCell.setSelectedPrimaryTab(idx, animated: true)
         }
         waterfallLayout.invalidateLayout()
-        collectionView.reloadData()
+        UIView.performWithoutAnimation { collectionView.reloadSections(IndexSet(integer: Section.content.rawValue)) }
         updatePinnedBarForCurrentScroll(animated: true)
         updateContentStatusViews()
         syncBookmarkFloatingBarVisibility(animated: true, forceReveal: idx == PrimaryTab.bookmarks.rawValue)

@@ -32,6 +32,7 @@ final class RankingHeaderBar: UIView {
 
     static weak var activeMenuAnchor: UIView?
     var menuAnchorView: UIView { menuButton }
+    var swipeSegmentedControl: LiquidGlassSegmentedControl { segmentedControl }
 
     private let scrollView = UIScrollView()
     // 铁律：必须使用单层真液态玻璃 LiquidGlassSegmentedControl，严禁退回平面灰底 UISegmentedControl 或双层玻璃套壳。
@@ -118,9 +119,9 @@ final class RankingHeaderBar: UIView {
         guard index >= 0,
               index < segmentedControl.numberOfSegments,
               index != segmentedControl.selectedSegmentIndex else { return }
-
-        segmentedControl.selectedSegmentIndex = index
-        PixAPHaptics.selection()
+        selectedSegmentScrollingEnabled = false
+        segmentedControl.setSelectedIndex(index, animated: animated)
+        selectedSegmentScrollingEnabled = true
         scrollToSelectedSegment(animated: animated)
     }
 
